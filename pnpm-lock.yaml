@@ -492,8 +492,8 @@ importers:
         specifier: link:../../vendor/schemastery
         version: link:../../vendor/schemastery
       '@vibedev-si/dsh-ecosystem':
-        specifier: 0.1.16
-        version: 0.1.16
+        specifier: 0.1.17
+        version: 0.1.17
       '@vibedev-si/dsh-vibedev':
         specifier: https://raw.githubusercontent.com/VibeDev-Si/dsh-vibedev/dca322d3772ba1ee14aabd44cdf7b84330b45023/bundled/vibedev-si-dsh-vibedev-0.3.4.tgz
         version: https://raw.githubusercontent.com/VibeDev-Si/dsh-vibedev/dca322d3772ba1ee14aabd44cdf7b84330b45023/bundled/vibedev-si-dsh-vibedev-0.3.4.tgz(@deepseek-ai/cordis@vendor+cordis)(@deepseek-ai/dsh-attachment@packages+attachment+attachment)(@deepseek-ai/dsh-brand@packages+util+brand)(@deepseek-ai/dsh-credentials@packages+credentials+credentials)(@deepseek-ai/dsh-llm@packages+llm+llm)(@deepseek-ai/dsh-timeout@packages+util+timeout)(@deepseek-ai/dsh-tools@packages+core+tools)(@deepseek-ai/dsh-web@packages+web+web)(@deepseek-ai/schemastery@vendor+schemastery)
@@ -15194,8 +15194,8 @@ importers:
   packages/vibedev/web-defaults:
     dependencies:
       '@vibedev-si/dsh-ecosystem':
-        specifier: 0.1.16
-        version: 0.1.16
+        specifier: 0.1.17
+        version: 0.1.17
       '@vibedev/dsh-client-brand':
         specifier: workspace:*
         version: link:../client-brand
@@ -19344,8 +19344,8 @@ packages:
   '@upsetjs/venn.js@2.0.0':
     resolution: {integrity: sha512-WbBhLrooyePuQ1VZxrJjtLvTc4NVfpOyKx0sKqioq9bX1C1m7Jgykkn8gLrtwumBioXIqam8DLxp88Adbue6Hw==}
 
-  '@vibedev-si/dsh-ecosystem@0.1.16':
-    resolution: {integrity: sha512-+4MfDcUnXEyHls+wP4fgAsFya2eXNGDpMcHEl9pQObw3xmQNLtg1DRlz5nNZthGRBh+mr3AphgRFvnJ2bfs4hQ==}
+  '@vibedev-si/dsh-ecosystem@0.1.17':
+    resolution: {integrity: sha512-tegZ0/LFZyxpl40HplQ8yGKFhiU54MMdfFvkhpwOqKKiJBr/WyxtcJtSxlyh0tlCVjP5HOPaMFUsp8nsZufpnA==}
     engines: {node: '>=20'}
 
   '@vibedev-si/dsh-vibedev@https://raw.githubusercontent.com/VibeDev-Si/dsh-vibedev/dca322d3772ba1ee14aabd44cdf7b84330b45023/bundled/vibedev-si-dsh-vibedev-0.3.4.tgz':
@@ -26610,7 +26610,7 @@ snapshots:
       d3-selection: 3.0.0
       d3-transition: 3.0.1(d3-selection@3.0.0)
 
-  '@vibedev-si/dsh-ecosystem@0.1.16': {}
+  '@vibedev-si/dsh-ecosystem@0.1.17': {}
 
   '@vibedev-si/dsh-vibedev@https://raw.githubusercontent.com/VibeDev-Si/dsh-vibedev/dca322d3772ba1ee14aabd44cdf7b84330b45023/bundled/vibedev-si-dsh-vibedev-0.3.4.tgz(@deepseek-ai/cordis@vendor+cordis)(@deepseek-ai/dsh-attachment@packages+attachment+attachment)(@deepseek-ai/dsh-brand@packages+util+brand)(@deepseek-ai/dsh-credentials@packages+credentials+credentials)(@deepseek-ai/dsh-llm@packages+llm+llm)(@deepseek-ai/dsh-timeout@packages+util+timeout)(@deepseek-ai/dsh-tools@packages+core+tools)(@deepseek-ai/dsh-web@packages+web+web)(@deepseek-ai/schemastery@vendor+schemastery)':
     dependencies:
