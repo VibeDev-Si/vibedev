@@ -249,6 +249,34 @@ try {
     $registration = Get-ItemProperty ('HKCU:\Software\' + $RegistryKey)
     if ($registration.InstallLocation.TrimEnd('\') -ne $installPath) { throw 'Silent update changed InstallLocation' }
     $results.Add('silent-update-retains-directory-and-ignores-unrelated-process')
+
+    # The application starts its updates as `--updated /S --force-run`, through a window like a normal start.
+    $launched = Join-Path $installPath 'launched.txt'
+    Remove-Item -LiteralPath $launched -ErrorAction SilentlyContinue
+    $process = Start-Process -FilePath $Installer -ArgumentList '--updated /S --force-run' -PassThru -WindowStyle Normal
+    $processes.Add($process)
+    $sawProgress = $false
+    $timer = [Diagnostics.Stopwatch]::StartNew()
+    while (-not $process.HasExited) {
+        if ([InstallerCapture]::VisibleText($process.Id).Contains('HarnessInstallerProgress')) { $sawProgress = $true }
+        if ($timer.Elapsed.TotalSeconds -gt 60) { throw 'App-started update did not finish without interaction' }
+        Start-Sleep -Milliseconds 25
+    }
+    if ($process.ExitCode -ne 0) { throw "App-started update returned $($process.ExitCode)" }
+    if (-not $sawProgress) { throw 'App-started update showed no progress' }
+    $timer.Restart()
+    do {
+        $app = Get-Process -Name $ProductName -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $appPath } | Select-Object -First 1
+        if ($app) { break }
+        Start-Sleep -Milliseconds 25
+    } while ($timer.Elapsed.TotalSeconds -lt 15)
+    if (-not $app) { throw 'App-started update did not launch the updated application' }
+    $processes.Add($app)
+    [void](Wait-Control $app 'Installer test application is running.' -Dialog)
+    if ((Get-Content -LiteralPath $launched -Raw) -notmatch '(^|\s)--updated(\s|$)') { throw 'Updated application was not started with --updated' }
+    Dismiss $app 'Installer test application is running.'
+    if (-not $app.WaitForExit(10000)) { throw 'Relaunched test application did not exit' }
+    $results.Add('app-started-update-shows-progress-and-relaunches')
     Run-Silent ('/S /allusers /D=' + $installPath) 2
     $foreign = Join-Path $OutputDirectory 'Foreign App'
     New-Item -ItemType Directory -Path $foreign | Out-Null

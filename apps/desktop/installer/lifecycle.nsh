@@ -1,4 +1,6 @@
 Var InstallerProgressWindow
+; 1 when customInit turned an application-started silent update into a visible one that launches the new version.
+Var InstallerRelaunch
 
 Function InstallerGuiInit
     HideWindow
@@ -84,7 +86,56 @@ Function InstallerFinish
     ${If} $0 == 0
         Quit
     ${EndIf}
+    ${If} $InstallerRelaunch == 1
+        Call InstallerRelaunchUpdated
+        Pop $0
+        ${If} $0 == 1
+            ; Skipping the last page ends the installer normally.
+            System::Call 'user32::DestroyWindow(p $InstallerProgressWindow)'
+            Abort
+        ${EndIf}
+    ${EndIf}
     System::Call 'user32::DestroyWindow(p $InstallerProgressWindow)'
     StrCpy $InstallerPhase "success"
+    ${If} $InstallerRelaunch == 1
+        ; The finish page offers the launch again; its checkbox stays checked.
+        ShowWindow $HWNDPARENT 5
+        MessageBox MB_OK|MB_ICONEXCLAMATION "$(INSTALLER_LAUNCH_FAILED)"
+    ${EndIf}
     Call InstallerCreate
+FunctionEnd
+
+; Start the updated application through the user's shell, as a manual start does, so it does not inherit the
+; environment of the application that started this update; a direct start is the fallback. The outcome is written
+; to update-relaunch.log for diagnosis. Pushes 1 when a start was issued, otherwise 0.
+Function InstallerRelaunchUpdated
+    Push $0
+    Push $1
+    Push $2
+    HideWindow
+    ${StdUtils.ExecShellAsUser} $0 "$launchLink" "open" "--updated"
+    StrCpy $1 "shell:$0"
+    StrCpy $2 1
+    ${If} $0 != "ok"
+    ${AndIf} $0 != "fallback"
+        ClearErrors
+        Exec '"$INSTDIR\${APP_EXECUTABLE_FILENAME}" --updated'
+        ${If} ${Errors}
+            StrCpy $1 "$1 exec:error"
+            StrCpy $2 0
+        ${Else}
+            StrCpy $1 "$1 exec:ok"
+        ${EndIf}
+    ${EndIf}
+    CreateDirectory "${DSH_INSTALLER_LOG_DIR}"
+    ClearErrors
+    FileOpen $0 "${DSH_INSTALLER_LOG_DIR}\update-relaunch.log" w
+    ${IfNot} ${Errors}
+        FileWrite $0 "result=$1$\r$\nlink=$launchLink$\r$\n"
+        FileClose $0
+    ${EndIf}
+    StrCpy $0 $2
+    Pop $2
+    Pop $1
+    Exch $0
 FunctionEnd

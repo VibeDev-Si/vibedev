@@ -31,6 +31,14 @@ ManifestDPIAware true
 !macroend
 
 !macro customInit
+  ; The application starts its updates with `--updated /S --force-run`. Such an update shows its progress
+  ; and launches the new version itself (InstallerFinish) instead of installing with nothing on screen.
+  ${If} ${Silent}
+  ${AndIf} ${isUpdated}
+  ${AndIf} ${isForceRun}
+    SetSilent normal
+    StrCpy $InstallerRelaunch 1
+  ${EndIf}
   ${If} ${isForAllUsers}
     MessageBox MB_OK|MB_ICONEXCLAMATION "$(INSTALLER_PER_USER)" /SD IDOK
     SetErrorLevel 2

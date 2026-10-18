@@ -80,7 +80,7 @@ OutFile "${join(payload, `${productName}.exe`)}"
 SilentInstall silent
 Section
   FileOpen $0 "$EXEDIR\\launched.txt" w
-  FileWrite $0 "launched"
+  FileWrite $0 "launched $CMDLINE"
   FileClose $0
   MessageBox MB_OK "Installer test application is running."
 SectionEnd

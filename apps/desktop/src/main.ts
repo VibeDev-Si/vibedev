@@ -24,6 +24,7 @@ import {
   type MenuItemConstructorOptions,
 } from 'electron'
 import { resolveDesktopPaths } from './paths.ts'
+import { removeLegacyAccountModels } from './legacy-account-models.ts'
 import { DesktopProjectManager } from './project-manager.ts'
 import { DesktopHostFatalError, DesktopHostProcess, DesktopHostUncleanExitError } from './host-process.ts'
 import { DesktopPlatformView, PLATFORM_IPC, platformBounds } from './platform-view.ts'
@@ -357,6 +358,10 @@ async function main(): Promise<void> {
     : join(process.resourcesPath, 'runtime', 'primary-runtime')
   const activeProject = paths.profile
   const manager = new DesktopProjectManager(paths, resources)
+  // VibeDev fork: before the Host loads the profile, drop the account model list it would refuse.
+  await removeLegacyAccountModels(activeProject).then((result) => {
+    if (result.changed) console.warn(`desktop profile: removed the llm-deepseek-account models list; the previous patch is ${result.backup}`)
+  }, (error: unknown) => { console.error('desktop profile: could not remove the llm-deepseek-account models list', error) })
   // Dock and Finder launches inherit only launchd's environment; every Host shares one login-shell read.
   const loginShellRead = new AbortController()
   // The probe runs in its own process group, which outlives Desktop unless the read is aborted.
