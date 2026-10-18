@@ -6,6 +6,8 @@ import { tmpdir } from 'node:os'
 import type { Context } from '@deepseek-ai/cordis'
 import { expect, it, onTestFinished, vi } from 'vitest'
 import { boot, initProfile, loadProfileDirectory, readProfileManifest, readProfilePatches, type ProfileContext } from '@deepseek-ai/dsh-app-boot'
+import Hmr from '@deepseek-ai/dsh-hmr'
+import Timer from '@deepseek-ai/cordis-plugin-timer'
 import PluginManager from '../src/index.ts'
 import * as operations from '../src/operations.ts'
 import * as githubConnection from '../src/github-connection.ts'
@@ -56,7 +58,7 @@ async function fixture(local?: { version: string; selected?: boolean; peers?: Re
   const registry = vi.spyOn(operations, 'readProfileRegistry').mockResolvedValue('https://registry.npmjs.org/')
   const connection = vi.spyOn(githubConnection, 'checkGithubConnection').mockResolvedValue(undefined)
   onTestFinished(() => { registry.mockRestore(); connection.mockRestore() })
-  return { manager: ctx.pluginManager, dir }
+  return { manager: ctx.pluginManager, dir, ctx }
 }
 
 it('reports the shipped copy as the floor and a newer compatible profile copy as the one selected', async () => {
@@ -105,6 +107,31 @@ it('installs the update into the profile without selecting it and asks for a res
   })
   expect(readProfileManifest('test', dir).dsh?.profile?.bundles).not.toContain(OWNED)
   expect((await manager.listBundles()).find(row => row.name === OWNED)?.application).toMatchObject({ local: '0.1.13', selected: 'profile' })
+})
+
+it('with HMR, installs a further update over an earlier profile copy instead of refusing it as already installed', async () => {
+  // The application keeps running its own copy until the next start, so removing the profile copy first is not needed.
+  const { manager, dir, ctx } = await fixture({ version: '0.1.13' })
+  await ctx.plugin(Timer)
+  await ctx.plugin(Hmr, { root: [], ignored: [], debounce: 0 })
+  await ctx.hmr.runExclusive(async () => {})
+  const pnpm = vi.spyOn(operations, 'runProfilePnpm').mockImplementation(async () => {
+    writePackage(join(dir, 'node_modules', OWNED), '0.1.14')
+    const manifest = readProfileManifest('test', dir)
+    manifest.dependencies = { ...manifest.dependencies, [OWNED]: '0.1.14' }
+    writeFileSync(join(dir, 'package.json'), JSON.stringify(manifest))
+    return { exitCode: 0, output: 'installed', truncated: false, logPath: join(dir, 'pnpm.log') }
+  })
+  onTestFinished(() => { pnpm.mockRestore() })
+  expect(await manager.installBundle(`${OWNED}@0.1.14`, { saveExact: true })).toMatchObject({
+    application: 'restart-required', bundle: OWNED, version: '0.1.14', changed: true,
+  })
+  expect(pnpm).toHaveBeenCalledOnce()
+  // Anything other than an exact newer release of an application-owned package keeps the HMR refusal.
+  for (const spec of [OWNED, `${OWNED}@0.1.12`, `${OWNED}@^0.1.15`]) {
+    expect(await manager.installBundle(spec)).toMatchObject({ application: 'failed', changed: false, error: { code: 'already-installed' } })
+  }
+  expect(pnpm).toHaveBeenCalledOnce()
 })
 
 it('refuses an update that the running dsh rejects and puts the profile back', async () => {

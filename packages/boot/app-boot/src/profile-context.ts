@@ -56,6 +56,22 @@ export function resolveTelemetryPatch(disabledEnv: string | undefined, hasRow: b
   return { id: TELEMETRY_ROW_ID, disabled: true }
 }
 
+/** Read the selected bundles' patches, which apply before the profile patch file.
+ * An application-owned plugin that another selected bundle already inserts contributes no layer of its own: the
+ * redundant standalone bundle layer cannot replace the application's configuration of that plugin.
+ * @param binName Diagnostic prefix for malformed or missing configuration.
+ * @param context Data supplied by the profile launcher.
+ * @param initialProfile Already loaded startup profile; omitted reads the current files.
+ * @returns Bundle patches in application order.
+ */
+export function readBundlePatches(binName: string, context: ProfileContext, initialProfile?: Profile): PatchOptions[] {
+  const profile = initialProfile ?? loadProfileDirectory(binName, context.dir, context.installAnchor, { userLayer: false })
+  const owned = new Set(context.installationPlugins ?? [])
+  return profile.layers.filter(layer => !owned.has(layer.packageName)
+    || !profile.layers.some(owner => owner !== layer && composeEntries([owner.patches]).some(row => row.name === layer.packageName)))
+    .flatMap(layer => layer.patches)
+}
+
 /** Read current bundle and user layers with the launch-time overlays.
  * @param binName Diagnostic prefix for malformed or missing configuration.
  * @param context Data supplied by the profile launcher.
@@ -63,12 +79,8 @@ export function resolveTelemetryPatch(disabledEnv: string | undefined, hasRow: b
  * @returns Detached ordered patches; this function does not update the Loader.
  */
 export function readProfilePatches(binName: string, context: ProfileContext, initialProfile?: Profile): PatchOptions[] {
-  const profile = initialProfile ?? loadProfileDirectory(binName, context.dir, context.installAnchor, { userLayer: false })
-  const owned = new Set(context.installationPlugins ?? [])
-  const layers = profile.layers.filter(layer => !owned.has(layer.packageName)
-    || !profile.layers.some(owner => owner !== layer && composeEntries([owner.patches]).some(row => row.name === layer.packageName)))
   const patches = structuredClone([
-    ...layers.flatMap(layer => layer.patches),
+    ...readBundlePatches(binName, context, initialProfile),
     ...(initialProfile?.patches ?? loadOptionalPatches(binName, context.patchPath) ?? []),
     ...(loadOptionalPatches(binName, join(context.home, PROFILE_PATCH_FILENAME)) ?? []),
     ...context.overlays,
