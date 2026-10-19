@@ -91,16 +91,16 @@ describe('VibeDev Web defaults bundle', () => {
     expect(manifest.dependencies?.['@deepseek-ai/dsh-client-ui-plugin-market']).toBe('workspace:*')
   })
 
-  it('inserts every Discover row of the custom plugin markets bundle, so app-boot treats that bundle as redundant', () => {
-    // app-boot skips a bundle whose patches only insert rows an earlier bundle already inserts with the same id and
-    // plugin. If upstream gives that bundle another row or patch, its layer applies again and Discover is mounted twice.
+  it('inserts every Discover row of the custom plugin markets bundle with each field it sets, so app-boot treats that bundle as redundant', () => {
+    // app-boot skips a bundle whose patches only insert rows that add nothing to the rows before them: the same id and
+    // plugin, and an equal value for every field the row sets. If upstream's bundle sets another field or value, or
+    // gains a row or patch, its layer applies again and Discover is composed twice.
     const bundle = load(marketBundlePatch) as Row[]
     expect(bundle.every(patch => patch.id === undefined && Array.isArray(patch.insert))).toBe(true)
     const ours = new Map(inserted.map(row => [row.id, row]))
     for (const row of rows(bundle)) {
-      expect(ours.get(row.id)?.name).toBe(row.name)
-      // The same activation condition as upstream's row: without a profile there is no plugin manager.
-      expect(ours.get(row.id)?.disabled).toEqual(row.disabled)
+      // Includes the activation condition: without a profile there is no plugin manager.
+      for (const key of Object.keys(row) as (keyof Row)[]) expect(ours.get(row.id)?.[key], `${String(row.id)} ${key}`).toEqual(row[key])
     }
     expect(rows(bundle).map(row => row.id)).toEqual(['plugin-market', 'ui-plugin-market'])
   })

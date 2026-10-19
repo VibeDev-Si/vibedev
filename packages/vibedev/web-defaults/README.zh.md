@@ -29,7 +29,7 @@ VibeDev 生态（`@vibedev-si/dsh-ecosystem`，在此处与 CLI 安装锚点精�
 
 本包模块本身就是 `vibedev-web-runtime` 行：dsh-v0.2.1-alpha.2 用 `webStartup` 取代了 `webRuntime` 服务，而为早期版本编写的插件（媒体预览、Better Sidebar）依赖 `webRuntime`。该行按 alpha.1 的方式提供它，取值来自监听地址与 `--trusted-host`。
 
-「发现」是插件页中列出插件市场索引所含插件的标签页，默认开启。本 bundle 插入上游可选的「自定义插件市场」bundle 所插入的两行：`plugin-market`（[`@deepseek-ai/dsh-plugin-market`](../../boot/plugin-market/README.zh.md)，与上游的行一样在没有 profile 时停用），其 `config.indexes` 设为 VibeDev 审核过的索引 `https://download.vibedev.studio/plugin-index/index.json`；以及 `ui-plugin-market`（[`@deepseek-ai/dsh-client-ui-plugin-market`](../../client/ui-plugin-market/README.zh.md)）。在「发现」里保存的索引源会在 profile patch 中替换这个列表。同时选用了「自定义插件市场」bundle 的 profile 仍只组合出每行一次：[app-boot](../../boot/app-boot/README.zh.md#profiles) 会跳过只插入更早 bundle 已插入之行的 bundle。早期版本保存的空索引源列表会替换 VibeDev 索引，Desktop 会将其删除（[Desktop](../../../apps/desktop/README.zh.md)）。
+「发现」是插件页中列出插件市场索引所含插件的标签页，默认开启。本 bundle 插入上游可选的「自定义插件市场」bundle 所插入的两行：`plugin-market`（[`@deepseek-ai/dsh-plugin-market`](../../boot/plugin-market/README.zh.md)，与上游的行一样在没有 profile 时停用），其 `config.indexes` 设为 VibeDev 审核过的索引 `https://download.vibedev.studio/plugin-index/index.json`；以及 `ui-plugin-market`（[`@deepseek-ai/dsh-client-ui-plugin-market`](../../client/ui-plugin-market/README.zh.md)）。在「发现」里保存的索引源会在 profile patch 中替换这个列表。同时选用了「自定义插件市场」bundle 的 profile 仍只组合出每行一次：[app-boot](../../boot/app-boot/README.zh.md#profiles) 会跳过只插入对之前各行没有任何增补之行的 bundle，而该 bundle 在这两行上设置的每个字段在这里都取相同的值。早期版本保存的空索引源列表会替换 VibeDev 索引，Desktop 会将其删除（[Desktop](../../../apps/desktop/README.zh.md)）。
 
 Creator 预设行 `preset-cordis` 被完整重述，只把其中的 `tool-plugin-market` 行关闭，否则挂载的 `pluginMarket` 服务会让 Creator 会话获得 `plugin_market` 工具。`tests/patch.spec.ts` 保证重述的其余字段都与 `dsh-web-app` 一致。
 

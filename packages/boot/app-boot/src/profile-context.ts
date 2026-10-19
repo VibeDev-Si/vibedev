@@ -1,5 +1,6 @@
 /** Launcher-owned profile locations and composition inputs. */
 import { join } from 'node:path'
+import { isDeepStrictEqual } from 'node:util'
 import { composeEntries, loadProfileDirectory, PROFILE_PATCH_FILENAME, type Profile, type ProfileLayer } from './profile.ts'
 import { loadOptionalPatches } from './index.ts'
 import type { PatchOptions } from '@deepseek-ai/cordis-plugin-include'
@@ -58,30 +59,38 @@ export function resolveTelemetryPatch(disabledEnv: string | undefined, hasRow: b
 }
 
 /**
- * Identity of an inserted row: its id and the plugin it names. A patch file may omit the id, which the Loader then
- * generates, so such a row has no identity to repeat.
+ * Whether inserting `row` again adds nothing to the composed `rows`: exactly one top-level row has its id, names the
+ * same plugin, and holds an equal value for every field `row` sets. `!!js` values compare by their source text, as the
+ * composed rows hold them. A row without an id, which the Loader then generates, never repeats one; a patch file may
+ * omit it, so `row` is read as partial.
  */
-function insertedRowKey({ id, name }: Partial<EntryOptions>): string | undefined {
-  return typeof id === 'string' && id !== '' ? JSON.stringify([id, name]) : undefined
+function addsNothing(rows: readonly EntryOptions[], row: Partial<EntryOptions>): boolean {
+  if (typeof row.id !== 'string' || row.id === '') return false
+  const [earlier, ...others] = rows.filter(candidate => candidate.id === row.id)
+  if (earlier === undefined || others.length > 0 || earlier.name !== row.name) return false
+  const fields = new Map(Object.entries(earlier))
+  return Object.entries(row).every(([key, value]) => isDeepStrictEqual(fields.get(key), value))
 }
 
-/** The rows a layer inserts at the top level, and whether inserting them is all the layer does. */
-function topLevelInsertions(layer: ProfileLayer): { readonly rows: readonly EntryOptions[]; readonly only: boolean } {
-  const rows: EntryOptions[] = []
-  let only = true
-  for (const patch of layer.patches) {
-    if (patch.insert === undefined || patch.id !== undefined) only = false
-    else rows.push(...patch.insert)
-  }
-  return { rows, only }
+/**
+ * Whether a layer's patches only insert top-level rows that each add nothing to the composition of `earlier`; a layer
+ * that patches a row, inserts into a group, or inserts nothing applies as written.
+ */
+function repeatsEarlierRows(layer: ProfileLayer, earlier: readonly PatchOptions[]): boolean {
+  const rows = layer.patches.flatMap(patch => patch.insert ?? [])
+  if (rows.length === 0 || layer.patches.some(patch => patch.insert === undefined || patch.id !== undefined)) return false
+  const composed = composeEntries([[...earlier]])
+  return rows.every(row => addsNothing(composed, row))
 }
 
 /** Read the selected bundles' patches, which apply before the profile patch file.
  * An application-owned plugin that another selected bundle already inserts contributes no layer of its own: the
  * redundant standalone bundle layer cannot replace the application's configuration of that plugin. VibeDev fork: a
- * bundle whose patches only insert top-level rows, each with an id and plugin that an earlier contributing bundle
- * already inserts, contributes no layer either. Inserting the same row twice would leave two rows under one id: the
- * Loader mounts the later one, while the plugin list and Settings address none of them.
+ * bundle whose patches only insert top-level rows that add nothing to the composition of the bundles before it
+ * contributes no layer either: for each row, exactly one composed top-level row has its id, names the same plugin, and
+ * holds an equal value for every field the row sets (`!!js` values compare by source text). Inserting such a row again
+ * would leave two rows under one id: the Loader mounts the later one, while the plugin list and Settings address
+ * neither. A bundle that sets any other value, inserts another row, or patches a row applies as written.
  * @param binName Diagnostic prefix for malformed or missing configuration.
  * @param context Data supplied by the profile launcher.
  * @param initialProfile Already loaded startup profile; omitted reads the current files.
@@ -90,17 +99,13 @@ function topLevelInsertions(layer: ProfileLayer): { readonly rows: readonly Entr
 export function readBundlePatches(binName: string, context: ProfileContext, initialProfile?: Profile): PatchOptions[] {
   const profile = initialProfile ?? loadProfileDirectory(binName, context.dir, context.installAnchor, { userLayer: false })
   const owned = new Set(context.installationPlugins ?? [])
-  const inserted = new Set<string>()
   const ownedElsewhere = (layer: ProfileLayer): boolean => owned.has(layer.packageName)
     && profile.layers.some(owner => owner !== layer && composeEntries([owner.patches]).some(row => row.name === layer.packageName))
-  return profile.layers.filter((layer) => {
-    if (ownedElsewhere(layer)) return false
-    const { rows, only } = topLevelInsertions(layer)
-    const keys = rows.map(insertedRowKey)
-    if (only && keys.length > 0 && keys.every(key => key !== undefined && inserted.has(key))) return false
-    for (const key of keys) if (key !== undefined) inserted.add(key)
-    return true
-  }).flatMap(layer => layer.patches)
+  const patches: PatchOptions[] = []
+  for (const layer of profile.layers) {
+    if (!ownedElsewhere(layer) && !repeatsEarlierRows(layer, patches)) patches.push(...layer.patches)
+  }
+  return patches
 }
 
 /** Read current bundle and user layers with the launch-time overlays.

@@ -249,8 +249,12 @@ describe('initProfile', () => {
   })
 
   describe('a bundle that repeats rows an earlier bundle inserts (VibeDev fork)', () => {
-    const defaults = '- insert:\n  - id: market\n    name: market-plugin\n    config: { indexes: [a] }\n  - id: market-ui\n    name: market-ui-plugin\n'
-    const standalone = '- insert:\n  - id: market\n    name: market-plugin\n  - id: market-ui\n    name: market-ui-plugin\n'
+    const disabled = 'disabled: !!js "!ctx.get(\'profileContext\')"'
+    const defaults = `- insert:\n  - id: market\n    name: market-plugin\n    ${disabled}\n    config: { indexes: [a] }\n`
+      + '  - id: market-ui\n    name: market-ui-plugin\n'
+    // Each row sets a subset of the fields of the row above it, with equal values.
+    const standalone = `- insert:\n  - id: market\n    name: market-plugin\n    ${disabled}\n  - id: market-ui\n    name: market-ui-plugin\n`
+    const repeat = (fields: string): string => `- insert:\n  - id: market\n    name: market-plugin\n${fields}`
 
     /** Stage `bundles` and select them in `selected` order. */
     function stage(bundles: Record<string, string>, selected: readonly string[]) {
@@ -262,7 +266,7 @@ describe('initProfile', () => {
         startedBundles: [...selected], overlays: [], telemetryDisabledEnv: undefined }
     }
 
-    it('contributes no layer, so the earlier rows and the profile patch apply to one row each', () => {
+    it('contributes no layer when every row adds nothing, so the earlier rows and the profile patch apply to one row each', () => {
       const context = stage({ defaults, standalone }, ['defaults', 'standalone'])
       const manifest = readFileSync(join(context.dir, 'package.json'), 'utf8')
       // Both layers composed as they are insert each row twice.
@@ -270,17 +274,41 @@ describe('initProfile', () => {
         .map(row => row.id)).toEqual(['market', 'market-ui', 'market', 'market-ui'])
       writeFileSync(context.patchPath, '- id: market\n  config: { indexes: [] }\n')
       expect(composeEntries([readProfilePatches('test', context)])).toEqual([
-        { id: 'market', name: 'market-plugin', config: { indexes: [] } },
+        { id: 'market', name: 'market-plugin', disabled: { __jsExpr: "!ctx.get('profileContext')" }, config: { indexes: [] } },
         { id: 'market-ui', name: 'market-ui-plugin' },
       ])
       expect(readFileSync(join(context.dir, 'package.json'), 'utf8')).toBe(manifest)
     })
 
-    it('lets the first of two bundles that insert the same rows apply', () => {
+    it.each([
+      ['the id and plugin only', '- insert:\n  - id: market-ui\n    name: market-ui-plugin\n'],
+      ['an equal config', repeat('    config: { indexes: [a] }\n')],
+      ['every field', repeat(`    ${disabled}\n    config: { indexes: [a] }\n`)],
+    ])('contributes no layer for a row with %s', (_case, patch) => {
+      const context = stage({ defaults, later: patch }, ['defaults', 'later'])
+      expect(composeEntries([readProfilePatches('test', context)])).toEqual(
+        composeEntries([loadProfileDirectory('test', context.dir, context.installAnchor).layers[0]?.patches ?? []]))
+    })
+
+    it('applies a later bundle whose row sets a field the earlier row lacks, as upstream composes it', () => {
       const context = stage({ defaults, standalone }, ['standalone', 'defaults'])
-      expect(composeEntries([readProfilePatches('test', context)])).toEqual([
-        { id: 'market', name: 'market-plugin' }, { id: 'market-ui', name: 'market-ui-plugin' },
+      expect(composeEntries([readProfilePatches('test', context)]).map(({ id, config }: { id: string; config?: unknown }) => [id, config])).toEqual([
+        ['market', undefined], ['market-ui', undefined], ['market', { indexes: ['a'] }], ['market-ui', undefined],
       ])
+    })
+
+    it('compares with the earlier rows as composed, after their own bundles patched them', () => {
+      const context = stage({ defaults, tweak: '- id: market\n  disabled: true\n', standalone }, ['defaults', 'tweak', 'standalone'])
+      expect(composeEntries([readProfilePatches('test', context)]).map(row => [row.id, row.disabled])).toEqual([
+        ['market', true], ['market-ui', undefined], ['market', { __jsExpr: "!ctx.get('profileContext')" }], ['market-ui', undefined],
+      ])
+    })
+
+    it('applies a repeating bundle while the bundles before it already compose two rows under that id', () => {
+      const other = repeat('    config: { indexes: [b] }\n')
+      const context = stage({ defaults, other, standalone }, ['defaults', 'other', 'standalone'])
+      expect(composeEntries([readProfilePatches('test', context)]).map(row => row.id))
+        .toEqual(['market', 'market-ui', 'market', 'market', 'market-ui'])
     })
 
     it.each([
@@ -289,7 +317,12 @@ describe('initProfile', () => {
       ['inserts a row id under another plugin', '- insert:\n  - id: market\n    name: other-plugin\n', ['market', 'market-ui', 'market']],
       ['inserts a row without an id', '- insert:\n  - name: market-plugin\n', ['market', 'market-ui', undefined]],
       ['inserts a row with an empty id', "- insert:\n  - id: ''\n    name: market-plugin\n", ['market', 'market-ui', '']],
+      ['repeats a row with another disabled expression', repeat('    disabled: !!js "!ctx.get(\'pluginManager\')"\n'), ['market', 'market-ui', 'market']],
+      ['repeats a row with a literal disabled value', repeat('    disabled: true\n'), ['market', 'market-ui', 'market']],
+      ['repeats a row with more config', repeat('    config: { indexes: [a], cacheTtlMs: 0 }\n'), ['market', 'market-ui', 'market']],
+      ['repeats a row with other config', repeat('    config: { indexes: [b] }\n'), ['market', 'market-ui', 'market']],
       ['inserts into a group', '- id: market\n  insert:\n    - id: child\n      name: child-plugin\n', ['market', 'market-ui']],
+      ['inserts an empty list', '- insert: []\n', ['market', 'market-ui']],
       ['patches nothing', '[]\n', ['market', 'market-ui']],
     ])('applies a bundle that %s', (_case, patch, ids) => {
       const context = stage({ defaults, later: patch }, ['defaults', 'later'])
