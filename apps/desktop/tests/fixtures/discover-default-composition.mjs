@@ -50,14 +50,20 @@ try {
   // Settings writes the source list into the profile patch; it refuses an entry it cannot address as one row.
   await market.setIndexes([...indexes.map(index => index.url), secondIndex])
   const saved = market.listIndexes().map(index => index.url)
+  // Every preset the profile declares; a preset that failed to activate is reported instead of mounted.
   const presetTools = {}
-  for (const preset of ['standard', 'ptc', 'cordis']) {
+  const brokenPresets = {}
+  for (const { id, broken } of await ctx.agentPresets.list()) {
+    if (broken !== undefined) {
+      brokenPresets[id] = broken
+      continue
+    }
     const handle = await ctx.agents.create({
-      sessionId: `discover-default-${preset}-${randomUUID()}`,
-      setup: scoped => ctx.agentPresets.mount(scoped, preset).then(() => undefined),
+      sessionId: `discover-default-${id}-${randomUUID()}`,
+      setup: scoped => ctx.agentPresets.mount(scoped, id).then(() => undefined),
     })
     try {
-      presetTools[preset] = {
+      presetTools[id] = {
         registered: ctx.tools.schemas(handle.agent).map(tool => tool.name).sort(),
         requested: (await ctx.systemPrompt.assemble({ scope: handle.agent })).tools.map(tool => tool.name).sort(),
       }
@@ -76,6 +82,7 @@ try {
     saved,
     savedPatch: (await readFile(join(profileDir, 'cordis.patch.yml'), 'utf8')).includes(secondIndex),
     presetTools,
+    brokenPresets,
     refused: [...refused].sort(),
   }
   process.stdout.write(`DISCOVER_PROOF ${JSON.stringify(proof)}\n`)

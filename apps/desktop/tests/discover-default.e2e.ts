@@ -47,7 +47,9 @@ interface Proof {
   listed: { moduleName: string; patchId?: string; readOnlyReason?: string; enabled: boolean; fiberPhase: string | null }[]
   saved: string[]
   savedPatch: boolean
+  /** Tools of every declared preset, by preset id. */
   presetTools: Record<string, { registered: string[]; requested: string[] }>
+  brokenPresets: Record<string, string>
   refused: string[]
 }
 
@@ -131,11 +133,14 @@ describe.skipIf(!built)('Discover in the Desktop profile', { retry: 0, timeout: 
     ])
     expect(proof.saved).toEqual([indexUrl, indexUrl.replace('index.json', 'second.json')])
     expect(proof.savedPatch).toBe(true)
-    // The service is mounted, yet no preset offers the model the plugin_market tool.
-    for (const preset of ['standard', 'ptc', 'cordis']) {
-      expect(proof.presetTools[preset]?.registered.length).toBeGreaterThan(0)
-      expect(proof.presetTools[preset]?.registered).not.toContain('plugin_market')
-      expect(proof.presetTools[preset]?.requested).not.toContain('plugin_market')
+    // The service is mounted, yet no preset, Creator included, offers the model the plugin_market tool.
+    expect(proof.brokenPresets).toEqual({})
+    expect(Object.keys(proof.presetTools)).toEqual(expect.arrayContaining(['standard', 'ptc', 'minimal']))
+    expect(Object.keys(proof.presetTools)).toHaveLength(4)
+    for (const tools of Object.values(proof.presetTools)) {
+      expect(tools.registered.length).toBeGreaterThan(0)
+      expect(tools.registered).not.toContain('plugin_market')
+      expect(tools.requested).not.toContain('plugin_market')
     }
     expect(proof.presetTools.cordis?.registered).toContain('plugin_manager')
     expect(proof.presetTools.ptc?.requested).toEqual(['run_code'])
