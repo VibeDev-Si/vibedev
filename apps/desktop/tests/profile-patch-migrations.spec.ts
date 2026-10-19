@@ -1,8 +1,15 @@
 import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest'
+import { writeFileAtomic } from '@deepseek-ai/dsh-atomic-write'
 import { migrateProfilePatch } from '../src/profile-patch-migrations.ts'
+
+// Real writes, unless a case makes one fail.
+vi.mock('@deepseek-ai/dsh-atomic-write', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@deepseek-ai/dsh-atomic-write')>()
+  return { ...actual, writeFileAtomic: vi.fn(actual.writeFileAtomic) }
+})
 
 const roots: string[] = []
 function profile(patch?: string): string {
@@ -14,6 +21,10 @@ function profile(patch?: string): string {
 }
 const patchOf = (root: string): string => readFileSync(join(root, 'cordis.patch.yml'), 'utf8')
 const backups = (root: string): string[] => readdirSync(root).filter(name => name.startsWith('cordis.patch.yml.bak-'))
+const RECORD = 'vibedev-migrations.json'
+const recordOf = (root: string): unknown => existsSync(join(root, RECORD)) ? JSON.parse(readFileSync(join(root, RECORD), 'utf8')) : undefined
+/** The record once the empty source list removal ran. */
+const RAN = { version: 1, done: ['plugin-market-empty-indexes'] }
 
 afterEach(() => { for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true }) })
 
@@ -23,11 +34,15 @@ const HEADER = `# Your patch layer for this dsh profile, applied after every bun
 # overrides, disables, and insert lists; \`!!js\` expressions allowed).
 `
 
-it('reports a missing profile directory or patch as unchanged', async () => {
-  await expect(migrateProfilePatch(join(tmpdir(), `desktop-profile-patch-migrations-missing-${process.pid}`))).resolves.toEqual({ changed: false })
-  const root = profile()
-  await expect(migrateProfilePatch(root)).resolves.toEqual({ changed: false })
-  expect(existsSync(join(root, 'cordis.patch.yml'))).toBe(false)
+it('records the one-time removal for a profile without a patch, creating a directory not made yet', async () => {
+  const parent = profile()
+  const missing = join(parent, 'not-made-yet')
+  await expect(migrateProfilePatch(missing)).resolves.toEqual({ changed: false })
+  expect(readdirSync(missing)).toEqual([RECORD])
+  expect(recordOf(missing)).toEqual(RAN)
+  await expect(migrateProfilePatch(parent)).resolves.toEqual({ changed: false })
+  expect(existsSync(join(parent, 'cordis.patch.yml'))).toBe(false)
+  expect(recordOf(parent)).toEqual(RAN)
 })
 
 describe('the DeepSeek account model list', () => {
@@ -110,8 +125,73 @@ describe('an empty plugin market source list', () => {
     })
     expect(patchOf(root)).toBe(`${HEADER}[]\n`)
     expect(readFileSync(join(root, 'cordis.patch.yml.bak-42'), 'utf8')).toBe(CLEARED)
+    expect(recordOf(root)).toEqual(RAN)
     await expect(migrateProfilePatch(root, () => 43)).resolves.toEqual({ changed: false })
     expect(backups(root)).toEqual(['cordis.patch.yml.bak-42'])
+  })
+
+  it('is removed once per profile: an empty list saved after that run stays', async () => {
+    const root = profile(CLEARED)
+    await expect(migrateProfilePatch(root, () => 1)).resolves.toMatchObject({ changed: true })
+    // Discover's source editor writes the person's empty list again; the account model list is still always removed.
+    const saved = `${CLEARED}- id: llm-deepseek-account\n  config:\n    models: []\n`
+    writeFileSync(join(root, 'cordis.patch.yml'), saved)
+    await expect(migrateProfilePatch(root, () => 2)).resolves.toEqual({
+      changed: true, backup: join(root, 'cordis.patch.yml.bak-2'), removed: ['llm-deepseek-account config.models'],
+    })
+    expect(patchOf(root)).toBe(CLEARED)
+    await expect(migrateProfilePatch(root, () => 3)).resolves.toEqual({ changed: false })
+    expect(patchOf(root)).toBe(CLEARED)
+    expect(recordOf(root)).toEqual(RAN)
+  })
+
+  it('is recorded as done on a profile without such a row', async () => {
+    const root = profile(`${HEADER}- id: ui-theme\n  config:\n    preference: dark\n`)
+    await expect(migrateProfilePatch(root, () => 1)).resolves.toEqual({ changed: false })
+    expect(recordOf(root)).toEqual(RAN)
+    expect(backups(root)).toEqual([])
+    writeFileSync(join(root, 'cordis.patch.yml'), CLEARED)
+    await expect(migrateProfilePatch(root, () => 2)).resolves.toEqual({ changed: false })
+    expect(patchOf(root)).toBe(CLEARED)
+  })
+
+  it('keeps the patch edit and reports a record it could not write, then runs again at the next start', async () => {
+    const real = vi.mocked(writeFileAtomic).getMockImplementation()!
+    vi.mocked(writeFileAtomic).mockImplementation(async (path, data, options) => {
+      if (path.endsWith(RECORD)) throw Object.assign(new Error('EACCES: permission denied'), { code: 'EACCES' })
+      await real(path, data, options)
+    })
+    onTestFinished(() => { vi.mocked(writeFileAtomic).mockImplementation(real) })
+    const root = profile(CLEARED)
+    const result = await migrateProfilePatch(root, () => 9)
+    expect(result).toMatchObject({ changed: true, removed: ['plugin-market config.indexes'] })
+    expect(result.recordProblem).toBe(`${join(root, RECORD)} was not written: EACCES: permission denied`)
+    expect(patchOf(root)).toBe(`${HEADER}[]\n`)
+    expect(recordOf(root)).toBeUndefined()
+    vi.mocked(writeFileAtomic).mockImplementation(real)
+    writeFileSync(join(root, 'cordis.patch.yml'), CLEARED)
+    await expect(migrateProfilePatch(root, () => 10)).resolves.toMatchObject({ changed: true, removed: ['plugin-market config.indexes'] })
+    expect(recordOf(root)).toEqual(RAN)
+  })
+
+  it('is skipped while the record cannot be read, which stays as it is', async () => {
+    for (const record of ['{', '{"version":2,"done":[]}\n', '{"version":1,"done":[1]}\n']) {
+      const root = profile(`${CLEARED}- id: llm-deepseek-account\n  config:\n    models: []\n`)
+      writeFileSync(join(root, RECORD), record)
+      const result = await migrateProfilePatch(root, () => 1)
+      expect(result).toMatchObject({ changed: true, removed: ['llm-deepseek-account config.models'] })
+      expect(result.recordProblem).toContain(join(root, RECORD))
+      expect(patchOf(root)).toBe(CLEARED)
+      expect(readFileSync(join(root, RECORD), 'utf8')).toBe(record)
+    }
+  })
+
+  it('records nothing while the patch does not parse as a patch list', async () => {
+    for (const patch of ['id: plugin-market\nconfig:\n  indexes: []\n', '- id: plugin-market\n  config:\n    indexes: [\n']) {
+      const root = profile(patch)
+      await expect(migrateProfilePatch(root)).resolves.toEqual({ changed: false })
+      expect(recordOf(root)).toBeUndefined()
+    }
   })
 
   it.each([

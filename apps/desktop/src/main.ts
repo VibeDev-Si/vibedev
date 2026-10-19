@@ -361,6 +361,7 @@ async function main(): Promise<void> {
   // VibeDev fork: before the Host loads the profile, drop values earlier releases saved that the shipped defaults cannot use.
   await migrateProfilePatch(activeProject).then((result) => {
     if (result.changed) console.warn(`desktop profile: removed ${result.removed.join(', ')} from the profile patch; the previous patch is ${result.backup}`)
+    if (result.recordProblem !== undefined) console.error(`desktop profile: one-time patch migrations: ${result.recordProblem}`)
   }, (error: unknown) => { console.error('desktop profile: could not migrate the profile patch', error) })
   // Dock and Finder launches inherit only launchd's environment; every Host shares one login-shell read.
   const loginShellRead = new AbortController()
