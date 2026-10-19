@@ -318,6 +318,8 @@ vi.mock('../src/login-shell-environment.ts', async importOriginal => ({
 }))
 vi.mock('../src/runtime-tree.ts', () => ({ readDesktopRuntime: () => ({ release: { version: '1.0.0' } }) }))
 vi.mock('../src/paths.ts', () => ({ resolveDesktopPaths: () => ({ profile: 'desktop-test-profile' }) }))
+// VibeDev fork: the profile patch migrations have their own spec; this keeps the fake profile path off the disk.
+vi.mock('../src/profile-patch-migrations.ts', () => ({ migrateProfilePatch: vi.fn(async () => ({ changed: false })) }))
 vi.mock('../src/project-manager.ts', () => ({
   DesktopProjectManager: class {
     readonly applyRelease = harness.applyRelease
