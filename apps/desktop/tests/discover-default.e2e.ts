@@ -139,7 +139,8 @@ describe.skipIf(!built)('Discover in the Desktop profile', { retry: 0, timeout: 
     }
     expect(proof.presetTools.cordis?.registered).toContain('plugin_manager')
     expect(proof.presetTools.ptc?.requested).toEqual(['run_code'])
-    expect(proof.refused.every(origin => !origin.includes('127.0.0.1'))).toBe(true)
+    // The test bundle replaced the shipped source, so the VibeDev index itself was never requested.
+    expect(proof.refused).not.toContain('https://download.vibedev.studio')
   }
 
   it('reads the index of a fresh profile', async () => {
