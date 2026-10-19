@@ -70,6 +70,8 @@ profile 导入插件前，DSH 会将其声明的 DSH 版本要求与 `getDshRunt
 
 应用 launcher 可以通过 `installationPlugins` 声明自己拥有的组件，这些包名必须存在于安装图中。内置副本是保底版本。profile 自己声明、并放在自身 `node_modules` 中的副本，只有在版本严格更新且与当前 dsh 兼容时才会取代它。`applicationCopyOf` 作出这一判断，并报告两个版本。保留内置副本的自有条目带有 `applicationOwned: true`：当前 profile 中的 ESM、CommonJS 和包元数据查询优先选择内置组件，而非本地副本。本地副本更新并胜出的条目不带该标记，由原生本地优先顺序选中该副本。该判断每个进程只做一次。刷新和自有 Worker 保留该判断，期间安装的副本在重启后生效。其它包名继续保留原生本地优先顺序。如果另一应用 bundle 已经插入自有插件，`readProfilePatches` 会在应用用户和 home 覆盖前省略该插件重复的独立 bundle 层。这不写入 profile 文件，也不绕过兼容性检查。VibeDev 以此方式声明其内置账号组件和生态组件。
 
+与是否自有无关：若所选 bundle 的补丁只插入顶层行，而这些行已由更早参与组合的 bundle 以相同 id 和插件插入，`readProfilePatches` 也会省略该 bundle。同一行 id 插入两次会留下两行，Loader 挂载后一行，插件列表和设置却无法定位其中任何一行。生效的是更早 bundle 的行，profile 文件保持不变。VibeDev 的 Web 默认配置以这种方式插入「发现」的两行，使可选的「自定义插件市场」bundle 成为多余。
+
 ### 预览生效配置
 
 启动前，你可以打印应用将挂载的确切配置：dump 会以 `!!js` 表达式原样展示组合后的条目列表，并按注释分组标明每个源文件及其 patch 层，输出是一份可加载的 YAML 文档。未匹配到任何行的 patch 会连同其层标签一起报告；配置缺失、无法解析或字段无效都会使 dump 失败。

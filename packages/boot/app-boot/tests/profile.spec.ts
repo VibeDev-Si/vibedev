@@ -228,7 +228,73 @@ describe('initProfile', () => {
     writeFileSync(context.patchPath, `- id: account\n  name: '${name}'\n  disabled: true\n`)
     expect(composeEntries([readProfilePatches('test', context)])[0]?.disabled).toBe(true)
     expect(readFileSync(join(dir, 'package.json'), 'utf8')).toBe(before)
-    expect(composeEntries([readProfilePatches('test', { ...context, installationPlugins: [] })])).toHaveLength(2)
+    // VibeDev fork: a bundle that only repeats an earlier bundle's insertion contributes nothing, owned or not.
+    expect(composeEntries([readProfilePatches('test', { ...context, installationPlugins: [] })])).toHaveLength(1)
+  })
+
+  it('drops every row of an owned standalone bundle, which applies in full without ownership', () => {
+    const home = tmp()
+    const name = '@vibedev-si/dsh-vibedev'
+    const installAnchor = stageInstallation({
+      defaults: { patch: `- insert:\n  - id: account\n    name: '${name}'\n    config: { primary: true }\n` },
+      [name]: { patch: `- insert:\n  - id: account\n    name: '${name}'\n  - id: account-extra\n    name: extra\n` },
+    })
+    const dir = resolveProfileDir('test', home)
+    initProfile(dir, ['defaults', name])
+    const context = { name: 'test', dir, patchPath: join(dir, PROFILE_PATCH_FILENAME), installAnchor,
+      home, cwd: home, startedBundles: ['defaults', name], overlays: [], telemetryDisabledEnv: undefined }
+    expect(composeEntries([readProfilePatches('test', { ...context, installationPlugins: [name] })]))
+      .toEqual([{ id: 'account', name, config: { primary: true } }])
+    expect(composeEntries([readProfilePatches('test', context)]).map(row => row.id)).toEqual(['account', 'account', 'account-extra'])
+  })
+
+  describe('a bundle that repeats rows an earlier bundle inserts (VibeDev fork)', () => {
+    const defaults = '- insert:\n  - id: market\n    name: market-plugin\n    config: { indexes: [a] }\n  - id: market-ui\n    name: market-ui-plugin\n'
+    const standalone = '- insert:\n  - id: market\n    name: market-plugin\n  - id: market-ui\n    name: market-ui-plugin\n'
+
+    /** Stage `bundles` and select them in `selected` order. */
+    function stage(bundles: Record<string, string>, selected: readonly string[]) {
+      const home = tmp()
+      const installAnchor = stageInstallation(Object.fromEntries(Object.entries(bundles).map(([name, patch]) => [name, { patch }])))
+      const dir = resolveProfileDir('test', home)
+      initProfile(dir, selected)
+      return { name: 'test', dir, patchPath: join(dir, PROFILE_PATCH_FILENAME), installAnchor, home, cwd: home,
+        startedBundles: [...selected], overlays: [], telemetryDisabledEnv: undefined }
+    }
+
+    it('contributes no layer, so the earlier rows and the profile patch apply to one row each', () => {
+      const context = stage({ defaults, standalone }, ['defaults', 'standalone'])
+      const manifest = readFileSync(join(context.dir, 'package.json'), 'utf8')
+      // Both layers composed as they are insert each row twice.
+      expect(composeEntries(loadProfileDirectory('test', context.dir, context.installAnchor).layers.map(layer => layer.patches))
+        .map(row => row.id)).toEqual(['market', 'market-ui', 'market', 'market-ui'])
+      writeFileSync(context.patchPath, '- id: market\n  config: { indexes: [] }\n')
+      expect(composeEntries([readProfilePatches('test', context)])).toEqual([
+        { id: 'market', name: 'market-plugin', config: { indexes: [] } },
+        { id: 'market-ui', name: 'market-ui-plugin' },
+      ])
+      expect(readFileSync(join(context.dir, 'package.json'), 'utf8')).toBe(manifest)
+    })
+
+    it('lets the first of two bundles that insert the same rows apply', () => {
+      const context = stage({ defaults, standalone }, ['standalone', 'defaults'])
+      expect(composeEntries([readProfilePatches('test', context)])).toEqual([
+        { id: 'market', name: 'market-plugin' }, { id: 'market-ui', name: 'market-ui-plugin' },
+      ])
+    })
+
+    it.each([
+      ['inserts another row', `${standalone}  - id: extra\n    name: extra-plugin\n`, ['market', 'market-ui', 'market', 'market-ui', 'extra']],
+      ['also patches a row', `${standalone}- id: market\n  disabled: true\n`, ['market', 'market-ui', 'market', 'market-ui']],
+      ['inserts a row id under another plugin', '- insert:\n  - id: market\n    name: other-plugin\n', ['market', 'market-ui', 'market']],
+      ['inserts a row without an id', '- insert:\n  - name: market-plugin\n', ['market', 'market-ui', undefined]],
+      ['inserts a row with an empty id', "- insert:\n  - id: ''\n    name: market-plugin\n", ['market', 'market-ui', '']],
+      ['inserts into a group', '- id: market\n  insert:\n    - id: child\n      name: child-plugin\n', ['market', 'market-ui']],
+      ['patches nothing', '[]\n', ['market', 'market-ui']],
+    ])('applies a bundle that %s', (_case, patch, ids) => {
+      const context = stage({ defaults, later: patch }, ['defaults', 'later'])
+      expect(composeEntries([readProfilePatches('test', context)]).map(row => row.id)).toEqual(ids)
+    })
   })
 
   it('creates manifest, user patch layer, and pnpm workspace once, never overwriting', () => {
