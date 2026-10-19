@@ -123,6 +123,39 @@ describe('ui-plugin-manager browser plugin', () => {
     expect((reloadedInjected as PluginRefreshToastFace).hooks.pluginManager.getSnapshot().notice).toBeNull()
   })
 
+  it('opens a page tab on its list, refuses a tab nobody contributes, and leaves with its registration (VibeDev fork)', async () => {
+    const b = await bench()
+    const removeRoot = declare(b.slots)
+    const fiber = b.ctx.plugin({ inject: [...inject], apply })
+    await fiber.await()
+    const entry = b.slots.entries('main')[0]!
+    assert(entry.store && 'create' in entry.store)
+    const navigation = entry.store.create()
+    const removeDiscover = b.slots.register({ name: 'plugins.tab', id: 'discover', label: () => 'Discover' }, () => null)
+    b.ctx.pluginNavigation.openBundle('dsh-navigation-test')
+    b.ctx.pluginNavigation.openTab('discover')
+    expect(b.panelInfo.getSnapshot().activePanelId).toBe(PANEL_ID)
+    expect(navigation.getSnapshot()).toEqual({ tab: 'discover', view: { kind: 'list' } })
+    b.selectPanel('other' as never)
+    b.ctx.pluginNavigation.openTab('installed')
+    expect(b.selectPanel).toHaveBeenLastCalledWith(PANEL_ID)
+    expect(navigation.getSnapshot()).toEqual({ tab: 'installed', view: { kind: 'list' } })
+    // An id no `plugins.tab` entry carries changes nothing, so the caller can say where to go instead.
+    b.selectPanel('other' as never)
+    expect(() => { b.ctx.pluginNavigation.openTab('market') }).toThrow('The Plugins page has no tab "market"')
+    removeDiscover()
+    expect(() => { b.ctx.pluginNavigation.openTab('discover') }).toThrow('The Plugins page has no tab "discover"')
+    expect(b.panelInfo.getSnapshot().activePanelId).toBe('other')
+    expect(navigation.getSnapshot()).toEqual({ tab: 'installed', view: { kind: 'list' } })
+    // Navigation lives with the page registration and with the plugin.
+    removeRoot()
+    expect(b.ctx.get('pluginNavigation')).toBeUndefined()
+    declare(b.slots)
+    expect(typeof b.ctx.get('pluginNavigation')?.openTab).toBe('function')
+    await fiber.dispose()
+    expect(b.ctx.get('pluginNavigation')).toBeUndefined()
+  })
+
   it('declares only the services the page and its Remote methods use', () => {
     expect(inject).toEqual(['slots', 'locale', 'remote', 'remote.pluginManager', 'remote.pluginInventory', 'remote.pluginRegistryProbe', 'configForms', 'layout'])
   })
@@ -206,24 +239,5 @@ describe('ui-plugin-manager browser plugin', () => {
     b.remote.emit('plugin-manager/changed', [{ reason: 'install' }])
     await Promise.resolve()
     expect(b.list).toHaveBeenCalledTimes(3)
-  })
-
-  it('opens the install dialog filled in through navigation and says whether a plugin market fills Add plugin (VibeDev fork)', async () => {
-    const b = await bench()
-    declare(b.slots)
-    await b.ctx.plugin({ inject: [...inject], apply }).await()
-    expect(b.slots.spec('plugins.add.browse')).toMatchObject({ kind: 'single', scope: 'root' })
-    const injected: object = b.slots.entries('main')[0]!.inject!()
-    const face = injected as PluginManagerFace
-    expect(face.hasBrowse()).toBe(false)
-    const removeMarket = b.slots.register({ name: 'plugins.add.browse' }, () => null)
-    expect(face.hasBrowse()).toBe(true)
-    removeMarket()
-    expect(face.hasBrowse()).toBe(false)
-    b.ctx.pluginNavigation.openInstall({ spec: '@vibedev/dsh-demo', registry: 'https://npm.vibedev.example/' })
-    expect(b.panelInfo.getSnapshot().activePanelId).toBe(PANEL_ID)
-    expect(face.hooks.pluginManager.getSnapshot().install).toMatchObject({
-      open: true, spec: '@vibedev/dsh-demo', registry: { kind: 'custom', url: 'https://npm.vibedev.example/' },
-    })
   })
 })

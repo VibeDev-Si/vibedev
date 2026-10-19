@@ -8,8 +8,6 @@ type View =
   | { readonly kind: 'package'; readonly name: string; readonly from?: 'more' }
   | { readonly kind: 'item'; readonly id: string }
   | { readonly kind: 'row'; readonly name: string; readonly rowId: string; readonly from?: 'more' }
-  // VibeDev fork: the plugin market page an Add plugin click opens when a market fills `plugins.add.browse`.
-  | { readonly kind: 'browse' }
 
 /** `installed` is the page's own tab; any other value is the id of a `plugins.tab` entry. */
 type NavigationState = { view: View; tab: string }

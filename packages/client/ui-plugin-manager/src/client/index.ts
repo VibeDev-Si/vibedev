@@ -28,7 +28,7 @@ import { tabLedgerSource } from './tab-ledger.ts'
 import { PluginManagerController } from './manager-store.ts'
 import { en, zh, type PluginManagerLocaleKey } from './locales.ts'
 import { createNavigationStore } from './navigation-store.ts'
-import type { InstallPrefill } from './slot-contract.ts'
+import type {} from './slot-contract.ts'
 
 declare module '@deepseek-ai/cordis' {
   interface Context {
@@ -41,10 +41,11 @@ declare module '@deepseek-ai/cordis' {
        */
       openBundle(packageName: string): void
       /**
-       * VibeDev fork: open the Plugins panel's install dialog, optionally filled in by a plugin market.
-       * @param prefill - spec and the only registry to ask; omitted opens an empty dialog.
+       * VibeDev fork: open one tab of the Plugins page on its plugin list, without changing the current Session.
+       * @param tab - `installed`, the page's own tab, or the id of a `plugins.tab` entry, such as `discover`.
+       * @throws {Error} when no tab has that id; the panel and the page then stay as they were.
        */
-      openInstall(prefill?: InstallPrefill): void
+      openTab(tab: string): void
     }
   }
 }
@@ -54,8 +55,7 @@ export type { ConfigLedger, OfficialItem } from './config-ledger.ts'
 export type { PluginManagerFace } from './manager-store.ts'
 export type { PluginManagerLocaleKey } from './locales.ts'
 export type {
-  ConfigPageForm, InstallPrefill, PluginActivationOwnerProps, PluginAddActionsProps, PluginBrowseOwnerProps,
-  PluginTabInstall, PluginTabProps,
+  ConfigPageForm, PluginActivationOwnerProps, PluginAddActionsProps, PluginTabInstall, PluginTabProps,
   PluginConfigViewProps, PluginDetailProps, PluginPackageRef, PluginRowRef, PluginsSubject,
 } from './slot-contract.ts'
 
@@ -133,7 +133,6 @@ export function apply(ctx: ClientContext): void {
         'plugins.detail.actions': { kind: 'list', scope: 'root' },
         'plugins.detail.badge': { kind: 'list', scope: 'root' },
         'plugins.detail.section': { kind: 'list', scope: 'root' },
-        'plugins.add.browse': { kind: 'single', scope: 'root' },
       },
     }, PluginManagerPage)
     yield ctx.layout.panelInfo.subscribe(() => {
@@ -145,9 +144,13 @@ export function apply(ctx: ClientContext): void {
         instance.actions.setTab('installed')
         instance.actions.setView({ kind: 'package', name: packageName })
       },
-      openInstall: (prefill?: InstallPrefill) => {
+      openTab: (tab: string) => {
+        if (tab !== 'installed' && !ctx.slots.entries('plugins.tab').some(entry => entry.options.id === tab)) {
+          throw new Error(`The Plugins page has no tab ${JSON.stringify(tab)}`)
+        }
         ctx.layout.selectPanel(PANEL_ID)
-        face.openInstall(prefill)
+        instance.actions.setTab(tab)
+        instance.actions.setView({ kind: 'list' })
       },
     })
     yield () => { void disposeNavigation() }

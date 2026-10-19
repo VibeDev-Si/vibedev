@@ -18,9 +18,7 @@ import type { PluginTab } from '../src/client/tab-ledger.ts'
 import type { ConfigLedger } from '../src/client/config-ledger.ts'
 import { rowKey, type InstallState, type PackageRow, type PackageView, type PluginManagerState } from '../src/client/manager-store.ts'
 import { INSTALL_GIT_EXAMPLE, INSTALL_PATH_EXAMPLE, en, zh, type PluginManagerLocaleKey } from '../src/client/locales.ts'
-import type {
-  PluginActivationOwnerProps, PluginAddActionsProps, PluginBrowseOwnerProps, PluginDetailProps, PluginTabProps, PluginsSubject,
-} from '../src/client/slot-contract.ts'
+import type { PluginActivationOwnerProps, PluginAddActionsProps, PluginDetailProps, PluginTabProps, PluginsSubject } from '../src/client/slot-contract.ts'
 
 beforeEach(() => { localStorage.clear() })
 afterEach(cleanup)
@@ -89,7 +87,7 @@ const READY: PluginManagerState = {
  * (a list slot's cell is empty), the view asked for — `detail` for a detail
  * contribution — and the owner props.
  */
-type SlotBodies = Record<string, (view: 'summary' | 'page' | 'activation' | 'detail' | 'add' | 'browse' | 'tab', owner: unknown, form?: ConfigPageForm) => ReactNode>
+type SlotBodies = Record<string, (view: 'summary' | 'page' | 'activation' | 'detail' | 'add' | 'tab', owner: unknown, form?: ConfigPageForm) => ReactNode>
 
 /** The subject a detail contribution was rendered with. */
 function subjectOf(owner: unknown): PluginsSubject | undefined {
@@ -114,7 +112,6 @@ function renderTab(
     ensure: vi.fn(),
     refresh: vi.fn(),
     openInstall: vi.fn(),
-    hasBrowse: vi.fn(() => false),
     installFrom: vi.fn(),
     closeInstall: vi.fn(),
     editInstallSpec: vi.fn(),
@@ -172,7 +169,6 @@ function renderTab(
       const body = bodies[`${name}:${opts?.only ?? opts?.entryKey ?? ''}`]
       if (body === undefined) return null
       if (name === 'plugins.bundle.activation') return body('activation', owner)
-      if (name === 'plugins.add.browse') return body('browse', owner)
       if (name === 'plugins.add.actions') return body('add', owner)
       if (name === 'plugins.tab') return body('tab', owner)
       if (name.startsWith('plugins.detail.')) return body('detail', owner)
@@ -2327,69 +2323,6 @@ it('supplies the accepted entry values and atomic mutation action to a custom pl
   expect(mutate).toHaveBeenCalledWith([{ op: 'set', path: ['count'], value: 3 }], 7)
 })
 
-describe('plugin market page (VibeDev fork)', () => {
-  it('opens the market a plugins.add.browse entry draws for Add plugin, keeps the dialog one click away, and leads back to the cards', () => {
-    const { actions } = renderTab({}, {}, {
-      'plugins.add.browse:': (_view, owner) => (
-        <button type="button" onClick={() => { (owner as PluginBrowseOwnerProps).openInstall({ spec: 'dsh-plugin-whale-pet' }) }}>Market install</button>
-      ),
-    })
-    actions.hasBrowse.mockReturnValue(true)
-    fireEvent.click(screen.getByRole('button', { name: en.addPlugin }))
-    expect(actions.openInstall).not.toHaveBeenCalled()
-    expect(document.querySelector('[data-plugin-browse]')).not.toBeNull()
-    expect(screen.queryByRole('heading', { name: en.title })).toBeNull()
-    expect(screen.getByRole('heading', { name: en.installTitle })).toBeTruthy()
-    fireEvent.click(screen.getByRole('button', { name: 'Market install' }))
-    expect(actions.openInstall).toHaveBeenLastCalledWith({ spec: 'dsh-plugin-whale-pet' })
-    fireEvent.click(screen.getByRole('button', { name: en.installBySpec }))
-    expect(actions.openInstall).toHaveBeenLastCalledWith()
-    fireEvent.click(screen.getByRole('button', { name: en.backToList }))
-    expect(document.querySelector('[data-plugin-browse]')).toBeNull()
-    expect(screen.getByText(en.empty)).toBeTruthy()
-  })
-
-  it('lists the market first in the add menu, before installing by name and the contributed actions', () => {
-    const { actions } = renderTab({}, {}, {
-      'plugins.add.browse:': () => <p>Market body</p>,
-      'plugins.add.actions:': () => <MenuItemButton onSelect={() => {}}><span>Create a plugin</span></MenuItemButton>,
-    })
-    actions.hasBrowse.mockReturnValue(true)
-    fireEvent.click(screen.getByRole('button', { name: en.chooseAddMethod }))
-    const items = screen.getAllByRole('menuitem').map(item => item.textContent ?? '')
-    expect(items[0]).toContain(en.browseMarket)
-    expect(items[1]).toContain(en.installExisting)
-    expect(items[2]).toContain('Create a plugin')
-    fireEvent.click(screen.getByText(en.browseMarket))
-    expect(document.querySelector('[data-plugin-browse]')).not.toBeNull()
-    expect(screen.getByText('Market body')).toBeTruthy()
-    expect(actions.openInstall).not.toHaveBeenCalled()
-  })
-
-  it('offers no market row while no market is installed', () => {
-    const { actions } = renderTab()
-    fireEvent.click(screen.getByRole('button', { name: en.chooseAddMethod }))
-    expect(screen.queryByText(en.browseMarket)).toBeNull()
-    fireEvent.click(screen.getByText(en.installExisting))
-    expect(actions.openInstall).toHaveBeenCalledExactlyOnceWith()
-  })
-
-  it('lets the market lead back itself, and shows a running install instead of the market', () => {
-    const { actions, set } = renderTab({}, {}, {
-      'plugins.add.browse:': (_view, owner) => (
-        <button type="button" onClick={() => { (owner as PluginBrowseOwnerProps).close() }}>Leave market</button>
-      ),
-    })
-    actions.hasBrowse.mockReturnValue(true)
-    fireEvent.click(screen.getByRole('button', { name: en.addPlugin }))
-    fireEvent.click(screen.getByRole('button', { name: 'Leave market' }))
-    expect(document.querySelector('[data-plugin-browse]')).toBeNull()
-    set({ install: { ...IDLE_INSTALL, requestId: 'pending-install' as PluginInstallRequestId, phase: 'running' } })
-    fireEvent.click(screen.getByRole('button', { name: en.installViewTask }))
-    expect(actions.openInstall).toHaveBeenCalledExactlyOnceWith()
-    expect(document.querySelector('[data-plugin-browse]')).toBeNull()
-  })
-})
 
 describe('on-demand Official bundles', () => {
   const name = '@deepseek-ai/dsh-subagent-codex'

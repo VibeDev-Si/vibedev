@@ -33,7 +33,7 @@ import type { HostObservable } from '@deepseek-ai/dsh-client-ui-slots'
 import type { LocalizedText, PluginLocalizedMeta } from '@deepseek-ai/dsh-package-manifest'
 import type { SettingsDescribeFace, ConfigForms } from '@deepseek-ai/dsh-client-ui-settings/client'
 import type { ConfigLedger } from './config-ledger.ts'
-import type { InstallPrefill, PluginTabInstall } from './slot-contract.ts'
+import type { PluginTabInstall } from './slot-contract.ts'
 import type { PluginTab } from './tab-ledger.ts'
 import { shortName } from './presentation.ts'
 
@@ -340,14 +340,7 @@ export interface PluginManagerFace {
   ensure: () => void
   /** Read the Host again. */
   refresh: () => void
-  /**
-   * Open the install dialog. VibeDev fork: a plugin market may fill in the spec and the only registry to ask, which
-   * applies to this dialog only and is never remembered; a hidden install that is still running reopens as it is and
-   * ignores the prefill.
-   */
-  openInstall: (prefill?: InstallPrefill) => void
-  /** VibeDev fork: whether a plugin market fills `plugins.add.browse`, so Add plugin opens it instead of the dialog. */
-  hasBrowse: () => boolean
+  openInstall: () => void
   /**
    * Open the install dialog with a version the person confirmed elsewhere, such as a Discover entry, and start
    * checking it; the dialog shows no spec form. A hidden installation reopens instead. The registry is asked first for
@@ -569,10 +562,7 @@ export class PluginManagerController {
   private noticeSeq = 0
   private analyticsAttempt: { input: string; started: number } | undefined
   private registryRead: RegistryRead | undefined
-  /**
-   * A Discover entry, or a plugin market's prefill (VibeDev fork), chose the dialog's registry; that choice applies to
-   * this dialog only and is never remembered.
-   */
+  /** A Discover entry chose the dialog's registry; that choice applies to this dialog only and is never remembered. */
   private transientRegistry = false
   /** The registry last used from this browser, kept across dialogs and page loads; null until one was used. */
   private readonly registryMemory: SnapshotStore<RegistryChoice | null> = createSnapshotStore<RegistryChoice | null>(null, {
@@ -623,14 +613,9 @@ export class PluginManagerController {
       configForm: id => this.ctx.configForms.get(id),
       ensure: () => { if (this.getSnapshot().status === 'idle') void this.load() },
       refresh: () => { void this.refresh() },
-      openInstall: (prefill?: InstallPrefill) => {
+      openInstall: () => {
         this.ctx.get('productAnalytics')?.track('plugin_add_button_click', {})
-        // A hidden installation reopens as it is and ignores the prefill.
-        if (!this.openDialog() || prefill === undefined) return
-        // VibeDev fork: a market's prefill supplies the spec and, when it names one, the registry asked alone. The
-        // replaced choice is no longer the registry read's, so the Host's answer neither replaces it nor holds the check.
-        this.transientRegistry = prefill.registry !== undefined
-        this.patchInstall({ spec: prefill.spec, ...prefill.registry === undefined ? {} : { registry: { kind: 'custom', url: prefill.registry } } })
+        this.openDialog()
       },
       installFrom: ({ spec, registry, title, version }) => {
         // A hidden installation reopens as it is; only one installation runs at a time.
@@ -639,7 +624,6 @@ export class PluginManagerController {
         this.patchInstall({ spec, confirmed: { title, version }, ...registry === undefined ? {} : { registry: { kind: 'custom', url: registry } } })
         void this.runInstall()
       },
-      hasBrowse: () => this.ctx.slots.entries('plugins.add.browse').length > 0,
       closeInstall: () => {
         if (isInstallPending(this.getSnapshot().install.phase)) {
           this.patchInstall({ open: false })

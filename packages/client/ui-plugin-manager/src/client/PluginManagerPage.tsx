@@ -30,7 +30,7 @@ import {
   type PluginManagerFace, type RegistryChoice,
 } from './manager-store.ts'
 import { managementText, noticeText, packageText, registryText, restartText, rowText, type Translate } from './presentation.ts'
-import type { InstallPrefill, PluginPackageRef, PluginRowRef, PluginsSubject } from './slot-contract.ts'
+import type { PluginPackageRef, PluginRowRef, PluginsSubject } from './slot-contract.ts'
 import type { ConfigPageForm } from './slot-contract.ts'
 import css from './PluginManagerPage.module.css'
 import badgeSkillPreview from './assets/badge-skill-preview.svg'
@@ -44,7 +44,7 @@ export type PluginManagerPageProps =
   & PropsLocale<'pluginManager'>
   & PropsRenderSlots<
     | 'plugins.item' | 'plugins.bundle.config' | 'plugins.row.config' | 'plugins.bundle.activation'
-    | 'plugins.add.actions' | 'plugins.add.browse' | 'plugins.tab'
+    | 'plugins.add.actions' | 'plugins.tab'
     | 'plugins.detail.actions' | 'plugins.detail.badge' | 'plugins.detail.section'
   >
   & InjectFace<PluginManagerFace>
@@ -57,25 +57,18 @@ type ResolveText = PluginManagerFace['resolveText']
 type RowPhase = NonNullable<PackageRow['phase']>
 
 /** The primary action installs; the adjacent menu offers every add-plugin path. */
-function AddPluginMenu({ t, disabled, openInstall, renderSlot, browse }: {
+function AddPluginMenu({ t, disabled, openInstall, renderSlot }: {
   readonly t: Translate
   readonly disabled: boolean
   readonly openInstall: () => void
   readonly renderSlot: RenderConfig
-  /**
-   * VibeDev fork: the plugin market a `plugins.add.browse` entry draws. Asked
-   * when the button is pressed and when the menu opens, so a market installed
-   * after the page rendered is offered too; while there is one, the main
-   * button opens it.
-   */
-  readonly browse?: { readonly available: () => boolean; readonly open: () => void }
 }): ReactNode {
   const [open, setOpen] = useState(false)
   const onDismiss = (): void => { setOpen(false) }
   return (
     <span className={css.addGroup} role="group" aria-label={t('addPlugin')}>
       <Button variant="primary" size="sm" className={css.addPrimary} icon={<IconPlusOutlineRegular size={13} />}
-        disabled={disabled} onClick={() => { onDismiss(); if (browse?.available() === true) browse.open(); else openInstall() }}>
+        disabled={disabled} onClick={() => { onDismiss(); openInstall() }}>
         {t('addPlugin')}
       </Button>
       <Menu open={open} onClose={onDismiss} align="end" portal autoFocus listClassName={css.addMenu}
@@ -89,16 +82,6 @@ function AddPluginMenu({ t, disabled, openInstall, renderSlot, browse }: {
             <IconChevronDownOutlineRegular size={12} aria-hidden="true" />
           </Button>
         )}>
-        {browse?.available() !== true
-          ? null
-          : (
-            <MenuItemButton icon={<IconPlusOutlineRegular size={14} />} onSelect={() => { onDismiss(); browse.open() }}>
-              <span className={css.addMenuItem}>
-                <span>{t('browseMarket')}</span>
-                <span className={css.addMenuDescription}>{t('browseMarketDescription')}</span>
-              </span>
-            </MenuItemButton>
-          )}
         <MenuItemButton icon={<IconDownloadOutlineRegular size={14} />} onSelect={() => { onDismiss(); openInstall() }}>
           <span className={css.addMenuItem}>
             <span>{t('installExisting')}</span>
@@ -621,33 +604,6 @@ function packageRef(pkg: PackageView): PluginPackageRef {
     enabled: pkg.enabled,
     rows: pkg.rows.map(rowRef),
   }
-}
-
-/**
- * VibeDev fork: the plugin market a `plugins.add.browse` entry draws, under the
- * crumb back to the cards and a head that keeps the install dialog one click away.
- */
-function BrowseView({ t, renderSlot, onBack, openInstall }: {
-  readonly t: Translate
-  readonly renderSlot: RenderConfig
-  readonly onBack: () => void
-  readonly openInstall: (prefill?: InstallPrefill) => void
-}): ReactNode {
-  return (
-    <div className={css.detail} data-plugin-browse>
-      <div className={css.detailTop} data-window-drag>
-        <button type="button" className={css.crumb} aria-label={t('backToList')} onClick={onBack}>
-          <IconChevronDownOutlineRegular className={css.crumbIcon} aria-hidden="true" />
-          <span>{t('crumbRoot')}</span>
-        </button>
-        <div className={css.detailHead}>
-          <h2 className={css.detailTitle}>{t('installTitle')}</h2>
-          <Button variant="outline" size="sm" onClick={() => { openInstall() }}>{t('installBySpec')}</Button>
-        </div>
-      </div>
-      <div className={css.detailMain}>{renderSlot('plugins.add.browse', { openInstall, close: onBack })}</div>
-    </div>
-  )
 }
 
 /**
@@ -1595,10 +1551,8 @@ export function PluginManagerPage(props: PluginManagerPageProps): ReactNode {
   const openPkg = view.kind === 'package' || view.kind === 'row' ? listed.find(pkg => pkg.name === view.name) : undefined
   const openItem = view.kind === 'item' ? ledger.items.find(item => item.id === view.id) : undefined
   const openRow = view.kind === 'row' && openPkg !== undefined ? openPkg.rows.find(row => row.rowId === view.rowId) : undefined
-  // VibeDev fork: the plugin market a `plugins.add.browse` entry draws replaces the page header, tabs and cards while open.
-  const browsing = view.kind === 'browse'
   const onInstalled = tab === INSTALLED_TAB
-  const showsCards = !browsing && (!onInstalled || (openPkg === undefined && openItem === undefined))
+  const showsCards = !onInstalled || (openPkg === undefined && openItem === undefined)
   const detailFromMore = (view.kind === 'package' || view.kind === 'row')
     && (view.from === 'more' || (MORE_BUNDLES.includes(view.name) && !pinned.has(view.name)))
   const showsMoreList = onInstalled && showsCards && (view.kind === 'more' || detailFromMore)
@@ -1678,9 +1632,8 @@ export function PluginManagerPage(props: PluginManagerPageProps): ReactNode {
                 </button>
               </Tooltip>
               {state.install.requestId === undefined
-                ? <AddPluginMenu t={t} disabled={!loaded} openInstall={props.openInstall} renderSlot={renderSlot}
-                  browse={{ available: () => props.hasBrowse(), open: () => { setView({ kind: 'browse' }) } }} />
-                : <Button variant="primary" size="sm" className={css.addButton} icon={<IconPlusOutlineRegular size={13} />} disabled={!loaded} onClick={() => { props.openInstall() }}>
+                ? <AddPluginMenu t={t} disabled={!loaded} openInstall={props.openInstall} renderSlot={renderSlot} />
+                : <Button variant="primary" size="sm" className={css.addButton} icon={<IconPlusOutlineRegular size={13} />} disabled={!loaded} onClick={props.openInstall}>
                   {t('installViewTask')}
                 </Button>}
             </div>
@@ -1703,7 +1656,7 @@ export function PluginManagerPage(props: PluginManagerPageProps): ReactNode {
           </div>
         )
         : null}
-      {showsCards && !onInstalled
+      {!onInstalled
         ? (
           <div role="tabpanel" id={`${tabsId}-${tab}-panel`} aria-labelledby={`${tabsId}-${tab}`} className={css.tabPanel}>
             {renderSlot('plugins.tab', {
@@ -1787,9 +1740,6 @@ export function PluginManagerPage(props: PluginManagerPageProps): ReactNode {
         : null}
       {onInstalled && loaded && openItem !== undefined
         ? <ItemDetail form={formFor(openItem.id)} item={openItem} t={t} renderSlot={renderSlot} onBack={() => { setView({ kind: 'list' }) }} />
-        : null}
-      {browsing
-        ? <BrowseView t={t} renderSlot={renderSlot} onBack={() => { setView({ kind: 'list' }) }} openInstall={props.openInstall} />
         : null}
       {loaded && installedCards
         ? basicCards.length === 0 && official.length === 0 && mine.length === 0 && state.status !== 'error'

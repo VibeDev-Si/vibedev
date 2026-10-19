@@ -79,22 +79,6 @@ export interface PluginActivationOwnerProps {
   readonly onOpenDetails: () => void
 }
 
-/** A spec, and optionally the only registry to ask, that the install dialog opens with. */
-export interface InstallPrefill {
-  /** Package spec as the person would type it, for example `@scope/name@1.2.3`. */
-  readonly spec: string
-  /** Registry URL asked alone for this install; omitted keeps the registry last used here. */
-  readonly registry?: string
-}
-
-/** What the Plugins page hands the plugin market it shows for Add plugin (VibeDev fork). */
-export interface PluginBrowseOwnerProps {
-  /** Open the page's own install dialog, filled in, so the install runs the page's checks and progress. */
-  readonly openInstall: (prefill?: InstallPrefill) => void
-  /** Leave the market for the plugin list. */
-  readonly close: () => void
-}
-
 /** An exact version a tab asks the Plugins page to install, with the text the install dialog shows for it. */
 export interface PluginTabInstall {
   /** The install spec, such as `name@version` or a pinned `git+https` URL. */
@@ -132,13 +116,6 @@ declare module '@deepseek-ai/dsh-client-ui-slots' {
   interface SlotMap {
     /** Additional MenuItemButton rows after installation: 72px high, with a title and a description capped at two lines. */
     'plugins.add.actions': { kind: 'list'; scope: 'root'; owner: PluginAddActionsProps }
-    /**
-     * VibeDev fork: a plugin market page. When an entry fills it, Add plugin
-     * opens this page instead of the install dialog, and the page keeps a way
-     * to the dialog for installing by name or address. Without an entry, Add
-     * plugin opens the dialog as before.
-     */
-    'plugins.add.browse': { kind: 'single'; scope: 'root'; owner: PluginBrowseOwnerProps }
     /**
      * Tabs after the page's own Installed tab, such as Discover: `label` names the tab and `order` places it. The
      * page renders the selected entry under its header and tabs; the entry draws its own content and installs
