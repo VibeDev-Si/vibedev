@@ -9,7 +9,7 @@ kind: "package-bundle"
 
 ## 概述
 
-本 bundle 在 `dsh-web-app` 之后加载，停用 DeepSeek 产品分析和品牌，加载 VibeDev 浏览器品牌，内置 VibeDev 生态，把 DeepSeek 账号放在侧边栏副账号入口，并配置 Web 服务。
+本 bundle 在 `dsh-web-app` 之后加载，停用 DeepSeek 产品分析和品牌，加载 VibeDev 浏览器品牌，内置 VibeDev 生态，用 VibeDev 插件索引开启「发现」，把 DeepSeek 账号放在侧边栏副账号入口，并配置 Web 服务。
 
 ## 目录
 
@@ -28,6 +28,10 @@ kind: "package-bundle"
 VibeDev 生态（`@vibedev-si/dsh-ecosystem`，在此处与 CLI 安装锚点精确固定同一版本）以它自己的行 id `vibedev-center` 插入，并带 `config: { official: true }`：插件页把它列在「官方」分组，点开卡片即进入生态页面，生态显示版本随应用更新。Desktop Host 把它列为安装内插件，profile 里此前安装的副本不会同时加载。
 
 本包模块本身就是 `vibedev-web-runtime` 行：dsh-v0.2.1-alpha.2 用 `webStartup` 取代了 `webRuntime` 服务，而为早期版本编写的插件（媒体预览、Better Sidebar）依赖 `webRuntime`。该行按 alpha.1 的方式提供它，取值来自监听地址与 `--trusted-host`。
+
+「发现」是插件页中列出插件市场索引所含插件的标签页，默认开启。本 bundle 插入上游可选的「自定义插件市场」bundle 所插入的两行：`plugin-market`（[`@deepseek-ai/dsh-plugin-market`](../../boot/plugin-market/README.zh.md)，与上游的行一样在没有 profile 时停用），其 `config.indexes` 设为 VibeDev 审核过的索引 `https://download.vibedev.studio/plugin-index/index.json`；以及 `ui-plugin-market`（[`@deepseek-ai/dsh-client-ui-plugin-market`](../../client/ui-plugin-market/README.zh.md)）。在「发现」里保存的索引源会在 profile patch 中替换这个列表。同时选用了「自定义插件市场」bundle 的 profile 仍只组合出每行一次：[app-boot](../../boot/app-boot/README.zh.md#profiles) 会跳过只插入更早 bundle 已插入之行的 bundle。早期版本保存的空索引源列表会替换 VibeDev 索引，Desktop 会将其删除（[Desktop](../../../apps/desktop/README.zh.md)）。
+
+Creator 预设行 `preset-cordis` 被完整重述，只把其中的 `tool-plugin-market` 行关闭，否则挂载的 `pluginMarket` 服务会让 Creator 会话获得 `plugin_market` 工具。`tests/patch.spec.ts` 保证重述的其余字段都与 `dsh-web-app` 一致。
 
 <a id="model-experience"></a>
 ## 模型体验
@@ -54,10 +58,26 @@ Plugins in VibeDev are installed, enabled, and removed on the Plugins page (Plug
 
 身份、模型或目录变化可能使请求前缀无法复用；浏览器品牌和账号菜单布局不进入模型输入。
 
+### Creator 工具
+
+#### 模型看到什么
+
+Creator 会话的工具与 `dsh-web-app` 的 Creator 预设相同：虽然「发现」挂载了 `plugin_market` 工具所读取的 `pluginMarket` 服务，该工具仍然关闭。
+
+#### Token 影响
+
+无：没有增加或移除工具 schema。
+
+#### KV Cache 影响
+
+无：Creator 工具集不变。
+
 ## 已知限制与后续工作
 <a id="known-limitations-and-deferred-work"></a>
 
 - 此层依赖 Web 组合，不配置无界面 profile 或原生桌面安装器品牌。
+- 重述的 Creator 预设不会自动跟随 `dsh-web-app` 的变化：在上游合并把重述一并更新之前，`tests/patch.spec.ts` 会失败。
+- Creator 会话不提供 `plugin_market`，在开启过「自定义插件市场」bundle 的 profile 中也是如此，而早期版本在这些 profile 中提供它。
 
 <a id="dev-note"></a>
 ### 开发备注

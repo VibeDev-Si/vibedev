@@ -15193,6 +15193,12 @@ importers:
 
   packages/vibedev/web-defaults:
     dependencies:
+      '@deepseek-ai/dsh-client-ui-plugin-market':
+        specifier: workspace:*
+        version: link:../../client/ui-plugin-market
+      '@deepseek-ai/dsh-plugin-market':
+        specifier: workspace:*
+        version: link:../../boot/plugin-market
       '@vibedev-si/dsh-ecosystem':
         specifier: 0.1.17
         version: 0.1.17

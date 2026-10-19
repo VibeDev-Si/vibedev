@@ -9,7 +9,7 @@ English | [中文](README.zh.md)
 
 ## Summary
 
-This bundle follows `dsh-web-app`: it disables DeepSeek product analytics and branding, loads the VibeDev browser brand, builds in the VibeDev Ecosystem, places the DeepSeek account in the secondary sidebar entry and configures the Web server.
+This bundle follows `dsh-web-app`: it disables DeepSeek product analytics and branding, loads the VibeDev browser brand, builds in the VibeDev Ecosystem, turns on Discover with VibeDev's plugin index, places the DeepSeek account in the secondary sidebar entry and configures the Web server.
 
 ## Table of Contents
 
@@ -28,6 +28,10 @@ This bundle follows `dsh-web-app`: it disables DeepSeek product analytics and br
 The VibeDev Ecosystem (`@vibedev-si/dsh-ecosystem`, pinned exactly here and in the CLI install anchor) is inserted with its own row id `vibedev-center` and `config: { official: true }`: the Plugins page lists it in the Official group and opening its card opens the ecosystem, which reports that it updates with the app. The Desktop Host names it among its installation plugins, so a copy a profile installed earlier never loads beside it.
 
 The package module itself is the row `vibedev-web-runtime`: dsh-v0.2.1-alpha.2 replaced the `webRuntime` service with `webStartup`, and plugins written for earlier releases (the media viewer, Better Sidebar) inject `webRuntime`. The row provides it as alpha.1 did, from the bind host and the `--trusted-host` values.
+
+Discover, the Plugins page tab that lists the plugins of plugin market indexes, is on by default. The bundle inserts the two rows upstream's optional custom plugin markets bundle inserts: `plugin-market` ([`@deepseek-ai/dsh-plugin-market`](../../boot/plugin-market/README.md), disabled without a profile as upstream's row is) with `config.indexes` set to VibeDev's reviewed index `https://download.vibedev.studio/plugin-index/index.json`, and `ui-plugin-market` ([`@deepseek-ai/dsh-client-ui-plugin-market`](../../client/ui-plugin-market/README.md)). Sources saved in Discover replace that list in the profile patch. A profile that also selects the custom plugin markets bundle still composes each row once: [app-boot](../../boot/app-boot/README.md#profiles) skips a bundle that only inserts rows an earlier bundle already inserts. Desktop removes an empty source list that an earlier release saved, which would otherwise replace the VibeDev index ([Desktop](../../../apps/desktop/README.md)).
+
+The Creator preset row `preset-cordis` is restated with its `tool-plugin-market` row switched off, because the mounted `pluginMarket` service would otherwise give Creator sessions the `plugin_market` tool. `tests/patch.spec.ts` keeps the restatement equal to `dsh-web-app`'s in every other field.
 
 <a id="model-experience"></a>
 ## Model Experience
@@ -54,10 +58,26 @@ The persona and installation guidance add fixed text; the rendered model name de
 
 Changes to the persona, model or directory can invalidate request-prefix reuse; browser branding and account-menu geometry do not enter model input.
 
+### Creator tools
+
+#### What the model sees
+
+Creator sessions have the tools of `dsh-web-app`'s Creator preset: the `plugin_market` tool stays off although Discover mounts the `pluginMarket` service it reads.
+
+#### Token effect
+
+None: no tool schema is added or removed.
+
+#### KV Cache effect
+
+None: the Creator tool set does not change.
+
 ## Known Limitations and Deferred Work
 <a id="known-limitations-and-deferred-work"></a>
 
 - This layer requires the Web composition. It does not configure headless profiles or native desktop installer branding.
+- The restated Creator preset does not follow `dsh-web-app` changes by itself: `tests/patch.spec.ts` fails until an upstream merge brings the restatement along.
+- Creator sessions do not offer `plugin_market`, also in profiles that switched on the custom plugin markets bundle, where earlier releases offered it.
 
 <a id="dev-note"></a>
 ### Dev Note

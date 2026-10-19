@@ -1,4 +1,4 @@
-/** The VibeDev Web defaults bundle removes DeepSeek analytics and brand, adds the VibeDev brand, and moves the default Web port. */
+/** The VibeDev Web defaults bundle removes DeepSeek analytics and brand, adds the VibeDev brand and Discover, and moves the Web port. */
 
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
@@ -8,7 +8,11 @@ import * as yaml from 'js-yaml'
 import { entryListSchema } from '@deepseek-ai/cordis-plugin-include'
 
 const root = fileURLToPath(new URL('..', import.meta.url))
-const webAppPatch = resolve(root, '../../bundle/web-app/cordis.patch.yml')
+const webAppDir = resolve(root, '../../bundle/web-app')
+const webAppPatch = resolve(webAppDir, 'cordis.patch.yml')
+const creatorPatch = resolve(webAppDir, 'presets/cordis.patch.yml')
+/** Upstream's optional custom plugin markets bundle, which mounts the same Discover rows. */
+const marketBundlePatch = resolve(root, '../../experimental/plugin-market-bundle/cordis.patch.yml')
 /** The dsh family version every packed member shares. */
 const rootVersion = (JSON.parse(readFileSync(resolve(root, '../../../package.json'), 'utf8')) as { version: string }).version
 
@@ -17,13 +21,13 @@ interface Manifest {
   private?: boolean
   version?: string
   dependencies?: Record<string, string>
-  dsh?: { bundle?: { patch?: string } }
+  dsh?: { bundle?: { patch?: string | string[] } }
 }
 
 interface Row {
   id?: string
   name?: string
-  disabled?: boolean
+  disabled?: unknown
   config?: Record<string, unknown>
   insert?: Row[]
 }
@@ -37,6 +41,14 @@ function rows(entries: unknown): Row[] {
 function load(path: string): unknown {
   return yaml.load(readFileSync(path, 'utf8'), { schema: entryListSchema })
 }
+
+/** Every patch file of the dsh-web-app bundle, in its declared order. */
+function webAppPatches(): string[] {
+  const declared = (JSON.parse(readFileSync(resolve(webAppDir, 'package.json'), 'utf8')) as Manifest).dsh?.bundle?.patch
+  return (typeof declared === 'string' ? [declared] : declared ?? []).map(file => resolve(webAppDir, file))
+}
+
+const DISCOVER_INDEX = 'https://download.vibedev.studio/plugin-index/index.json'
 
 describe('VibeDev Web defaults bundle', () => {
   const manifest = JSON.parse(readFileSync(resolve(root, 'package.json'), 'utf8')) as Manifest
@@ -57,15 +69,40 @@ describe('VibeDev Web defaults bundle', () => {
     ])
   })
 
-  it('inserts the VibeDev brand, the webRuntime compatibility row and the built-in VibeDev Ecosystem', () => {
+  it('inserts the VibeDev brand, the webRuntime compatibility row, the built-in VibeDev Ecosystem and Discover', () => {
     expect(inserted).toEqual([
       { id: 'vibedev-brand', name: '@vibedev/dsh-client-brand' },
       // This package itself: provides `webRuntime` for plugins written before dsh-v0.2.1-alpha.2.
       { id: 'vibedev-web-runtime', name: '@vibedev/dsh-web-defaults' },
       // Same row id as a user install, so the Desktop Host's installation copy replaces a profile copy.
       { id: 'vibedev-center', name: '@vibedev-si/dsh-ecosystem', config: { official: true } },
+      // Discover reads VibeDev's reviewed index unless the profile saves its own sources.
+      {
+        id: 'plugin-market', name: '@deepseek-ai/dsh-plugin-market',
+        disabled: { __jsExpr: "!ctx.get('profileContext')" }, config: { indexes: [DISCOVER_INDEX] },
+      },
+      { id: 'ui-plugin-market', name: '@deepseek-ai/dsh-client-ui-plugin-market' },
     ])
-    expect(Object.keys(manifest.dependencies ?? {})).toEqual(['@vibedev/dsh-client-brand', '@vibedev-si/dsh-ecosystem'])
+    expect(Object.keys(manifest.dependencies ?? {})).toEqual([
+      '@deepseek-ai/dsh-client-ui-plugin-market', '@deepseek-ai/dsh-plugin-market',
+      '@vibedev/dsh-client-brand', '@vibedev-si/dsh-ecosystem',
+    ])
+    expect(manifest.dependencies?.['@deepseek-ai/dsh-plugin-market']).toBe('workspace:*')
+    expect(manifest.dependencies?.['@deepseek-ai/dsh-client-ui-plugin-market']).toBe('workspace:*')
+  })
+
+  it('inserts every Discover row of the custom plugin markets bundle, so app-boot treats that bundle as redundant', () => {
+    // app-boot skips a bundle whose patches only insert rows an earlier bundle already inserts with the same id and
+    // plugin. If upstream gives that bundle another row or patch, its layer applies again and Discover is mounted twice.
+    const bundle = load(marketBundlePatch) as Row[]
+    expect(bundle.every(patch => patch.id === undefined && Array.isArray(patch.insert))).toBe(true)
+    const ours = new Map(inserted.map(row => [row.id, row]))
+    for (const row of rows(bundle)) {
+      expect(ours.get(row.id)?.name).toBe(row.name)
+      // The same activation condition as upstream's row: without a profile there is no plugin manager.
+      expect(ours.get(row.id)?.disabled).toEqual(row.disabled)
+    }
+    expect(rows(bundle).map(row => row.id)).toEqual(['plugin-market', 'ui-plugin-market'])
   })
 
   it('pins the ecosystem exactly, at the version the CLI install anchor ships', () => {
@@ -79,6 +116,18 @@ describe('VibeDev Web defaults bundle', () => {
     const upstream = rows(load(webAppPatch)).find(row => row.id === 'webserver')?.config
     const ours = targeted.find(row => row.id === 'webserver')?.config
     expect(ours).toEqual({ ...upstream, port: { __jsExpr: 'ctx.webStartup.port ?? 3180' } })
+  })
+
+  it('restates the Creator preset with only its plugin_market tool row switched off', () => {
+    const upstream = rows(load(creatorPatch)).find(row => row.id === 'preset-cordis')?.config as { plugins: Row[] }
+    const ours = targeted.find(row => row.id === 'preset-cordis')
+    // No `name`: the row stays dsh-web-app's `@deepseek-ai/dsh-agent-preset` declaration.
+    expect(ours?.name).toBeUndefined()
+    expect(upstream.plugins.find(row => row.id === 'tool-plugin-market')?.disabled).toEqual({ __jsExpr: "!ctx.get('profileContext')" })
+    expect(ours?.config).toEqual({
+      ...upstream,
+      plugins: upstream.plugins.map(row => row.id === 'tool-plugin-market' ? { ...row, disabled: true } : row),
+    })
   })
 
   it('restates the web persona with the VibeDev identity and adds how VibeDev installs plugins', () => {
@@ -103,7 +152,8 @@ describe('VibeDev Web defaults bundle', () => {
   })
 
   it('only targets rows that dsh-web-app defines, so no patch is dropped with a warning', () => {
-    const defined = new Set(rows(load(webAppPatch)).map(row => row.id))
+    const defined = new Set(webAppPatches().flatMap(path => rows(load(path)).map(row => row.id)))
+    expect(defined.has('preset-cordis')).toBe(true)
     expect(targeted.map(row => row.id).filter(id => !defined.has(id))).toEqual([])
     expect(inserted.map(row => row.id).filter(id => defined.has(id))).toEqual([])
   })
