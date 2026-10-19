@@ -24,7 +24,7 @@
     "@deepseek-ai/dsh-client-ui-plugin-market": "workspace:*",
     "@deepseek-ai/dsh-plugin-market": "workspace:*",
     "@vibedev/dsh-client-brand": "workspace:*",
-    "@vibedev-si/dsh-ecosystem": "0.1.17"
+    "@vibedev-si/dsh-ecosystem": "0.1.18"
   },
   "peerDependencies": {
     "@deepseek-ai/cordis": "workspace:~"
