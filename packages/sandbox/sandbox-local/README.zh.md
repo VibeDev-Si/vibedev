@@ -56,6 +56,8 @@ kind: "package-reference"
 
 不受支持的平台或不可用的 runner 会拒绝执行：`confine()` 以 `SANDBOX_UNAVAILABLE` 拒绝 并列出该平台的 runner 选项，消费方会呈现该错误，而不是让命令不受限制地运行。启动后拒绝自身 profile 的 runner 由其致命 stderr 签名与退出码识别，因此损坏的沙箱不会被误认为被拒绝的命令。`runnerCommand` 覆盖是操作方断言：它跳过功能探测，并假定配置的 runner 诚实实现与 bwrap 兼容的 profile。
 
+在 Windows 上，`workspace-write` 还需要对工作区根目录和会话的私有临时目录授予写权限。用户可以修改文件夹却没有 `WRITE_OWNER`（例如直接在驱动器根目录下创建的文件夹）时，Windows 会以拒绝访问拒绝其中任一授权，`confine()` 随即以 `SandboxGrantDeniedError` 拒绝：错误码 `SANDBOX_GRANT_DENIED`，携带被拒绝的 `target`，windows-acl 的拒绝作为 `cause`。`SANDBOX_UNAVAILABLE` 会错误地声称没有可用后端。消息就是 [windows-acl 的指引](../sandbox-windows-acl/README.zh.md)：哪个文件夹、原因，以及按顺序排列的修复办法。命令没有运行，也不缓存任何状态，因此文件夹权限允许之后，下一次调用会重新授权；其他授权失败保留各自的错误。无代理的 `workspace-write` 调用改由 runner 内部授权，runner 把同样的指引作为其失败详情报告。
+
 -----
 
 <a id="understand-the-implementation"></a>
@@ -115,7 +117,7 @@ Windows 档为每个工作区保留一个确定性写入 SID 和常驻 ACE，同
 <a id="model-experience"></a>
 ## 模型体验
 
-通过 [`dsh-bash-sandbox`](../../shell/bash-sandbox/README.zh.md) 和 [`dsh-tool-bash`](../../shell/tool-bash/README.zh.md) 间接影响；它们渲染此提供方的强制执行与拒绝事实，而 [`dsh-sandbox`](../sandbox/README.zh.md) seam 拥有 `SANDBOX_UNAVAILABLE` 文本、本提供方拥有 runner 选择，profile 不进入上下文。
+通过 [`dsh-bash-sandbox`](../../shell/bash-sandbox/README.zh.md) 和 [`dsh-tool-bash`](../../shell/tool-bash/README.zh.md) 间接影响；它们渲染此提供方的强制执行与拒绝事实，而 [`dsh-sandbox`](../sandbox/README.zh.md) seam 拥有 `SANDBOX_UNAVAILABLE` 文本、本提供方拥有 runner 选择，profile 不进入上下文。被拒绝的 Windows 授权以 `SANDBOX_GRANT_DENIED` 携带 windows-acl 的指引呈现给模型。
 
 #### KV Cache 影响
 
@@ -129,6 +131,7 @@ Windows 档为每个工作区保留一个确定性写入 SID 和常驻 ACE，同
 这些限制说明提供方何时不合适，或何时需要特别运维。它们是当前包约束，不是通用平台对比或任务积压。
 
 - **Windows ACL 只能实现部分强制执行**——NTFS 硬链接会使工作区路径与外部路径指向同一个文件对象，读取仍不受限，且被其他 AppContainer 工具以包 SID 标记过的目录树对 Low 完整性子进程不可读。提供方报告 `enforcement: 'partial'`，而不会把该边界夸大为完整强制执行。
+- **Windows 上的 `workspace-write` 需要对工作区拥有完全控制**——授权要给文件夹加标签，这需要 `WRITE_OWNER`；只授予用户 Modify 的文件夹（例如直接在驱动器根目录下创建的文件夹）会以 `SANDBOX_GRANT_DENIED` 失败，直到用户移动项目或为自己授予完全控制。提供方只报告修复办法，从不自行更改文件夹的权限。
 - **Landlock 可能只实现部分强制执行**——较旧且受支持的内核 ABI 只能限制自身公开的访问类别，因此报告 `enforcement: 'partial'`，不会夸大为完整强制执行。
 - **Seatbelt 依赖已弃用的 `sandbox-exec`**——macOS 仍会提供它，但若 Apple 移除该私有策略引擎，该提供方无法替换或探测。
 - **runner 选择在提供方生命周期内缓存**——安装、移除或修复 runner 后，必须重载插件才能改变选择。

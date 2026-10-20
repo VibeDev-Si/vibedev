@@ -40,7 +40,9 @@
  * Failure contract: every runner-side failure (bad args, missing
  * directories, token/grant/spawn errors) prints `windows-acl-run: <detail>`
  * to stderr and exits 127 — the seam's RUNNER_FAILURE_RULES matches that
- * signature. The child is NEVER spawned unrestricted.
+ * signature. A grant Windows refuses with access denied prints the one-line
+ * `aclGrantDeniedGuidance` report as its detail. The child is NEVER spawned
+ * unrestricted.
  * @module @deepseek-ai/dsh-sandbox-windows-acl/runner
  */
 
@@ -49,7 +51,7 @@ import { closeSync, existsSync, mkdtempSync, rmSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 
 import { win32 } from './ffi.ts'
-import { AclSandbox, assertTempRootOutsideWorkspace } from './index.ts'
+import { AclGrantDeniedError, AclSandbox, aclGrantDeniedGuidance, assertTempRootOutsideWorkspace } from './index.ts'
 import { tempWriteSid, workspaceWriteSid } from './workspace-sid.ts'
 
 const RUNNER_SIGNATURE = 'windows-acl-run'
@@ -167,7 +169,17 @@ async function main(): Promise<number> {
       ...privateTempSid === undefined ? {} : { tempWriteSid: privateTempSid },
       manageDacls: !seamManaged,
     })
-    await sandbox.init()
+    try {
+      await sandbox.init()
+    } catch (error) {
+      // init has revoked what it granted. A refused grant reports the same guidance as a seam-managed grant.
+      if (error instanceof AclGrantDeniedError) {
+        fail(aclGrantDeniedGuidance(error.path === privateTempDir
+          ? { kind: 'temp', path: error.path, root: parsed.temp }
+          : { kind: 'workspace', path: error.path }))
+      }
+      throw error
+    }
     initialized = true
 
     if (privateTempDir !== null) {

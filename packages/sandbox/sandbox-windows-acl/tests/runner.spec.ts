@@ -13,7 +13,7 @@ import { fileURLToPath } from 'node:url'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 
 import { resolvePwshPath } from '@deepseek-ai/dsh-pwsh-local'
-import { AclWriteGrant, tempWriteSid, workspaceWriteSid } from '../src/index.ts'
+import { AclWriteGrant, aclGrantDeniedGuidance, tempWriteSid, workspaceWriteSid } from '../src/index.ts'
 
 const isWin32 = process.platform === 'win32'
 const runnerEntry = fileURLToPath(new URL('../src/runner.ts', import.meta.url))
@@ -30,6 +30,20 @@ function runRunner(args: string[], timeoutMs = 30_000) {
     timeout: timeoutMs,
     encoding: 'utf8',
   })
+}
+
+/** The current user's SID, which icacls accepts as `*<SID>` whatever the account's domain. */
+function currentUserSid(): string {
+  const result = spawnSync('whoami', ['/user', '/fo', 'csv', '/nh'], { encoding: 'utf8' })
+  const sid = /"(S-1-[\d-]+)"\s*$/u.exec(result.stdout)?.[1]
+  if (sid === undefined) throw new Error(`whoami /user printed no SID: ${result.stdout}${result.stderr}`)
+  return sid
+}
+
+/** Run icacls, failing the test when it does not succeed. */
+function icacls(...args: string[]): void {
+  const result = spawnSync('icacls', args, { encoding: 'utf8' })
+  if (result.status !== 0) throw new Error(`icacls ${args.join(' ')} failed: ${result.stdout}${result.stderr}`)
 }
 
 describe.skipIf(!isWin32 || !pwshAvailable())('windows-acl runner', () => {
@@ -292,6 +306,29 @@ describe.skipIf(!isWin32 || !pwshAvailable())('windows-acl runner', () => {
     expect(result.stderr).toContain('windows-acl-run: Windows ACL temp root must be outside the workspace')
     expect(existsSync(marker)).toBe(false)
   }, 15_000)
+
+  it('agentless workspace-write reports a workspace the user may only modify with the grant guidance, and runs once Full Control is granted', () => {
+    // A protected DACL granting the current user Modify only: no WRITE_OWNER, while ownership keeps WRITE_DAC for the repair.
+    const modifyOnly = join(scratchRoot, 'modify-only')
+    const marker = join(modifyOnly, 'command-ran.txt')
+    mkdirSync(modifyOnly)
+    const user = `*${currentUserSid()}`
+    icacls(modifyOnly, '/inheritance:r', '/grant:r', `${user}:(OI)(CI)M`)
+    const args = [
+      '--workspace', modifyOnly, '--temp', isolatedTemp, '--mode', 'workspace-write',
+      '--', process.execPath, '-e', "require('node:fs').writeFileSync(process.argv[1], 'ran')", marker,
+    ]
+
+    const denied = runRunner(args)
+    expect(denied.status, `stderr: ${denied.stderr}`).toBe(127)
+    expect(denied.stderr).toContain(`windows-acl-run: ${aclGrantDeniedGuidance({ kind: 'workspace', path: modifyOnly })}\n`)
+    expect(existsSync(marker)).toBe(false)
+
+    icacls(modifyOnly, '/grant', `${user}:(OI)(CI)F`, '/T')
+    const granted = runRunner(args)
+    expect(granted.status, `stderr: ${granted.stderr}`).toBe(0)
+    expect(readFileSync(marker, 'utf8')).toBe('ran')
+  }, 30_000)
 
   it('confined children spawn grandchildren with inherited stdio; piped capture stays denied (named-pipe default SD template)', () => {
     // Two-layer pin of the grandchild-spawn boundary:

@@ -56,6 +56,8 @@ With the provider mounted, a command runs under the mode you resolve per call. E
 
 An unsupported platform or an unusable runner fails closed: `confine()` rejects with `SANDBOX_UNAVAILABLE` and names the runner options for the platform, and the consumer surfaces that error rather than running the command unconfined. A runner that starts but refuses its profile is identified by its fatal stderr signature and exit code, so a broken sandbox is not mistaken for a denied command. The `runnerCommand` override is an operator assertion: it skips functional probes and assumes the configured runner implements the bwrap-compatible profile honestly.
 
+On Windows, `workspace-write` also needs a write grant on the workspace root and on the session's private temp directory. When Windows refuses either grant with access denied, because the user may modify the folder but lacks `WRITE_OWNER` (as in a folder created directly under a drive root), `confine()` rejects with `SandboxGrantDeniedError`: code `SANDBOX_GRANT_DENIED`, the refused `target`, and the windows-acl refusal as `cause`. `SANDBOX_UNAVAILABLE` would wrongly claim that no backend is usable. The message is the [windows-acl guidance](../sandbox-windows-acl/README.md): the folder, why, and the fixes in order. Nothing ran and nothing is cached, so the next call grants again once the folder's permissions allow it; every other grant failure keeps its own error. An agentless `workspace-write` call grants inside the runner instead, which reports the same guidance as its runner-failure detail.
+
 -----
 
 <a id="understand-the-implementation"></a>
@@ -115,7 +117,7 @@ Start with the subsystem reference for the shared vocabulary, then the seam cont
 <a id="model-experience"></a>
 ## Model Experience
 
-Indirectly, through [`dsh-bash-sandbox`](../../shell/bash-sandbox/README.md) and [`dsh-tool-bash`](../../shell/tool-bash/README.md), which render this provider's enforcement and denial facts, while the [`dsh-sandbox`](../sandbox/README.md) seam owns the `SANDBOX_UNAVAILABLE` text and this provider owns runner selection, and profiles stay outside context.
+Indirectly, through [`dsh-bash-sandbox`](../../shell/bash-sandbox/README.md) and [`dsh-tool-bash`](../../shell/tool-bash/README.md), which render this provider's enforcement and denial facts, while the [`dsh-sandbox`](../sandbox/README.md) seam owns the `SANDBOX_UNAVAILABLE` text and this provider owns runner selection, and profiles stay outside context. A refused Windows grant reaches the model as the windows-acl guidance under `SANDBOX_GRANT_DENIED`.
 
 #### KV Cache effect
 
@@ -129,6 +131,7 @@ No direct invalidation; the named consumers own any request-prefix changes.
 These limits define when the provider is a poor fit or needs special operational care. They are current package constraints, not a general platform comparison or a task backlog.
 
 - **Windows ACL enforcement is partial** — NTFS hard links alias one file object across workspace and external paths, reads stay unconfined, and a tree another AppContainer tool has ACL'd with a package SID is unreadable to the Low-integrity child. The provider reports `enforcement: 'partial'` rather than overstating that boundary as full.
+- **Windows `workspace-write` needs Full Control of the workspace** — the grant labels the folder, which needs `WRITE_OWNER`; a folder that grants the user Modify only, such as one created directly under a drive root, fails with `SANDBOX_GRANT_DENIED` until the user moves the project or grants themselves Full Control. The provider reports the fixes and never changes the folder's permissions itself.
 - **Landlock may be partial** — older supported kernel ABIs confine only the access classes they expose, reported as `enforcement: 'partial'` rather than overstated as full.
 - **Seatbelt depends on deprecated `sandbox-exec`** — macOS still ships it, but this provider cannot replace or probe that private policy engine if Apple removes it.
 - **Runner selection is cached for the provider lifetime** — installing, removing, or repairing a runner requires reloading the plugin before selection changes.

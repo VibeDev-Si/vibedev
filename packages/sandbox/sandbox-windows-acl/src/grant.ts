@@ -96,7 +96,8 @@ export class AclWriteGrant {
    * SetNamedSecurityInfoW succeeded) must still revoke it, and revoking an
    * ungranted path is a no-op merge. Callers treat a throw as a failed
    * materialization and dispose the instance to revoke the paths granted so
-   * far.
+   * far. Windows refusing the grant with access denied throws
+   * `AclGrantDeniedError` (see {@link grantWrite}).
    * @param path - the directory whose DACL and label gain the grant.
    * @param standing - the edits outlive this grant (the workspace reuse
    *   cache; dispose() skips revoking it). Default false (revoked on

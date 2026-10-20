@@ -53,6 +53,7 @@ int wmain()
   P(CONTAINER_INHERIT_ACE);
   P(MAX_PATH);
   P(ERROR_SUCCESS);
+  P(ERROR_ACCESS_DENIED);
   P((int)ACCESS_DENIED_ACE_TYPE);
   P((int)DENY_ACCESS);
   P(LABEL_SECURITY_INFORMATION);
@@ -86,6 +87,7 @@ int wmain()
   static_assert(OPEN_ALWAYS == 4, "open always");
   static_assert(LOCKFILE_EXCLUSIVE_LOCK == 0x2 && LOCKFILE_FAIL_IMMEDIATELY == 0x1, "lockfile flags");
   static_assert(ERROR_LOCK_VIOLATION == 33, "lock violation");
+  static_assert(ERROR_ACCESS_DENIED == 5, "access denied");
   static_assert(INHERITED_ACE == 0x10, "inherited ace flag");
   static_assert(GRANT_ACCESS == 1 && REVOKE_ACCESS == 4, "access modes");
   static_assert(SUB_CONTAINERS_AND_OBJECTS_INHERIT == 0x3, "inheritance");

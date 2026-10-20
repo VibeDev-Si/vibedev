@@ -14,7 +14,7 @@ import { describe, expect, it, vi } from 'vitest'
 import type { Mock } from 'vitest'
 import koffi from 'koffi'
 
-import { grantWrite, revokeWrite, withPathLock } from '../src/acl.ts'
+import { AclGrantDeniedError, grantWrite, revokeWrite, withPathLock } from '../src/acl.ts'
 import { allocBytes, ptrAddress } from '../src/ffi.ts'
 import type { NativePtr, Win32Bindings } from '../src/ffi.ts'
 import * as abi from '../src/win32-abi.ts'
@@ -347,7 +347,7 @@ describe('mergeAndApply failure paths', () => {
 
   it('frees the merged ACL and the label ACL and reports when SetNamedSecurityInfoW fails', () => {
     const localFree = vi.fn(() => 0n as NativePtr)
-    const api = aclApi({ setNamedSecurityInfoW: vi.fn(() => 5), localFree })
+    const api = aclApi({ setNamedSecurityInfoW: vi.fn(() => 1307), localFree }) // ERROR_INVALID_OWNER
     const sid = craftSid(1, 0)
     let caught: unknown
     try {
@@ -356,9 +356,48 @@ describe('mergeAndApply failure paths', () => {
       caught = error
     }
     expect(caught).toBeInstanceOf(Win32Error)
-    expect((caught as Win32Error).api).toBe('SetNamedSecurityInfoW')
+    expect(caught).not.toBeInstanceOf(AclGrantDeniedError)
+    expect(caught).toMatchObject({ api: 'SetNamedSecurityInfoW', win32Code: 1307, message: 'SetNamedSecurityInfoW failed (Win32 1307): grantWrite(C:\\granted)' })
     expect(localFree).toHaveBeenCalledWith(9n) // merged DACL
     expect(localFree).toHaveBeenCalledWith(11n) // label ACL
+  })
+
+  it('names an access-denied apply AclGrantDeniedError, keeping the Win32Error fields and message', () => {
+    const localFree = vi.fn(() => 0n as NativePtr)
+    const unlockFileEx = vi.fn(() => 1)
+    const api = aclApi({ setNamedSecurityInfoW: vi.fn(() => abi.ERROR_ACCESS_DENIED), localFree, unlockFileEx })
+    let caught: unknown
+    try {
+      grantWrite(api, 'C:\\granted', craftSid(1, 0), craftLowLabelSid(), craftWorldSid())
+    } catch (error) {
+      caught = error
+    }
+    expect(caught).toBeInstanceOf(AclGrantDeniedError)
+    expect(caught).toBeInstanceOf(Win32Error)
+    expect(caught).toMatchObject({
+      name: 'AclGrantDeniedError', path: 'C:\\granted', api: 'SetNamedSecurityInfoW', win32Code: 5,
+      message: 'SetNamedSecurityInfoW failed (Win32 5): grantWrite(C:\\granted)',
+    })
+    expect(localFree).toHaveBeenCalledWith(9n)
+    expect(localFree).toHaveBeenCalledWith(11n)
+    expect(unlockFileEx).toHaveBeenCalledTimes(1) // the per-path lock is released
+  })
+
+  it('keeps a revoke whose apply is denied a plain Win32Error: only grants are named', () => {
+    const sid = craftSid(1, 0)
+    const api = aclApi({
+      getNamedSecurityInfoW: readStub(craftAcl(abi.ACCESS_ALLOWED_ACE_TYPE, abi.GRANT_MASK, sid, true), null, 6n),
+      setNamedSecurityInfoW: vi.fn(() => abi.ERROR_ACCESS_DENIED),
+    })
+    let caught: unknown
+    try {
+      revokeWrite(api, 'C:\\granted', sid)
+    } catch (error) {
+      caught = error
+    }
+    expect(caught).toBeInstanceOf(Win32Error)
+    expect(caught).not.toBeInstanceOf(AclGrantDeniedError)
+    expect(caught).toMatchObject({ api: 'SetNamedSecurityInfoW', win32Code: 5 })
   })
 
   it('reports a failed descriptor LocalFree after a successful apply', () => {

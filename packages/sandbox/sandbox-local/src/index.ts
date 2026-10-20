@@ -39,7 +39,10 @@ import type { ConfinedArgv, ConfinedSandboxMode, RunnerFailureRule, SandboxEnfor
 import type { SessionId } from '@deepseek-ai/dsh-session'
 import { AclWriteGrant, assertTempRootOutsideWorkspace, registerAclDiagnosisSkill, tempWriteSid, workspaceWriteSid } from '@deepseek-ai/dsh-sandbox-windows-acl'
 import { assertNever } from '@deepseek-ai/dsh-util-values'
+import { grantFailure } from './grant-denied.ts'
 import { bwrapProfileArgs, landlockProfileArgs, seatbeltProfileArgs } from './profiles.ts'
+
+export { SANDBOX_GRANT_DENIED, SandboxGrantDeniedError } from './grant-denied.ts'
 
 /** Plugin config. All optional — `static Config` supplies the defaults. */
 export interface Config {
@@ -320,7 +323,9 @@ export class LocalSandboxProvider extends SandboxProvider {
    * @param signal - cancellation before policy resolution or grant creation.
    * @returns the wrapped argv plus the selected backend's enforcement completeness, denial
    *   signatures, and structured runner-failure rules; throws the fail-closed
-   *   `SANDBOX_UNAVAILABLE` error when the platform has no usable runner.
+   *   `SANDBOX_UNAVAILABLE` error when the platform has no usable runner, and
+   *   `SANDBOX_GRANT_DENIED` when Windows refuses a `workspace-write` grant
+   *   with access denied.
    */
   async confine(argv: readonly string[], policy: SandboxPolicy, signal?: AbortSignal): Promise<ConfinedArgv> {
     signal?.throwIfAborted()
@@ -395,7 +400,9 @@ export class LocalSandboxProvider extends SandboxProvider {
    * SID to enter it. A fresh provider always chooses a new path; crash
    * residue therefore cannot collide with or authorize a resumed session.
    * Fail-closed: a half-materialized temp grant is revoked and its directory
-   * removed before the error propagates.
+   * removed before the error propagates. Windows refusing either grant with
+   * access denied throws `SandboxGrantDeniedError` (`SANDBOX_GRANT_DENIED`);
+   * nothing is cached, so the next call grants again.
    * @param sessionId - the policy's calling-session identity.
    * @param workspaceRoot - the resolved policy root.
    * @returns the pair's private temp directory and write capability.
@@ -416,7 +423,7 @@ export class LocalSandboxProvider extends SandboxProvider {
         } catch (cleanupError) {
           throw new AggregateError([error, cleanupError], 'sandbox-local windows-acl workspace grant failed and its cleanup also failed')
         }
-        throw error
+        throw grantFailure(error, { kind: 'workspace', path: workspaceRoot })
       }
       this.workspaceGrants.set(workspaceRoot, grant)
     }
@@ -446,7 +453,7 @@ export class LocalSandboxProvider extends SandboxProvider {
       if (cleanupFailures.length > 0) {
         throw new AggregateError([error, ...cleanupFailures], 'sandbox-local windows-acl temp grant materialization failed and its cleanup also failed')
       }
-      throw error
+      throw grantFailure(error, { kind: 'temp', path: tempDir, root: tmpdir() })
     }
     const capability = { dir: tempDir, writeSid: tempSid, grant }
     this.tempCapabilities.set(key, capability)

@@ -12,19 +12,23 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
 import type { SandboxPolicy } from '@deepseek-ai/dsh-sandbox'
 import { SessionId } from '@deepseek-ai/dsh-session'
-import { LocalSandboxProvider } from '@deepseek-ai/dsh-sandbox-local'
+import { AclGrantDeniedError, aclGrantDeniedGuidance } from '@deepseek-ai/dsh-sandbox-windows-acl'
+import { LocalSandboxProvider, SANDBOX_GRANT_DENIED, SandboxGrantDeniedError } from '@deepseek-ai/dsh-sandbox-local'
 
 /** Cross-file state shared with the vi.mock factory (hoisting contract). */
 const mockState = vi.hoisted(() => ({
   grants: [] as Array<{ writeSid: string; added: Array<{ path: string; standing: boolean }>; disposed: boolean }>,
-  addFailure: undefined as Error | undefined,
+  /** The failure `add` throws, or builds from the path it was asked to grant. */
+  addFailure: undefined as Error | ((path: string) => Error) | undefined,
   /** Restrict an add failure to standing (workspace) or revocable (temp). */
   addFailureStanding: undefined as boolean | undefined,
   createTempFailure: undefined as Error | undefined,
   disposeFailure: undefined as Error | undefined,
 }))
 
-vi.mock('@deepseek-ai/dsh-sandbox-windows-acl', () => {
+// The refusal type and its guidance stay real: the provider recognizes the one and reports the other.
+vi.mock('@deepseek-ai/dsh-sandbox-windows-acl', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@deepseek-ai/dsh-sandbox-windows-acl')>()
   class MockAclWriteGrant {
     readonly writeSid: string
     readonly added: Array<{ path: string; standing: boolean }> = []
@@ -39,9 +43,9 @@ vi.mock('@deepseek-ai/dsh-sandbox-windows-acl', () => {
     }
     add(path: string, standing = false): void {
       this.added.push({ path, standing })
-      if (mockState.addFailure !== undefined
-        && (mockState.addFailureStanding === undefined || mockState.addFailureStanding === standing)) {
-        throw mockState.addFailure
+      const failure = mockState.addFailure
+      if (failure !== undefined && (mockState.addFailureStanding === undefined || mockState.addFailureStanding === standing)) {
+        throw typeof failure === 'function' ? failure(path) : failure
       }
     }
     dispose(): void {
@@ -50,6 +54,8 @@ vi.mock('@deepseek-ai/dsh-sandbox-windows-acl', () => {
     }
   }
   return {
+    AclGrantDeniedError: actual.AclGrantDeniedError,
+    aclGrantDeniedGuidance: actual.aclGrantDeniedGuidance,
     registerAclDiagnosisSkill: vi.fn(),
     AclWriteGrant: MockAclWriteGrant,
     assertTempRootOutsideWorkspace: (workspaceRoot: string, tempRoot: string) => {
@@ -254,6 +260,72 @@ describe('windows-acl write grants (LocalSandboxProvider)', () => {
         mode: 'workspace-write', workspaceRoot: ws, sessionId: SessionId('workspace-cleanup-fail'),
       })).rejects.toThrow(/workspace grant failed and its cleanup also failed/u)
       expect(mockState.grants).toHaveLength(2)
+    } finally {
+      cleanup()
+    }
+  })
+
+  it('reports an access-denied workspace grant as SANDBOX_GRANT_DENIED and grants again on the next call', async () => {
+    try {
+      const { sandbox, fiber } = await setup()
+      const ws = workspaceRoot()
+      scratch.push(ws)
+      const policy: SandboxPolicy = { mode: 'workspace-write', workspaceRoot: ws, sessionId: SessionId('denied') }
+      const refusal = new AclGrantDeniedError(ws)
+      mockState.addFailureStanding = true
+      mockState.addFailure = refusal
+      const error = await sandbox.confine(['true'], policy).then(() => undefined, (failure: unknown) => failure)
+      expect(error).toBeInstanceOf(SandboxGrantDeniedError)
+      expect(error).toMatchObject({
+        name: 'SandboxGrantDeniedError', code: SANDBOX_GRANT_DENIED, target: { kind: 'workspace', path: ws }, cause: refusal,
+        message: aclGrantDeniedGuidance({ kind: 'workspace', path: ws }),
+      })
+      expect(mockState.grants).toEqual([expect.objectContaining({ added: [{ path: ws, standing: true }], disposed: true })])
+
+      // Nothing was cached for the refused grant: once the folder allows it, the next call grants it.
+      mockState.addFailure = undefined
+      expect(flag((await sandbox.confine(['true'], policy)).argv, '--write-sid')).toBe(WORKSPACE_SID)
+      expect(mockState.grants).toHaveLength(3)
+      expect(mockState.grants[1]).toMatchObject({ added: [{ path: ws, standing: true }], disposed: false })
+      await fiber.dispose()
+    } finally {
+      cleanup()
+    }
+  })
+
+  it('reports an access-denied private temp grant against the temp root and removes the private directory', async () => {
+    try {
+      const { sandbox, fiber } = await setup()
+      const ws = workspaceRoot()
+      scratch.push(ws)
+      mockState.addFailureStanding = false
+      mockState.addFailure = path => new AclGrantDeniedError(path)
+      const error = await sandbox.confine(['true'], {
+        mode: 'workspace-write', workspaceRoot: ws, sessionId: SessionId('temp-denied'),
+      }).then(() => undefined, (failure: unknown) => failure)
+      const tempDir = mockState.grants.at(-1)?.added[0]?.path ?? ''
+      const target = { kind: 'temp', path: tempDir, root: tmpdir() } as const
+      expect(error).toBeInstanceOf(SandboxGrantDeniedError)
+      expect(error).toMatchObject({ code: SANDBOX_GRANT_DENIED, target, message: aclGrantDeniedGuidance(target) })
+      expect(existsSync(tempDir)).toBe(false)
+      expect(mockState.grants.at(-1)?.disposed).toBe(true)
+      await fiber.dispose()
+    } finally {
+      cleanup()
+    }
+  })
+
+  it('keeps any other grant failure as it is', async () => {
+    try {
+      const { sandbox, fiber } = await setup()
+      const ws = workspaceRoot()
+      scratch.push(ws)
+      const failure = Object.assign(new Error('SetNamedSecurityInfoW failed (Win32 1307): grantWrite(x)'), { api: 'SetNamedSecurityInfoW', win32Code: 1307 })
+      mockState.addFailure = failure
+      await expect(sandbox.confine(['true'], {
+        mode: 'workspace-write', workspaceRoot: ws, sessionId: SessionId('other-failure'),
+      })).rejects.toBe(failure)
+      await fiber.dispose()
     } finally {
       cleanup()
     }

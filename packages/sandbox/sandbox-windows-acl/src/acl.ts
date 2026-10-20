@@ -24,10 +24,30 @@
 import { createHash } from 'node:crypto'
 import { mkdirSync } from 'node:fs'
 import { dirname, join } from 'node:path'
+import { Win32Error } from '@deepseek-ai/dsh-win32-process'
 
 import { allocOverlapped, allocPtrSlot, decodePtr, decodeUint8At, decodeUint16At, decodeUint32At, getTempPath, isInvalidHandle, isNullPtr, ptrAddress, sameSidAt, throwLastError, throwWin32 } from './ffi.ts'
 import type { NativePtr, Win32Bindings } from './ffi.ts'
 import * as abi from './win32-abi.ts'
+
+/**
+ * Windows refused a grant's SetNamedSecurityInfoW apply with ERROR_ACCESS_DENIED, so neither the DACL nor the label
+ * of {@link path} changed. The usual cause is a missing WRITE_OWNER right, which setting the mandatory label requires
+ * beyond the owner's implicit WRITE_DAC: a non-elevated user holds it only through an explicit ACE such as Full
+ * Control, as in their profile tree, and not in a folder that inherits Modify from a drive root. The message keeps
+ * the {@link Win32Error} format; `aclGrantDeniedGuidance` words the report for the person who must fix it.
+ */
+export class AclGrantDeniedError extends Win32Error {
+  /** The directory whose grant was refused. */
+  readonly path: string
+
+  /** @param path - the directory whose grant was refused. */
+  constructor(path: string) {
+    super('SetNamedSecurityInfoW', abi.ERROR_ACCESS_DENIED, `grantWrite(${path})`)
+    this.name = 'AclGrantDeniedError'
+    this.path = path
+  }
+}
 
 /**
  * Pack one EXPLICIT_ACCESS_W (48 bytes, layout verified by abi-probe.cpp):
@@ -367,7 +387,9 @@ function hasForeignGrant(oldAcl: NativePtr, sidPtr: NativePtr): boolean {
  * survive (same shape as {@link revokeWrite}). Runs under the per-path lock.
  * The directory must be owned by the caller AND grant WRITE_OWNER (the label
  * lives in the SACL; owner-implicit rights cover only READ_CONTROL and
- * WRITE_DAC) — a Full-control workspace satisfies both.
+ * WRITE_DAC) — a Full-control workspace satisfies both. Windows refusing the
+ * apply with ERROR_ACCESS_DENIED throws {@link AclGrantDeniedError}; every
+ * other failure throws its {@link Win32Error}.
  * @param api - the binding table.
  * @param path - the directory whose DACL and label gain the grant (the workspace or temp root).
  * @param sidPtr - the capability SID the ACE names.
@@ -402,14 +424,22 @@ export function grantWrite(
       if (descriptor !== null) api.localFree(descriptor)
       throw error
     }
-    mergeAndApply(
-      api, path,
-      Buffer.concat([
-        buildExplicitAccess(worldSidPtr, abi.DENY_ACCESS, abi.FILE_DELETE_CHILD, abi.CONTAINER_INHERIT_ACE),
-        buildExplicitAccess(sidPtr, abi.GRANT_ACCESS, abi.GRANT_MASK),
-      ]),
-      oldAcl, { kind: 'apply', acl: label }, descriptor, 'grantWrite',
-    )
+    try {
+      mergeAndApply(
+        api, path,
+        Buffer.concat([
+          buildExplicitAccess(worldSidPtr, abi.DENY_ACCESS, abi.FILE_DELETE_CHILD, abi.CONTAINER_INHERIT_ACE),
+          buildExplicitAccess(sidPtr, abi.GRANT_ACCESS, abi.GRANT_MASK),
+        ]),
+        oldAcl, { kind: 'apply', acl: label }, descriptor, 'grantWrite',
+      )
+    } catch (error) {
+      // mergeAndApply has released its allocations before throwing.
+      if (error instanceof Win32Error && error.api === 'SetNamedSecurityInfoW' && error.win32Code === abi.ERROR_ACCESS_DENIED) {
+        throw new AclGrantDeniedError(path)
+      }
+      throw error
+    }
   })
 }
 
