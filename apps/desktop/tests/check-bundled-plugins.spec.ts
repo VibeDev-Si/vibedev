@@ -13,11 +13,8 @@ const ACCOUNT = '@vibedev-si/dsh-vibedev'
 const ECOSYSTEM = '@vibedev-si/dsh-ecosystem'
 const CLI = 'apps/cli/package.json'
 const DEFAULTS = 'packages/vibedev/defaults/package.json'
-const SHA = 'dca322d3772ba1ee14aabd44cdf7b84330b45023'
-
-function archive(version: string): string {
-  return `https://raw.githubusercontent.com/VibeDev-Si/dsh-vibedev/${SHA}/bundled/vibedev-si-dsh-vibedev-${version}.tgz`
-}
+/** The archive form earlier releases pinned; the plugin repositories are private now, so it no longer installs anonymously. */
+const RAW_ARCHIVE = 'https://raw.githubusercontent.com/VibeDev-Si/dsh-vibedev/dca322d3772ba1ee14aabd44cdf7b84330b45023/bundled/vibedev-si-dsh-vibedev-0.3.4.tgz'
 
 function pin(manifest: string, specifier: string, name = ACCOUNT): BundledPluginPin {
   return { manifest, name, specifier }
@@ -29,18 +26,16 @@ describe('pinnedVersion', () => {
     expect(pinnedVersion('1.0.0-rc.1')).toBe('1.0.0-rc.1')
   })
 
-  it('reads the version from the archive name of a raw GitHub pin', () => {
-    expect(pinnedVersion(archive('0.3.4'))).toBe('0.3.4')
-    expect(pinnedVersion(archive('0.4.0-beta.2'))).toBe('0.4.0-beta.2')
+  it('refuses an archive URL even when its file name names a version', () => {
+    expect(() => pinnedVersion(RAW_ARCHIVE)).toThrow('"https://raw.githubusercontent.com/')
+    expect(() => pinnedVersion(RAW_ARCHIVE)).toThrow('pin exactly the npm version')
   })
 
   it('refuses a range or any other form', () => {
     for (const specifier of [
       '^1.0.0', '~0.1.15', '>=0.1.15', '0.1', '*', 'latest', 'v0.1.15', 'workspace:*',
-      'npm:@vibedev-si/dsh-ecosystem@0.1.15', 'github:VibeDev-Si/dsh-vibedev',
+      'npm:@vibedev-si/dsh-ecosystem@0.1.15', 'github:VibeDev-Si/dsh-vibedev', 'file:C:/local/plugin.tgz',
       'https://example.com/vibedev-si-dsh-vibedev-0.3.4.tgz',
-      `http://raw.githubusercontent.com/VibeDev-Si/dsh-vibedev/${SHA}/bundled/vibedev-si-dsh-vibedev-0.3.4.tgz`,
-      `https://raw.githubusercontent.com/VibeDev-Si/dsh-vibedev/${SHA}/bundled/plugin.tgz`,
     ]) {
       expect(() => pinnedVersion(specifier), specifier).toThrow('pin exactly')
     }
@@ -51,10 +46,10 @@ describe('bundledPluginPins', () => {
   it('lists the @vibedev-si dependencies a manifest declares', () => {
     expect(bundledPluginPins(CLI, {
       dependencies: {
-        '@vibedev/dsh-defaults': 'workspace:*', [ACCOUNT]: archive('0.3.4'), [ECOSYSTEM]: '0.1.15', commander: '^15.0.0',
+        '@vibedev/dsh-defaults': 'workspace:*', [ACCOUNT]: '0.3.4', [ECOSYSTEM]: '0.1.15', commander: '^15.0.0',
       },
       devDependencies: { '@vibedev-si/dsh-other': '^1.0.0' },
-    })).toEqual([pin(CLI, archive('0.3.4')), pin(CLI, '0.1.15', ECOSYSTEM)])
+    })).toEqual([pin(CLI, '0.3.4'), pin(CLI, '0.1.15', ECOSYSTEM)])
   })
 
   it('lists nothing for a manifest without dependencies', () => {
@@ -89,7 +84,7 @@ describe('compareVersions', () => {
 
 describe('bundledPluginVerdict', () => {
   it('passes a plugin pinned to npm latest in every file', () => {
-    expect(bundledPluginVerdict(ACCOUNT, [pin(CLI, archive('0.3.4')), pin(DEFAULTS, archive('0.3.4'))], { version: '0.3.4' }))
+    expect(bundledPluginVerdict(ACCOUNT, [pin(CLI, '0.3.4'), pin(DEFAULTS, '0.3.4')], { version: '0.3.4' }))
       .toEqual({ name: ACCOUNT, pinned: '0.3.4', latest: '0.3.4', ok: true, problems: [] })
   })
 
@@ -106,7 +101,7 @@ describe('bundledPluginVerdict', () => {
   })
 
   it('fails a package pinned to different versions in different files', () => {
-    const verdict = bundledPluginVerdict(ACCOUNT, [pin(CLI, archive('0.3.4')), pin(DEFAULTS, archive('0.3.3'))], { version: '0.3.4' })
+    const verdict = bundledPluginVerdict(ACCOUNT, [pin(CLI, '0.3.4'), pin(DEFAULTS, '0.3.3')], { version: '0.3.4' })
     expect(verdict.ok).toBe(false)
     expect(verdict.pinned).toBe('0.3.3, 0.3.4')
     expect(verdict.problems).toContain(`pinned to different versions: 0.3.4 in ${CLI}, 0.3.3 in ${DEFAULTS}`)
@@ -119,12 +114,19 @@ describe('bundledPluginVerdict', () => {
     expect(verdict.problems).toEqual([expect.stringMatching(new RegExp(`^${CLI}: .*pin exactly`))])
   })
 
+  it('fails an archive pin and still reports the exact pin beside it', () => {
+    const verdict = bundledPluginVerdict(ACCOUNT, [pin(CLI, '0.3.4'), pin(DEFAULTS, RAW_ARCHIVE)], { version: '0.3.4' })
+    expect(verdict.ok).toBe(false)
+    expect(verdict.pinned).toBe(`0.3.4, ${RAW_ARCHIVE}`)
+    expect(verdict.problems).toEqual([expect.stringMatching(new RegExp(`^${DEFAULTS}: .*pin exactly the npm version`))])
+  })
+
   it('orders prerelease pins against npm latest by semver precedence', () => {
-    expect(bundledPluginVerdict(ACCOUNT, [pin(CLI, archive('0.3.4-rc.1'))], { version: '0.3.4' }).problems)
+    expect(bundledPluginVerdict(ACCOUNT, [pin(CLI, '0.3.4-rc.1')], { version: '0.3.4' }).problems)
       .toEqual(['0.3.4-rc.1 is older than npm latest 0.3.4; bump the pin'])
-    expect(bundledPluginVerdict(ACCOUNT, [pin(CLI, archive('1.0.0-beta.11'))], { version: '1.0.0-beta.2' }).problems)
+    expect(bundledPluginVerdict(ACCOUNT, [pin(CLI, '1.0.0-beta.11')], { version: '1.0.0-beta.2' }).problems)
       .toEqual(['1.0.0-beta.11 is newer than npm latest 1.0.0-beta.2; publish it to npm first'])
-    expect(bundledPluginVerdict(ACCOUNT, [pin(CLI, archive('1.0.0-beta.11'))], { version: '1.0.0-beta.11' }).ok).toBe(true)
+    expect(bundledPluginVerdict(ACCOUNT, [pin(CLI, '1.0.0-beta.11')], { version: '1.0.0-beta.11' }).ok).toBe(true)
   })
 
   it('fails when npm latest could not be read', () => {

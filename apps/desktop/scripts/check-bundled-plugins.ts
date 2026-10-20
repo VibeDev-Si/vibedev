@@ -3,8 +3,8 @@
  *
  * The bundled copy of an application-owned plugin is the floor a profile copy can only raise, so users who never update
  * a plugin themselves run the version this check approves. Every `@vibedev-si/*` entry of `dependencies` in the
- * manifests below must pin one exact version (a semantic version, or a raw.githubusercontent.com archive whose file name
- * ends in `-<version>.tgz`), the same in every manifest, equal to the `latest` dist-tag on registry.npmjs.org.
+ * manifests below must pin one exact npm version, the same in every manifest, equal to the `latest` dist-tag on
+ * registry.npmjs.org. The plugin repositories are private, so a Git or archive URL cannot be installed anonymously.
  * It prints one line per package and exits 1 when any package fails or npm cannot be read.
  *
  * Only Node built-ins are imported: the release workflow runs it before any `pnpm install`.
@@ -36,8 +36,6 @@ const SEMVER = new RegExp([
   String.raw`(?:-(${PRERELEASE_IDENTIFIER}(?:\.${PRERELEASE_IDENTIFIER})*))?`,
   String.raw`(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$`,
 ].join(''))
-/** The leftmost `-<major>.<minor>.<patch>…` before `.tgz` in an npm-pack archive name; the capture is validated by {@link SEMVER}. */
-const ARCHIVE_VERSION = /-(\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.+-]*)?)\.tgz$/
 
 /** One `@vibedev-si/*` dependency as one manifest declares it. */
 export interface BundledPluginPin {
@@ -68,9 +66,9 @@ export interface BundledPluginVerdict {
 
 /**
  * Read the exact version a dependency specifier pins.
- * @param specifier - A semantic version, or a raw.githubusercontent.com archive URL whose file name ends in `-<version>.tgz`.
+ * @param specifier - An exact npm version (a semantic version).
  * @returns The pinned semantic version.
- * @throws Error mentioning "pin exactly" for a range, tag, protocol alias, other host or archive without a version.
+ * @throws Error mentioning "pin exactly" for a range, tag, protocol alias, URL or path.
  */
 export function pinnedVersion(specifier: string): string {
   const version = exactVersion(specifier)
@@ -220,17 +218,11 @@ async function npmLatest(name: string): Promise<NpmLatest> {
 }
 
 function exactVersion(specifier: string): string | undefined {
-  if (SEMVER.test(specifier)) return specifier
-  if (!URL.canParse(specifier)) return undefined
-  const url = new URL(specifier)
-  if (url.protocol !== 'https:' || url.hostname !== 'raw.githubusercontent.com' || url.search !== '' || url.hash !== '') return undefined
-  const version = ARCHIVE_VERSION.exec(url.pathname.slice(url.pathname.lastIndexOf('/') + 1))?.[1]
-  return version !== undefined && SEMVER.test(version) ? version : undefined
+  return SEMVER.test(specifier) ? specifier : undefined
 }
 
 function notExact(specifier: string): string {
-  return `"${specifier}" is not an exact pin; pin exactly: a version such as 0.1.15, `
-    + 'or a raw.githubusercontent.com archive whose file name ends in -<version>.tgz'
+  return `"${specifier}" is not an exact pin; pin exactly the npm version, such as 0.1.15`
 }
 
 function parseVersion(version: string): { readonly core: readonly string[]; readonly prerelease: readonly string[] } {

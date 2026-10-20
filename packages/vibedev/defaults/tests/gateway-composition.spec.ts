@@ -5,9 +5,9 @@ import { promisify } from 'node:util'
 import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
 
-/** The account plugin version the defaults pin (the archive name in the immutable tarball URL). */
+/** The exact npm version of the account plugin the defaults pin. */
 const manifest = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')) as { dependencies: Record<string, string> }
-const pinned = /vibedev-si-dsh-vibedev-([0-9A-Za-z.-]+)\.tgz$/u.exec(manifest.dependencies['@vibedev-si/dsh-vibedev'] ?? '')?.[1]
+const pinned = manifest.dependencies['@vibedev-si/dsh-vibedev']
 
 describe('American production default real composition', () => {
   it('starts signed out without reading historical state and uses the new account for catalog, search and cancellable SSE', async () => {

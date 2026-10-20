@@ -35,6 +35,8 @@ const REPOSITORY_ROOT = resolve(APP_ROOT, '..', '..')
 
 const REQUIRED_DEPENDENCY_SECTIONS = ['dependencies', 'peerDependencies'] as const
 const OPTIONAL_DEPENDENCY_SECTION = 'optionalDependencies'
+/** An exact npm version: no range, tag, URL or path can name the built-in account plugin. */
+const EXACT_VERSION = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/
 
 /** Packed package information needed to form the local Desktop closure. */
 export interface PackedDesktopPackage {
@@ -120,30 +122,26 @@ function record(value: unknown): Record<string, unknown> | undefined {
 }
 
 /**
- * Verify the checked-in account archive against the immutable source pin and lockfile before adding it to the local runtime.
+ * Verify the checked-in account archive against the CLI anchor's exact npm version and the lockfile's registry
+ * integrity for that version before adding it to the local runtime.
  * @param available - Prepared archives indexed by package name.
- * @param specifier - The exact account dependency declared by the CLI anchor.
- * @param lockfile - Repository lockfile text containing its SHA-512 integrity.
+ * @param specifier - The account dependency declared by the CLI anchor; it must be an exact npm version.
+ * @param lockfile - Repository lockfile text containing the registry SHA-512 integrity of that version.
  */
 export function assertPinnedDesktopAccountPackage(
   available: ReadonlyMap<string, PackedDesktopPackage>,
   specifier: string,
   lockfile: string,
 ): void {
-  const fixedArchive = new RegExp([
-    '^https://raw\\.githubusercontent\\.com/VibeDev-Si/dsh-vibedev/[0-9a-f]{40}/bundled/',
-    'vibedev-si-dsh-vibedev-[0-9A-Za-z.-]+\\.tgz$',
-  ].join(''))
-  if (!fixedArchive.test(specifier)) throw new Error('desktop package set: account source pin must be immutable')
+  if (!EXACT_VERSION.test(specifier)) throw new Error('desktop package set: account pin must be an exact npm version')
   const packed = available.get(ACCOUNT_PACKAGE)
   if (packed === undefined) throw new Error('desktop package set: missing built-in account archive')
   const entry = record(record(record(yaml.load(lockfile))?.packages)?.[`${ACCOUNT_PACKAGE}@${specifier}`])
   const resolution = record(entry?.resolution)
-  if (entry === undefined || resolution?.tarball !== specifier || typeof entry.version !== 'string') {
+  if (typeof resolution?.integrity !== 'string') {
     throw new Error('desktop package set: account lockfile pin is missing or mismatched')
   }
-  if (packed.manifest.name !== ACCOUNT_PACKAGE || packed.manifest.version !== entry.version
-    || !specifier.endsWith(`/vibedev-si-dsh-vibedev-${entry.version}.tgz`)) {
+  if (packed.manifest.name !== ACCOUNT_PACKAGE || packed.manifest.version !== specifier) {
     throw new Error('desktop package set: account archive identity does not match its pin')
   }
   const integrity = `sha512-${createHash('sha512').update(readFileSync(packed.tarball)).digest('base64')}`
@@ -169,7 +167,7 @@ export function assertDesktopHostPackageFiles(files: readonly string[]): void {
  * Prepare a package set from release tarball directories.
  * @param inputs - Build-owned directories of prepared package archives.
  * @param output - Build-owned package-set destination.
- * @param accountPin - Optional immutable account source and lockfile used by production Desktop packaging.
+ * @param accountPin - Optional exact account version and lockfile used by production Desktop packaging.
  */
 export function prepareDesktopPackageSet(
   inputs: readonly string[],
