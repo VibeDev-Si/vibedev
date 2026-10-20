@@ -23,11 +23,16 @@
 # The DeepSeek account is the second account (the VibeDev account plugin, inserted by
 # @vibedev/dsh-defaults, is the main one): its entry moves up into the sidebar
 # foot's action row, leaving the bottom row to the VibeDev account, and the
-# product onboarding that follows a DeepSeek sign-in stays off.
+# product onboarding that follows a DeepSeek sign-in stays off. Its contact form
+# is VibeDev's site rather than DeepSeek's Feishu questionnaire, which would
+# receive the DeepSeek UID, version and device details: the second account's
+# menu has no feedback entry, and VibeDev's feedback lives in the VibeDev account
+# menu. A patch replaces the row's whole config, so every key is stated here.
 - id: ui-settings-account
   config:
     secondary: true
     onboarding: false
+    contactFormUrl: https://vibedev.studio/
 
 - insert:
     - id: vibedev-brand

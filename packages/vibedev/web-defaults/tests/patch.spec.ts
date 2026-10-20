@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
 import * as yaml from 'js-yaml'
 import { entryListSchema } from '@deepseek-ai/cordis-plugin-include'
+import { ContactConfig } from '@deepseek-ai/dsh-client-ui-settings-account/src/contact-config.ts'
 
 const root = fileURLToPath(new URL('..', import.meta.url))
 const webAppDir = resolve(root, '../../bundle/web-app')
@@ -145,10 +146,14 @@ describe('VibeDev Web defaults bundle', () => {
     expect([...(String(ours.personaPrefix) + String(ours.personaSuffix)).matchAll(/\{\{(\w+)\}\}/g)].map(match => match[1])).toEqual(['model'])
   })
 
-  it('makes the DeepSeek account the second account: a foot entry, without its product onboarding', () => {
-    expect(targeted.find(row => row.id === 'ui-settings-account')).toEqual({
-      id: 'ui-settings-account', config: { secondary: true, onboarding: false },
+  it('makes the DeepSeek account the second account: a foot entry, without its product onboarding or DeepSeek\'s questionnaire', () => {
+    const row = targeted.find(entry => entry.id === 'ui-settings-account')
+    expect(row).toEqual({
+      id: 'ui-settings-account', config: { secondary: true, onboarding: false, contactFormUrl: 'https://vibedev.studio/' },
     })
+    // The plugin's own schema accepts the address in place of its default, DeepSeek's Feishu form.
+    expect(ContactConfig(row?.config as Partial<ContactConfig>).contactFormUrl).toBe('https://vibedev.studio/')
+    expect(new URL(ContactConfig({}).contactFormUrl).hostname).toMatch(/\.feishu\.cn$/u)
   })
 
   it('only targets rows that dsh-web-app defines, so no patch is dropped with a warning', () => {

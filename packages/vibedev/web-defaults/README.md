@@ -33,6 +33,8 @@ Discover, the Plugins page tab that lists the plugins of plugin market indexes, 
 
 The Creator preset row `preset-cordis` is restated with its `tool-plugin-market` row switched off, because the mounted `pluginMarket` service would otherwise give Creator sessions the `plugin_market` tool. `tests/patch.spec.ts` keeps the restatement equal to `dsh-web-app`'s in every other field.
 
+The account UI row `ui-settings-account` makes the DeepSeek account the second account: `secondary: true` moves its entry into the sidebar foot and leaves Settings, feedback and API Key out of its menu, and `onboarding: false` keeps the product onboarding that follows a DeepSeek sign-in off. `contactFormUrl` is `https://vibedev.studio/` in place of the plugin's default, DeepSeek's Feishu questionnaire, which would receive the DeepSeek UID, the version and device details. The second account's menu shows no feedback entry, VibeDev's feedback lives in the VibeDev account menu, and VibeDev's site has no feedback page, so the address only keeps DeepSeek's form out of VibeDev. A patch replaces the row's whole config, so the three keys are stated together.
+
 <a id="model-experience"></a>
 ## Model Experience
 

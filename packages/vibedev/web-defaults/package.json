@@ -32,6 +32,7 @@
   "devDependencies": {
     "@deepseek-ai/cordis": "workspace:~",
     "@deepseek-ai/cordis-plugin-include": "workspace:~",
+    "@deepseek-ai/dsh-client-ui-settings-account": "workspace:*",
     "js-yaml": "^4.2.0"
   },
   "dsh": {

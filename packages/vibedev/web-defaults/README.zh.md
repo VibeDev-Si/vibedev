@@ -33,6 +33,8 @@ VibeDev 生态（`@vibedev-si/dsh-ecosystem`，在此处与 CLI 安装锚点精�
 
 Creator 预设行 `preset-cordis` 被完整重述，只把其中的 `tool-plugin-market` 行关闭，否则挂载的 `pluginMarket` 服务会让 Creator 会话获得 `plugin_market` 工具。`tests/patch.spec.ts` 保证重述的其余字段都与 `dsh-web-app` 一致。
 
+账号界面行 `ui-settings-account` 让 DeepSeek 账号成为第二个账号：`secondary: true` 把它的入口移到侧边栏底部，其菜单不含设置、意见反馈和 API Key；`onboarding: false` 关闭 DeepSeek 登录后的产品引导。`contactFormUrl` 设为 `https://vibedev.studio/`，取代该插件的默认值——DeepSeek 的飞书问卷，它会收到 DeepSeek UID、版本和设备信息。第二个账号的菜单不显示意见反馈入口，VibeDev 的反馈在 VibeDev 账号菜单中，VibeDev 网站也没有反馈页面，因此这个地址只是让 DeepSeek 的问卷不出现在 VibeDev 中。补丁会替换该行的全部配置，所以这三个键写在一起。
+
 <a id="model-experience"></a>
 ## 模型体验
 
