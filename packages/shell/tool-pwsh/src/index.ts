@@ -195,11 +195,15 @@ function toolAborted(): HarnessError {
   return error
 }
 
-/** A registered command: its id, the process once the starter spawned it, and the reason an outside kill gave. */
+/**
+ * A registered command: its id, the process once the starter spawned it, the reason an outside kill gave, and the
+ * failure the executor raised before a process existed.
+ */
 interface StartedJob {
   readonly id: JobId
   readonly process: () => ShellExecution | undefined
   readonly stopped: () => string | undefined
+  readonly startFailure: () => unknown
 }
 
 /** Canonical background-handle properties shared by the pwsh output union. */
@@ -283,6 +287,7 @@ export function apply(ctx: Context, config: Config = {}): void {
     const startJob = (registry: JobRegistry, args: PwshToolArgs, exec: ToolExecution, spec: ShellExecSpec): StartedJob => {
       let proc: ShellExecution | undefined
       let stopped: string | undefined
+      let startFailure: unknown
       const id = registry.start({
         kind: 'pwsh',
         label: args.command,
@@ -292,7 +297,12 @@ export function apply(ctx: Context, config: Config = {}): void {
         run: () => {
           const hooks = processJob(
             async (signal) => {
-              proc = await ctx.shell.execute({ ...spec, signal })
+              try {
+                proc = await ctx.shell.execute({ ...spec, signal })
+              } catch (error) {
+                startFailure = error
+                throw error
+              }
               return proc
             },
             started => processOutcome(started, escalationModes),
@@ -308,7 +318,7 @@ export function apply(ctx: Context, config: Config = {}): void {
           }
         },
       })
-      return { id, process: () => proc, stopped: () => stopped }
+      return { id, process: () => proc, stopped: () => stopped, startFailure: () => startFailure }
     }
     /** Wait on a registered foreground command until it settles or the timeout passes. */
     const waitOnJob = async (registry: JobRegistry, attached: StartedJob, exec: ToolExecution, spec: ShellExecSpec) => {
@@ -376,8 +386,11 @@ export function apply(ctx: Context, config: Config = {}): void {
       const process = attached.process()
       // No process was published: the starter failed before the spawn, and the
       // job's terminal detail is the failure the foreground projection would
-      // have rejected with.
-      if (process === undefined) throw new Error(view.detail)
+      // have rejected with. A structured failure keeps its code in the result.
+      if (process === undefined) {
+        const failure = attached.startFailure()
+        throw failure instanceof HarnessError ? failure : new Error(view.detail)
+      }
       const result = await process.result()
       const stopped = attached.stopped()
       return { ...canonicalPwshResult(result, spec.workdir), ...stopped !== undefined ? { stopped } : {} }

@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterAll, describe, expect, it, vi } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
-import { ToolCallId } from '@deepseek-ai/dsh-llm'
+import { HarnessError, ToolCallId } from '@deepseek-ai/dsh-llm'
 import { ShellExecutor } from '@deepseek-ai/dsh-shell'
 import type { ShellExecRequest, ShellExecSpec, ShellExecution, ShellProcess, ShellRunResult } from '@deepseek-ai/dsh-shell'
 import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
@@ -517,6 +517,27 @@ describe('bash tool', () => {
     const schema = ctx.tools.schemas()[0]!
     expect(Object.keys(schema.parameters.properties as Record<string, unknown>))
       .toContain('run_in_background')
+  })
+})
+
+describe('an executor failure before the process exists', () => {
+  it('keeps a structured failure and its code in the foreground result of a registered command', async () => {
+    const ctx = await setupWithJobs()
+    const failure = new HarnessError('the sandbox could not prepare write access', 'SANDBOX_GRANT_DENIED')
+    vi.spyOn(ctx.shell, 'execute').mockRejectedValue(failure)
+    const result = await call(ctx, 'bash', { command: 'echo never', description: 'refused preparation' })
+    expect(result.isError).toBe(true)
+    expect(result.error).toEqual({ message: failure.message, info: { name: 'HarnessError', code: 'SANDBOX_GRANT_DENIED' } })
+    expect(text(result)).toBe(`Error: ${failure.message}`)
+    expect(ctx.jobs.list()).toEqual([])
+  })
+
+  it('reports any other failure by its message alone', async () => {
+    const ctx = await setupWithJobs()
+    vi.spyOn(ctx.shell, 'execute').mockRejectedValue(new Error('preparation exploded'))
+    const result = await call(ctx, 'bash', { command: 'echo never', description: 'failed preparation' })
+    expect(result.error).toEqual({ message: 'preparation exploded' })
+    expect(ctx.jobs.list()).toEqual([])
   })
 })
 

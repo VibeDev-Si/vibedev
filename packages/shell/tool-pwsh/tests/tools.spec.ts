@@ -16,7 +16,7 @@ import { Context } from '@deepseek-ai/cordis'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve as resolvePath } from 'node:path'
-import { ToolCallId } from '@deepseek-ai/dsh-llm'
+import { HarnessError, ToolCallId } from '@deepseek-ai/dsh-llm'
 import SystemPrompt, { renderPrompt } from '@deepseek-ai/dsh-system-prompt'
 import ToolRuntime, { TOOL_ABORTED, TOOL_ABORTED_BEFORE_DISPATCH } from '@deepseek-ai/dsh-tools'
 import LocalJobRegistry from '@deepseek-ai/dsh-jobs-local'
@@ -801,6 +801,27 @@ describe('sandbox escalation through ctx.approval', () => {
     ctx.approval.request = () => Promise.resolve('rogue' as ApprovalOutcome)
     const result = await call(ctx, 'pwsh', escalate, sandboxAgent())
     expect(text(result)).toContain('unreachable variant in EscalationOutcome')
+  })
+})
+
+describe('an executor failure before the process exists', () => {
+  it('keeps a structured failure and its code in the foreground result of a registered command', async () => {
+    const { ctx, bash } = await setupWithJobs()
+    const failure = new HarnessError('the sandbox could not prepare write access', 'SANDBOX_GRANT_DENIED')
+    vi.spyOn(bash, 'execute').mockRejectedValue(failure)
+    const result = await call(ctx, 'pwsh', { command: 'Write-Output never', description: 'refused preparation' })
+    expect(result.isError).toBe(true)
+    expect(result.error).toEqual({ message: failure.message, info: { name: 'HarnessError', code: 'SANDBOX_GRANT_DENIED' } })
+    expect(text(result)).toBe(`Error: ${failure.message}`)
+    expect(ctx.jobs.list()).toEqual([])
+  })
+
+  it('reports any other failure by its message alone', async () => {
+    const { ctx, bash } = await setupWithJobs()
+    vi.spyOn(bash, 'execute').mockRejectedValue(new Error('preparation exploded'))
+    const result = await call(ctx, 'pwsh', { command: 'Write-Output never', description: 'failed preparation' })
+    expect(result.error).toEqual({ message: 'preparation exploded' })
+    expect(ctx.jobs.list()).toEqual([])
   })
 })
 
