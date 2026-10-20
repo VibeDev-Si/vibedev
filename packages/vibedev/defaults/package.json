@@ -21,7 +21,7 @@
   ],
   "license": "UNLICENSED",
   "dependencies": {
-    "@vibedev-si/dsh-vibedev": "https://raw.githubusercontent.com/VibeDev-Si/dsh-vibedev/dca322d3772ba1ee14aabd44cdf7b84330b45023/bundled/vibedev-si-dsh-vibedev-0.3.4.tgz"
+    "@vibedev-si/dsh-vibedev": "https://raw.githubusercontent.com/VibeDev-Si/dsh-vibedev/7f417173371413e2b5a1b2ec8c50f8c50411d00a/bundled/vibedev-si-dsh-vibedev-0.3.5.tgz"
   },
   "peerDependencies": {
     "@deepseek-ai/cordis": "workspace:~"
