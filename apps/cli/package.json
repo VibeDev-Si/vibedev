@@ -89,7 +89,7 @@
     "@deepseek-ai/dsh-workflow-ptc": "workspace:*",
     "@vibedev/dsh-defaults": "workspace:*",
     "@vibedev/dsh-web-defaults": "workspace:*",
-    "@vibedev-si/dsh-vibedev": "0.3.5",
+    "@vibedev-si/dsh-vibedev": "0.3.6",
     "@vibedev-si/dsh-ecosystem": "0.1.18",
     "@deepseek-ai/schemastery": "workspace:~",
     "commander": "^15.0.0",
