@@ -131,3 +131,19 @@ export const EXPLICIT_ACCESS_W_SIZE = 48
 export const TRUSTEE_W_OFFSET = 16
 /** x64 offset of ptstrName inside TRUSTEE_W. */
 export const TRUSTEE_W_PTSTRNAME_OFFSET = 24
+/** NTSTATUS a process ends with when a DLL initializer fails while Windows loads the process, before its own code runs. */
+export const STATUS_DLL_INIT_FAILED = 0xC0000142
+/** GetStdHandle/SetStdHandle selector for standard input. */
+export const STD_INPUT_HANDLE = -10
+/** GetStdHandle/SetStdHandle selector for standard output. */
+export const STD_OUTPUT_HANDLE = -11
+/** GetStdHandle/SetStdHandle selector for standard error. */
+export const STD_ERROR_HANDLE = -12
+/** ShowWindow command that hides the window. */
+export const SW_HIDE = 0
+/** ALLOC_CONSOLE_MODE value that allocates a console session without a window. */
+export const ALLOC_CONSOLE_MODE_NO_WINDOW = 2
+/** ALLOC_CONSOLE_RESULT value: the process attached to an existing console session inherited from its parent. */
+export const ALLOC_CONSOLE_RESULT_EXISTING_CONSOLE = 2
+/** ALLOC_CONSOLE_OPTIONS byte size: mode at 0 (4 bytes), useShowWindow BOOL at 4, showWindow WORD at 8, 2 bytes padding. */
+export const ALLOC_CONSOLE_OPTIONS_SIZE = 12

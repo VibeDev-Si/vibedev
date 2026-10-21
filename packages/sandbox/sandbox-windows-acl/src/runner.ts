@@ -37,6 +37,14 @@
  * CreateProcessAsUserW, verified empirically). Read-only leaves the ambient
  * temp entries untouched (writes there are denied anyway).
  *
+ * Console: before it builds the token, the runner gives the child a console
+ * to share (`prepareRunnerConsole`). A runner started without one, as under
+ * the Desktop app, creates a windowless console where Windows offers
+ * AllocConsoleWithOptions and keeps its standard handles; it registers its
+ * CTRL+C handling afterwards, because an allocation resets it. A child that
+ * ends with STATUS_DLL_INIT_FAILED keeps that exit code, and the runner adds
+ * one `windows-acl-run hint: ` line to stderr (`childExitHint`).
+ *
  * Failure contract: every runner-side failure (bad args, missing
  * directories, token/grant/spawn errors) prints `windows-acl-run: <detail>`
  * to stderr and exits 127 — the seam's RUNNER_FAILURE_RULES matches that
@@ -48,10 +56,13 @@
 
 import { SUBPROCESS_CONTROL_ENV, SUBPROCESS_CONTROL_FD } from '@deepseek-ai/dsh-subprocess/control'
 import { closeSync, existsSync, mkdtempSync, rmSync, statSync } from 'node:fs'
+import { release } from 'node:os'
 import { join } from 'node:path'
 
+import { prepareRunnerConsole } from './console.ts'
 import { win32 } from './ffi.ts'
 import { AclGrantDeniedError, AclSandbox, aclGrantDeniedGuidance, assertTempRootOutsideWorkspace } from './index.ts'
+import { childExitHint } from './runner-failure.ts'
 import { tempWriteSid, workspaceWriteSid } from './workspace-sid.ts'
 
 const RUNNER_SIGNATURE = 'windows-acl-run'
@@ -134,12 +145,7 @@ async function main(): Promise<number> {
   }
 
   const api = await win32()
-  // Ignore this process's own CTRL+C: the confined child (same console) keeps
-  // handling its own; the runner must survive to revoke grants and mirror the
-  // child's exit code.
-  if (api.setConsoleCtrlHandler(null, 1) === 0) {
-    fail(`SetConsoleCtrlHandler failed (Win32 ${api.getLastError()})`)
-  }
+  const runnerConsole = prepareRunnerConsole(api)
 
   let ownedTempDir: string | undefined
   let sandbox: AclSandbox | undefined
@@ -199,6 +205,8 @@ async function main(): Promise<number> {
     })
     if (process.env[SUBPROCESS_CONTROL_ENV] === 'pipe') closeSync(SUBPROCESS_CONTROL_FD)
     const result = await child.wait()
+    const hint = childExitHint(result.exitCode, { console: runnerConsole, windowsRelease: release() })
+    if (hint !== undefined) process.stderr.write(`${hint}\n`)
     return result.exitCode
   } finally {
     // Cleanup failures must not mask the child's exit code: report and keep going.

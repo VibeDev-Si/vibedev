@@ -84,6 +84,14 @@ export interface Win32Bindings extends Win32ProcessBindings {
   getTempPathW(length: number, buffer: Buffer): number
   setEnvironmentVariableW(name: string, value: string): number
   setConsoleCtrlHandler(handler: null, add: number): number
+  /** Returns the console input code page, or 0 when this process has no console. */
+  getConsoleCP(): number
+  setStdHandle(stdHandle: number, handle: NativePtr): number
+  /**
+   * AllocConsoleWithOptions(options, result), returning its HRESULT. Undefined where kernel32 lacks the export, which
+   * Windows adds in Windows 11 24H2 (build 26100).
+   */
+  allocConsoleWithOptions: ((options: Buffer, result: Buffer) => number) | undefined
   createFileW(
     fileName: string,
     desiredAccess: number,
@@ -228,6 +236,32 @@ export function sameSidAt(
   return true
 }
 
+/** The loaded libraries and stdcall binder that `extendWin32ProcessBindings` passes to its callback. */
+type BindingContext = Parameters<Parameters<typeof extendWin32ProcessBindings>[0]>[0]
+
+/**
+ * Bind a kernel32 export that only newer Windows releases have. Koffi throws when a library lacks the export, so the
+ * name is looked up with GetProcAddress first.
+ * @param context - the loaded kernel32 and the stdcall binder.
+ * @param name - the export name.
+ * @param result - the return type.
+ * @param args - the parameter types.
+ * @returns the bound function, or undefined where kernel32 lacks the export.
+ */
+export function bindOptionalKernel32Export(
+  context: Pick<BindingContext, 'kernel32' | 'bind'>,
+  name: string,
+  result: Parameters<BindingContext['bind']>[2],
+  args: Parameters<BindingContext['bind']>[3],
+): unknown {
+  const { kernel32, bind } = context
+  const { PVOID } = ffiTypes()
+  const getModuleHandleW = bind(kernel32, 'GetModuleHandleW', PVOID, ['str16']) as (moduleName: string) => NativePtr | null
+  const getProcAddress = bind(kernel32, 'GetProcAddress', PVOID, [PVOID, 'str']) as
+    (module: NativePtr | null, procName: string) => NativePtr | null
+  return isNullPtr(getProcAddress(getModuleHandleW('kernel32.dll'), name)) ? undefined : bind(kernel32, name, result, args)
+}
+
 let cached: Win32Bindings | undefined
 
 function bindings(): Win32Bindings {
@@ -265,6 +299,9 @@ function bindings(): Win32Bindings {
     getTempPathW: bind(kernel32, 'GetTempPathW', 'uint32', ['uint32', PVOID]),
     setEnvironmentVariableW: bind(kernel32, 'SetEnvironmentVariableW', 'int', ['str16', 'str16']),
     setConsoleCtrlHandler: bind(kernel32, 'SetConsoleCtrlHandler', 'int', [PVOID, 'int']),
+    getConsoleCP: bind(kernel32, 'GetConsoleCP', 'uint32', []),
+    setStdHandle: bind(kernel32, 'SetStdHandle', 'int', ['int', PVOID]),
+    allocConsoleWithOptions: bindOptionalKernel32Export({ kernel32, bind }, 'AllocConsoleWithOptions', 'int32', [PVOID, PVOID]),
     createFileW: bind(kernel32, 'CreateFileW', PVOID, [
       'str16', 'uint32', 'uint32', PVOID, 'uint32', 'uint32', PVOID,
     ]),
