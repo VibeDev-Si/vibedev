@@ -239,8 +239,25 @@ describe('spawn construction (pure, every platform)', () => {
     const { argv } = subprocess.specs[0]!
     expect(argv.slice(0, 5)).toEqual([expect.any(String), '-NoLogo', '-NoProfile', '-NonInteractive', '-Command'])
     expect(argv[5]).toBe(`${ENCODING_PREAMBLE}Write-Output 你好`)
-    expect(ENCODING_PREAMBLE).toContain('[Console]::OutputEncoding')
-    expect(ENCODING_PREAMBLE).toContain('$OutputEncoding')
+    // One line, so PowerShell error line numbers stay those of the command; the assignments run in FullLanguage only.
+    expect(ENCODING_PREAMBLE).toBe(
+      "if ($ExecutionContext.SessionState.LanguageMode -eq 'FullLanguage') { [Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false); "
+      + '$OutputEncoding = [System.Text.UTF8Encoding]::new($false) }; ',
+    )
+  })
+
+  it.skipIf(!hasPwsh)('pins UTF-8 output in FullLanguage and prints nothing in ConstrainedLanguage', () => {
+    const report = '"lang=$($ExecutionContext.SessionState.LanguageMode) out=$([Console]::OutputEncoding.WebName)"'
+    const full = spawnSync(resolvePwshPath(), ['-NoLogo', '-NoProfile', '-NonInteractive', '-Command', `${ENCODING_PREAMBLE}${report}`], { encoding: 'utf8' })
+    expect(full.stderr).toBe('')
+    expect(full.stdout.trim()).toBe('lang=FullLanguage out=utf-8')
+    // ConstrainedLanguage cannot create the encoding object; the guard keeps the preamble silent there.
+    const constrained = spawnSync(resolvePwshPath(), [
+      '-NoLogo', '-NoProfile', '-NonInteractive', '-Command',
+      `$ExecutionContext.SessionState.LanguageMode = 'ConstrainedLanguage'; ${ENCODING_PREAMBLE}"lang=$($ExecutionContext.SessionState.LanguageMode)"`,
+    ], { encoding: 'utf8' })
+    expect(constrained.stderr).toBe('')
+    expect(constrained.stdout.trim()).toBe('lang=ConstrainedLanguage')
   })
 
   it('reports both unread stderr and an asynchronous provider rejection exactly once', async () => {

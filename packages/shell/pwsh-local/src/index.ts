@@ -42,11 +42,15 @@ export const ENV_OVERRIDES = {
  * decodes output bytes as UTF-8, but Windows PowerShell 5.1 (the last-resort
  * executable fallback) writes the console/OEM code page by default, which
  * garbles non-ASCII output; pwsh 7 defaults to UTF-8 and is unaffected. The
- * statements ride on line 1 after `; ` separators so PowerShell error line
+ * assignments run only in FullLanguage mode: ConstrainedLanguage, which the
+ * Windows sandbox's read-only mode starts PowerShell in, cannot create the
+ * encoding object and would print an error for each assignment. The
+ * statement rides on line 1 before a `; ` separator so PowerShell error line
  * numbers stay accurate.
  */
 export const ENCODING_PREAMBLE =
-  '[Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false); $OutputEncoding = [System.Text.UTF8Encoding]::new($false); '
+  "if ($ExecutionContext.SessionState.LanguageMode -eq 'FullLanguage') { [Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false); "
+  + '$OutputEncoding = [System.Text.UTF8Encoding]::new($false) }; '
 
 /** Default SIGTERM→SIGKILL grace period (the `graceMs` config). */
 const DEFAULT_GRACE_MS = 3_000
