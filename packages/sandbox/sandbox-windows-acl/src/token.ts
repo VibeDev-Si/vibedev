@@ -108,8 +108,11 @@ export function makeWellKnownSid(api: Win32Bindings, type: number): NativePtr {
  * @param api - the binding table.
  * @param token - the restricted token to adjust (requires TOKEN_ADJUST_DEFAULT).
  * @param sidPtr - the restricting SID whose full-access ACE joins the default DACL.
+ * @param accessMask - the access the ACE grants.
  */
-export function setTokenDefaultDaclGrant(api: Win32Bindings, token: NativePtr, sidPtr: NativePtr): void {
+export function setTokenDefaultDaclGrant(
+  api: Win32Bindings, token: NativePtr, sidPtr: NativePtr, accessMask: number = abi.FILE_ALL_ACCESS,
+): void {
   const neededSlot = allocUint32()
   api.getTokenInformation(token, abi.TokenDefaultDacl, null, 0, neededSlot) // expected to fail with ERROR_INSUFFICIENT_BUFFER
   const needed = decodeUint32(neededSlot)
@@ -125,7 +128,7 @@ export function setTokenDefaultDaclGrant(api: Win32Bindings, token: NativePtr, s
   const newDaclSlot = allocPtrSlot()
   const result = api.setEntriesInAclW(
     1,
-    buildExplicitAccess(sidPtr, abi.GRANT_ACCESS, abi.FILE_ALL_ACCESS),
+    buildExplicitAccess(sidPtr, abi.GRANT_ACCESS, accessMask),
     currentDacl,
     newDaclSlot,
   )

@@ -28,6 +28,8 @@ export const FILE_DELETE_CHILD = 0x0040
 export const GRANT_MASK = (FILE_GENERIC_WRITE | DELETE | FILE_DELETE_CHILD) & ~STANDARD_RIGHTS_WRITE
 /** Full access used in the restricted token default DACL. */
 export const FILE_ALL_ACCESS = 0x1F01FF
+/** Generic full access; each new object maps it to its own type's full-access rights. */
+export const GENERIC_ALL = 0x10000000
 /** CreateRestrictedToken flag that disables maximum privileges. */
 export const DISABLE_MAX_PRIVILEGE = 0x1
 /** CreateRestrictedToken limited-user flag. */
@@ -36,6 +38,8 @@ export const LUA_TOKEN = 0x4
 export const WRITE_RESTRICTED = 0x8
 /** WELL_KNOWN_SID_TYPE value for Everyone. */
 export const WinWorldSid = 1
+/** TOKEN_INFORMATION_CLASS value for the token user. */
+export const TokenUser = 1
 /** TOKEN_INFORMATION_CLASS value for token groups. */
 export const TokenGroups = 2
 /** TOKEN_INFORMATION_CLASS value for the token default DACL. */
