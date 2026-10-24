@@ -1,7 +1,7 @@
 {
   "name": "@vibedev/dsh-defaults",
   "description": "VibeDev product defaults over dsh-base: no data uploads to DeepSeek, the model is told it runs in VibeDev, and the VibeDev account plugin leads beside the DeepSeek account",
-  "version": "0.2.1-rc.2",
+  "version": "0.2.1-rc.3",
   "type": "module",
   "main": "lib/index.js",
   "types": "lib/types/index.d.ts",
@@ -21,7 +21,7 @@
   ],
   "license": "UNLICENSED",
   "dependencies": {
-    "@vibedev-si/dsh-vibedev": "0.3.9"
+    "@vibedev-si/dsh-vibedev": "0.3.11"
   },
   "peerDependencies": {
     "@deepseek-ai/cordis": "workspace:~"

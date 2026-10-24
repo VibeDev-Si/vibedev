@@ -1,14 +1,29 @@
 /** DeepSeek `GET /models` listing: one authenticated request and per-entry decoding. */
-import { APP_IDENTITY, attributionHeaders, LlmError } from '@deepseek-ai/dsh-llm'
+import { attributionHeaders, LlmError } from '@deepseek-ai/dsh-llm'
 import type { ModelModality } from '@deepseek-ai/dsh-llm'
 import { timeoutOf } from '@deepseek-ai/dsh-timeout'
 
 const LISTED_MODALITIES = ['text', 'image'] as const satisfies readonly ModelModality[]
 
+/**
+ * VibeDev fork: the `client_requirements` key read from DeepSeek's listing. DeepSeek gates models on the DeepSeek
+ * Harness runtime version this build carries, which differs from the product name its requests report (`vibedev-app`).
+ */
+const REQUIREMENT_CLIENT = 'deepseek-harness'
+
 /** Code of a listing deadline's timeout reason; {@link requestModelListing} reports it as `TIMEOUT`. */
 export const LISTING_TIMEOUT = 'MODEL_LISTING_TIMEOUT'
 
-/** The requirement one listing entry declares under this client's product token. */
+/**
+ * The listing endpoint of a Messages root.
+ * @param baseURL - Messages `baseURL`.
+ * @returns `/models` at the origin of `baseURL`, the only origin that receives the route's credential.
+ */
+export function modelListingURL(baseURL: string): string {
+  return new URL('/models', new URL(baseURL).origin).href
+}
+
+/** The requirement one listing entry declares for the DeepSeek Harness runtime. */
 export type ClientRequirement =
   | { readonly kind: 'none' }
   | { readonly kind: 'min-version'; readonly version: string }
@@ -24,6 +39,8 @@ export interface ListedFacts {
   readonly maxOutputTokens?: number
   /** Messages system prompt mode, when declared; any value other than `in-history` reads as `leading-only`. */
   readonly systemPromptUpdate?: 'in-history' | 'leading-only'
+  /** Messages tool update mode, when declared; any value other than `in-history` or `addition-only` reads as `leading-only`. */
+  readonly toolUpdate?: 'in-history' | 'addition-only' | 'leading-only'
 }
 
 /** Declared capabilities, or why the Messages transport cannot drive the model. */
@@ -37,7 +54,7 @@ export interface ListingEntry {
   readonly id: string
   /** Display name, when the entry declares a non-empty one. */
   readonly name?: string
-  /** Requirement declared under `client_requirements[APP_IDENTITY.product]`. */
+  /** Requirement declared under `client_requirements['deepseek-harness']`. */
   readonly requirement: ClientRequirement
   /** Declared capabilities. */
   readonly capabilities: ListedCapabilities
@@ -75,7 +92,7 @@ function requirementOf(entry: Fields): ClientRequirement {
   if (entry.client_requirements === undefined) return { kind: 'none' }
   const requirements = fieldsOf(entry.client_requirements)
   if (requirements === undefined) return { kind: 'invalid' }
-  const declared = requirements[APP_IDENTITY.product]
+  const declared = requirements[REQUIREMENT_CLIENT]
   if (declared === undefined) return { kind: 'none' }
   const own = fieldsOf(declared)
   if (own === undefined) return { kind: 'invalid' }
@@ -97,14 +114,19 @@ function capabilitiesOf(entry: Fields): ListedCapabilities {
   if (contextWindow === false || maxOutputTokens === false) {
     return { usable: false, reason: 'declares an invalid context_window or max_output_tokens' }
   }
-  const update = messages.system_prompt_update
+  // `null` declares nothing, like an absent field, so a serializer that writes empty values as null keeps this build's knowledge.
+  const promptUpdate = messages.system_prompt_update ?? undefined
+  const toolUpdate = messages.tool_update ?? undefined
   return {
     usable: true,
     facts: {
       inputModalities: inputs,
       ...contextWindow === undefined ? {} : { contextWindow },
       ...maxOutputTokens === undefined ? {} : { maxOutputTokens },
-      ...update === undefined ? {} : { systemPromptUpdate: update === 'in-history' ? 'in-history' : 'leading-only' },
+      ...promptUpdate === undefined ? {} : { systemPromptUpdate: promptUpdate === 'in-history' ? 'in-history' : 'leading-only' },
+      ...toolUpdate === undefined ? {} : {
+        toolUpdate: toolUpdate === 'in-history' || toolUpdate === 'addition-only' ? toolUpdate : 'leading-only',
+      },
     },
   }
 }
