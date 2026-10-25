@@ -566,6 +566,36 @@ describe('PluginManagerController', () => {
     await vi.waitFor(() => { expect(state().notice).toEqual({ kind: 'failed', action: 'uninstall', code: 'not-removable', reason: '', packageName: BUNDLE.name, seq: 1 }) })
   })
 
+  it('asks before restoring a built-in plugin\'s shipped version and names a failure as a restore', async () => {
+    const BUILT_IN: BundleInfo = {
+      ...BUNDLE, name: '@vibedev-si/dsh-vibedev', availability: 'installation', readOnlyReason: 'application-owned',
+      application: { shipped: '0.3.11', local: '0.4.2', selected: 'profile' },
+    }
+    const { plugins, face, state, controller, track } = bench({ listBundles: vi.fn(() => Promise.resolve(ok([BUILT_IN]))) })
+    await controller.load()
+    face.uninstall(BUILT_IN.name)
+    expect(state().confirm).toEqual({ action: 'restore', packageName: BUILT_IN.name })
+    face.confirm()
+    await vi.waitFor(() => { expect(plugins.removeBundle).toHaveBeenCalledExactlyOnceWith(BUILT_IN.name) })
+    // Restoring removes no plugin, so no uninstall is counted.
+    expect(track).not.toHaveBeenCalled()
+    await vi.waitFor(() => { expect(state().busy).toEqual([]) })
+    plugins.removeBundle.mockResolvedValueOnce(ok({ ...failed(), stage: 'remove', error: { code: 'application-owned' } }) as never)
+    face.uninstall(BUILT_IN.name)
+    face.confirm()
+    await vi.waitFor(() => {
+      expect(state().notice).toEqual({ kind: 'failed', action: 'restore', code: 'application-owned', reason: '', packageName: BUILT_IN.name, seq: 1 })
+    })
+  })
+
+  it('shows a built-in plugin the profile does not select as on while its rows run', () => {
+    const application = { shipped: '0.3.11', selected: 'installation' as const }
+    const view = packageView({ ...BUNDLE, enabled: false, readOnlyReason: 'application-owned', application }, PLUGINS)
+    expect(view).toMatchObject({ enabled: true, application })
+    // An ordinary bundle the profile does not select stays off whatever its rows' ids answer.
+    expect(packageView({ ...BUNDLE, enabled: false }, PLUGINS).enabled).toBe(false)
+  })
+
   it('switches rows under their own busy keys and reports what the Host said', async () => {
     const gate = deferred<ReturnType<typeof ok<ChangeResult>>>()
     const { plugins, face, state, controller } = bench({

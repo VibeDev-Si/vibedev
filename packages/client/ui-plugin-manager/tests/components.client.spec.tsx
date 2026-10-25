@@ -2168,6 +2168,56 @@ describe('PluginManagerPage', () => {
     }
   })
 
+  it('shows a built-in plugin as built in, without a switch or uninstall, and locks its rows', () => {
+    const title = 'VibeDev account'
+    const { actions } = renderTab({
+      packages: [pkg({
+        name: '@vibedev-si/dsh-vibedev', meta: { title }, availability: 'installation', installed: false, removable: false,
+        readOnlyReason: 'application-owned', application: { shipped: '0.3.11', selected: 'installation' }, rows: [row({ moduleName: '@vibedev-si/dsh-vibedev', readOnlyReason: 'application-owned' })],
+      })],
+    })
+    const card = document.querySelector('[data-plugin-package="@vibedev-si/dsh-vibedev"]') as HTMLElement
+    expect(within(card).getByText(en.statusBuiltIn)).toBeTruthy()
+    expect(within(card).queryByRole('switch')).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: en.openDetail.replace('{name}', title) }))
+    const detail = document.querySelector('[data-plugin-detail]') as HTMLElement
+    expect(within(detail).getByText(en.statusBuiltIn)).toBeTruthy()
+    expect(within(detail).getByText(en.reasonApplicationOwned)).toBeTruthy()
+    expect(within(detail).queryByRole('switch', { name: en.enableToggle.replace('{name}', title) })).toBeNull()
+    expect(within(detail).queryByRole('button', { name: en.uninstallLabel.replace('{name}', title) })).toBeNull()
+    expect(within(detail).queryByRole('button', { name: en.restoreBuiltInLabel.replace('{name}', title) })).toBeNull()
+    const locked = within(detail).getByRole('switch', { name: en.partToggle.replace('{name}', '@vibedev-si/dsh-vibedev') })
+    expect(locked).toHaveProperty('disabled', true)
+    expect(locked.getAttribute('title')).toBe(en.reasonApplicationOwned)
+    expect(actions.setEnabled).not.toHaveBeenCalled()
+  })
+
+  it('offers restoring the built-in version instead of uninstall while the profile holds a newer copy', () => {
+    const title = 'VibeDev account'
+    const { actions } = renderTab({
+      packages: [pkg({
+        name: '@vibedev-si/dsh-vibedev', meta: { title }, availability: 'installation', installed: true, removable: true,
+        version: '0.4.2', readOnlyReason: 'application-owned', application: { shipped: '0.3.11', local: '0.4.2', selected: 'profile' },
+      })],
+    })
+    fireEvent.click(screen.getByRole('button', { name: en.openDetail.replace('{name}', title) }))
+    const detail = document.querySelector('[data-plugin-detail]') as HTMLElement
+    expect(within(detail).queryByRole('button', { name: en.uninstallLabel.replace('{name}', title) })).toBeNull()
+    fireEvent.click(within(detail).getByRole('button', { name: en.restoreBuiltInLabel.replace('{name}', title) }))
+    expect(actions.uninstall).toHaveBeenCalledExactlyOnceWith('@vibedev-si/dsh-vibedev')
+  })
+
+  it('confirms a restore by the package\'s title', () => {
+    const { actions } = renderTab({
+      packages: [pkg({ name: '@vibedev-si/dsh-vibedev', readOnlyReason: 'application-owned' })],
+      confirm: { action: 'restore', packageName: '@vibedev-si/dsh-vibedev' },
+    })
+    expect(screen.getByRole('dialog', { name: en.confirmRestoreTitle.replace('{name}', '@vibedev-si/dsh-vibedev') })).toBeTruthy()
+    expect(screen.getByText(en.confirmRestoreDescription)).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: en.confirmRestore }))
+    expect(actions.confirm).toHaveBeenCalledTimes(1)
+  })
+
   it('confirms an uninstall by the package\'s title and runs the action through it', () => {
     const { actions, set } = renderTab({
       packages: [pkg(), pkg({ name: 'dsh-other' })],

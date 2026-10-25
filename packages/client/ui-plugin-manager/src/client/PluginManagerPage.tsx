@@ -26,7 +26,7 @@ import { rowConfigKey, type OfficialItem } from './config-ledger.ts'
 import { INSTALL_GIT_EXAMPLE, INSTALL_PATH_EXAMPLE, type PluginManagerLocaleKey } from './locales.ts'
 import {
   asksMirror, githubRecoveryRegistry, isInstallPending, offeredRegistries, rowKey,
-  type InstallInputError, type InstallState, type InstallSubject, type PackageRow, type PackageView,
+  type ConfirmState, type InstallInputError, type InstallState, type InstallSubject, type PackageRow, type PackageView,
   type PluginManagerFace, type RegistryChoice,
 } from './manager-store.ts'
 import { managementText, noticeText, packageText, registryText, restartText, rowText, type Translate } from './presentation.ts'
@@ -436,6 +436,11 @@ function EnableSwitch({ pkg, title, t, busy, onSetEnabled }: {
   )
 }
 
+/** Whether the application ships the package as part of itself: no switch, no uninstall, only a restore of its own copy. */
+function builtIn(pkg: PackageView): boolean {
+  return pkg.readOnlyReason === 'application-owned'
+}
+
 /** The status one card carries: running, off, or a problem the Host reported. */
 function packageStatus(pkg: PackageView): 'running' | 'disabled' | 'problem' {
   if (pkg.error !== undefined) return 'problem'
@@ -557,6 +562,7 @@ function PackageCard({ pkg, t, resolveText, busy, highlighted, onOpen, onSetEnab
         icon={<PackageArtwork key={pkg.meta?.icon} src={pkg.meta?.icon} />}
         tags={(
           <>
+            {builtIn(pkg) ? <Tag className={css.statusTag} tone="neutral">{t('statusBuiltIn')}</Tag> : null}
             {beta ? <Tag className={css.statusTag} tone="info">{t('statusBeta')}</Tag> : null}
             {status === 'problem' ? <Tag className={css.statusTag} tone="danger">{t('statusProblem')}</Tag> : null}
             {pkg.availability === 'missing' ? <Tag className={css.statusTag}>{t(pkg.installed ? 'statusMissingFiles' : 'statusNotInstalled')}</Tag> : null}
@@ -564,7 +570,7 @@ function PackageCard({ pkg, t, resolveText, busy, highlighted, onOpen, onSetEnab
           </>
         )}
         description={description}
-        end={<EnableSwitch pkg={pkg} title={title} t={t} busy={busy} onSetEnabled={onSetEnabled} />}
+        {...builtIn(pkg) ? {} : { end: <EnableSwitch pkg={pkg} title={title} t={t} busy={busy} onSetEnabled={onSetEnabled} /> }}
       />
       <MetadataError error={pkg.meta?.error} t={t} />
     </li>
@@ -739,22 +745,31 @@ function PackageDetail({
                 {t('update')}
               </Button>
             ) : null}
-            {pkg.installed || pkg.removable
-              ? (
-                <Button
-                  variant="outline"
-                  size="sm"
-                  className={css.danger}
-                  icon={<IconTrashOutlineRegular size={13} />}
-                  aria-label={t('uninstallLabel', { name: title })}
-                  disabled={busy || !pkg.removable || pkg.readOnlyReason !== undefined}
-                  onClick={onUninstall}
-                >
-                  {t('uninstall')}
-                </Button>
-              )
-              : null}
-            <EnableSwitch pkg={pkg} title={title} t={t} busy={busy} onSetEnabled={onSetEnabled} />
+            {builtIn(pkg)
+              ? pkg.removable
+                ? (
+                  <Button variant="outline" size="sm" icon={<IconRefreshOutlineRegular size={13} />}
+                    aria-label={t('restoreBuiltInLabel', { name: title })} disabled={busy} onClick={onUninstall}>
+                    {t('restoreBuiltIn')}
+                  </Button>
+                )
+                : null
+              : pkg.installed || pkg.removable
+                ? (
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    className={css.danger}
+                    icon={<IconTrashOutlineRegular size={13} />}
+                    aria-label={t('uninstallLabel', { name: title })}
+                    disabled={busy || !pkg.removable || pkg.readOnlyReason !== undefined}
+                    onClick={onUninstall}
+                  >
+                    {t('uninstall')}
+                  </Button>
+                )
+                : null}
+            {builtIn(pkg) ? null : <EnableSwitch pkg={pkg} title={title} t={t} busy={busy} onSetEnabled={onSetEnabled} />}
           </div>
         )}
       />
@@ -762,6 +777,7 @@ function PackageDetail({
         <div className={css.titleRow}>
           <h3 className={css.detailTitle}>{title}</h3>
           {pkg.version === undefined ? null : <Tag className={css.versionTag} tone="neutral">{t('versionTag', { version: pkg.version })}</Tag>}
+          {builtIn(pkg) ? <Tag className={css.statusTag} tone="neutral">{t('statusBuiltIn')}</Tag> : null}
           {beta ? <Tag className={css.statusTag} tone="info">{t('statusBeta')}</Tag> : null}
           {status === 'problem' ? <Tag className={css.statusTag} tone="danger">{t('statusProblem')}</Tag> : null}
           {pkg.availability === 'missing' ? <Tag className={css.statusTag}>{t(pkg.installed ? 'statusMissingFiles' : 'statusNotInstalled')}</Tag> : null}
@@ -1472,25 +1488,27 @@ function InstallDialog({
   )
 }
 
-/** The confirmation an uninstall waits on. */
-function ConfirmDialog({ name, t, onConfirm, onCancel }: {
+/** The confirmation an uninstall, or a built-in plugin's restore, waits on. */
+function ConfirmDialog({ name, action, t, onConfirm, onCancel }: {
   readonly name: string
+  readonly action: ConfirmState['action']
   readonly t: Translate
   readonly onConfirm: () => void
   readonly onCancel: () => void
 }): ReactNode {
+  const restore = action === 'restore'
   return (
     <Modal
       open
       onClose={onCancel}
-      title={t('confirmUninstallTitle', { name })}
+      title={t(restore ? 'confirmRestoreTitle' : 'confirmUninstallTitle', { name })}
       closeLabel={t('close')}
-      description={t('confirmUninstallDescription')}
+      description={t(restore ? 'confirmRestoreDescription' : 'confirmUninstallDescription')}
       footer={(
         <>
           <Button variant="outline" onClick={onCancel}>{t('cancel')}</Button>
-          <Button variant="primary" className={css.dangerButton} onClick={onConfirm}>
-            {t('confirmUninstall')}
+          <Button variant="primary" {...restore ? {} : { className: css.dangerButton }} onClick={onConfirm}>
+            {t(restore ? 'confirmRestore' : 'confirmUninstall')}
           </Button>
         </>
       )}
@@ -1532,11 +1550,11 @@ export function PluginManagerPage(props: PluginManagerPageProps): ReactNode {
   }, [highlight, clearHighlight])
   const noticeLine = state.notice === null || state.notice.kind === 'refresh-failed' ? null : noticeText(state.notice, t)
 
-  // The page manages what the person installed, what the installation ships for them to switch on, and a
-  // selected name the Host cannot read; the installation's other bundles are inspected in the Settings
-  // Plugins section's Plugin list tab.
+  // The page manages what the person installed, what the installation ships for them to switch on, the plugins the
+  // application ships as part of itself, and a selected name the Host cannot read; the installation's other bundles
+  // are inspected in the Settings Plugins section's Plugin list tab.
   const listed = state.packages.filter(pkg => !BUILTIN_PROFILE_BUNDLES.has(pkg.name)
-    && (pkg.installed || pkg.official || pkg.error !== undefined))
+    && (pkg.installed || pkg.official || pkg.application !== undefined || pkg.error !== undefined))
   const mine = listed.filter(pkg => !pkg.official)
   const official = listed.filter(pkg => pkg.official)
   // Both lists read one order over every offered bundle: the main list holds the always-held ones plus the held-back
@@ -1805,6 +1823,7 @@ export function PluginManagerPage(props: PluginManagerPageProps): ReactNode {
               state.packages.find(pkg => pkg.name === state.confirm?.packageName) ?? { name: state.confirm.packageName },
               resolveText,
             ).title}
+            action={state.confirm.action}
             t={t}
             onConfirm={props.confirm}
             onCancel={props.cancelConfirm}

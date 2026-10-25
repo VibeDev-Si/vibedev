@@ -300,6 +300,7 @@ export class PluginManager extends TypertRemoteService {
       if (protectedModules.has(entry.moduleName) || entry.entryId === this.ownerEntryId) {
         return { ...entry, readOnlyReason: 'management-required' as const }
       }
+      if (this.applicationOwned(entry.moduleName)) return { ...entry, readOnlyReason: 'application-owned' as const }
       if (candidate === undefined || candidates.length > 1 || candidate.name !== entry.moduleName
         || actual?.parent.tree.ctx.fiber.entry?.id !== 'include') {
         return { ...entry, readOnlyReason: 'unaddressable' as const }
@@ -353,10 +354,12 @@ export class PluginManager extends TypertRemoteService {
       const application: Pick<BundleInfo, 'application'> = copy === undefined ? {} : { application: {
         ...copy.shipped === undefined ? {} : { shipped: copy.shipped }, ...copy.local === undefined ? {} : { local: copy.local },
         selected: copy.selected, ...copy.reason === undefined ? {} : { reason: copy.reason } } }
-      const removable = owned || (enabled && !installed && !shipped) || (copy !== undefined && installed)
       const sourceOf = (packageName?: string): { source?: string } =>
         owned ? { source: dependencySpec(name, recorded[name] as string, this.profile.dir, packageName) } : {}
-      const readOnlyReason = this.protectsManager(name) ? 'management-required' as const : undefined
+      const readOnlyReason = this.readOnlyReasonOf(name)
+      // A read-only bundle is never removed; an application-owned package's profile copy is, which restores the shipped one.
+      const removable = copy !== undefined ? installed
+        : readOnlyReason === undefined && (owned || (enabled && !installed && !shipped))
       let availability: BundleInfo['availability'] = 'missing'
       let version: string | undefined
       try {
@@ -364,7 +367,7 @@ export class PluginManager extends TypertRemoteService {
         availability = shipped ? 'installation' : 'profile'
         if (info === undefined) {
           if (enabled || offered !== undefined) bundles.push({ name, official, availability, ...catalogMeta, ...target,
-            ...sourceOf(), enabled, installed, optional, removable: removable && readOnlyReason === undefined,
+            ...sourceOf(), enabled, installed, optional, removable,
             ...(readOnlyReason === undefined ? {} : { readOnlyReason }), error: targetError ?? { code: 'not-bundle' }, rows: [], overrides: [] })
           continue
         }
@@ -376,7 +379,7 @@ export class PluginManager extends TypertRemoteService {
         bundles.push({ name, official, availability, ...target, ...(version === undefined ? {} : { version }),
           ...(info.description === undefined || info.description === '' ? {} : { description: info.description }),
           ...meta === undefined ? {} : { meta },
-          ...sourceOf(info.name), enabled, installed, optional, removable: removable && readOnlyReason === undefined,
+          ...sourceOf(info.name), enabled, installed, optional, removable,
           ...(readOnlyReason === undefined ? {} : { readOnlyReason }),
           ...this.declaredRows(name, info), ...application,
           ...targetError === undefined ? {} : { error: targetError } })
@@ -384,7 +387,7 @@ export class PluginManager extends TypertRemoteService {
         if (enabled || installed || optional || offered !== undefined || copy !== undefined) {
           bundles.push({ name, official, availability, ...catalogMeta, ...target, ...application,
             ...(version === undefined ? {} : { version }),
-            ...sourceOf(), enabled, installed, optional, removable: removable && readOnlyReason === undefined,
+            ...sourceOf(), enabled, installed, optional, removable,
             ...(readOnlyReason === undefined ? {} : { readOnlyReason }),
             error: targetError ?? managementError(error), rows: [], overrides: [] })
         }
@@ -505,6 +508,8 @@ export class PluginManager extends TypertRemoteService {
     return this.change(result => this.configure(async () => {
       const row = (await this.listPlugins()).find(item => item.entryId === id)
       if (row === undefined) throw new ManagementFailure('unknown-plugin')
+      // An application-owned plugin runs whatever the profile says; switching it on asks for nothing new.
+      if (row.readOnlyReason === 'application-owned' && enabled) return 'applied'
       if (row.readOnlyReason !== undefined) throw new ManagementFailure(row.readOnlyReason)
       await writePluginEnabled(this.profile, row.patchId, row.moduleName, enabled)
       Object.assign(result, await this.reload(enabled ? [row.patchId] : []))
@@ -521,6 +526,7 @@ export class PluginManager extends TypertRemoteService {
   @Remote
   setBundleEnabled(name: string, enabled: boolean): Promise<ChangeResult> {
     return this.change(result => this.configure(async () => {
+      if (!enabled && this.runsApplicationPlugin(name)) throw new ManagementFailure('application-owned')
       await this.selectBundle(name, enabled)
       Object.assign(result, enabled ? await this.publishAndReload(this.bundleRows(name).map(row => row.id)) : await this.reload())
     }), { stage: 'enable', target: name, enabled }, 'bundle')
@@ -709,6 +715,7 @@ export class PluginManager extends TypertRemoteService {
     return this.change(async (result) => {
       const installed = await this.configure(async () => {
         const bundle = (await this.listBundles()).find(item => item.name === name)
+        if (bundle?.readOnlyReason === 'application-owned') throw new ManagementFailure('application-owned')
         if (bundle === undefined || !bundle.removable) throw new ManagementFailure('not-removable')
         if (this.ownerContext.get('hmr') === undefined && (this.profile.startedBundles.includes(name)
           || (bundle.error === undefined && this.bundleRows(name).some(row => [...this.ctx.loader.entries()]
@@ -741,13 +748,14 @@ export class PluginManager extends TypertRemoteService {
 
   /**
    * Remove the profile's own copy of an application-owned package, returning to the shipped copy from the next start.
-   * The application's layers keep running the package, so nothing is unloaded and no row is deselected first.
+   * The application's layers keep running the package, so nothing is unloaded and no row is deselected first. Without
+   * a profile copy there is nothing to remove, and the package itself stays.
    */
   private removeApplicationCopy(name: string): Promise<ChangeResult> {
     return this.change(async (result) => {
       const held = await this.configure(async () => {
         const bundle = (await this.listBundles()).find(item => item.name === name)
-        if (bundle === undefined || !bundle.removable) throw new ManagementFailure('not-removable')
+        if (bundle === undefined || !bundle.removable) throw new ManagementFailure('application-owned')
         // A standalone selection is redundant beside the application's layers; it goes with the copy.
         const manifest = readProfileManifest('dsh', this.profile.dir)
         const bundles = manifest.dsh?.profile?.bundles ?? []
@@ -768,6 +776,27 @@ export class PluginManager extends TypertRemoteService {
   /** Whether the launcher declared the package application-owned. */
   private applicationOwned(name: string): boolean {
     return (this.profile.installationPlugins ?? []).includes(name)
+  }
+
+  /**
+   * Whether switching the bundle off would stop an application-owned plugin: it is one, or its patch inserts a row
+   * running one. An unreadable patch inserts no row.
+   */
+  private runsApplicationPlugin(name: string): boolean {
+    if (this.applicationOwned(name)) return true
+    if ((this.profile.installationPlugins ?? []).length === 0) return false
+    try {
+      return this.bundleRows(name).some(row => this.applicationOwned(row.name))
+    } catch (_error) {
+      // Unreadable bundles contribute no rows; listBundles reports their diagnostics.
+      return false
+    }
+  }
+
+  /** Why a bundle cannot be switched off or removed, plugin management's own reason first. */
+  private readOnlyReasonOf(name: string): 'management-required' | 'application-owned' | undefined {
+    if (this.protectsManager(name)) return 'management-required'
+    return this.runsApplicationPlugin(name) ? 'application-owned' : undefined
   }
 
   /** Whether a registry spec is an update of an application-owned package: one exact version above the shipped one. */

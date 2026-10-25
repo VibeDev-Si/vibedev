@@ -5,8 +5,12 @@ import type { PluginInventoryEntry } from '@deepseek-ai/dsh-host-plugin-inventor
 export type { PluginEntryId } from '@deepseek-ai/dsh-host-plugin-inventory/types'
 import type { PluginEntryId } from '@deepseek-ai/dsh-host-plugin-inventory/types'
 
-/** Reasons a profile control cannot modify its target. */
-export type ReadOnlyReason = 'management-required' | 'unaddressable'
+/**
+ * Reasons a profile control cannot modify its target. `application-owned` marks a plugin the launcher declares
+ * application-owned (`installationPlugins`) and every bundle whose rows run one: it cannot be switched off or
+ * removed, while switching it on, installing its exact newer release, and removing that profile copy stay allowed.
+ */
+export type ReadOnlyReason = 'management-required' | 'unaddressable' | 'application-owned'
 
 /** A package whose declared DSH requirements reject the running DSH version, without an exemption for the exact pair. */
 export interface IncompatiblePlugin {
@@ -90,7 +94,8 @@ export interface BundleInfo {
   /**
    * Present for a package the application owns (its launcher's `installationPlugins`). The shipped copy is the floor; a
    * strictly newer copy the profile installed, compatible with the running dsh, replaces it from the next start, and
-   * removing that copy returns to the shipped one. `version` is the selected copy's.
+   * removing that copy returns to the shipped one. `version` is the selected copy's. Such a package is read-only
+   * (`application-owned`) and `removable` only while the profile holds a copy of it.
    */
   application?: ApplicationCopyInfo
 }
