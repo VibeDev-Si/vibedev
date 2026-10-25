@@ -588,6 +588,33 @@ describe('PluginManagerController', () => {
     })
   })
 
+  it('switches a built-in plugin back on through its rows the profile left off, else through its bundle', async () => {
+    const OFF_ROW = 'include:vibedev-center' as PluginEntryId
+    const BUILT_IN: BundleInfo = {
+      ...BUNDLE, name: '@vibedev-si/dsh-ecosystem', availability: 'installation', installed: false, removable: false,
+      enabled: false, readOnlyReason: 'application-owned', rows: [{ rowId: 'vibedev-center', moduleName: '@vibedev-si/dsh-ecosystem', entryId: OFF_ROW }],
+    }
+    const SHIPPED: BundleInfo = {
+      ...BUNDLE, name: '@vibedev/dsh-defaults', availability: 'installation', installed: false, removable: false,
+      enabled: false, readOnlyReason: 'application-owned', rows: [{ rowId: 'dsh-vibedev', moduleName: '@vibedev-si/dsh-vibedev' }],
+    }
+    const off: PluginInfo = { entryId: OFF_ROW, moduleName: '@vibedev-si/dsh-ecosystem', enabled: false, fiberPhase: null, patchId: 'vibedev-center', readOnlyReason: 'application-owned' }
+    const { plugins, face, state, controller } = bench({
+      listBundles: vi.fn(() => Promise.resolve(ok([BUILT_IN, SHIPPED]))),
+      listPlugins: vi.fn(() => Promise.resolve(ok([off]))),
+    })
+    await controller.load()
+    face.enableBuiltIn(BUILT_IN.name)
+    await vi.waitFor(() => { expect(plugins.setPluginEnabled).toHaveBeenCalledExactlyOnceWith(OFF_ROW, true) })
+    await vi.waitFor(() => { expect(state().busy).toEqual([]) })
+    expect(plugins.setBundleEnabled).not.toHaveBeenCalled()
+    // Nothing composes the shipped bundle's rows, so its layer is selected again.
+    face.enableBuiltIn(SHIPPED.name)
+    await vi.waitFor(() => { expect(plugins.setBundleEnabled).toHaveBeenCalledExactlyOnceWith(SHIPPED.name, true) })
+    face.enableBuiltIn('unknown')
+    expect(plugins.setPluginEnabled).toHaveBeenCalledTimes(1)
+  })
+
   it('shows a built-in plugin the profile does not select as on while its rows run', () => {
     const application = { shipped: '0.3.11', selected: 'installation' as const }
     const view = packageView({ ...BUNDLE, enabled: false, readOnlyReason: 'application-owned', application }, PLUGINS)

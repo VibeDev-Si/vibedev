@@ -384,6 +384,11 @@ export interface PluginManagerFace {
   setEnabled: (packageName: string, enabled: boolean) => void
   /** Remove an installed package and install the host's catalog version, selected as the package was. */
   update: (packageName: string) => void
+  /**
+   * Switch a built-in plugin the profile left off back on: its rows the profile switched off, or, when nothing
+   * composes its rows, its bundle layer. Never switches anything off.
+   */
+  enableBuiltIn: (packageName: string) => void
   /** Ask before removing a package from the profile. */
   uninstall: (packageName: string) => void
   confirm: () => void
@@ -713,6 +718,18 @@ export class PluginManagerController {
           // A failed removal throws; without HMR a removal waits for the restart, and the installation follows it.
           this.applied(removed, packageName)
           this.openCatalogInstall(pkg, target, pkg.enabled)
+        })
+      },
+      enableBuiltIn: (packageName) => {
+        const pkg = this.getSnapshot().packages.find(pkg => pkg.name === packageName)
+        if (pkg === undefined) return
+        const off = pkg.rows.flatMap(row => row.entryId !== undefined && !row.enabled ? [row.entryId] : [])
+        void this.run(packageName, { packageName, action: 'enable' }, async () => {
+          if (off.length === 0) {
+            this.applied(await this.ctx.remote.pluginManager.setBundleEnabled(packageName, true), packageName)
+            return
+          }
+          for (const entryId of off) this.applied(await this.ctx.remote.pluginManager.setPluginEnabled(entryId, true), entryId)
         })
       },
       uninstall: (packageName) => {

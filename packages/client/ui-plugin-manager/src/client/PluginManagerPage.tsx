@@ -256,7 +256,10 @@ function PackagePreview({ src, title, t }: { readonly src: string; readonly titl
     : <img className={css.packagePreview} src={src} alt={t('previewAlt', { name: title })} onError={() => { setFailedSource(src) }} />
 }
 
-/** A row's switch: locked, saying why, when the Host refuses to address the row through the profile patch. */
+/**
+ * A row's switch: locked, saying why, when the Host refuses to address the row through the profile patch. A
+ * built-in row the profile left off offers only switching it back on.
+ */
 function RowSwitch({ row, title, t, busy, onChange }: {
   readonly row: PackageRow
   readonly title: string
@@ -264,6 +267,13 @@ function RowSwitch({ row, title, t, busy, onChange }: {
   readonly busy: boolean
   readonly onChange: (enabled: boolean) => void
 }): ReactNode {
+  if (row.readOnlyReason === 'application-owned' && !row.enabled && row.entryId !== undefined) {
+    return (
+      <Button variant="outline" size="sm" aria-label={t('enableBuiltInLabel', { name: title })} disabled={busy} onClick={() => { onChange(true) }}>
+        {t('enableBuiltIn')}
+      </Button>
+    )
+  }
   const locked = row.readOnlyReason !== undefined || row.entryId === undefined
   return (
     <Switch
@@ -441,6 +451,22 @@ function builtIn(pkg: PackageView): boolean {
   return pkg.readOnlyReason === 'application-owned'
 }
 
+/** A built-in package that does not run, which can only be switched back on. */
+function EnableBuiltInButton({ pkg, title, t, busy, onEnable }: {
+  readonly pkg: PackageView
+  readonly title: string
+  readonly t: Translate
+  readonly busy: boolean
+  readonly onEnable: () => void
+}): ReactNode {
+  if (!builtIn(pkg) || pkg.enabled) return null
+  return (
+    <Button variant="outline" size="sm" aria-label={t('enableBuiltInLabel', { name: title })} disabled={busy} onClick={onEnable}>
+      {t('enableBuiltIn')}
+    </Button>
+  )
+}
+
 /** The status one card carries: running, off, or a problem the Host reported. */
 function packageStatus(pkg: PackageView): 'running' | 'disabled' | 'problem' {
   if (pkg.error !== undefined) return 'problem'
@@ -537,7 +563,7 @@ function updateAvailable(pkg: PackageView): boolean {
 }
 
 /** One package as a card that opens its page: its name, its one-liner, its tags, and its bundle switch. */
-function PackageCard({ pkg, t, resolveText, busy, highlighted, onOpen, onSetEnabled }: {
+function PackageCard({ pkg, t, resolveText, busy, highlighted, onOpen, onSetEnabled, onEnableBuiltIn }: {
   readonly pkg: PackageView
   readonly t: Translate
   readonly resolveText: ResolveText
@@ -545,6 +571,7 @@ function PackageCard({ pkg, t, resolveText, busy, highlighted, onOpen, onSetEnab
   readonly highlighted: boolean
   readonly onOpen: () => void
   readonly onSetEnabled: (enabled: boolean) => void
+  readonly onEnableBuiltIn: () => void
 }): ReactNode {
   const { title, description, beta } = packageText(pkg, resolveText)
   const status = packageStatus(pkg)
@@ -570,7 +597,9 @@ function PackageCard({ pkg, t, resolveText, busy, highlighted, onOpen, onSetEnab
           </>
         )}
         description={description}
-        {...builtIn(pkg) ? {} : { end: <EnableSwitch pkg={pkg} title={title} t={t} busy={busy} onSetEnabled={onSetEnabled} /> }}
+        {...builtIn(pkg)
+          ? pkg.enabled ? {} : { end: <EnableBuiltInButton pkg={pkg} title={title} t={t} busy={busy} onEnable={onEnableBuiltIn} /> }
+          : { end: <EnableSwitch pkg={pkg} title={title} t={t} busy={busy} onSetEnabled={onSetEnabled} /> }}
       />
       <MetadataError error={pkg.meta?.error} t={t} />
     </li>
@@ -705,7 +734,7 @@ function RowDetail({ pkg, row, t, resolveText, onBack, renderSlot, form }: {
  */
 function PackageDetail({
   pkg, t, resolveText, busy, rowBusy, configured, configure, renderSlot, inMore,
-  onBack, onSetEnabled, onUninstall, onUpdate, onSetRowEnabled,
+  onBack, onSetEnabled, onEnableBuiltIn, onUninstall, onUpdate, onSetRowEnabled,
 }: {
   readonly pkg: PackageView
   readonly t: Translate
@@ -720,6 +749,7 @@ function PackageDetail({
   readonly inMore: boolean
   readonly onBack: () => void
   readonly onSetEnabled: (enabled: boolean) => void
+  readonly onEnableBuiltIn: () => void
   readonly onUninstall: () => void
   readonly onUpdate: () => void
   readonly onSetRowEnabled: (row: PackageRow, enabled: boolean) => void
@@ -769,7 +799,9 @@ function PackageDetail({
                   </Button>
                 )
                 : null}
-            {builtIn(pkg) ? null : <EnableSwitch pkg={pkg} title={title} t={t} busy={busy} onSetEnabled={onSetEnabled} />}
+            {builtIn(pkg)
+              ? <EnableBuiltInButton pkg={pkg} title={title} t={t} busy={busy} onEnable={onEnableBuiltIn} />
+              : <EnableSwitch pkg={pkg} title={title} t={t} busy={busy} onSetEnabled={onSetEnabled} />}
           </div>
         )}
       />
@@ -803,7 +835,7 @@ function PackageDetail({
           rows={pkg.rows}
           t={t}
           resolveText={resolveText}
-          toggle={pkg.enabled ? { busy: row => busy || rowBusy(row), onSetEnabled: onSetRowEnabled } : undefined}
+          toggle={pkg.enabled || builtIn(pkg) ? { busy: row => busy || rowBusy(row), onSetEnabled: onSetRowEnabled } : undefined}
           configure={configure}
         />)}
         <SourceSection pkg={pkg} t={t} />
@@ -1551,10 +1583,10 @@ export function PluginManagerPage(props: PluginManagerPageProps): ReactNode {
   const noticeLine = state.notice === null || state.notice.kind === 'refresh-failed' ? null : noticeText(state.notice, t)
 
   // The page manages what the person installed, what the installation ships for them to switch on, the plugins the
-  // application ships as part of itself, and a selected name the Host cannot read; the installation's other bundles
-  // are inspected in the Settings Plugins section's Plugin list tab.
+  // application ships as part of itself and a built-in bundle the profile left off, and a selected name the Host cannot
+  // read; the installation's other bundles are inspected in the Settings Plugins section's Plugin list tab.
   const listed = state.packages.filter(pkg => !BUILTIN_PROFILE_BUNDLES.has(pkg.name)
-    && (pkg.installed || pkg.official || pkg.application !== undefined || pkg.error !== undefined))
+    && (pkg.installed || pkg.official || pkg.application !== undefined || (builtIn(pkg) && !pkg.enabled) || pkg.error !== undefined))
   const mine = listed.filter(pkg => !pkg.official)
   const official = listed.filter(pkg => pkg.official)
   // Both lists read one order over every offered bundle: the main list holds the always-held ones plus the held-back
@@ -1602,6 +1634,7 @@ export function PluginManagerPage(props: PluginManagerPageProps): ReactNode {
       highlighted={state.highlight === pkg.name}
       onOpen={() => { setActivation(null); setView({ kind: 'package', name: pkg.name, ...showsMoreList ? { from: 'more' } : {} }) }}
       onSetEnabled={(enabled) => { setActivation(enabled ? pkg.name : null); props.setEnabled(pkg.name, enabled) }}
+      onEnableBuiltIn={() => { props.enableBuiltIn(pkg.name) }}
     />
   )
   const basicCards = ledger.items.map(item => (
@@ -1750,6 +1783,7 @@ export function PluginManagerPage(props: PluginManagerPageProps): ReactNode {
             inMore={openPkgInMore}
             onBack={() => { setView({ kind: openPkgInMore ? 'more' : 'list' }) }}
             onSetEnabled={(enabled) => { props.setEnabled(openPkg.name, enabled) }}
+            onEnableBuiltIn={() => { props.enableBuiltIn(openPkg.name) }}
             onUninstall={() => { props.uninstall(openPkg.name) }}
             onUpdate={() => { props.update(openPkg.name) }}
             onSetRowEnabled={setRowEnabled}

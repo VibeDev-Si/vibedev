@@ -300,12 +300,12 @@ export class PluginManager extends TypertRemoteService {
       if (protectedModules.has(entry.moduleName) || entry.entryId === this.ownerEntryId) {
         return { ...entry, readOnlyReason: 'management-required' as const }
       }
-      if (this.applicationOwned(entry.moduleName)) return { ...entry, readOnlyReason: 'application-owned' as const }
+      const owned = this.applicationOwned(entry.moduleName)
       if (candidate === undefined || candidates.length > 1 || candidate.name !== entry.moduleName
         || actual?.parent.tree.ctx.fiber.entry?.id !== 'include') {
-        return { ...entry, readOnlyReason: 'unaddressable' as const }
+        return { ...entry, readOnlyReason: owned ? 'application-owned' as const : 'unaddressable' as const }
       }
-      return { ...entry, patchId: candidate.id }
+      return { ...entry, patchId: candidate.id, ...owned ? { readOnlyReason: 'application-owned' as const } : {} }
     })
   }
 
@@ -508,9 +508,14 @@ export class PluginManager extends TypertRemoteService {
     return this.change(result => this.configure(async () => {
       const row = (await this.listPlugins()).find(item => item.entryId === id)
       if (row === undefined) throw new ManagementFailure('unknown-plugin')
-      // An application-owned plugin runs whatever the profile says; switching it on asks for nothing new.
-      if (row.readOnlyReason === 'application-owned' && enabled) return 'applied'
-      if (row.readOnlyReason !== undefined) throw new ManagementFailure(row.readOnlyReason)
+      if (row.readOnlyReason === 'application-owned') {
+        // An application-owned plugin is never switched off; one the profile left off may be switched back on.
+        if (!enabled) throw new ManagementFailure('application-owned')
+        if (row.enabled) return 'applied'
+        if (row.patchId === undefined) throw new ManagementFailure('unaddressable')
+      } else if (row.readOnlyReason !== undefined) {
+        throw new ManagementFailure(row.readOnlyReason)
+      }
       await writePluginEnabled(this.profile, row.patchId, row.moduleName, enabled)
       Object.assign(result, await this.reload(enabled ? [row.patchId] : []))
       const current = (await this.listPlugins()).find(item => item.entryId === id)

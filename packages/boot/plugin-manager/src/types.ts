@@ -38,9 +38,12 @@ export interface ManagementError {
  */
 export type RestartReason = 'no-hmr' | 'package-moved' | 'host-module' | 'unmanaged-plugin' | 'module-comparison'
 
-/** One running-profile entry and its persistent control availability. */
+/**
+ * One running-profile entry and its persistent control availability. An `application-owned` entry keeps its
+ * `patchId` when the profile patch addresses it, so one the profile left switched off can be switched back on.
+ */
 export type PluginInfo = PluginInventoryEntry & (
-  | { patchId: string; readOnlyReason?: never }
+  | { patchId: string; readOnlyReason?: 'application-owned' }
   | { patchId?: never; readOnlyReason: ReadOnlyReason }
 )
 

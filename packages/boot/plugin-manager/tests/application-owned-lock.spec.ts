@@ -27,10 +27,11 @@ function writeOwned(dir: string, version: string): void {
 
 /**
  * An installation that ships the owned plugin and a defaults bundle inserting its row beside an ordinary one, both
- * selected in the profile; `owned` says whether the launcher declares the plugin application-owned, and `local`
- * puts a profile copy of it beside the shipped one.
+ * selected in the profile; `owned` says whether the launcher declares the plugin application-owned, `local`
+ * puts a profile copy of it beside the shipped one, `bundles` replaces the profile's selection, and `patch` is the
+ * profile patch an earlier version left behind.
  */
-async function fixture(options: { owned: boolean; local?: string }) {
+async function fixture(options: { owned: boolean; local?: string; bundles?: string[]; patch?: unknown[] }) {
   const home = await realpath(mkdtempSync(join(tmpdir(), 'plugin-manager-locked-')))
   let owner: Context | undefined
   onTestFinished(async () => { await owner?.fiber.dispose(); rmSync(home, { recursive: true, force: true }) })
@@ -43,7 +44,8 @@ async function fixture(options: { owned: boolean; local?: string }) {
   writeFileSync(join(defaults, 'package.json'), JSON.stringify({ name: DEFAULTS, version: '1.0.0', dsh: { bundle: { patch: './cordis.patch.yml' } } }))
   writeFileSync(join(defaults, 'plugin.mjs'), 'export function apply(ctx) { ctx.provide("otherProbe", true) }\n')
   writeFileSync(join(defaults, 'cordis.patch.yml'), JSON.stringify([{ insert: [{ id: 'owned', name: OWNED }, { id: 'other', name: './plugin.mjs' }] }]))
-  initProfile(dir, ['core', DEFAULTS])
+  initProfile(dir, options.bundles ?? ['core', DEFAULTS])
+  if (options.patch !== undefined) writeFileSync(join(dir, 'cordis.patch.yml'), JSON.stringify(options.patch))
   const core = join(dir, 'node_modules', 'core')
   mkdirSync(core, { recursive: true })
   writeFileSync(join(core, 'package.json'), JSON.stringify({ name: 'core', version: '1.0.0', dsh: { bundle: { patch: './cordis.patch.yml' } } }))
@@ -153,6 +155,40 @@ it('still installs an exact newer release of an application-owned plugin as its 
   expect((await manager.listBundles()).find(row => row.name === OWNED)).toMatchObject({
     readOnlyReason: 'application-owned', removable: true, application: { local: '1.1.0', selected: 'profile' },
   })
+})
+
+it('switches back on an application-owned row an earlier profile left off, and never off again', async () => {
+  const { manager, files } = await fixture({ owned: true, patch: [{ id: 'owned', disabled: true }] })
+  const off = (await manager.listPlugins()).find(row => row.moduleName === OWNED)!
+  // Reported as it is: off, locked, and still addressable.
+  expect(off).toMatchObject({ enabled: false, readOnlyReason: 'application-owned', patchId: 'owned' })
+  const before = files()
+  expect(await manager.setPluginEnabled(off.entryId, false)).toMatchObject({ changed: false, application: 'failed', error: { code: 'application-owned' } })
+  expect(files()).toEqual(before)
+  expect(await manager.setPluginEnabled(off.entryId, true)).toMatchObject({ changed: true, application: 'applied' })
+  expect((await manager.listPlugins()).find(row => row.moduleName === OWNED)).toMatchObject({ enabled: true, readOnlyReason: 'application-owned' })
+  expect(await manager.setPluginEnabled(off.entryId, false)).toMatchObject({ changed: false, application: 'failed', error: { code: 'application-owned' } })
+})
+
+it('reports an application-owned row the profile patch cannot address and refuses to switch it either way', async () => {
+  // A profile patch that inserts the same id again leaves no single row to edit.
+  const { manager } = await fixture({ owned: true, patch: [{ insert: [{ id: 'owned', name: OWNED, disabled: true }] }] })
+  const off = (await manager.listPlugins()).find(row => row.moduleName === OWNED)!
+  expect(off).toMatchObject({ enabled: false, readOnlyReason: 'application-owned' })
+  expect(off.patchId).toBeUndefined()
+  expect(await manager.setPluginEnabled(off.entryId, true)).toMatchObject({ changed: false, application: 'failed', error: { code: 'unaddressable' } })
+})
+
+it('selects again a shipped bundle running an application-owned plugin that an earlier profile deselected', async () => {
+  const { manager } = await fixture({ owned: true, bundles: ['core'] })
+  expect((await manager.listBundles()).find(row => row.name === DEFAULTS)).toMatchObject({
+    enabled: false, readOnlyReason: 'application-owned', removable: false,
+  })
+  expect((await manager.listPlugins()).some(row => row.moduleName === OWNED)).toBe(false)
+  expect(await manager.setBundleEnabled(DEFAULTS, false)).toMatchObject({ changed: false, application: 'failed', error: { code: 'application-owned' } })
+  expect(await manager.setBundleEnabled(DEFAULTS, true)).toMatchObject({ changed: true, application: 'applied' })
+  expect((await manager.listBundles()).find(row => row.name === DEFAULTS)?.enabled).toBe(true)
+  expect((await manager.listPlugins()).find(row => row.moduleName === OWNED)).toMatchObject({ enabled: true, readOnlyReason: 'application-owned' })
 })
 
 it('locks no bundle whose patch it cannot read and keeps the read diagnostic', async () => {

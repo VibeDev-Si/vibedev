@@ -128,6 +128,7 @@ function renderTab(
     enableInstalled: vi.fn(),
     clearHighlight: vi.fn(),
     setEnabled: vi.fn(),
+    enableBuiltIn: vi.fn(),
     uninstall: vi.fn(),
     confirm: vi.fn(),
     cancelConfirm: vi.fn(),
@@ -2205,6 +2206,38 @@ describe('PluginManagerPage', () => {
     expect(within(detail).queryByRole('button', { name: en.uninstallLabel.replace('{name}', title) })).toBeNull()
     fireEvent.click(within(detail).getByRole('button', { name: en.restoreBuiltInLabel.replace('{name}', title) }))
     expect(actions.uninstall).toHaveBeenCalledExactlyOnceWith('@vibedev-si/dsh-vibedev')
+  })
+
+  it('offers only switching back on a built-in bundle or row the profile left off', () => {
+    const { actions } = renderTab({
+      packages: [
+        // A shipped bundle running a built-in plugin that an earlier profile deselected: listed only while it is off.
+        pkg({ name: '@vibedev/dsh-defaults', availability: 'installation', installed: false, removable: false, enabled: false, readOnlyReason: 'application-owned' }),
+        pkg({
+          name: '@vibedev-si/dsh-ecosystem', availability: 'installation', installed: false, removable: false, enabled: false,
+          readOnlyReason: 'application-owned', application: { shipped: '0.1.18', selected: 'installation' },
+          rows: [row({ entryId: 'include:vibedev-center' as PluginEntryId, rowId: 'vibedev-center', moduleName: '@vibedev-si/dsh-ecosystem', enabled: false, phase: null, readOnlyReason: 'application-owned' })],
+        }),
+        pkg({ name: '@vibedev/dsh-web-defaults', availability: 'installation', installed: false, removable: false, enabled: true, readOnlyReason: 'application-owned' }),
+      ],
+    })
+    expect(screen.getAllByRole('listitem').map(card => card.getAttribute('data-plugin-package')).sort())
+      .toEqual(['@vibedev-si/dsh-ecosystem', '@vibedev/dsh-defaults'])
+    const defaults = document.querySelector('[data-plugin-package="@vibedev/dsh-defaults"]') as HTMLElement
+    expect(within(defaults).queryByRole('switch')).toBeNull()
+    fireEvent.click(within(defaults).getByRole('button', { name: en.enableBuiltInLabel.replace('{name}', '@vibedev/dsh-defaults') }))
+    expect(actions.enableBuiltIn).toHaveBeenCalledExactlyOnceWith('@vibedev/dsh-defaults')
+    fireEvent.click(screen.getByRole('button', { name: en.openDetail.replace('{name}', '@vibedev-si/dsh-ecosystem') }))
+    const detail = document.querySelector('[data-plugin-detail]') as HTMLElement
+    // The package and its row read as off; each offers only switching on.
+    expect(within(detail).queryByRole('switch')).toBeNull()
+    expect(within(detail).getByText(en.partOff)).toBeTruthy()
+    const buttons = within(detail).getAllByRole('button', { name: en.enableBuiltInLabel.replace('{name}', '@vibedev-si/dsh-ecosystem') })
+    expect(buttons).toHaveLength(2)
+    fireEvent.click(buttons[0] as HTMLElement)
+    expect(actions.enableBuiltIn).toHaveBeenLastCalledWith('@vibedev-si/dsh-ecosystem')
+    fireEvent.click(buttons[1] as HTMLElement)
+    expect(actions.setRowEnabled).toHaveBeenCalledExactlyOnceWith('include:vibedev-center', true)
   })
 
   it('confirms a restore by the package\'s title', () => {
