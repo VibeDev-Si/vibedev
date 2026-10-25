@@ -723,7 +723,9 @@ export class PluginManagerController {
       enableBuiltIn: (packageName) => {
         const pkg = this.getSnapshot().packages.find(pkg => pkg.name === packageName)
         if (pkg === undefined) return
-        const off = pkg.rows.flatMap(row => row.entryId !== undefined && !row.enabled ? [row.entryId] : [])
+        // Only the built-in rows: an ordinary row of the same bundle the person switched off stays off.
+        const off = pkg.rows.flatMap(row => row.readOnlyReason === 'application-owned' && row.entryId !== undefined && !row.enabled
+          ? [row.entryId] : [])
         void this.run(packageName, { packageName, action: 'enable' }, async () => {
           if (off.length === 0) {
             this.applied(await this.ctx.remote.pluginManager.setBundleEnabled(packageName, true), packageName)

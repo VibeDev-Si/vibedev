@@ -2183,7 +2183,8 @@ describe('PluginManagerPage', () => {
     fireEvent.click(screen.getByRole('button', { name: en.openDetail.replace('{name}', title) }))
     const detail = document.querySelector('[data-plugin-detail]') as HTMLElement
     expect(within(detail).getByText(en.statusBuiltIn)).toBeTruthy()
-    expect(within(detail).getByText(en.reasonApplicationOwned)).toBeTruthy()
+    // The reason states how the plugin is, so it is not presented as a failure.
+    expect(within(detail).getByText(en.reasonApplicationOwned).getAttribute('data-plugin-reason')).toBe('application-owned')
     expect(within(detail).queryByRole('switch', { name: en.enableToggle.replace('{name}', title) })).toBeNull()
     expect(within(detail).queryByRole('button', { name: en.uninstallLabel.replace('{name}', title) })).toBeNull()
     expect(within(detail).queryByRole('button', { name: en.restoreBuiltInLabel.replace('{name}', title) })).toBeNull()

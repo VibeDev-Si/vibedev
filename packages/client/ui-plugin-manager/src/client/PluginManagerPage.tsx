@@ -821,7 +821,13 @@ function PackageDetail({
       </div>
       <MetadataError error={pkg.meta?.error} t={t} />
       {pkg.error === undefined ? null : <p className={css.reason} role="status">{t('reasonLabel')}: {managementText(pkg.error, t)}</p>}
-      {pkg.readOnlyReason === undefined ? null : <p className={css.reason} role="status">{managementText({ code: pkg.readOnlyReason }, t)}</p>}
+      {pkg.readOnlyReason === undefined
+        ? null
+        : (
+          <p className={builtIn(pkg) ? `${css.reason} ${css.reasonBuiltIn}` : css.reason} role="status" data-plugin-reason={pkg.readOnlyReason}>
+            {managementText({ code: pkg.readOnlyReason }, t)}
+          </p>
+        )}
       {preview === undefined ? null : <PackagePreview src={preview} title={title} t={t} />}
       <div className={css.detailSections}>
         {configured
