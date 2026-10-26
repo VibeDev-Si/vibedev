@@ -23,7 +23,7 @@ This bundle applies the product layer over `dsh-base`: VibeDev identity, disable
 <a id="configuration-and-ownership"></a>
 ## Configuration and ownership
 
-[cordis.patch.yml](cordis.patch.yml) owns the row configuration. Profile and home patches can override it; the account plugin is an npm dependency pinned to an exact version.
+[cordis.patch.yml](cordis.patch.yml) owns the row configuration. Profile and home patches can override it; the account plugin is an npm dependency pinned to an exact version. In Web and Desktop, its VibeDev entry contains Account and Plugins, with plugin pages contributed by the ecosystem.
 
 Production uses `https://api.vibedev.studio` and disables development-key fallback (`apiKeyEnv: ''`): users sign in, then select a model. Media URLs remain the complete server-returned signed URLs (expected storage host `https://media.vibedev.studio`). Every origin has separate credentials and media state; historical unmarked login and task records stay intact but are not restored, so upgrades require a new login. The candidate overlay is no longer shipped. Local verification does not remove the server's 503 gate or issue real model or paid media requests; see the [upgrade guide](../../../docs/upgrade-guide/v0.2.1-alpha.1/vibedev-gateway/guide.md).
 

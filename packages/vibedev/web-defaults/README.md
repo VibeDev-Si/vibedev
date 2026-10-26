@@ -25,7 +25,7 @@ This bundle follows `dsh-web-app`: it disables DeepSeek product analytics and br
 
 [cordis.patch.yml](cordis.patch.yml) owns the complete patched rows, including the Web persona and current-profile plugin installation guidance.
 
-The VibeDev Ecosystem (`@vibedev-si/dsh-ecosystem`, pinned exactly here and in the CLI install anchor) is inserted with its own row id `vibedev-center` and `config: { official: true }`: the Plugins page lists it in the Official group and opening its card opens the ecosystem, which reports that it updates with the app. The Desktop Host names it among its installation plugins, so a copy a profile installed earlier never loads beside it.
+The VibeDev Ecosystem (`@vibedev-si/dsh-ecosystem`, pinned exactly here and in the CLI install anchor) is inserted with its own row id `vibedev-center` and `config: { official: true }`. It contributes Plugins to the account plugin's single VibeDev entry, shares its sign-in state and reports available updates there. The Desktop Host declares both plugins application-owned: they cannot be switched off or uninstalled, but a newer compatible profile copy can update either one, and removing that copy restores the shipped version after a restart. Only one copy of each plugin runs.
 
 The package module itself is the row `vibedev-web-runtime`: dsh-v0.2.1-alpha.2 replaced the `webRuntime` service with `webStartup`, and plugins written for earlier releases (the media viewer, Better Sidebar) inject `webRuntime`. The row provides it as alpha.1 did, from the bind host and the `--trusted-host` values.
 
