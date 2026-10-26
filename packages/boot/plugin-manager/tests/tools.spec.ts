@@ -303,4 +303,7 @@ it('tells the agent the next step for each change outcome it can act on', async 
   expect(await outcome({ changed: false, application: 'failed', packageResult: { kind: 'unknown' }, error: { code: 'operation-error' } }))
     .toContain('Report the diagnostic')
   expect(await outcome({ changed: false, application: 'failed' })).toContain('Report the diagnostic')
+  // A built-in plugin is refused as built in, and the agent learns that only a newer profile copy can be removed.
+  expect(await outcome({ changed: false, application: 'failed', error: { code: 'application-owned' } }))
+    .toBe('This plugin is built into the application and cannot be disabled or removed. Its update installs an exact newer version; remove_bundle on it removes only that newer profile copy, restoring the built-in version.')
 })

@@ -165,6 +165,6 @@ it('returns to the shipped copy by removing only the profile copy', async () => 
   expect((await manager.listBundles()).find(row => row.name === OWNED)).toMatchObject({
     installed: false, removable: false, version: '0.1.12', application: { selected: 'installation' },
   })
-  // With nothing of its own left, there is nothing to remove.
-  expect(await manager.removeBundle(OWNED)).toMatchObject({ application: 'failed', error: { code: 'not-removable' } })
+  // With nothing of its own left, there is nothing to remove: the shipped package itself stays.
+  expect(await manager.removeBundle(OWNED)).toMatchObject({ application: 'failed', error: { code: 'application-owned' } })
 })

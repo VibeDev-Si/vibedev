@@ -38,7 +38,7 @@ import type { PluginTab } from './tab-ledger.ts'
 import { shortName } from './presentation.ts'
 
 /** The action a failed notice names. */
-export type FailedAction = 'enable' | 'disable' | 'uninstall' | 'rowEnable' | 'rowDisable'
+export type FailedAction = 'enable' | 'disable' | 'uninstall' | 'restore' | 'rowEnable' | 'rowDisable'
 
 /** What the last action left to say, shown as a toast; `seq` tells one showing from the next. */
 export type ManagerNotice =
@@ -100,10 +100,15 @@ export interface PackageView {
   readonly optional: boolean
   /** Whether the Host removes the bundle: a profile dependency, or a selection that neither the profile nor the installation holds. */
   readonly removable: boolean
-  /** Whether the bundle is in the profile's layer list. */
+  /**
+   * Whether the bundle is in the profile's layer list; a built-in plugin (`application-owned`) also counts as on while
+   * one of its rows runs, since the application's own layers run it.
+   */
   readonly enabled: boolean
   /** Why the Host refuses to switch the bundle off or remove it, when it does. */
   readonly readOnlyReason?: ReadOnlyReason
+  /** Present for a package the application ships as part of itself: the shipped copy, and the profile's own when it holds one. */
+  readonly application?: NonNullable<BundleInfo['application']>
   /** Why the Host cannot read the bundle, when it cannot. */
   readonly error?: ManagementError
   readonly rows: readonly PackageRow[]
@@ -294,9 +299,12 @@ export function asksMirror(install: InstallState): boolean {
   return registryKey(choice.kind === 'custom' ? choice.url.trim() : choice.registry, install.registries?.resolved ?? null) === NPMMIRROR_REGISTRY
 }
 
-/** A destructive action waiting for the user's confirmation: a package's uninstall. */
+/**
+ * A destructive action waiting for the user's confirmation: a package's uninstall, or, for a built-in plugin, the
+ * removal of the profile's newer copy that restores its built-in version.
+ */
 export interface ConfirmState {
-  readonly action: 'uninstall'
+  readonly action: 'uninstall' | 'restore'
   readonly packageName: string
 }
 
@@ -376,6 +384,11 @@ export interface PluginManagerFace {
   setEnabled: (packageName: string, enabled: boolean) => void
   /** Remove an installed package and install the host's catalog version, selected as the package was. */
   update: (packageName: string) => void
+  /**
+   * Switch a built-in plugin the profile left off back on: its rows the profile switched off, or, when nothing
+   * composes its rows, its bundle layer. Never switches anything off.
+   */
+  enableBuiltIn: (packageName: string) => void
   /** Ask before removing a package from the profile. */
   uninstall: (packageName: string) => void
   confirm: () => void
@@ -466,13 +479,14 @@ export function packageView(bundle: BundleInfo, plugins: readonly PluginInfo[]):
     installed: bundle.installed,
     optional: bundle.optional,
     removable: bundle.removable,
-    enabled: bundle.enabled,
+    enabled: bundle.enabled || (bundle.readOnlyReason === 'application-owned' && rows.some(row => row.enabled)),
     rows,
     ...bundle.version === undefined ? {} : { version: bundle.version },
     ...bundle.source === undefined ? {} : { source: bundle.source },
     ...bundle.description === undefined ? {} : { description: bundle.description },
     ...bundle.meta === undefined ? {} : { meta: bundle.meta },
     ...bundle.readOnlyReason === undefined ? {} : { readOnlyReason: bundle.readOnlyReason },
+    ...bundle.application === undefined ? {} : { application: bundle.application },
     ...bundle.error === undefined ? {} : { error: bundle.error },
   }
 }
@@ -706,12 +720,29 @@ export class PluginManagerController {
           this.openCatalogInstall(pkg, target, pkg.enabled)
         })
       },
+      enableBuiltIn: (packageName) => {
+        const pkg = this.getSnapshot().packages.find(pkg => pkg.name === packageName)
+        if (pkg === undefined) return
+        // Only the built-in rows: an ordinary row of the same bundle the person switched off stays off.
+        const off = pkg.rows.flatMap(row => row.readOnlyReason === 'application-owned' && row.entryId !== undefined && !row.enabled
+          ? [row.entryId] : [])
+        void this.run(packageName, { packageName, action: 'enable' }, async () => {
+          if (off.length === 0) {
+            this.applied(await this.ctx.remote.pluginManager.setBundleEnabled(packageName, true), packageName)
+            return
+          }
+          for (const entryId of off) this.applied(await this.ctx.remote.pluginManager.setPluginEnabled(entryId, true), entryId)
+        })
+      },
       uninstall: (packageName) => {
-        this.pendingConfirm = () => this.run(packageName, { packageName, action: 'uninstall' }, async () => {
-          this.ctx.get('productAnalytics')?.track('confirm_uninstall_plugin', { plugin_name: packageName })
+        // A built-in plugin is never uninstalled: its removal takes away only the profile's newer copy.
+        const action = this.getSnapshot().packages.find(pkg => pkg.name === packageName)?.readOnlyReason === 'application-owned'
+          ? 'restore' as const : 'uninstall' as const
+        this.pendingConfirm = () => this.run(packageName, { packageName, action }, async () => {
+          if (action === 'uninstall') this.ctx.get('productAnalytics')?.track('confirm_uninstall_plugin', { plugin_name: packageName })
           this.applied(await this.ctx.remote.pluginManager.removeBundle(packageName), packageName)
         })
-        this.patch({ confirm: { action: 'uninstall', packageName } })
+        this.patch({ confirm: { action, packageName } })
       },
       confirm: () => { void this.confirm() },
       cancelConfirm: () => { this.pendingConfirm = undefined; this.patch({ confirm: null }) },

@@ -48,6 +48,7 @@ function registryHost(registry: string): string {
 const CODE_KEYS = {
   'management-required': 'reasonManagementRequired',
   'unaddressable': 'reasonUnaddressable',
+  'application-owned': 'reasonApplicationOwned',
   'unknown-plugin': 'reasonUnknownPlugin',
   'invalid-spec': 'reasonInvalidSpec',
   'already-installed': 'reasonAlreadyInstalled',
@@ -66,6 +67,7 @@ const FAILED_KEYS = {
   enable: 'failedEnable',
   disable: 'failedDisable',
   uninstall: 'failedUninstall',
+  restore: 'failedRestore',
   rowEnable: 'failedRowEnable',
   rowDisable: 'failedRowDisable',
 } satisfies Record<FailedAction, PluginManagerLocaleKey>

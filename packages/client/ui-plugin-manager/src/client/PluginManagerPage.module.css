@@ -522,6 +522,11 @@
   white-space: pre-wrap;
 }
 
+/* A built-in plugin's reason says how it is, not that something failed. */
+.reasonBuiltIn {
+  color: var(--dsw-alias-label-secondary);
+}
+
 .partsHead .subLabel {
   margin: 0;
 }

@@ -566,6 +566,88 @@ describe('PluginManagerController', () => {
     await vi.waitFor(() => { expect(state().notice).toEqual({ kind: 'failed', action: 'uninstall', code: 'not-removable', reason: '', packageName: BUNDLE.name, seq: 1 }) })
   })
 
+  it('asks before restoring a built-in plugin\'s shipped version and names a failure as a restore', async () => {
+    const BUILT_IN: BundleInfo = {
+      ...BUNDLE, name: '@vibedev-si/dsh-vibedev', availability: 'installation', readOnlyReason: 'application-owned',
+      application: { shipped: '0.3.11', local: '0.4.2', selected: 'profile' },
+    }
+    const { plugins, face, state, controller, track } = bench({ listBundles: vi.fn(() => Promise.resolve(ok([BUILT_IN]))) })
+    await controller.load()
+    face.uninstall(BUILT_IN.name)
+    expect(state().confirm).toEqual({ action: 'restore', packageName: BUILT_IN.name })
+    face.confirm()
+    await vi.waitFor(() => { expect(plugins.removeBundle).toHaveBeenCalledExactlyOnceWith(BUILT_IN.name) })
+    // Restoring removes no plugin, so no uninstall is counted.
+    expect(track).not.toHaveBeenCalled()
+    await vi.waitFor(() => { expect(state().busy).toEqual([]) })
+    plugins.removeBundle.mockResolvedValueOnce(ok({ ...failed(), stage: 'remove', error: { code: 'application-owned' } }) as never)
+    face.uninstall(BUILT_IN.name)
+    face.confirm()
+    await vi.waitFor(() => {
+      expect(state().notice).toEqual({ kind: 'failed', action: 'restore', code: 'application-owned', reason: '', packageName: BUILT_IN.name, seq: 1 })
+    })
+  })
+
+  it('switches a built-in plugin back on through its rows the profile left off, else through its bundle', async () => {
+    const OFF_ROW = 'include:vibedev-center' as PluginEntryId
+    const BUILT_IN: BundleInfo = {
+      ...BUNDLE, name: '@vibedev-si/dsh-ecosystem', availability: 'installation', installed: false, removable: false,
+      enabled: false, readOnlyReason: 'application-owned', rows: [{ rowId: 'vibedev-center', moduleName: '@vibedev-si/dsh-ecosystem', entryId: OFF_ROW }],
+    }
+    const SHIPPED: BundleInfo = {
+      ...BUNDLE, name: '@vibedev/dsh-defaults', availability: 'installation', installed: false, removable: false,
+      enabled: false, readOnlyReason: 'application-owned', rows: [{ rowId: 'dsh-vibedev', moduleName: '@vibedev-si/dsh-vibedev' }],
+    }
+    const off: PluginInfo = { entryId: OFF_ROW, moduleName: '@vibedev-si/dsh-ecosystem', enabled: false, fiberPhase: null, patchId: 'vibedev-center', readOnlyReason: 'application-owned' }
+    const { plugins, face, state, controller } = bench({
+      listBundles: vi.fn(() => Promise.resolve(ok([BUILT_IN, SHIPPED]))),
+      listPlugins: vi.fn(() => Promise.resolve(ok([off]))),
+    })
+    await controller.load()
+    face.enableBuiltIn(BUILT_IN.name)
+    await vi.waitFor(() => { expect(plugins.setPluginEnabled).toHaveBeenCalledExactlyOnceWith(OFF_ROW, true) })
+    await vi.waitFor(() => { expect(state().busy).toEqual([]) })
+    expect(plugins.setBundleEnabled).not.toHaveBeenCalled()
+    // Nothing composes the shipped bundle's rows, so its layer is selected again.
+    face.enableBuiltIn(SHIPPED.name)
+    await vi.waitFor(() => { expect(plugins.setBundleEnabled).toHaveBeenCalledExactlyOnceWith(SHIPPED.name, true) })
+    face.enableBuiltIn('unknown')
+    expect(plugins.setPluginEnabled).toHaveBeenCalledTimes(1)
+  })
+
+  it('switches back on only the built-in rows of a bundle, leaving an ordinary row the person switched off', async () => {
+    const OWNED_ROW = 'include:dsh-vibedev' as PluginEntryId
+    const OTHER_ROW = 'include:other' as PluginEntryId
+    const MIXED: BundleInfo = {
+      ...BUNDLE, name: '@vibedev/dsh-defaults', availability: 'installation', installed: false, removable: false,
+      enabled: true, readOnlyReason: 'application-owned',
+      rows: [
+        { rowId: 'dsh-vibedev', moduleName: '@vibedev-si/dsh-vibedev', entryId: OWNED_ROW },
+        { rowId: 'other', moduleName: 'ordinary-plugin', entryId: OTHER_ROW },
+      ],
+    }
+    const { plugins, face, state, controller } = bench({
+      listBundles: vi.fn(() => Promise.resolve(ok([MIXED]))),
+      listPlugins: vi.fn(() => Promise.resolve(ok([
+        { entryId: OWNED_ROW, moduleName: '@vibedev-si/dsh-vibedev', enabled: false, fiberPhase: null, patchId: 'dsh-vibedev', readOnlyReason: 'application-owned' },
+        { entryId: OTHER_ROW, moduleName: 'ordinary-plugin', enabled: false, fiberPhase: null, patchId: 'other' },
+      ] satisfies PluginInfo[]))),
+    })
+    await controller.load()
+    face.enableBuiltIn(MIXED.name)
+    await vi.waitFor(() => { expect(state().busy).toEqual([]) })
+    expect(plugins.setPluginEnabled.mock.calls).toEqual([[OWNED_ROW, true]])
+    expect(plugins.setBundleEnabled).not.toHaveBeenCalled()
+  })
+
+  it('shows a built-in plugin the profile does not select as on while its rows run', () => {
+    const application = { shipped: '0.3.11', selected: 'installation' as const }
+    const view = packageView({ ...BUNDLE, enabled: false, readOnlyReason: 'application-owned', application }, PLUGINS)
+    expect(view).toMatchObject({ enabled: true, application })
+    // An ordinary bundle the profile does not select stays off whatever its rows' ids answer.
+    expect(packageView({ ...BUNDLE, enabled: false }, PLUGINS).enabled).toBe(false)
+  })
+
   it('switches rows under their own busy keys and reports what the Host said', async () => {
     const gate = deferred<ReturnType<typeof ok<ChangeResult>>>()
     const { plugins, face, state, controller } = bench({
