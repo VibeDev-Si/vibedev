@@ -13,6 +13,8 @@ describe('Markdown file links', () => {
     ['../docs/My%20Notes.md#L24-L30', '../docs/My Notes.md', { line: 24 }],
     ['C:/work/file.ts#L2', 'C:/work/file.ts', { line: 2 }],
     ['C:%5Cwork%5Cfile.ts', 'C:\\work\\file.ts', undefined],
+    ['/E:/WorkSpace/%E5%89%A7%E6%9C%AC.md#L24-L30', '/E:/WorkSpace/剧本.md', { line: 24 }],
+    ['/E:/WorkSpace/literal%2520.md#L2', '/E:/WorkSpace/literal%20.md', { line: 2 }],
     ['docs/%E4%B8%AD%E6%96%87.md', 'docs/中文.md', undefined],
     ['file%23name%3F.txt', 'file#name?.txt', undefined],
   ])('opens %s through the preview callback', (target, path, options) => {
@@ -81,6 +83,8 @@ describe('Markdown file links', () => {
 
   it.each([
     '//example.com/file', '%2F%2Fexample.com/file', '%5C%5Cserver%5Cfile',
+    'file:///E:/WorkSpace/file.md', '//example.com/E:/file.md', '%2F%2Fexample.com/E:/file.md',
+    '%5C%5Cserver%5Cshare%5CE%3A%5Cfile.md',
     'javascript:alert', 'data:text/plain,hi', 'file:///etc/passwd', 'vscode:open',
     '%6Aavascript:alert', '#L2', 'file.ts?raw=1', 'file%ZZ.ts', 'file%00.ts',
     'file.ts#heading', 'file.ts#L0', 'file.ts#L3-L2',

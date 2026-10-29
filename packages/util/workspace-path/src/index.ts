@@ -83,14 +83,18 @@ export * from './file-address.ts'
  * The address for a path as a caller holds it: a relative path, or an absolute
  * path inside the Session's workspace, becomes a `session`-scoped address; an
  * absolute path outside it, or one whose workspace root is unknown, keeps its
- * absolute path in that Session's address.
+ * absolute path in that Session's address. In a Windows drive or UNC workspace,
+ * a single slash before a drive-rooted path (`/C:/…`) is removed; POSIX and unknown
+ * workspaces retain that slash.
  * @param sessionId - the Session the path is read in.
  * @param cwd - that Session's workspace root, when known.
  * @param path - absolute or workspace-relative path, in either separator spelling.
  * @returns the `dsh-resource://file/…` address.
  */
 export function fileAddressFor(sessionId: string, cwd: string | undefined, path: string): string {
-  const normalized = path.replace(/\\/g, '/')
+  let normalized = path.replace(/\\/g, '/')
+  if (cwd !== undefined && (isWindowsStylePath(cwd) || cwd.startsWith('//'))
+    && /^\/[a-z]:\//i.test(normalized)) normalized = normalized.slice(1)
   if (!isAbsoluteWorkspacePath(normalized)) return sessionFileAddress(sessionId, normalized)
   const root = cwd === undefined ? '' : cwd.replace(/\\/g, '/').replace(/\/+$/, '')
   if (root !== '' && normalized === root) return sessionFileAddress(sessionId, '')
