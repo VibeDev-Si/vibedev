@@ -107,7 +107,11 @@ export class HttpFetchProvider implements WebFetchProvider {
           continue
         }
 
-        return await this.readBody(response, currentUrl, signal)
+        const result = await this.readBody(response, currentUrl, signal)
+        return {
+          ...result, requestedUrl: initialUrl, contentSource: 'http',
+          sourceCompleteness: result.truncated ? 'unknown' : 'complete',
+        }
       } finally {
         await request.close()
       }

@@ -186,6 +186,9 @@ export async function dispatchDeepSeekWeb<T>(
       // malformed/non-JSON error body (normal for gateway 5xx/429s) can only
       // cost a richer provider message, never the real error.
     }
+    if (status === 404 && guidance.subject === 'Fetch') {
+      throw new WebError('DeepSeek Fetch did not extract usable page content. The target HTTP status is unknown.', 'WEB_FETCH_NO_CONTENT')
+    }
     // The account service released this token only for its inference
     // origin, so the endpoint is not what the user must change.
     if (status === 401 && auth.kind === 'account') throw accountRejectedError(message)

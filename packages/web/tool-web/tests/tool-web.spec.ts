@@ -8,6 +8,7 @@ import ToolRuntime, { type ToolExecutionResult } from '@deepseek-ai/dsh-tools'
 import WebRuntime from '@deepseek-ai/dsh-web'
 import type { WebSearchProvider, WebSearchResult } from '@deepseek-ai/dsh-web'
 import * as ToolWeb from '@deepseek-ai/dsh-tool-web'
+import { EXTERNAL_WEB_CONTENT_NOTICE } from '../src/trust.ts'
 import {
   formatSearchOutput,
   formatFetchOutput,
@@ -205,6 +206,31 @@ describe('fetch formatting', () => {
     url: 'https://a.test', statusCode: 200, truncated: false,
     body: { kind: 'html', content },
   }, NO_CAP).slice(HEADER.length)
+
+  it('renders extracted Markdown without inventing target HTTP facts or completeness', () => {
+    const content = '# Article\n\nLiteral <em>markup</em> and **Markdown**'
+    const value = {
+      requestedUrl: 'https://request.test/article', url: null, statusCode: null,
+      title: 'Article title', body: { kind: 'text' as const, format: 'markdown' as const, content },
+      truncated: false, sourceCompleteness: 'unknown' as const, contentSource: 'extracted' as const,
+    }
+    const output = formatFetchOutput(value, NO_CAP)
+    expect(output).toContain('Requested https://request.test/article')
+    expect(output).toContain('Final URL: unknown')
+    expect(output).toContain('Target HTTP status: unknown')
+    expect(output).toContain('Source completeness: unknown')
+    expect(output).toContain(content)
+    expect(output.indexOf(EXTERNAL_WEB_CONTENT_NOTICE)).toBeLessThan(output.indexOf('Title: Article title'))
+    expect(output).not.toContain('HTTP 200')
+    expect(output).not.toContain('Content truncated')
+    expect(fetchMetaFromValue(value, NO_CAP)).toMatchObject({
+      requestedUrl: value.requestedUrl, url: null, statusCode: null, title: value.title,
+      contentSource: 'extracted', sourceCompleteness: 'unknown', truncated: false,
+    })
+    const capped = formatFetchOutput({ ...value, truncated: true }, NO_CAP)
+    expect(capped).toContain('Source completeness: unknown')
+    expect(capped).toContain('Content truncated')
+  })
 
   it('renders an html body to markdown text with a status header', () => {
     const out = formatFetchOutput({
@@ -423,10 +449,18 @@ describe('web_fetch presentation meta and result view', () => {
       card: 'web',
       kind: 'fetch',
       title: 'https://a.test',
+      requestedUrl: 'https://a.test',
       url: 'https://a.test',
       statusCode: 200,
       truncated: false,
     })
+  })
+
+  it.each([
+    { requestedUrl: 3 }, { title: false }, { contentSource: 'browser' },
+    { sourceCompleteness: 'partial' }, { statusCode: 200.5 },
+  ])('rejects malformed extraction metadata %j', (invalid) => {
+    expect(fetchMetaFromResult({ url: null, statusCode: null, truncated: false, ...invalid })).toBeUndefined()
   })
 
   it('falls back to the generic card on an error result', () => {
@@ -667,6 +701,30 @@ describe('tool-web execution through the real registry', () => {
     await fiber.dispose()
   })
 
+  it.each([false, true])('accepts extracted Markdown through the output schema with explicit truncation %s', async (truncated) => {
+    const fetchProvider = {
+      id: 'stub-fetch', available: () => available,
+      fetch: () => Promise.resolve({
+        requestedUrl: 'https://a.test', url: null, statusCode: null,
+        title: 'Article', body: { kind: 'text' as const, format: 'markdown' as const, content: '# Title\n\n<em>literal</em>' },
+        contentSource: 'extracted' as const, sourceCompleteness: 'unknown' as const, truncated,
+      }),
+    }
+    const { ctx, fiber, call } = await mountTools({ webConfig: { fetchProvider: 'stub-fetch' }, fetchProvider })
+    try {
+      const out = await call('web_fetch', { url: 'https://a.test' })
+      expect(out.isError).toBe(false)
+      expect(out.value).toMatchObject({ url: null, statusCode: null, requestedUrl: 'https://a.test', body: { format: 'markdown' } })
+      expect(out.meta).toMatchObject({ url: null, statusCode: null, requestedUrl: 'https://a.test', sourceCompleteness: 'unknown', truncated })
+      const text = out.content.map(block => block.type === 'text' ? block.text : '').join('')
+      expect(text).toContain('<em>literal</em>')
+      expect(text).toContain('Target HTTP status: unknown')
+      expect(text.includes('Content truncated')).toBe(truncated)
+      const view = ctx.tools.get('web_fetch')?.presentResult?.({ url: 'https://a.test' }, out)
+      expect(view).toMatchObject({ card: 'web', kind: 'fetch', url: null, statusCode: null, pageTitle: 'Article' })
+    } finally { await fiber.dispose() }
+  })
+
   it('projects the fetch summary into the tool result meta and derives its web/fetch view', async () => {
     const fetchProvider = {
       id: 'stub-fetch',
@@ -677,7 +735,7 @@ describe('tool-web execution through the real registry', () => {
     }
     const { ctx, fiber, call } = await mountTools({ webConfig: { fetchProvider: 'stub-fetch' }, fetchProvider })
     const out = await call('web_fetch', { url: 'https://a.test' })
-    expect(out.meta).toEqual({ url: 'https://a.test', statusCode: 200, truncated: true })
+    expect(out.meta).toEqual({ requestedUrl: 'https://a.test', url: 'https://a.test', statusCode: 200, truncated: true })
     const view = ctx.tools.get('web_fetch')?.presentResult?.({ url: 'https://a.test' }, { content: out.content, isError: out.isError, ...out.meta !== undefined ? { meta: out.meta } : {} })
     expect(view).toMatchObject({ card: 'web', kind: 'fetch', url: 'https://a.test', statusCode: 200, truncated: true })
     await fiber.dispose()
@@ -728,6 +786,7 @@ describe('tool-web execution through the real registry', () => {
     const out = await ctx.tools.execute({ callId: ToolCallId('fetch-1'), name: 'web_fetch', arguments: { url: 'https://a.test' }, signal: controller.signal })
     expect(out.isError).toBe(false)
     expect(out.value).toEqual({
+      requestedUrl: 'https://a.test',
       url: 'https://a.test',
       statusCode: 200,
       body: { kind: 'text', content: 'ok' },
@@ -755,6 +814,7 @@ describe('tool-web execution through the real registry', () => {
     const out = await ctx.tools.execute({ signal: testToolSignal, callId: ToolCallId('fetch-2'), name: 'web_fetch', arguments: { url: 'https://a.test' } })
     expect(out.isError).toBe(false)
     expect(out.value).toEqual({
+      requestedUrl: 'https://a.test',
       url: 'https://a.test',
       statusCode: 200,
       body: { kind: 'text', content: 'ok' },

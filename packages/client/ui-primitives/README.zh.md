@@ -113,7 +113,7 @@ kind: "package-library"
 
 ### 本地化文案
 
-这些原子组件无法读取应用 locale，因此每段面向用户的文案都必须通过 label prop 提供。`HoverCard`、`TerminalBlock`、`JsonTree`、`CodeBlock`、`MarkdownText`、`JsonBlock`、`ConnectionIndicator`、`Modal`、`DiffBlock`、`ReadBlock`、`SearchBlock` 与 `WebBlock` 接收完整的本地化 label。本包不拥有语言回退；遗漏会导致类型检查失败，各功能会把带类型的 `t` 席位映射到 primitive 的 label 接口。
+这些原子组件无法读取应用locale，因此每段面向用户的文案都必须通过label prop提供。`HoverCard`、`TerminalBlock`、`JsonTree`、`CodeBlock`、`MarkdownText`、`JsonBlock`、`ConnectionIndicator`、`Modal`、`DiffBlock`、`ReadBlock`、`SearchBlock`与`WebBlock`接收完整的本地化label。`WebBlock`区分请求地址与未观测的最终地址/状态，独立标记提取内容、明确截断和来源正文完整性未知。本包不拥有语言回退；遗漏会导致类型检查失败，各功能把带类型的`t`席位映射到primitive的label接口。
 
 -----
 

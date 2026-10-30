@@ -208,6 +208,32 @@ function scrubString(
   return out
 }
 
+function jsonRecord(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === 'object' && !Array.isArray(value)
+}
+
+/** Stabilize JSON-quoted cwd only in the snapshot's path-bearing runtime-context sections and matching content. */
+function normalizeRuntimeContextCwd(record: unknown, ctx: NormalizeContext): void {
+  if (!jsonRecord(record) || record.type !== 'user/message' || !jsonRecord(record.data)) return
+  const data = record.data
+  const source = data.source
+  if (!jsonRecord(source) || source.kind !== 'runtime-context' || source.form !== 'snapshot'
+    || !Array.isArray(source.sections) || !Array.isArray(data.content)) return
+  for (const section of source.sections) {
+    if (!jsonRecord(section) || typeof section.text !== 'string'
+      || section.name !== 'working-directory:current' && section.name !== 'sandbox:policy') continue
+    const before = section.text
+    const after = before.replace(JSON.stringify(ctx.cwd), JSON.stringify(CWD))
+    if (before === after) continue
+    section.text = after
+    for (const part of data.content) {
+      if (jsonRecord(part) && part.type === 'text' && typeof part.text === 'string') {
+        part.text = part.text.replace(before, after)
+      }
+    }
+  }
+}
+
 /** Recursively scrub a parsed JSON value (strings replaced; structure kept). */
 function scrubValue(
   value: unknown,
@@ -274,10 +300,11 @@ function tokenizeFixtureValue(
  * path.
  *
  * @param rawLog The raw or refresh-stabilized session JSONL fixture.
+ * @param runtimeContext Known captured cwd for typed runtime-context fields when the header is already tokenized.
  * @returns Compact JSONL whose known cwd spellings become `{{cwd}}`.
  * @throws If a non-empty line is invalid JSON or the session cwd has no basename.
  */
-export function tokenizeSessionFixtureCwd(rawLog: string): string {
+export function tokenizeSessionFixtureCwd(rawLog: string, runtimeContext?: NormalizeContext): string {
   const lines = rawLog.split('\n')
   const firstLine = lines.find(line => line.trim().length > 0)
   const header = firstLine === undefined ? undefined : JSON.parse(firstLine) as { cwd?: unknown }
@@ -289,7 +316,9 @@ export function tokenizeSessionFixtureCwd(rawLog: string): string {
   const ctx: NormalizeContext = { sessionIds: [], cwd }
   return lines.map((line) => {
     if (line.trim().length === 0) return line
-    return JSON.stringify(tokenizeFixtureValue(JSON.parse(line), ctx, basename))
+    const record: unknown = JSON.parse(line)
+    normalizeRuntimeContextCwd(record, runtimeContext ?? ctx)
+    return JSON.stringify(tokenizeFixtureValue(record, ctx, basename))
   }).join('\n')
 }
 
@@ -384,6 +413,7 @@ export function normalizeSessionLog(
   }
   const records = parsed.map((raw) => {
     const record = jobTokens.size === 0 ? raw : replaceJobs(raw) as Record<string, unknown>
+    normalizeRuntimeContextCwd(record, ctx)
     if (record.type === 'session') {
       if ('createdAt' in record) record.createdAt = 0
     } else if (isPackedFixtureRow(record)) {

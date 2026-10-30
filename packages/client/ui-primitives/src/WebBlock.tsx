@@ -39,10 +39,18 @@ export interface WebFetchBlockProps {
   kind: 'fetch'
   /** Localized chrome supplied by the owning render site. */
   labels: WebBlockLabels
-  /** The final URL after allowed redirects; becomes a safe external link when http(s). */
-  url: string
-  /** HTTP status code of the fetched response. */
-  statusCode: number
+  /** The final URL after allowed redirects, or null when unobserved. */
+  url: string | null
+  /** Target response status, or null when unobserved. */
+  statusCode: number | null
+  /** Requested URL, distinct from the final URL. */
+  requestedUrl?: string | undefined
+  /** Provider-supplied page title. */
+  pageTitle?: string | undefined
+  /** Content acquisition method, when known. */
+  contentSource?: 'http' | 'extracted' | undefined
+  /** Completeness evidence about the source body, independent of explicit truncation. */
+  sourceCompleteness?: 'unknown' | 'complete' | undefined
   /** True when the provider or the output cap cut the fetched content. */
   truncated: boolean
   /** Extra class merged onto the wrapper (callers position; this component draws). */
@@ -58,6 +66,11 @@ export interface WebBlockLabels {
   sourcesTruncated: string
   http: string
   contentTruncated: string
+  requestedUrl: string
+  finalUrlUnknown: string
+  targetStatusUnknown: string
+  extractedContent: string
+  sourceCompletenessUnknown: string
   markdown: MarkdownLabels
 }
 
@@ -174,12 +187,24 @@ function WebSearchBlock({ answer, sources, truncated, labels, className }: WebSe
  * @param props - see {@link WebFetchBlockProps}.
  * @returns the fetch card element.
  */
-function WebFetchBlock({ url, statusCode, truncated, labels, className }: WebFetchBlockProps) {
+function WebFetchBlock({
+  url, statusCode, requestedUrl, pageTitle, contentSource, sourceCompleteness, truncated, labels, className,
+}: WebFetchBlockProps) {
   return (
     <div className={clsx(css.block, css.fetch, className)} data-web="fetch">
-      <SafeLink url={url} label={url} className={css.fetchUrl} />
+      {pageTitle !== undefined && pageTitle !== '' && <div className={css.fetchTitle}>{pageTitle}</div>}
+      {url !== null && <SafeLink url={url} label={url} className={css.fetchUrl} />}
+      {requestedUrl !== undefined && requestedUrl !== url && (
+        <div className={css.fetchMeta}>
+          <span>{labels.requestedUrl}</span>
+          <SafeLink url={requestedUrl} label={requestedUrl} className={css.fetchUrl} />
+        </div>
+      )}
       <div className={css.fetchMeta}>
-        <span className={css.status}>{labels.http} {statusCode}</span>
+        <span className={css.status}>{statusCode === null ? labels.targetStatusUnknown : <>{labels.http} {statusCode}</>}</span>
+        {url === null && <span>{labels.finalUrlUnknown}</span>}
+        {contentSource === 'extracted' && <span>{labels.extractedContent}</span>}
+        {sourceCompleteness === 'unknown' && <span>{labels.sourceCompletenessUnknown}</span>}
         {truncated && <span className={css.truncated}>{labels.contentTruncated}</span>}
       </div>
     </div>

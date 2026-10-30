@@ -72,10 +72,18 @@ export interface WebFetchRequest {
  * represent the resource.
  */
 export interface WebFetchResult {
-  /** The final URL after allowed redirects (the request URL is in the request). */
-  readonly url: string
-  /** HTTP status code of the fetched response. */
-  readonly statusCode: number
+  /** Final URL after allowed redirects, or null when the provider cannot observe it. */
+  readonly url: string | null
+  /** Target HTTP status, or null when unavailable; never the supplier API status. */
+  readonly statusCode: number | null
+  /** Original requested URL. Older providers may omit it; consumers retain the request separately. */
+  readonly requestedUrl?: string
+  /** Page title supplied by the provider, when available. */
+  readonly title?: string
+  /** Whether the content is a directly read response or extracted page text. */
+  readonly contentSource?: 'http' | 'extracted'
+  /** Evidence about the source response body before consumer limits; absence provides no completeness claim. */
+  readonly sourceCompleteness?: 'unknown' | 'complete'
   /** Decoded body, classified by content kind. */
   readonly body: WebFetchBody
   /** True when the provider capped the decoded body. */
@@ -93,7 +101,7 @@ export interface WebFetchResult {
  */
 export type WebFetchBody =
   | { readonly kind: 'html'; readonly content: string }
-  | { readonly kind: 'text'; readonly content: string }
+  | { readonly kind: 'text'; readonly content: string; readonly format?: 'markdown' }
 
 /**
  * A search-capable backend. Registered with `ctx.web.registerSearchProvider`.

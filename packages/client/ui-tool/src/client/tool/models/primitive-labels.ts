@@ -104,6 +104,11 @@ export function webBlockLabels(t: T): WebBlockLabels {
     sourcesTruncated: t('web.sourcesTruncated'),
     http: t('web.http'),
     contentTruncated: t('web.contentTruncated'),
+    requestedUrl: t('web.requestedUrl'),
+    finalUrlUnknown: t('web.finalUrlUnknown'),
+    targetStatusUnknown: t('web.targetStatusUnknown'),
+    extractedContent: t('web.extractedContent'),
+    sourceCompletenessUnknown: t('web.sourceCompletenessUnknown'),
     markdown: markdownLabels(t),
   }
 }

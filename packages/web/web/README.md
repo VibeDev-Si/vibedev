@@ -50,7 +50,7 @@ The generated [configuration catalog](../../../docs/config-catalog.md#deepseek-a
 
 ### Searching and fetching
 
-`search()` runs one query and returns an optional provider answer plus a list of citeable sources; the service enforces `request.maxResults` by truncating `sources[]` and setting `truncated`. `fetch()` retrieves one URL and returns its final URL, status code, decoded body, and a truncation flag; a non-2xx response is a result, not an error.
+`search()` runs one query and returns an optional provider answer plus a list of citeable sources; the service enforces `request.maxResults` by truncating `sources[]` and setting `truncated`. `fetch()` retains the requested URL separately from the observed final URL and target HTTP status; either observed fact can be null. A known non-2xx target response is a result, while a supplier API status is never substituted for it. Extracted Markdown remains text, and explicit truncation is independent of evidence about the source body's completeness.
 
 ```text
 // Search the web; sources[] is capped to maxResults:
@@ -151,7 +151,7 @@ These limits define when the service is incomplete on its own. They are current 
 - **No observation surface** — there is no provider-change event and no capability-status query; availability is observable only by running a search or fetch and routing the thrown code, and the no-provider failure is the generic `WEB_PROVIDER_UNAVAILABLE` with no per-provider reason enumeration ([Agent Note](../../../.agents/notes/archived/simplification/2026-07-04-drop-unconsumed-web-observation-surface.md)).
 - **Search requests carry only `query` and `maxResults`** — provider-neutral controls (recency, domain filters, regional hints, search depth) are deferred until the backends can honor them ([seam Agent Note](../../../.agents/notes/implemented/architecture/2026-06-24-web-capability-seam.md)).
 - **`WebFetchBody` has no `pdf` arm** — text-extractable PDF support is named deferred work; the closed union makes adding it a compile-enforced change across the web packages.
-- **Provider-backed page extraction is out of scope of `fetch()`** — a Firecrawl/Tavily-style `web_extract` capability is deferred rather than widening the fetch operation.
+- **Extraction cannot prove transport facts** — an extraction provider can return Markdown and a title without observing a final URL, target status, original media type or complete source body. Null and unknown values preserve those gaps; `truncated: false` provides no completeness guarantee.
 
 <a id="dev-note"></a>
 ### Dev Note

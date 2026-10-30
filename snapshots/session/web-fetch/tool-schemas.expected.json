@@ -1,6 +1,110 @@
 {
   "initial": [
     {
+      "name": "audio_generate",
+      "description": "Generate music (a song with vocals or an instrumental), a podcast episode (a spoken conversation about a topic or a web page) or speech (text read aloud, optionally in the voice of reference audio) with a VibeDev audio model. It runs as a background job: this call returns once the gateway accepts the task, you are notified when it finishes, and the files are saved in the workspace (media/audio/). Each model takes only the fields it declares; media_models lists them with prices (music and podcasts per request, speech per second of original audio). Final billing follows the gateway receipt.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "type": {
+            "type": "string",
+            "description": "What to make.",
+            "enum": [
+              "music",
+              "podcast",
+              "speech"
+            ]
+          },
+          "prompt": {
+            "type": "string",
+            "description": "Music: style, mood, instruments, tempo, theme (required). Podcast: the topic and angle; give a prompt, a source_url, or both. Speech: the exact text to speak (required)."
+          },
+          "lyrics": {
+            "type": "string",
+            "description": "Music only: the complete lyrics. Omit to let the model write them."
+          },
+          "genre": {
+            "type": "string",
+            "description": "Music only: genre, such as pop, folk, electronic."
+          },
+          "mood": {
+            "type": "string",
+            "description": "Music only: mood, such as happy, calm, epic."
+          },
+          "gender": {
+            "type": "string",
+            "description": "Music only: the singer's voice, such as male or female."
+          },
+          "source_url": {
+            "type": "string",
+            "description": "Podcast only: an http(s) page for the hosts to discuss."
+          },
+          "references": {
+            "type": "array",
+            "description": "Speech only: reference audio whose voice to imitate, each a workspace file path, an http(s) link, or chat:1 for the most recent matching file the user attached in this conversation (chat:2 the one before). The model states how many, how large and how long.",
+            "items": {
+              "type": "string"
+            }
+          },
+          "format": {
+            "type": "string",
+            "description": "Speech only: an output format the model offers (media_models lists them, such as wav or mp3)."
+          },
+          "sample_rate": {
+            "type": "integer",
+            "description": "Speech only: a sample rate the model offers for that format (Hz)."
+          },
+          "watermark": {
+            "type": "boolean",
+            "description": "Speech only, when the model takes it: add the provider's audio watermark."
+          },
+          "model": {
+            "type": "string",
+            "description": "Audio model id (or alias) from media_models. Omit to use the default for the type."
+          },
+          "filename": {
+            "type": "string",
+            "description": "File name for the result, without extension. Default: a timestamp plus the start of the prompt."
+          }
+        },
+        "required": [
+          "type"
+        ]
+      }
+    },
+    {
+      "name": "audio_transcribe",
+      "description": "Transcribe speech in an audio file to text with a VibeDev transcription model (uploaded as a multipart file). Each model states its languages and limits (media_models; commonly Mandarin Chinese, at most 20 MB and 10 minutes); 16 kHz mono WAV works best. Charged per minute of audio.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "file": {
+            "type": "string",
+            "description": "The audio file: a workspace file path, an http(s) link, or chat:1 for the most recent matching file the user attached in this conversation (chat:2 the one before)."
+          },
+          "language": {
+            "type": "string",
+            "description": "Language code of the speech. Only zh is supported now (the default)."
+          },
+          "model": {
+            "type": "string",
+            "description": "Transcription model id from media_models. Omit to use the default."
+          },
+          "save": {
+            "type": "boolean",
+            "description": "Also save the transcript under media/transcripts/. Long transcripts are always saved."
+          },
+          "filename": {
+            "type": "string",
+            "description": "File name for a saved transcript, without extension."
+          }
+        },
+        "required": [
+          "file"
+        ]
+      }
+    },
+    {
       "name": "bash",
       "description": "Execute a bash command (`bash -c`) and return its stdout/stderr. Each call runs in a fresh shell; pass `workdir` instead of using `cd`. Managed `$DSH_*` variables expose current harness environment facts. Long output is truncated to its tail; the full output is saved to a file whose path is reported when available. Provide `description` before `command` in the arguments. Before any delete or move, verify that the resolved absolute target path is the intended one; never run it against a computed path you have not checked. An unset variable expands to an empty string, so guard variables in such paths with `${VAR:?}`. Commands may run under a file sandbox; a blocked file operation is reported as `[sandbox: file access denied under <mode> mode]`, a policy denial: do not retry another way.",
       "parameters": {
@@ -176,6 +280,55 @@
       }
     },
     {
+      "name": "image_generate",
+      "description": "Generate images with a VibeDev image model and save them in the workspace (media/images/); you see the results. With reference_images it edits or derives from those images (style transfer, variations, putting a product into a scene). Costs VibeDev balance per image (about ¥0.1 for gpt-image models); use media_models for the models and prices. Takes about 20 seconds per image.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "prompt": {
+            "type": "string",
+            "description": "What to draw: subject, setting, style, composition, lighting, and any text that must appear (quote it exactly). With reference images, say what to keep and what to change."
+          },
+          "model": {
+            "type": "string",
+            "description": "Image model id from media_models. Omit to use the default."
+          },
+          "size": {
+            "type": "string",
+            "description": "WIDTHxHEIGHT: 1024x1024 (square), 1536x1024 (landscape), 1024x1536 (portrait), 2048x2048 (large); or auto. Omit for the model default."
+          },
+          "quality": {
+            "type": "string",
+            "description": "Rendering quality; higher is slower. Omit for the model default.",
+            "enum": [
+              "low",
+              "medium",
+              "high",
+              "auto"
+            ]
+          },
+          "n": {
+            "type": "integer",
+            "description": "Number of images, 1-4. Default 1."
+          },
+          "reference_images": {
+            "type": "array",
+            "description": "Images to edit or draw from (PNG, JPEG or WebP, up to 20 MB each). Each is a workspace file path, an http(s) link, or chat:1 for the most recent matching file the user attached in this conversation (chat:2 the one before).",
+            "items": {
+              "type": "string"
+            }
+          },
+          "filename": {
+            "type": "string",
+            "description": "File name for the result, without extension. Default: a timestamp plus the start of the prompt."
+          }
+        },
+        "required": [
+          "prompt"
+        ]
+      }
+    },
+    {
       "name": "interrupt_agent",
       "description": "Ask a subagent to stop its current work. This call returns without waiting for it to stop. You can continue a local direct child's conversation later with send_message. External executions stop permanently and cannot receive follow-ups. Subagents it started will keep running.",
       "parameters": {
@@ -256,6 +409,63 @@
               "children",
               "descendants"
             ]
+          }
+        }
+      }
+    },
+    {
+      "name": "media_account",
+      "description": "Check or set up the VibeDev account that pays for the VibeDev models and media generation. status: which account is in use. sign_in: open the VibeDev sign-in page in the user's browser (new users can register there); it finishes in the background, then retry the request. Use sign_in when a media tool reports NOT_SIGNED_IN or a VibeDev model asks for a sign-in; the user can also sign in from the sidebar (\"登录 VibeDev\") or Settings → VibeDev 账号. sign_out: end this plugin's VibeDev sign-in.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "action": {
+            "type": "string",
+            "description": "What to do.",
+            "enum": [
+              "status",
+              "sign_in",
+              "sign_out"
+            ]
+          }
+        },
+        "required": [
+          "action"
+        ]
+      }
+    },
+    {
+      "name": "media_models",
+      "description": "List the image, video, music/podcast/speech and transcription models this VibeDev account can use, with prices (\"not priced\" when the catalog states none). For video models it lists each generation mode and the inputs it accepts (reference images, videos and audio, first and last frames), durations, aspect ratios and resolutions; for audio models the fields each takes, speech references, output formats and sample rates. Use it to choose a model when a request needs particular inputs or options; the generation tools pick a suitable model themselves when none is named.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "kind": {
+            "type": "string",
+            "description": "Only list models of this kind.",
+            "enum": [
+              "image",
+              "video",
+              "audio",
+              "transcription"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "media_tasks",
+      "description": "Show the video and audio generation tasks dsh-vibedev is following or has finished (newest first): status, progress (stage, queue position and time left when the gateway reports them), saved files and charges. Background jobs already report completion, so use this only when asked, after a restart, or to look up an earlier result.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "task_id": {
+            "type": "string",
+            "description": "Show only this task."
+          },
+          "limit": {
+            "type": "integer",
+            "description": "How many recent tasks to show (default 10, at most 50)."
           }
         }
       }
@@ -468,6 +678,85 @@
           "goal_id",
           "revision",
           "action"
+        ]
+      }
+    },
+    {
+      "name": "video_generate",
+      "description": "Generate a video with a VibeDev video model. It runs as a background job (usually 1-10 minutes): this call returns once the gateway accepts the task, you are notified when it finishes, and the file is saved in the workspace (media/videos/). Modes: text_to_video (prompt only), first_frame (animate an image), first_last_frame (animate from one image to another), omni_reference (reference images, videos and audio guide characters, motion, style and sound). Each model supports different modes, reference counts, durations, aspect ratios and resolutions; media_models lists them, and requests a model cannot serve are refused before anything is uploaded or charged. Charged at the model's catalog price (per second of video plus reference video length, per generation, or by actual video Tokens; media_models lists it) only when it succeeds; a running task cannot be cancelled.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "prompt": {
+            "type": "string",
+            "description": "What happens: subject, action, camera movement, style, lighting, sound. With references, say how each is used, numbered in the order given (for example \"the woman from image 1 dances to the music from audio 1, moving like the dancer in video 1\")."
+          },
+          "model": {
+            "type": "string",
+            "description": "Video model id from media_models. Omit to pick the first model that supports the request."
+          },
+          "mode": {
+            "type": "string",
+            "description": "Generation mode. Omit to infer it from the inputs.",
+            "enum": [
+              "text_to_video",
+              "first_frame",
+              "first_last_frame",
+              "omni_reference"
+            ]
+          },
+          "duration": {
+            "type": "integer",
+            "description": "Length in seconds; must be one the model offers (media_models). Default 5 when offered."
+          },
+          "aspect_ratio": {
+            "type": "string",
+            "description": "Such as 16:9, 9:16, 1:1, 4:3, 3:4, 21:9 or adaptive; must be one the model offers."
+          },
+          "resolution": {
+            "type": "string",
+            "description": "Such as 480p, 720p or 1080p; must be one the model offers. Default 720p when the model offers several; the price per second depends on it."
+          },
+          "generate_audio": {
+            "type": "boolean",
+            "description": "Generate sound with the video, for models that can. Default: the model's own default."
+          },
+          "first_frame": {
+            "type": "string",
+            "description": "Image the video starts from; a workspace file path, an http(s) link, or chat:1 for the most recent matching file the user attached in this conversation (chat:2 the one before)."
+          },
+          "last_frame": {
+            "type": "string",
+            "description": "Image the video ends on (needs first_frame); a workspace file path, an http(s) link, or chat:1 for the most recent matching file the user attached in this conversation (chat:2 the one before)."
+          },
+          "reference_images": {
+            "type": "array",
+            "description": "Reference images for characters, products, scenes or style (omni_reference). Each is a workspace file path, an http(s) link, or chat:1 for the most recent matching file the user attached in this conversation (chat:2 the one before).",
+            "items": {
+              "type": "string"
+            }
+          },
+          "reference_videos": {
+            "type": "array",
+            "description": "Reference videos for motion, camera work or effects (omni_reference; MP4 or MOV). Each clip may be at most as long as media_models says for the model — where the catalog declares no limit, the longest video the model makes in that mode (15 s on a 4–15 s model) — so trim longer clips first. Each is a workspace file path, an http(s) link, or chat:1 for the most recent matching file the user attached in this conversation (chat:2 the one before).",
+            "items": {
+              "type": "string"
+            }
+          },
+          "reference_audios": {
+            "type": "array",
+            "description": "Reference audio for music, voice or sound (omni_reference; MP3 or WAV); needs at least one reference image or video. Each is a workspace file path, an http(s) link, or chat:1 for the most recent matching file the user attached in this conversation (chat:2 the one before).",
+            "items": {
+              "type": "string"
+            }
+          },
+          "filename": {
+            "type": "string",
+            "description": "File name for the result, without extension. Default: a timestamp plus the start of the prompt."
+          }
+        },
+        "required": [
+          "prompt"
         ]
       }
     },

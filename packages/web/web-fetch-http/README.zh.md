@@ -52,7 +52,7 @@ kind: "package-reference"
 
 ### 抓取返回什么
 
-成功调用产生 `WebFetchResult`：允许的重定向之后的最终 URL、HTTP 状态码、分类为 `html` 或 `text` 的解码正文，以及 `truncated` 标志。非 2xx 响应是结果而非错误——状态码是被抓取资源状态的一部分；`WebError` 只用于无法安全获取或表示资源的失败。
+成功调用产生 `WebFetchResult`：原请求 URL、允许重定向后观测到的最终 URL、目标 HTTP 状态码、分类为 `html` 或 `text` 的解码正文，以及 `truncated` 标志。提供方标记 `contentSource: 'http'`，只有读到源响应 EOF 且未丢弃字节或字符时才报告 `sourceCompleteness: 'complete'`，否则报告 `unknown`。该证据仅涉及源响应，不表示完整渲染网站。已知的非 2xx 目标响应仍是结果；`WebError` 只用于无法安全获取或表示它的失败。
 
 ```text
 const page = await ctx.web.fetch({ url: 'https://example.com' })
