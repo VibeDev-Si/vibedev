@@ -9,7 +9,7 @@ English | [中文](README.zh.md)
 
 ## Summary
 
-`dsh-subagent-fork-in-process` is an in-process subagent backend that seeds each child with the parent's completed conversation turns: the child sees every finished turn and none of the in-flight one, so follow-up work builds on the conversation without duplicating it. A delegation tool reaches it under the `fork` provider name, and its behavior matches the spawn backend except for the session seed. Choose it when a subtask continues this conversation; choose spawn when the child must stand alone. The seed is a one-time snapshot taken at fork time: later parent turns never reach the child. A prefix that exceeds the configured seed-admission limits is rejected before any child is created.
+`fork` starts a child with a snapshot of the parent's completed conversation turns. The child can continue that work; it does not inherit the in-flight turn or later parent turns. Use fork for a subtask that needs the conversation, and spawn for an independent task. A seed that exceeds the configured admission limits is rejected before any child is created.
 
 ## Table of Contents
 
