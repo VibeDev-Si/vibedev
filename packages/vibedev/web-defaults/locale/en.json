@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "VibeDev Web defaults",
+    "description": "VibeDev settings for the Web app and desktop: no product analytics sent to DeepSeek, the VibeDev brand and plugin index, and a Web port that avoids an installed DeepSeek Harness."
+  }
+}

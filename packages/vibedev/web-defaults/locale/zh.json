@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "VibeDev Web 默认设置",
+    "description": "VibeDev 网页版和桌面版的默认设置：不向 DeepSeek 发送产品分析数据，启用 VibeDev 品牌和插件目录，并使用不与已安装的 DeepSeek Harness 冲突的网页端口。"
+  }
+}

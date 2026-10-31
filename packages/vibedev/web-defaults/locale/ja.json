@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "VibeDev Web 既定設定",
+    "description": "VibeDev の Web アプリとデスクトップ向けの設定です。DeepSeek に製品分析データを送信せず、VibeDev のブランドとプラグイン一覧を有効にし、インストール済みの DeepSeek Harness と競合しない Web ポートを使用します。"
+  }
+}
