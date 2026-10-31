@@ -19,7 +19,7 @@ import { readBundleDocument, readBundleImage, type BundleDetailOptions } from '.
 import { pluginEntryId, readPluginInventory } from '@deepseek-ai/dsh-host-plugin-inventory'
 import {
   readPluginMeta, readProfileManifest, resolveBundleDir, loadOverlayPatches, composeEntries,
-  readProfilePatches, bundlePatchPaths,
+  readProfilePatches, bundlePatchPaths, loadProfileDirectory, repeatsComposedRows,
   evaluatePluginCompatibility, readProfileCompatibility, readProfileVersionExemptions,
   setProfileVersionExemption, validatePluginVersionExemption, PROFILE_COMPATIBILITY_FILENAME,
   getDshRuntimeVersion, applicationCopyOf, ResolutionRestartRequired,
@@ -27,7 +27,7 @@ import {
 } from '@deepseek-ai/dsh-app-boot'
 import { OPTIONAL_BUNDLES, OFFICIAL_ON_DEMAND_CATALOG, PROTECTED_PLUGINS } from '@deepseek-ai/dsh-official-bundles'
 import type {} from '@deepseek-ai/dsh-hmr'
-import type { ProfileContext, ProfileManifest } from '@deepseek-ai/dsh-app-boot'
+import type { ProfileContext, ProfileLayer, ProfileManifest } from '@deepseek-ai/dsh-app-boot'
 import { bundleManifest, readProfileRegistry, registryArguments, runProfilePnpm, saveManifest, viewProfilePackage } from './operations.ts'
 import { classifyInstallFailure } from './install-failure.ts'
 import { officialBundleInstallTarget } from './official-install-target.ts'
@@ -503,10 +503,13 @@ export class PluginManager extends TypertRemoteService {
     const names = [...new Set([...selected, ...dependencies, ...Object.keys(installation.dependencies ?? {}), ...catalog.keys()])]
     const bundles: Omit<BundleInfo, 'updatable'>[] = []
     const runtimeVersion = getDshRuntimeVersion()
+    const layers = this.selectedLayers()
     for (const name of names) {
       const installed = dependencies.includes(name)
       const optional = OPTIONAL_BUNDLES.includes(name)
-      const enabled = selected.includes(name)
+      // VibeDev fork: an optional bundle whose rows the application already runs reads as switched on and built in.
+      const provided = optional && this.providedByOtherBundles(name, layers)
+      const enabled = selected.includes(name) || provided
       const shipped = Object.hasOwn(installation.dependencies ?? {}, name)
       const offered = catalog.get(name)
       const official = optional || offered !== undefined
@@ -539,7 +542,7 @@ export class PluginManager extends TypertRemoteService {
         selected: copy.selected, ...copy.reason === undefined ? {} : { reason: copy.reason } } }
       const sourceOf = (packageName?: string): { source?: string } =>
         owned ? { source: dependencySpec(name, recorded[name] as string, this.profile.dir, packageName) } : {}
-      const readOnlyReason = this.readOnlyReasonOf(name)
+      const readOnlyReason = this.readOnlyReasonOf(name) ?? (provided ? 'application-owned' : undefined)
       // A read-only bundle is never removed; an application-owned package's profile copy is, which restores the shipped one.
       const removable = copy !== undefined ? installed
         : readOnlyReason === undefined && (owned || (enabled && !installed && !shipped))
@@ -871,7 +874,9 @@ export class PluginManager extends TypertRemoteService {
   @Remote
   setBundleEnabled(name: string, enabled: boolean): Promise<ChangeResult> {
     return this.change(result => this.configure(async () => {
-      if (!enabled && this.runsApplicationPlugin(name)) throw new ManagementFailure('application-owned')
+      if (!enabled && (this.runsApplicationPlugin(name) || this.providedByOtherBundles(name, this.selectedLayers()))) {
+        throw new ManagementFailure('application-owned')
+      }
       await this.selectBundle(name, enabled)
       Object.assign(result, enabled ? await this.publishAndReload(this.bundleRows(name).map(row => row.id)) : await this.reload())
     }), { stage: 'enable', target: name, enabled }, 'bundle')
@@ -1286,10 +1291,43 @@ export class PluginManager extends TypertRemoteService {
   }
 
   private bundleRows(name: string): EntryOptions[] {
+    return flatten(composeEntries([this.bundlePatches(name)]))
+  }
+
+  /** The patches a bundle's package declares; a package without a bundle patch declares none, an unreadable one throws. */
+  private bundlePatches(name: string): PatchOptions[] {
     const info = bundleManifest(name, this.profile.dir, this.profile.installAnchor)
     if (info?.dsh?.bundle === undefined) return []
     const dir = resolveBundleDir('dsh', name, this.profile.installAnchor, this.profile.dir)
-    return flatten(composeEntries([bundlePatchPaths(dir, info.dsh.bundle).flatMap(file => loadOverlayPatches('dsh', file))]))
+    return bundlePatchPaths(dir, info.dsh.bundle).flatMap(file => loadOverlayPatches('dsh', file))
+  }
+
+  /** The bundle layers the profile selects now, in application order; an unreadable profile selects none. */
+  private selectedLayers(): readonly ProfileLayer[] {
+    try {
+      return loadProfileDirectory('dsh', this.profile.dir, this.profile.installAnchor, { userLayer: false }).layers
+    } catch (_error) {
+      // listBundles reports an unreadable selection through the bundles themselves.
+      return []
+    }
+  }
+
+  /**
+   * VibeDev fork: whether an official optional bundle only inserts rows the bundles selected before it already insert
+   * with equal values (all selected bundles when it is not selected). app-boot then skips its layer, so its rows run
+   * whichever way it is set, and the plugin manager shows it switched on and built in. An unreadable patch provides
+   * nothing.
+   */
+  private providedByOtherBundles(name: string, layers: readonly ProfileLayer[]): boolean {
+    if (!OPTIONAL_BUNDLES.includes(name)) return false
+    const index = layers.findIndex(layer => layer.packageName === name)
+    const earlier = (index < 0 ? layers : layers.slice(0, index)).flatMap(layer => layer.patches)
+    try {
+      return repeatsComposedRows(this.bundlePatches(name), earlier)
+    } catch (_error) {
+      // Unreadable bundles provide no rows; listBundles reports their diagnostics.
+      return false
+    }
   }
 
   private protectsManager(name: string): boolean {

@@ -49,6 +49,8 @@ kind: "package-reference"
 
 launcher 在 `installationPlugins` 中声明的包会返回 `application`：内置版本、profile 自己的副本（如有），以及下次启动选中的副本。内置副本是保底版本。`inspect` 只接受比内置版本更高的精确版本，作为该包的更新。`installBundle` 将其装在内置副本旁边，不选中组合包，并返回 `restart-required`；有 HMR 时，这样的更新也会装到较早的 profile 副本之上，而不是以 `already-installed` 拒绝。更新必须通过兼容性检查，否则恢复 profile 文件。`removeBundle` 只移除 profile 副本，下次启动回到内置副本。整个过程中应用自身的层持续运行该包。这样的包，以及补丁插入了运行它的行的组合包，都以 `application-owned` 只读，`listPlugins` 也这样标记该包的条目：关闭其中任何一项，或在没有 profile 副本时调用 `removeBundle`，都以这个代码拒绝。开启仍然允许：profile 补丁能定位的条目保留 `patchId`，早先 profile 关掉的条目可以重新开启，已在运行的条目开启不做任何改动。没有声明 `installationPlugins` 的 launcher 不锁定任何东西。
 
+官方可选组合包如果只插入在它之前选中的组合包已用相同取值插入过的行，同样返回 `enabled: true` 和 `readOnlyReason: application-owned`，无论 profile 是否选中它；app-boot 会跳过这样的层，所以它的行无论开关如何都在运行。关闭它会以 `application-owned` 拒绝，并且不改动任何 profile 文件。设置了其他取值的组合包仍是普通开关。
+
 `inspect(spec, options)` 在任何东西安装之前读出 spec 指向什么：注册表包名通过 `pnpm view` 询问注册表，在 profile 目录中运行，因而与安装使用同样的代理与认证设置；绝对路径读取其 `package.json`；git 地址或 tarball 只答复自己的形式和它被拉取的 `host`。答复携带名称、版本、描述、该包是否声明组合包，以及作答的 `registry`，否则给出 `problem`：`invalid-spec`、`already-installed`、`not-found`、`not-a-package`、`not-a-bundle`、`network` 或 `unknown`，并附上问过的 `registries`。调用方的 `signal` 或 `inspectTimeoutMs` 会结束查询。
 
 已发布的安装提供 `package@<当前 DSH 版本>`。源码 Web 与开发 Desktop 提供 `link:<工作区包的绝对目录>`，目录来自当前 CLI 的安装位置，包括其开发符号链接。包名通过工作区清单解析；当前工作目录和预发布版本后缀不用于选择 checkout。包、bundle patch 或已构建入口缺失时报告诊断，不回退到注册表。使用 `pnpm install` 和 `pnpm run build` 准备 checkout。链接包使用该 checkout 的依赖与 peer；代码改变后仍需重新构建并重启。即使版本相同，注册表副本或其他 checkout 的链接也可能需要替换。

@@ -24,6 +24,7 @@ import {
   readProfileManifest,
   readProfilePatches,
   removeLinkProjections,
+  repeatsComposedRows,
   reportSkippedBundles,
   resolveBundleDir,
   resolveProfileDir,
@@ -345,6 +346,14 @@ describe('initProfile', () => {
     ])('applies a bundle that %s', (_case, patch, ids) => {
       const context = stage({ defaults, later: patch }, ['defaults', 'later'])
       expect(composeEntries([readProfilePatches('test', context)]).map(row => row.id)).toEqual(ids)
+    })
+
+    it('answers the same test for a patch layer the plugin manager reads directly', () => {
+      const context = stage({ defaults, standalone }, ['defaults', 'standalone'])
+      const [earlier, later] = loadProfileDirectory('test', context.dir, context.installAnchor).layers
+      expect(repeatsComposedRows(later?.patches ?? [], earlier?.patches ?? [])).toBe(true)
+      expect(repeatsComposedRows(earlier?.patches ?? [], [])).toBe(false)
+      expect(repeatsComposedRows([], earlier?.patches ?? [])).toBe(false)
     })
   })
 
