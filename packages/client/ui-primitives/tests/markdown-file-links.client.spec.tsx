@@ -47,6 +47,10 @@ describe('Markdown file links', () => {
     ['../docs/My%20Notes.md#L24-L30', '../docs/My Notes.md', { line: 24 }],
     ['C:/work/file.ts#L2', 'C:/work/file.ts', { line: 2 }],
     ['C:%5Cwork%5Cfile.ts', 'C:\\work\\file.ts', undefined],
+    ['/E:/WorkSpace/%E5%89%A7%E6%9C%AC.md#L24-L30', '/E:/WorkSpace/剧本.md', { line: 24 }],
+    ['/E:/WorkSpace/literal%2520.md#L2', '/E:/WorkSpace/literal%20.md', { line: 2 }],
+    ['//example.com/E:/file.md', '//example.com/E:/file.md', undefined],
+    ['%5C%5Cserver%5Cshare%5CE%3A%5Cfile.md', '\\\\server\\share\\E:\\file.md', undefined],
     ['docs/%E4%B8%AD%E6%96%87.md', 'docs/中文.md', undefined],
     ['file%23name%3F.txt', 'file#name?.txt', undefined],
   ])('opens %s through the preview callback', (target, path, options) => {
@@ -168,7 +172,7 @@ describe('Markdown file links', () => {
   it.each([
     'mailto:10086', 'https:123', 'http:123', 'https://example.com:8080',
     'index.ts:24', 'example.com:8080', 'localhost:3000', 'Makefile:12', 'tel:10086',
-    'vscode:open', 'file:///etc/passwd:24', 'custom.scheme:value:24', 'C:123',
+    'vscode:open', 'file:///etc/passwd:24', 'file:///E:/WorkSpace/file.md', 'custom.scheme:value:24', 'C:123',
   ])(
     'preserves external destination %s with and without a file opener', (target) => {
       const openFile = vi.fn()

@@ -400,6 +400,29 @@ describe('HttpFetchProvider redirects', () => {
   })
 })
 
+describe('HttpFetchProvider observed facts', () => {
+  it('keeps the requested URL beside the final URL and marks a complete direct read', async () => {
+    handler = (req, res) => {
+      if (req.url === '/start') { res.writeHead(302, { location: '/end' }); res.end() }
+      else { res.writeHead(200, { 'content-type': 'text/plain' }); res.end('arrived') }
+    }
+    const result = await provider().fetch({ url: `${base}/start` })
+    expect(result).toMatchObject({
+      requestedUrl: `${base}/start`, url: `${base}/end`, statusCode: 200,
+      contentSource: 'http', sourceCompleteness: 'complete', truncated: false,
+    })
+  })
+
+  it.each([
+    ['byte', { maxResponseBytes: 4 }],
+    ['character', { maxBodyChars: 3 }],
+  ] as const)('claims no source completeness after a %s cap cut', async (_cap, overrides) => {
+    handler = (_req, res) => { res.writeHead(200, { 'content-type': 'text/plain' }); res.end('abcdefghij') }
+    const result = await provider(overrides).fetch({ url: base })
+    expect(result).toMatchObject({ requestedUrl: base, url: `${base}/`, contentSource: 'http', sourceCompleteness: 'unknown', truncated: true })
+  })
+})
+
 describe('HttpFetchProvider invalid URLs and abort', () => {
   it.each(['localhost', '127.0.0.1'])('fetches a non-public destination at %s', async (host) => {
     const { port } = server.address() as AddressInfo

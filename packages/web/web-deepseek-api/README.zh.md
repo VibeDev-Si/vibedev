@@ -57,9 +57,9 @@ kind: "package-reference"
 
 ### 结果与失败
 
-Search API 接收 `query`、`count`（配置的结果数，或请求中更小的 `maxResults`）、`need_content: false`，以及在 `sendOriginalQuestion` 未关闭时的 `ori_question`：发起会话中最近一条用户提示的文本，空白折叠后截取至 128 个字符。在会话之外或没有此类提示的搜索不发送该字段。提供者将 `results[].snippet` 映射为展示用摘录，将 `results[].summary` 映射为面向模型的摘录，并将可为 null 的 `date` 映射为可选的 `publishedAt`；`dsh-tool-web` 限制每条摘要的长度。空结果数组表示成功。Fetch 发送 `url`，以文本正文返回原始 Markdown，并报告 HTTP 状态 200，因为目标没有可用内容时 API 会返回错误状态。返回 URL 为请求 URL：API 不报告重定向后的最终 URL。
+Search API 接收 `query`、`count`（配置的结果数，或请求中更小的 `maxResults`）、`need_content: false`，以及在 `sendOriginalQuestion` 未关闭时的 `ori_question`：发起会话中最近一条用户提示的文本，空白折叠后截取至 128 个字符。在会话之外或没有此类提示的搜索不发送该字段。提供者将 `results[].snippet` 映射为展示用摘录，将 `results[].summary` 映射为面向模型的摘录，并将可为 null 的 `date` 映射为可选的 `publishedAt`；`dsh-tool-web` 限制每条摘要的长度。空结果数组表示成功。Fetch 发送 `url`，保留请求地址与可选页面标题，以带 `format: 'markdown'` 的 `text` 返回原始 Markdown。最终地址和目标 HTTP 状态为 null，`sourceCompleteness` 为 `unknown`：API 未观测这些事实，也不证明完整来源正文。
 
-`baseURL` 为空白或无法解析时，两个提供者都不可用；`count` 不在 1 至 50 之间时，Search 不可用。凭据缺失以 `WEB_PROVIDER_CREDENTIAL_MISSING` 失败；取消使用 `WEB_ABORTED`；传输、HTTP 和响应格式错误使用 `WEB_PROVIDER_ERROR`。重定向在联系目标前即被拒绝。Fetch API 的非成功状态表示抓取失败，不代表目标页面的状态。账号鉴权的 HTTP 401 响应提供重新登录指引；其他请求失败指出端点及 `baseURL` 设置字段。不会自动重试或回退至其他提供者。
+`baseURL` 为空白或无法解析时，两个提供者都不可用；`count` 不在 1 至 50 之间时，Search 不可用。凭据缺失以 `WEB_PROVIDER_CREDENTIAL_MISSING` 失败；取消使用 `WEB_ABORTED`；传输、HTTP 和响应格式错误使用 `WEB_PROVIDER_ERROR`。重定向在联系目标前即被拒绝。Fetch API 的非成功状态表示抓取失败，不代表目标页面的状态；API 404 报告 `WEB_FETCH_NO_CONTENT`，不宣称目标返回404。Fetch诊断移除凭据及URL查询/片段内容，不保留可能泄漏的cause链。账号鉴权的 HTTP 401 响应提供重新登录指引；其他请求失败指出端点及 `baseURL` 设置字段。不会自动重试或回退至其他提供者。
 
 -----
 
@@ -84,7 +84,7 @@ Search API 接收 `query`、`count`（配置的结果数，或请求中更小的
 
 #### 模型看到什么
 
-`web_search` 和 `web_fetch` 工具在外部内容提示下呈现搜索来源或 Markdown。Fetch 结果包含请求 URL 和 HTTP 200。错误保留可操作的凭据或端点指引。Search 将查询连同触发问题直接发送给 Search API。
+`web_search` 和 `web_fetch` 工具在外部内容提示下呈现搜索来源或 Markdown。Fetch 结果保留请求地址，并明确报告目标状态与最终URL未知。Markdown不经过HTML转换，`truncated: false`不表示来源正文完整。错误保留可操作的凭据或端点指引。Search 将查询连同触发问题直接发送给 Search API。
 
 #### Token 影响
 
@@ -114,7 +114,7 @@ Search API 接收 `query`、`count`（配置的结果数，或请求中更小的
 
 - 共享搜索请求不暴露 `localization`；提供者不请求搜索全文，也不消费 `site_name`、`site_icon`、`rerank_score` 或 `authority`。2026-10-16 实测返回的 `summary` 长度为 1,000–2,300 个字符，超过消费方的默认上限。
 - 2026-10-16 的探测中，不同的 `ori_question` 未改变结果顺序、评分或摘要；由于指南将其列为意图信号，提供者仍会发送。
-- 查询和 URL 约束由远端服务执行。2026-10-16 抓取无法解析的目标域名时返回 HTTP 500，而非文档所述的 404，其失败信息与端点失败附带相同的端点指引。Fetch 既不暴露目标状态，也不暴露最终重定向 URL，因此结果报告 HTTP 200 和请求 URL；提供者丢弃 API 返回的页面标题。
+- Fetch提供Markdown与可选标题，不提供目标响应、最终跳转地址、原始类型或完整性证明。缺失事实保持null或unknown；API404表示没有可用的页面提取内容。
 - `available()` 无法查询异步凭据存储；`ready()` 可以，因此凭据存储缺少密钥时，模型步骤会撤下这两个工具。直接调用 `ctx.web.search()` 或 `ctx.web.fetch()` 仍可能因凭据缺失失败。
 - 官方路由经网关对话时，操作仍把密钥发往配置的 API 基础地址，除非该地址接受这个密钥，否则调用失败。
 

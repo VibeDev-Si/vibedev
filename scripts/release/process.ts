@@ -4,8 +4,9 @@
  */
 
 import { spawn, spawnSync } from 'node:child_process'
-import { existsSync, realpathSync } from 'node:fs'
-import { dirname, join } from 'node:path'
+import { existsSync, readFileSync, realpathSync } from 'node:fs'
+import { createRequire } from 'node:module'
+import { delimiter, dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 /** Where and with what environment a release step runs a command. */
@@ -100,6 +101,48 @@ export function isEntry(moduleUrl: string): boolean {
   const invoked = process.argv[1]
   if (invoked === undefined) return false
   return realpathSync(invoked) === realpathSync(fileURLToPath(moduleUrl))
+}
+
+/**
+ * Resolve npm as a command prefix that spawns without a shell. On Windows the
+ * `npm` shim is a `.cmd` batch file, which `spawnSync` refuses to run unless a
+ * shell interprets it, so the prefix runs npm's JavaScript entry with the
+ * current Node: the entry an npm run already set, the npm package bundled with
+ * the running Node distribution, or the package adjacent to a PATH directory.
+ * POSIX keeps the bare `npm` command so its PATH, environment, and cache
+ * behavior stay unchanged.
+ * @returns Command and leading arguments to prepend before npm's arguments.
+ */
+export function npmCommand(): readonly [command: string, ...args: string[]] {
+  if (process.platform !== 'win32') return ['npm']
+  const execpath = process.env.npm_execpath
+  if (execpath !== undefined && /[\\/]npm[\\/]/u.test(execpath) && /\.[cm]?js$/u.test(execpath)) {
+    return [process.execPath, execpath]
+  }
+  const manifests: string[] = []
+  for (const anchor of [process.execPath, fileURLToPath(import.meta.url)]) {
+    try {
+      manifests.push(createRequire(anchor).resolve('npm/package.json'))
+    } catch (error) {
+      if (!(error instanceof Error) || (error as NodeJS.ErrnoException).code !== 'MODULE_NOT_FOUND') throw error
+    }
+  }
+  // The bundled Node can omit npm entirely; a PATH Node distribution keeps it
+  // in the adjacent node_modules. Read the real package layout instead of
+  // copying or reconstructing npm.
+  for (const directory of (process.env.PATH ?? '').split(delimiter)) {
+    if (directory === '') continue
+    const manifest = join(directory, 'node_modules', 'npm', 'package.json')
+    if (existsSync(manifest)) manifests.push(manifest)
+  }
+  for (const manifestPath of manifests) {
+    const manifest = JSON.parse(readFileSync(manifestPath, 'utf8')) as { bin?: string | Readonly<Record<string, string>> }
+    const bin = typeof manifest.bin === 'string' ? manifest.bin : manifest.bin?.npm
+    if (bin === undefined) continue
+    const entry = join(dirname(manifestPath), bin)
+    if (existsSync(entry)) return [process.execPath, entry]
+  }
+  throw new Error('release: cannot locate npm\'s JavaScript entry; run this with a Node distribution that includes npm')
 }
 
 /**

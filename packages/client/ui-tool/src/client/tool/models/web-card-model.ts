@@ -71,13 +71,23 @@ export function webCardModel(block: ToolCallBlock): WebCardModelProps | null {
       truncated: meta.truncated,
     }
   }
-  if (typeof meta.url !== 'string') return null
-  if (typeof meta.statusCode !== 'number' || !Number.isInteger(meta.statusCode)) return null
+  if (meta.url !== null && typeof meta.url !== 'string') return null
+  if (meta.statusCode !== null && (typeof meta.statusCode !== 'number' || !Number.isInteger(meta.statusCode))) return null
+  if (meta.requestedUrl !== undefined && typeof meta.requestedUrl !== 'string') return null
+  if (meta.title !== undefined && typeof meta.title !== 'string') return null
+  if (meta.contentSource !== undefined && meta.contentSource !== 'http' && meta.contentSource !== 'extracted') return null
+  if (meta.sourceCompleteness !== undefined && meta.sourceCompleteness !== 'unknown' && meta.sourceCompleteness !== 'complete') return null
+  const call = parsedToolCall(block)
+  const requestedUrl = meta.requestedUrl ?? (call !== null && typeof call.args.url === 'string' ? call.args.url : undefined)
   return {
     kind: 'fetch',
     url: meta.url,
     statusCode: meta.statusCode,
     truncated: meta.truncated,
+    ...requestedUrl === undefined ? {} : { requestedUrl },
+    ...meta.title === undefined ? {} : { pageTitle: meta.title },
+    ...meta.contentSource === undefined ? {} : { contentSource: meta.contentSource },
+    ...meta.sourceCompleteness === undefined ? {} : { sourceCompleteness: meta.sourceCompleteness },
   }
 }
 

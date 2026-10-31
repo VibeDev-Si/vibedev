@@ -63,5 +63,7 @@ export const jsonTreeLabels: JsonTreeLabels = {
 
 export const webBlockLabels: WebBlockLabels = {
   noResults: '未找到结果', sourcesTruncated: '来源列表已截断',
-  http: 'HTTP', contentTruncated: '内容已截断', markdown: markdownLabels,
+  http: 'HTTP', contentTruncated: '内容已截断',
+  requestedUrl: '请求地址', finalUrlUnknown: '最终地址未知', targetStatusUnknown: '目标 HTTP 状态未知',
+  extractedContent: '网页正文提取', sourceCompletenessUnknown: '来源正文完整性未知', markdown: markdownLabels,
 }

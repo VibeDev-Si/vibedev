@@ -52,7 +52,7 @@ The generated [configuration catalog](../../../docs/config-catalog.md#deepseek-a
 
 ### What a fetch returns
 
-A successful call yields a `WebFetchResult`: the final URL after allowed redirects, the HTTP status code, a decoded body classified as `html` or `text`, and a `truncated` flag. A non-2xx response is a result, not an error — the status code is part of the fetched resource state; `WebError` is reserved for failures to safely retrieve or represent the resource.
+A successful call yields a `WebFetchResult`: the original requested URL, the observed final URL after allowed redirects, the target HTTP status code, a decoded body classified as `html` or `text`, and a `truncated` flag. The provider marks `contentSource: 'http'`; it reports `sourceCompleteness: 'complete'` only after reading the source response to EOF without dropping bytes or characters, and otherwise reports `unknown`. This evidence concerns the source response, not a fully rendered website. A known non-2xx target response remains a result; `WebError` is reserved for failures to safely retrieve or represent it.
 
 ```text
 const page = await ctx.web.fetch({ url: 'https://example.com' })

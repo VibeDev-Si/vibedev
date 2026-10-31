@@ -102,10 +102,27 @@ describe('webCardModel', () => {
 
   it('derives a fetch card from result metadata', () => {
     expect(webCardModel(settledFetch())).toEqual({
-      kind: 'fetch', url: 'https://example.com/page', statusCode: 200, truncated: false,
+      kind: 'fetch', requestedUrl: 'https://example.com/page', url: 'https://example.com/page', statusCode: 200, truncated: false,
     })
     expect(webCardModel(settledFetch({ meta: fetchMeta({ statusCode: 404, truncated: true }) })))
-      .toEqual({ kind: 'fetch', url: 'https://example.com/page', statusCode: 404, truncated: true })
+      .toEqual({ kind: 'fetch', requestedUrl: 'https://example.com/page', url: 'https://example.com/page', statusCode: 404, truncated: true })
+  })
+
+  it('keeps extracted result facts separate from its requested URL', () => {
+    expect(webCardModel(settledFetch({ meta: {
+      requestedUrl: 'https://example.com/page', url: null, statusCode: null,
+      title: 'Extracted article', contentSource: 'extracted', sourceCompleteness: 'unknown', truncated: false,
+    } }))).toMatchObject({
+      kind: 'fetch', requestedUrl: 'https://example.com/page', url: null, statusCode: null,
+      pageTitle: 'Extracted article', contentSource: 'extracted', sourceCompleteness: 'unknown', truncated: false,
+    })
+  })
+
+  it.each([
+    { requestedUrl: 3 }, { title: false }, { contentSource: 'browser' },
+    { sourceCompleteness: 'partial' }, { statusCode: 200.5 },
+  ])('keeps malformed extraction metadata %j on the generic path', (invalid) => {
+    expect(webCardModel(settledFetch({ meta: { url: null, statusCode: null, truncated: false, ...invalid } }))).toBeNull()
   })
 
   it('returns null for a running call, since the web card is result-only', () => {
@@ -189,6 +206,21 @@ describe('chat row web body', () => {
     const card = view.container.querySelector('[data-web="fetch"]')
     expect(card?.querySelector('a')?.getAttribute('href')).toBe('https://example.com/page')
     expect(view.getByText('HTTP 200')).toBeTruthy()
+  })
+
+  it('shows unknown target facts and extracted content in the fetch card', () => {
+    const view = render(<WebRow {...rowProps(settledFetch({ meta: {
+      requestedUrl: 'https://example.com/page', url: null, statusCode: null,
+      title: 'Extracted article', contentSource: 'extracted', sourceCompleteness: 'unknown', truncated: false,
+    } }), 'web_fetch')} useContextMenu={contextMenuHook()} />)
+    toggleRow(view)
+    expect(view.getByText('目标 HTTP 状态未知')).toBeTruthy()
+    expect(view.getByText('最终地址未知')).toBeTruthy()
+    expect(view.getByText('来源正文完整性未知')).toBeTruthy()
+    expect(view.getByText('网页正文提取')).toBeTruthy()
+    expect(view.getByText('Extracted article')).toBeTruthy()
+    expect(view.queryByText('HTTP 200')).toBeNull()
+    expect(view.queryByText('内容已截断')).toBeNull()
   })
 
   it('the collapsed WebRow summary opens the fetch URL in a new tab without expanding', () => {

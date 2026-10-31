@@ -18,6 +18,31 @@ describe('Workspace path helpers', () => {
     expect(fileAddressFor('s', '\\\\server\\share', '\\\\server\\share\\x.ts')).toBe('dsh-resource://file/session/s/x.ts')
   })
 
+  it.each([
+    ['C:\\WorkSpace', '/E:/WorkSpace/剧本.md', 'E:/WorkSpace/剧本.md'],
+    ['C:/WorkSpace', '/E:/WorkSpace/剧本.md', 'E:/WorkSpace/剧本.md'],
+    ['E:\\WorkSpace', '/E:/WorkSpace/剧本.md', '剧本.md'],
+    ['E:/WorkSpace', '/E:/WorkSpace/剧本.md', '剧本.md'],
+    ['C:\\WorkSpace', '/E:\\WorkSpace\\剧本.md', 'E:/WorkSpace/剧本.md'],
+    ['C:\\WorkSpace', '/e:/WorkSpace/剧本.md', 'e:/WorkSpace/剧本.md'],
+    ['\\\\host\\share\\WorkSpace', '/E:/WorkSpace/剧本.md', 'E:/WorkSpace/剧本.md'],
+    ['//host/share/WorkSpace', '/E:/WorkSpace/剧本.md', 'E:/WorkSpace/剧本.md'],
+  ])('addresses the drive-prefixed path %s / %s in its Windows Session', (cwd, path, expected) => {
+    const address = fileAddressFor('s', cwd, path)
+    expect(parseFileAddress(address)).toEqual({ scope: 'session', sessionId: 's', path: expected })
+    expect(address).toBe(fileAddressFor('s', cwd, path.slice(1)))
+  })
+
+  it.each(['/work', '/E:/posix-work', undefined, ''])('keeps a drive-like POSIX path when cwd is %s', (cwd) => {
+    expect(parseFileAddress(fileAddressFor('s', cwd, '/E:/WorkSpace/剧本.md')))
+      .toEqual({ scope: 'session', sessionId: 's', path: '/E:/WorkSpace/剧本.md' })
+  })
+
+  it.each(['/work/a.md', '//host/share/a.md', '//example.com/E:/file.md', '/E:notes.md', '/EE:/a.md'])('keeps %s verbatim in a Windows Session', (path) => {
+    expect(parseFileAddress(fileAddressFor('s', 'C:\\WorkSpace', path)))
+      .toEqual({ scope: 'session', sessionId: 's', path })
+  })
+
   it.each(['/workspace', undefined])('round-trips a parent-relative address with workspace root %s', (cwd) => {
     const address = fileAddressFor('s', cwd, '../outside/a.txt')
     expect(address).toBe('dsh-resource://file/session/s/../outside/a.txt')

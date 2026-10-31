@@ -3,7 +3,10 @@ import { MessageId } from '@deepseek-ai/dsh-llm/brand'
 import { apply as applyMenus, inject as injectMenus } from '@deepseek-ai/dsh-client-ui-context-menu/client'
 // @vitest-environment jsdom
 /** Chat inject factories exercised over independently mounted Conversation and Chat plugins. */
+import { fireEvent, render } from '@testing-library/react'
 import { createSnapshotStore } from '@deepseek-ai/dsh-client-store'
+import { MarkdownDelegateProvider, MarkdownText } from '@deepseek-ai/dsh-client-ui-primitives'
+import { hostFileOf } from '@deepseek-ai/dsh-client-ui-sidebar-documentpreview/src/client/rpc.ts'
 import { describe, expect, it, vi } from 'vitest'
 import { AttachmentId } from '@deepseek-ai/dsh-attachment'
 import type { ISession, SessionReference } from '@deepseek-ai/dsh-api-session-controller/client'
@@ -338,6 +341,39 @@ describe('Chat inject API', () => {
     await injected.openFile('src/a.ts')
     expect(b.sidebarRight.openResource).toHaveBeenLastCalledWith('dsh-resource://file/session/root-1//elsewhere/src/a.ts')
     await b.runtime.dispose()
+  })
+
+  it.each([
+    ['C:\\WorkSpace', 'E:/WorkSpace/AI漫剧/Opus-剧本/02_剧本/第01集_人脸不符.md'],
+    ['E:\\WorkSpace', 'AI漫剧/Opus-剧本/02_剧本/第01集_人脸不符.md'],
+    ['\\\\host\\share', 'E:/WorkSpace/AI漫剧/Opus-剧本/02_剧本/第01集_人脸不符.md'],
+    ['/proj', '/E:/WorkSpace/AI漫剧/Opus-剧本/02_剧本/第01集_人脸不符.md'],
+  ])('opens the encoded Markdown drive link under Session cwd %s', async (cwd, path) => {
+    const b = await bench()
+    const view = render(<span />)
+    try {
+      await b.runtime.sessions.updateSummary(ROOT, { cwd })
+      const { injected } = b.chatViewApi(b.rootReference)
+      const destination = '/E:/WorkSpace/AI漫剧/Opus-剧本/02_剧本/第01集_人脸不符.md'
+        .split('/').map(encodeURIComponent).join('/')
+      let opening: Promise<void> | undefined
+      view.rerender(
+        <MarkdownDelegateProvider openFile={(path, options) => { opening = injected.openFile(path, options) }}>
+          <MarkdownText text={`[剧本](<${destination}#L24-L30>)`}
+            labels={{ code: { copyLabel: 'Copy', copiedLabel: 'Copied' }, footnotes: 'Footnotes' }} />
+        </MarkdownDelegateProvider>,
+      )
+      fireEvent.click(view.getByRole('button', { name: '剧本' }))
+      await opening
+      expect(b.sidebarRight.openResource).toHaveBeenCalledOnce()
+      const address = b.sidebarRight.openResource.mock.calls[0]![0]
+      expect(hostFileOf(address)).toEqual({ sessionId: ROOT, path })
+      expect(b.sidebarRight.openResource).toHaveBeenCalledWith(address, { params: { line: 24 } })
+      expect(b.openWorkspacePath).not.toHaveBeenCalled()
+    } finally {
+      view.unmount()
+      await b.runtime.dispose()
+    }
   })
 
   it('opens message HTTP(S) links in Sidebar Browser tabs', async () => {

@@ -298,6 +298,52 @@ describe('WebRuntime fetch readiness', () => {
   })
 })
 
+describe('WebRuntime registered fetch provider lookup', () => {
+  it('answers the registered instance without selecting, filtering or running it', async () => {
+    // The configured id names a provider that is not registered: a lookup is not a selection and must not care.
+    const { web } = await mountWeb({ fetchProvider: 'somewhere-else' })
+    let calls = 0
+    const provider: WebFetchProvider = {
+      id: 'http',
+      available: () => unavailable,
+      fetch: () => { calls++; return Promise.resolve(fetchResult('http')) },
+    }
+    const dispose = web.registerFetchProvider(provider)
+    try {
+      // Also answers an unusable provider: `available()` belongs to selection, not to the registry lookup.
+      expect(web.getFetchProvider('http')).toBe(provider)
+      expect(calls).toBe(0)
+    } finally { dispose() }
+  })
+
+  it('answers undefined for an unknown id and for an id in another capability', async () => {
+    const { web } = await mountWeb()
+    web.registerSearchProvider(makeSearchProvider('http', available, () => Promise.resolve(searchResult('http'))))
+    expect(web.getFetchProvider('http')).toBeUndefined()
+    expect(web.getFetchProvider('missing')).toBeUndefined()
+  })
+
+  it('follows the live registry across unmount and replacement', async () => {
+    const { ctx, web } = await mountWeb()
+    const mount = (provider: WebFetchProvider) => ctx.plugin(Object.assign((inner: Context) => {
+      inner.web.registerFetchProvider(provider)
+    }, { inject: ['web'] }))
+
+    const first = makeFetchProvider('http', available, fetchResult('first'))
+    const firstFiber = await mount(first)
+    expect(web.getFetchProvider('http')).toBe(first)
+
+    // A reloaded composition unregisters the old provider before it registers the replacement.
+    await firstFiber.dispose()
+    expect(web.getFetchProvider('http')).toBeUndefined()
+
+    const replacement = makeFetchProvider('http', available, fetchResult('second'))
+    await mount(replacement)
+    expect(web.getFetchProvider('http')).toBe(replacement)
+    await expect(web.fetch({ url: 'https://example.com' })).resolves.toMatchObject({ body: { content: 'second' } })
+  })
+})
+
 describe('WebError', () => {
   it('is a HarnessError carrying its code', () => {
     const error = new WebError('boom', 'WEB_INVALID_URL')

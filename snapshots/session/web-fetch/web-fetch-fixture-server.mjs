@@ -6,6 +6,7 @@
  * network while retaining the recorded request URL.
  */
 import { HttpFetchProvider } from '@deepseek-ai/dsh-web-fetch-http'
+import { pinFetchFixtureInputs } from '../fetch-fixture-environment.mjs'
 import { applyLoopbackServerEffect } from '../loopback-fixture-server.mjs'
 
 /** Model-visible URL retained by the recorded session. */
@@ -26,7 +27,7 @@ const PAGE = `<!doctype html>
 export const name = 'web-fetch-fixture-server'
 
 /** Service used by the fixture provider. */
-export const inject = ['web']
+export const inject = ['web', 'skills']
 
 const LIMITS = {
   maxResponseBytes: 5_000_000,
@@ -41,6 +42,7 @@ const LIMITS = {
  * @param ctx - Cordis context; the effect disposes the server with the fiber.
  */
 export async function apply(ctx) {
+  pinFetchFixtureInputs(ctx)
   const readiness = Promise.withResolvers()
   let transportUrl
   let startupError
@@ -54,7 +56,7 @@ export async function apply(ctx) {
       await readiness.promise
       if (startupError !== undefined) throw startupError
       const result = await provider.fetch({ url: transportUrl.toString() }, signal)
-      return { ...result, url: RECORDED_URL }
+      return { ...result, url: RECORDED_URL, requestedUrl: request.url }
     },
   })
   try {

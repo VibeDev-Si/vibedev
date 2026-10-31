@@ -85,7 +85,7 @@ interface WebFetchRequest {
 }
 ```
 
-HTTP 状态码是被抓取资源状态的一部分，不自动视为失败：即使一次成功的网络抓取收到 `404` 或 `500` 响应，也仍会产出一个 `WebFetchResult`，其中包含状态码和长度受限的已解码正文。`url` 是经过允许的重定向后的最终 URL。`WebError` 仅用于无法安全获取或表示资源的情况。
+已知的目标HTTP状态是资源状态，不自动表示失败：直接抓取404/500可以返回其解码正文。`requestedUrl`独立保留请求，提供方未观测最终地址或目标状态时，`url`与`statusCode`为null。供应商API状态不可代替目标状态。`sourceCompleteness`描述消费方限额之前的源响应证据，缺失或`unknown`均不声明完整，单独的`truncated: false`也不证明完整。旧结果保留已记录事实；没有提供方标识时无法追溯旧值的获取方式。`WebError`表示不安全、不可用或无法表示的获取。
 
 ```ts type-equiv
 /**
@@ -95,10 +95,18 @@ HTTP 状态码是被抓取资源状态的一部分，不自动视为失败：即
  * represent the resource.
  */
 interface WebFetchResult {
-  /** The final URL after allowed redirects (the request URL is in the request). */
-  readonly url: string
-  /** HTTP status code of the fetched response. */
-  readonly statusCode: number
+  /** Final URL after allowed redirects, or null when the provider cannot observe it. */
+  readonly url: string | null
+  /** Target HTTP status, or null when unavailable; never the supplier API status. */
+  readonly statusCode: number | null
+  /** Original requested URL. Older providers may omit it; consumers retain the request separately. */
+  readonly requestedUrl?: string
+  /** Page title supplied by the provider, when available. */
+  readonly title?: string
+  /** Whether the content is a directly read response or extracted page text. */
+  readonly contentSource?: 'http' | 'extracted'
+  /** Evidence about the source response body before consumer limits; absence provides no completeness claim. */
+  readonly sourceCompleteness?: 'unknown' | 'complete'
   /** Decoded body, classified by content kind. */
   readonly body: WebFetchBody
   /** True when the provider capped the decoded body. */
@@ -118,7 +126,7 @@ interface WebFetchResult {
  */
 type WebFetchBody =
   | { readonly kind: 'html'; readonly content: string }
-  | { readonly kind: 'text'; readonly content: string }
+  | { readonly kind: 'text'; readonly content: string; readonly format?: 'markdown' }
 ```
 
 ## 提供方可用性
@@ -184,6 +192,22 @@ registerSearchProvider(provider: WebSearchProvider): () => void
  * @returns the disposer that unregisters the provider.
  */
 registerFetchProvider(provider: WebFetchProvider): () => void
+
+/**
+ * Read one registered fetch provider, the exact instance the registry holds.
+ *
+ * This is a lookup, not a selection: it ignores `fetchProvider`, never calls
+ * `available()`, and never runs the provider. A composition uses it to hand a
+ * caller the provider the host actually mounted — for example the local `http`
+ * fallback another provider reuses — instead of rebuilding one from defaults.
+ * The answer follows the live registry, so disposing the contributing fiber
+ * (or a later reload registering a replacement) changes what the next lookup
+ * returns.
+ * @param id - the provider id its registration used, such as `http`.
+ * @returns the registered provider, or `undefined` when no fetch provider has
+ *   that id.
+ */
+getFetchProvider(id: string): WebFetchProvider | undefined
 
 /**
  * Run one search through the selected provider. Resolves the provider at call

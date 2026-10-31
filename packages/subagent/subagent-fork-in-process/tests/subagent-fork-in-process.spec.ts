@@ -1,7 +1,7 @@
 import { mountWorkingDirectoryFixture } from '../../subagent/tests/working-directory-fixture.ts'
 import { mountLocalActivations, startTestActivation as start } from '../../subagent/tests/local-activation.ts'
 import { createUserMessage } from '@deepseek-ai/dsh-llm'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
 import Loader from '@deepseek-ai/cordis-plugin-loader'
 import AgentRegistry from '@deepseek-ai/dsh-agent'
@@ -24,17 +24,18 @@ const emptyStop: StreamChunk[] = [{ type: 'finish', reason: { kind: 'stop' } }]
 /**
  * Drives the REAL fork backend with a real loop + scripted mock MODEL.
  */
-async function setup(script: Script) {
+async function setup(script: Script, overrides: Partial<fork.Config> = {}) {
   const ctx = new Context()
   await mountAgentLoopTestDependencies(ctx)
   await mountLocalActivations(ctx)
   await ctx.plugin(AgentLoop, { agents: [] })
   await mountWorkingDirectoryFixture(ctx)
   await ctx.plugin(SubagentRuntime)
-  await ctx.plugin(fork, { providerName: 'fork' })
-  ctx.llm.registerAdapter(['mock'], new MockAdapter(script))
+  await ctx.plugin(fork, fork.Config({ providerName: 'fork', ...overrides }))
+  const adapter = new MockAdapter(script)
+  ctx.llm.registerAdapter(['mock'], adapter)
   const parent = await ctx.agentLoop.create(SessionId('parent'), { provider: 'mock', model: 'mock' })
-  return { ctx, parent }
+  return { ctx, parent, adapter }
 }
 
 function text(blocks: readonly { type: string; text?: string }[]): string {
@@ -245,5 +246,93 @@ describe('dsh-subagent-fork-in-process', () => {
     expect(unwrapped.name).toBe('subagent-fork-in-process')
     expect(unwrapped.inject).toEqual(['subagents'])
     expect(typeof unwrapped.apply).toBe('function')
+  })
+
+  describe('seed admission', () => {
+    it('defaults and validates every seed limit', () => {
+      const defaults = { providerName: 'fork' }
+      expect(fork.Config(defaults)).toMatchObject({
+        maxSeedEvents: 10_000,
+        maxSeedTextBytes: 16 * 1024 * 1024,
+        maxSeedNodes: 200_000,
+      })
+      expect(() => fork.Config({ ...defaults, maxSeedEvents: 0 })).toThrow()
+      expect(() => fork.Config({ ...defaults, maxSeedEvents: 1.5 })).toThrow()
+      expect(() => fork.Config({ ...defaults, maxSeedTextBytes: 0 })).toThrow()
+      expect(() => fork.Config({ ...defaults, maxSeedTextBytes: 1.5 })).toThrow()
+      expect(() => fork.Config({ ...defaults, maxSeedNodes: 0 })).toThrow()
+      expect(() => fork.Config({ ...defaults, maxSeedNodes: 1.5 })).toThrow()
+    })
+
+    /** Fork once and return the outcome as a rejection value so assertions can inspect it. */
+    async function attempt(overrides: Partial<fork.Config>, text = 'parent turn') {
+      const { ctx, parent, adapter } = await setup([textResponse(text), textResponse('child must not run')], overrides)
+      parent.followup(createUserMessage({ content: [{ type: 'text', text: 'parent question' }], source: { kind: 'user' } }))
+      await parent.whenIdle()
+      const persistence = ctx.get('sessionPersistence')
+      if (persistence === undefined) throw new Error('the fixture must mount session persistence')
+      const create = vi.spyOn(persistence, 'create')
+      const parentRequests = adapter.requests.length
+      let announced = false
+      ctx.on('subagent/start', () => { announced = true })
+      const failure: unknown = await start(ctx, 'fork', {
+        prompt: [{ type: 'text', text: 'child question' }],
+        parent,
+      }).then(() => undefined, (error: unknown) => error)
+      return { ctx, parent, adapter, create, parentRequests, announced, failure }
+    }
+
+    function messageOf(error: unknown): string {
+      return error instanceof Error ? error.message : ''
+    }
+
+    function expectNoChild(outcome: Awaited<ReturnType<typeof attempt>>): void {
+      expect(outcome.failure).toMatchObject({ code: 'FORK_CONTEXT_TOO_LARGE' })
+      expect(messageOf(outcome.failure)).toMatch(/fresh subagent/i)
+      expect(messageOf(outcome.failure)).toMatch(/self-contained/i)
+      expect(outcome.adapter.requests).toHaveLength(outcome.parentRequests)
+      expect(outcome.ctx.agents.list().map(agent => agent.id)).toEqual([outcome.parent.id])
+      expect(outcome.parent.session.snapshotEvents().filter(event => event.type === 'subagent/catalog')).toEqual([])
+      expect(outcome.create).not.toHaveBeenCalled()
+      expect(outcome.announced).toBe(false)
+    }
+
+    it('rejects a prefix over maxSeedEvents before a child is registered, catalogued, persisted or prompted', async () => {
+      expectNoChild(await attempt({ maxSeedEvents: 1 }))
+    })
+
+    it('rejects a prefix over maxSeedTextBytes before a child exists', async () => {
+      expectNoChild(await attempt({ maxSeedTextBytes: 1 }))
+    })
+
+    it('rejects a prefix over maxSeedNodes before a child exists', async () => {
+      expectNoChild(await attempt({ maxSeedNodes: 1 }))
+    })
+
+    it('still starts a fresh child when no turn completed and every seed limit is tiny', async () => {
+      const { ctx, parent } = await setup([textResponse('fresh child')], {
+        maxSeedEvents: 1, maxSeedTextBytes: 1, maxSeedNodes: 1,
+      })
+      const run = await start(ctx, 'fork', { prompt: [{ type: 'text', text: 'child question' }], parent })
+      const result = await run.result
+      expect(result.stopReason).toBe('completed')
+      expect(text(result.output)).toBe('fresh child')
+      expect(run.localAgent.session.header.isSeeded).toBe(false)
+      expect(run.localAgent.session.inheritedEventCount).toBe(0)
+      await run.dispose()
+    })
+
+    it('mounts with only providerName and admits a normal prefix under the documented defaults', async () => {
+      const { ctx, parent } = await setup([textResponse('parent turn'), textResponse('child answer')])
+      fork.apply(ctx, { providerName: 'defaults' })
+      parent.followup(createUserMessage({ content: [{ type: 'text', text: 'parent question' }], source: { kind: 'user' } }))
+      await parent.whenIdle()
+      const run = await start(ctx, 'defaults', { prompt: [{ type: 'text', text: 'child question' }], parent })
+      const result = await run.result
+      expect(result.stopReason).toBe('completed')
+      expect(text(result.output)).toBe('child answer')
+      expect(run.localAgent.session.header.isSeeded).toBe(true)
+      await run.dispose()
+    })
   })
 })

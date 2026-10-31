@@ -9,7 +9,7 @@ English | [中文](README.zh.md)
 
 ## Summary
 
-`dsh-subagent-fork-in-process` is an in-process subagent backend that seeds each child with the parent's completed conversation turns: the child sees every finished turn and none of the in-flight one, so follow-up work builds on the conversation without duplicating it. A delegation tool reaches it under the `fork` provider name, and its behavior matches the spawn backend except for the session seed. Choose it when a subtask continues this conversation; choose spawn when the child must stand alone. The seed is a one-time snapshot taken at fork time: later parent turns never reach the child.
+`fork` starts a child with a snapshot of the parent's completed conversation turns. The child can continue that work; it does not inherit the in-flight turn or later parent turns. Use fork for a subtask that needs the conversation, and spawn for an independent task. A seed that exceeds the configured admission limits is rejected before any child is created.
 
 ## Table of Contents
 
@@ -35,6 +35,10 @@ Choose fork when the child needs the conversation's completed turns — a follow
 
 The seed ends at the parent's last completed turn. A parent's current tool-calling turn is still open when a subagent starts, so that in-flight turn is never included; before the first completed turn the seed is empty and the child behaves like a fresh spawn.
 
+### Seed admission
+
+A fork copies the completed-turn prefix into the child session and persists that prefix as one JSONL frame, so a very large history can exhaust memory before the child starts. Before cutting the seed, the backend measures the parent's canonical frozen snapshot against three limits: event count, UTF-8 bytes of event strings and object keys, and JSON value count. Exceeding any limit rejects the start with `FORK_CONTEXT_TOO_LARGE` before a child session, registry entry, persisted record, or model request exists. The rejection tells the caller to start a fresh subagent with a self-contained task; the backend never truncates the prefix or starts a substitute child. The limits are deployment configuration and conservative admission proxies, not a measurement of the child's final encoding or the process's resident set size (see [Known Limitations](#known-limitations-and-deferred-work)).
+
 ### Minimal configuration
 
 Load the subagent service and this backend, then configure a delegation tool. This composition exposes a `subagent` tool backed by fork:
@@ -50,6 +54,9 @@ Load the subagent service and this backend, then configure a delegation tool. Th
 | Field | Default | Meaning |
 |---|---|---|
 | `providerName` | `fork` | Provider name registered on `ctx.subagents` |
+| `maxSeedEvents` | `10000` | Most completed-turn events a fork may copy; a larger prefix is rejected |
+| `maxSeedTextBytes` | `16777216` (16 MiB) | Most UTF-8 bytes in copied event strings and object keys |
+| `maxSeedNodes` | `200000` | Most JSON values in the copied prefix; object keys count as text |
 
 The generated [configuration catalog](../../../docs/config-catalog.md#deepseek-aidsh-subagent-fork-in-process) is the exhaustive source for every accepted field and its JSDoc.
 
@@ -76,10 +83,11 @@ This backend supplies the balanced completed-turn prefix of the parent log as th
 | File | Role |
 |---|---|
 | [`src/index.ts`](src/index.ts) | Provider registration: prefix computation, `Config` schema, capability declaration |
+| [`src/seed-budget.ts`](src/seed-budget.ts) | Seed admission: bounded event count, text bytes, and JSON value traversal |
 
 ### Run flow
 
-`prepareContinuable()` captures the parent’s completed-turn prefix once at creation. `startActivation()` creates the child with that seed, and the subagent service composes the inherited preset and optional structured output. The provider advertises agent options, output, and depth capabilities; independent preset selection is unsupported.
+`prepareContinuable()` admits the parent snapshot, then captures the completed-turn prefix once at creation. `startActivation()` creates the child with that seed, and the subagent service composes the inherited preset and optional structured output. The provider advertises agent options, output, and depth capabilities; independent preset selection is unsupported.
 
 ### Lifecycle binding
 
@@ -123,7 +131,7 @@ The child may reuse the inherited byte-identical prefix under the same provider 
 
 #### What the model sees
 
-Through `dsh-tool-subagent`, the parent first receives the child session id, then a completion notice with its final answer. Child-authored messages arrive through `send_message`; the inherited prefix and internal work remain in the child session.
+Through `dsh-tool-subagent`, the parent first receives the child session id, then a completion notice with its final answer. Child-authored messages arrive through `send_message`; the inherited prefix and internal work remain in the child session. When the prefix exceeds a seed limit, this call fails before a child exists with `FORK_CONTEXT_TOO_LARGE` and the instruction to start a fresh subagent with a self-contained task.
 
 #### Token effect
 
@@ -143,6 +151,7 @@ These limits define when the backend is the wrong choice; they are current packa
 - **The seed is a one-time snapshot** — the child sees the parent's completed turns as of the fork and nothing the parent logs afterwards; there is no live context sharing.
 - **Prefix reuse depends on matching request inputs** — parent and child messaging definitions match byte for byte; structured output, generated-SDK, route changes, or restored historical overrides can still break equality. Rationale: the [cache-preserving fork Agent Note](../../../.agents/notes/implemented/architecture/2026-08-10-fork-children-stay-one-shot.md).
 - **Shipped fork tools do not expose child LLM route selection** — they inherit the parent's provider and model so the copied history remains eligible for KV Cache reuse. Route selection stays disabled until a change can preserve reuse or expose a bounded recomputation cost.
+- **Seed admission is a conservative proxy** — the limits count events, UTF-8 text bytes, and JSON values in the parent snapshot. They do not measure structural JSON punctuation, string escaping, the child's copied object graph, the JSONL frame, compression buffers, or process RSS, so a prefix under every limit can still need more memory than the limit suggests; the defaults bound the inherited copy, not the child's later work.
 
 <a id="dev-note"></a>
 ### Dev Note

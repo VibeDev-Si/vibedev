@@ -1,4 +1,5 @@
 /** Dedicated Fetch API response for the recorded retrieval scenario. */
+import { pinFetchFixtureInputs } from '../fetch-fixture-environment.mjs'
 import { applyLoopbackServerEffect } from '../loopback-fixture-server.mjs'
 
 /** Stable fixture endpoint routed to the current loopback listener. */
@@ -7,6 +8,9 @@ const RECORDED_URL = new URL(RECORDED_ENDPOINT)
 
 /** Cordis plugin name. */
 export const name = 'deepseek-fetch-fixture'
+
+/** Service used to pin non-network platform input for this fixture. */
+export const inject = ['skills']
 
 function requestUrl(input) {
   if (typeof input === 'string') return input
@@ -35,6 +39,7 @@ function transportInput(input, transportEndpoint) {
 
 /** Start the local Fetch endpoint and stop it with the plugin fiber. */
 export async function apply(ctx) {
+  pinFetchFixtureInputs(ctx)
   let restoreFetch = () => {}
   await applyLoopbackServerEffect(ctx, {
     label: 'deepseek-fetch-fixture',

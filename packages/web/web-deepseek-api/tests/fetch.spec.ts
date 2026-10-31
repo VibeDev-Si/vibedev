@@ -16,7 +16,9 @@ describe('DeepSeek Fetch API', () => {
     vi.stubGlobal('fetch', fetchMock)
     const provider = fetchProvider({ ...options, baseURL: `${options.baseURL}/` })
     expect(await provider.fetch({ url: 'https://example.com/article' })).toEqual({
-      url: 'https://example.com/article', statusCode: 200, body: { kind: 'text', content: '# Article\n\nBody' }, truncated: false,
+      requestedUrl: 'https://example.com/article', url: null, statusCode: null, title: 'Example',
+      body: { kind: 'text', format: 'markdown', content: '# Article\n\nBody' }, truncated: false,
+      contentSource: 'extracted', sourceCompleteness: 'unknown',
     })
     const [url, init] = fetchMock.mock.calls[0]!
     expect(url).toBe('https://api.deepseek.test/api/v1/tools/fetch')
@@ -29,7 +31,7 @@ describe('DeepSeek Fetch API', () => {
     vi.stubGlobal('fetch', vi.fn(async () => jsonResponse(body)))
     await expect(fetchProvider(options).fetch({ url: 'https://example.com' })).rejects.toMatchObject({ code: 'WEB_PROVIDER_ERROR' })
   })
-  it.each([400, 401, 402, 403, 404, 408, 413, 429, 500, 502, 503, 504])('reports HTTP %i as a retrieval failure', async (status) => {
+  it.each([400, 401, 402, 403, 408, 413, 429, 500, 502, 503, 504])('reports HTTP %i as a retrieval failure', async (status) => {
     vi.stubGlobal('fetch', vi.fn(async () => jsonResponse({ error: { message: 'request failed', type: 'api_error', param: null, code: 'api_error' } }, { status })))
     await expect(fetchProvider(options).fetch({ url: 'https://example.com' })).rejects.toThrow(`HTTP ${status}`)
   })
@@ -39,17 +41,42 @@ describe('DeepSeek Fetch API', () => {
     await expect(fetchProvider(options).fetch({ url: 'https://example.com' }, AbortSignal.abort())).rejects.toMatchObject({ code: 'WEB_ABORTED' })
     expect(fetchMock).not.toHaveBeenCalled()
   })
+  it('reports extraction failure without fabricating a target 404', async () => {
+    const fetchMock = vi.fn(async () => jsonResponse({ error: { message: 'not found' } }, { status: 404 }))
+    vi.stubGlobal('fetch', fetchMock)
+    const error = await fetchProvider(options).fetch({ url: 'https://example.com' }).catch((cause: unknown) => cause)
+    expect(error).toMatchObject({ code: 'WEB_FETCH_NO_CONTENT' })
+    expect(error).toBeInstanceOf(Error)
+    if (!(error instanceof Error)) throw new Error('expected retrieval failure')
+    expect(error.message).toContain('usable page content')
+    expect(error.message).not.toContain('HTTP 404')
+    expect(fetchMock).toHaveBeenCalledOnce()
+  })
   it('names the shared API base in endpoint guidance', async () => {
-    vi.stubGlobal('fetch', vi.fn(async () => jsonResponse({ error: { message: 'not found' } }, { status: 404 })))
+    vi.stubGlobal('fetch', vi.fn(async () => jsonResponse({ error: { message: 'unavailable' } }, { status: 503 })))
     await expect(fetchProvider(options).fetch({ url: 'https://example.com' })).rejects.toMatchObject({
       code: 'WEB_PROVIDER_ERROR',
-      message: 'DeepSeek API error (HTTP 404): not found\n\n'
+      message: 'DeepSeek API error (HTTP 503): unavailable\n\n'
         + 'The web request used endpoint "https://api.deepseek.test/api/v1/tools/fetch". '
         + 'Fetch endpoint configuration is separate from chat. If that endpoint is not intended, '
         + 'guide the user to Plugins > Built-in plugin settings > Web search, where they can '
         + 'change and save Search / Fetch API base URL. If that settings page is unavailable, the user can set '
         + 'web-deepseek-api.baseURL to a trusted DeepSeek endpoint. Only the user should choose or change the endpoint.',
     })
+  })
+  it('redacts credentials and sensitive URL parameters from Fetch diagnostics', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => jsonResponse({ error: {
+      message: 'upstream denied Bearer vdat_secret; key=sk-secret https://provider.test/page?token=secret#private',
+    } }, { status: 503 })))
+    const error = await fetchProvider(options).fetch({ url: 'https://example.com' }).catch((cause: unknown) => cause)
+    expect(error).toBeInstanceOf(Error)
+    if (!(error instanceof Error)) throw new Error('expected retrieval failure')
+    expect(error.message).toContain('upstream denied')
+    expect(error.message).not.toContain('vdat_secret')
+    expect(error.message).not.toContain('sk-secret')
+    expect(error.message).not.toContain('token=secret')
+    expect(error.message).not.toContain('#private')
+    expect(error.cause).toBeUndefined()
   })
   it('is available only with a credential source and a parseable base', () => {
     expect(fetchProvider(options).available()).toBe(true)
