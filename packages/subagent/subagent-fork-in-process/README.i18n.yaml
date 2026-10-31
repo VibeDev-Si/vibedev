@@ -9,8 +9,8 @@
   en: c3a79ac7f78122a5
   zh: 6617b74690e8a8fb
 /deepseek-ai-dsh-subagent-fork-in-process/summary:
-  en: 97309f84ffe50ba9
-  zh: ce4121b0823b7c7f
+  en: ec1996a0b49940b3
+  zh: d367be1bb4d5fad9
 /deepseek-ai-dsh-subagent-fork-in-process/table-of-contents:
   en: d152484eb41ac6b4
   zh: 09388d293f9be9cb
@@ -23,9 +23,12 @@
 /deepseek-ai-dsh-subagent-fork-in-process/use-this-package/seed-boundary:
   en: f4dfd1ce652f019b
   zh: 9bb75239491f07cc
+/deepseek-ai-dsh-subagent-fork-in-process/use-this-package/seed-admission:
+  en: ab4060c040220c83
+  zh: 88d0e701e22ee518
 /deepseek-ai-dsh-subagent-fork-in-process/use-this-package/minimal-configuration:
-  en: d6058c358890c64c
-  zh: 93f8cc2b60975d42
+  en: 6b48f2b5b704f5bc
+  zh: 6bb767dcb6e34a54
 /deepseek-ai-dsh-subagent-fork-in-process/use-this-package/what-a-fork-delegation-does:
   en: 461063deda821a1b
   zh: 18d2d41d64884f22
@@ -36,11 +39,11 @@
   en: 49c8725fee5330ed
   zh: 9050680f2011820a
 /deepseek-ai-dsh-subagent-fork-in-process/understand-the-implementation/source-map:
-  en: f1f45255fd9f71c1
-  zh: 9a3f016b8fe9754a
+  en: dc3d29db82abbf15
+  zh: e324988ac9bd56ac
 /deepseek-ai-dsh-subagent-fork-in-process/understand-the-implementation/run-flow:
-  en: cca92ec964b4314b
-  zh: edd8ecd4b59dbe8f
+  en: e5143d3ea9753ba7
+  zh: 88ade1859da798e0
 /deepseek-ai-dsh-subagent-fork-in-process/understand-the-implementation/lifecycle-binding:
   en: 8dad0155ed1b32d2
   zh: f4d82d5ede03c4d7
@@ -66,8 +69,8 @@
   en: 75d061c2151624a7
   zh: 71e58e020b60ff90
 /deepseek-ai-dsh-subagent-fork-in-process/model-experience/parent-tool-result-indirectly/what-the-model-sees:
-  en: 54d10ba4da6cdece
-  zh: bb9cb4d685098483
+  en: 84d31921cba7e571
+  zh: f34bd2941434e890
 /deepseek-ai-dsh-subagent-fork-in-process/model-experience/parent-tool-result-indirectly/token-effect:
   en: 8c81bab3c5d6a38a
   zh: 44c798432a4bfdfb
@@ -75,8 +78,8 @@
   en: f5d5f97a153f7c70
   zh: 3d6bc05b9eadfbc2
 /deepseek-ai-dsh-subagent-fork-in-process/known-limitations-and-deferred-work:
-  en: 193d3fea02c7ec47
-  zh: 8a616bcfb97a99c1
+  en: 5d1883b9834eb681
+  zh: 687f8f4b72cecf96
 /deepseek-ai-dsh-subagent-fork-in-process/known-limitations-and-deferred-work/dev-note:
   en: e67f633dc6fe7773
   zh: 3bb0c20c93f16f98

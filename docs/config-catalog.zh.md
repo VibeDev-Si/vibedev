@@ -3507,13 +3507,30 @@ export interface Config {
 ## `@deepseek-ai/dsh-subagent-fork-in-process`
 
 - `inject`: `subagents`
-- `source`: [`packages/subagent/subagent-fork-in-process/src/index.ts:29`](../packages/subagent/subagent-fork-in-process/src/index.ts)
+- `source`: [`packages/subagent/subagent-fork-in-process/src/index.ts:31`](../packages/subagent/subagent-fork-in-process/src/index.ts)
 
 ```ts config-catalog
-/** Config: the registry name to register the provider under. */
+/** Config: the provider name and the admission limits of the inherited seed. */
 export interface Config {
   /** Provider name on `ctx.subagents` (default `fork`). */
   providerName: string
+  /**
+   * Most events a fork may copy from the parent's completed turns (default
+   * 10,000). A larger prefix is rejected before any child session exists, with
+   * `FORK_CONTEXT_TOO_LARGE`: start a fresh subagent with a self-contained task.
+   */
+  maxSeedEvents?: number
+  /**
+   * Most UTF-8 bytes in event string values and object keys that a fork may copy
+   * (default 16 MiB). The budget covers the seed's text, not the structural
+   * punctuation or escaping added by the persisted JSONL encoding.
+   */
+  maxSeedTextBytes?: number
+  /**
+   * Most JSON values in the copied prefix (default 200,000): events, objects,
+   * arrays, strings, numbers, booleans, and nulls; object keys count as text.
+   */
+  maxSeedNodes?: number
 }
 ```
 <!-- END GENERATED config-catalog:@deepseek-ai/dsh-subagent-fork-in-process -->
