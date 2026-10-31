@@ -189,6 +189,22 @@ registerSearchProvider(provider: WebSearchProvider): () => void
 registerFetchProvider(provider: WebFetchProvider): () => void
 
 /**
+ * Read one registered fetch provider, the exact instance the registry holds.
+ *
+ * This is a lookup, not a selection: it ignores `fetchProvider`, never calls
+ * `available()`, and never runs the provider. A composition uses it to hand a
+ * caller the provider the host actually mounted — for example the local `http`
+ * fallback another provider reuses — instead of rebuilding one from defaults.
+ * The answer follows the live registry, so disposing the contributing fiber
+ * (or a later reload registering a replacement) changes what the next lookup
+ * returns.
+ * @param id - the provider id its registration used, such as `http`.
+ * @returns the registered provider, or `undefined` when no fetch provider has
+ *   that id.
+ */
+getFetchProvider(id: string): WebFetchProvider | undefined
+
+/**
  * Run one search through the selected provider. Resolves the provider at call
  * time with the selection rules above; throws {@link WebError} when the
  * capability cannot run. The seam enforces `request.maxResults` on the result:

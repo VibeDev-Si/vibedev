@@ -3635,6 +3635,12 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         returns: 'the disposer that unregisters the provider.',
       },
       {
+        signature: 'getFetchProvider(id: string): WebFetchProvider | undefined',
+        description: 'Read one registered fetch provider, the exact instance the registry holds.\n\nThis is a lookup, not a selection: it ignores `fetchProvider`, never calls `available()`, and never runs the provider. A composition uses it to hand a caller the provider the host actually mounted — for example the local `http` fallback another provider reuses — instead of rebuilding one from defaults. The answer follows the live registry, so disposing the contributing fiber (or a later reload registering a replacement) changes what the next lookup returns.',
+        parameters: [{ name: 'id', description: 'the provider id its registration used, such as `http`.' }],
+        returns: 'the registered provider, or `undefined` when no fetch provider has that id.',
+      },
+      {
         signature: 'async search(request: WebSearchRequest, signal?: AbortSignal): Promise<WebSearchResult>',
         description: 'Run one search through the selected provider. Resolves the provider at call time with the selection rules above; throws WebError when the capability cannot run. The seam enforces `request.maxResults` on the result: if the provider over-returns, `sources[]` is truncated and `truncated` set.',
         parameters: [{ name: 'request', description: 'the query and optional result limit.' }, { name: 'signal', description: 'optional cancellation signal forwarded to the provider.' }],

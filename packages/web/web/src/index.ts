@@ -117,6 +117,24 @@ export class WebRuntime extends Service {
     return this.registerProvider(this.fetchProviders, provider)
   }
 
+  /**
+   * Read one registered fetch provider, the exact instance the registry holds.
+   *
+   * This is a lookup, not a selection: it ignores `fetchProvider`, never calls
+   * `available()`, and never runs the provider. A composition uses it to hand a
+   * caller the provider the host actually mounted — for example the local `http`
+   * fallback another provider reuses — instead of rebuilding one from defaults.
+   * The answer follows the live registry, so disposing the contributing fiber
+   * (or a later reload registering a replacement) changes what the next lookup
+   * returns.
+   * @param id - the provider id its registration used, such as `http`.
+   * @returns the registered provider, or `undefined` when no fetch provider has
+   *   that id.
+   */
+  getFetchProvider(id: string): WebFetchProvider | undefined {
+    return this.fetchProviders.get(id)
+  }
+
   private registerProvider<P extends { readonly id: string }>(store: Map<string, P>, provider: P): () => void {
     if (store.has(provider.id)) {
       throw new WebError(`a web provider with id "${provider.id}" is already registered`, 'WEB_DUPLICATE_PROVIDER')

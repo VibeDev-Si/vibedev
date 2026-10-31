@@ -77,6 +77,8 @@ Each call resolves its provider at execution time, and registration or load orde
 
 A provider's availability is a cheap local check — for example whether its API key is present — and never makes network calls, so selection stays fast and deterministic.
 
+Beyond selection, `ctx.web.getFetchProvider(id)` returns the exact instance registered under `id`, or `undefined`, without selecting it, calling `available()`, or running it. A composition uses it to reuse the provider the host actually mounted — a gateway fetch provider that falls back to the host's own `http` provider, for example — instead of rebuilding one from defaults. The answer follows the live registry, so unmounting or replacing that provider changes the next lookup.
+
 ### Failures and recovery
 
 Failures throw `WebError` with a stable, machine-routable code; the message adds detail such as the missing provider id or the ambiguous candidate set. Callers route on the code and decide how to degrade. To change which backend a call uses, reconfigure the pinned id, mount or unmount providers, or fix the provider's configuration so its availability check passes.
