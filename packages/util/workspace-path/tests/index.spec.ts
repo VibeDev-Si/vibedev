@@ -76,6 +76,20 @@ describe('Workspace path helpers', () => {
     expect(resolveWorkspacePath('C:/work/', 'src/a.ts')).toBe('C:/work/src/a.ts')
   })
 
+  it('drops the slash before a drive root only in a Windows workspace (VibeDev fork)', () => {
+    // File menus, copy-path and previews resolve here, so they read the same file a click opens.
+    expect(resolveWorkspacePath('C:\\work', '/E:/notes/a.md')).toBe('E:/notes/a.md')
+    expect(resolveWorkspacePath('C:\\work', '/E:\\notes\\a.md')).toBe('E:\\notes\\a.md')
+    expect(resolveWorkspacePath('\\\\server\\share', '/E:/a.md')).toBe('E:/a.md')
+    expect(resolveWorkspacePath('//server/share', '/E:/a.md')).toBe('E:/a.md')
+    // POSIX and unknown workspaces keep it: `/E:/a.md` is a valid POSIX path there.
+    expect(resolveWorkspacePath('/work', '/E:/a.md')).toBe('/E:/a.md')
+    expect(resolveWorkspacePath(undefined, '/E:/a.md')).toBe('/E:/a.md')
+    // Only a single slash before `X:` followed by a separator is a drive root.
+    expect(resolveWorkspacePath('C:\\work', '//E:/a.md')).toBe('//E:/a.md')
+    expect(resolveWorkspacePath('C:\\work', '/E:a.md')).toBe('/E:a.md')
+  })
+
   it('abbreviates only descendants of a POSIX home', () => {
     expect(abbreviateHomePath('/Users/u', '/Users/u')).toBe('~')
     expect(abbreviateHomePath('/Users/u/', '/Users/u')).toBe('~')
