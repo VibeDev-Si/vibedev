@@ -26,6 +26,8 @@ declare module '@deepseek-ai/dsh-typert-protocol' {
  * Reasons a profile control cannot modify its target. `application-owned` marks a plugin the launcher declares
  * application-owned (`installationPlugins`) and every bundle whose rows run one: it cannot be switched off or
  * removed, while switching it on, installing its exact newer release, and removing that profile copy stay allowed.
+ * VibeDev fork: it also marks an official optional bundle whose rows the bundles selected before it already insert with
+ * equal values, so the application runs them whichever way the bundle is set.
  */
 export type ReadOnlyReason = 'management-required' | 'unaddressable' | 'application-owned'
 
@@ -92,7 +94,10 @@ export interface BundleInfo {
   description?: string
   /** Default GUI visibility after package and Host checks; selected or profile-installed bundles remain manageable. */
   listedByDefault?: boolean
-  /** Selected in the profile manifest; a load error means its layer was skipped. */
+  /**
+   * Selected in the profile manifest; a load error means its layer was skipped. VibeDev fork: also true for an official
+   * optional bundle whose rows the application already runs (`readOnlyReason: 'application-owned'`), selected or not.
+   */
   enabled: boolean
   /** Whether the profile declares this dependency; availability separately reports whether its files can be read. */
   installed: boolean
