@@ -1,13 +1,27 @@
 /** The `webRuntime` compatibility plugin gives plugins written before dsh-v0.2.1-alpha.2 the service they inject. */
 
 import { describe, expect, it } from 'vitest'
-import type { Context } from '@deepseek-ai/cordis'
-import { apply, inject, name, resolveLanTrust } from '../src/index.ts'
+import { Context } from '@deepseek-ai/cordis'
+import { apply, inject, name, provideWebRuntime, resolveLanTrust, type WebRuntimeSources, type WebRuntimeValues } from '../src/index.ts'
 
 const interfaces = {
   loopback: [{ address: '127.0.0.1', family: 'IPv4', internal: true }],
   ethernet: [{ address: '192.168.1.20', family: 'IPv4', internal: false }, { address: 'fe80::1', family: 'IPv6', internal: false }],
-} as unknown as Parameters<typeof resolveLanTrust>[2]
+}
+
+/** A plugin context holding the two services and recording what is provided. */
+function sources(startup: { trustedHosts?: readonly string[] } | undefined) {
+  const provided: Record<string, WebRuntimeValues> = {}
+  const server = { host: '127.0.0.1' }
+  function get(name: 'webServer'): typeof server
+  function get(name: 'webStartup'): typeof startup
+  function get(name: 'webServer' | 'webStartup') { return name === 'webServer' ? server : startup }
+  const context: WebRuntimeSources = {
+    get,
+    provide: (key, value) => { provided[key] = value },
+  }
+  return { context, provided }
+}
 
 describe('webRuntime compatibility', () => {
   it('waits for the web server and the startup values', () => {
@@ -26,13 +40,19 @@ describe('webRuntime compatibility', () => {
   })
 
   it('provides webRuntime from the bound web server and the --trusted-host values', () => {
-    const provided: Record<string, unknown> = {}
-    const ctx = {
-      webServer: { host: '127.0.0.1' },
-      webStartup: { trustedHosts: ['tv.local:3180'] },
-      provide: (key: string, value: unknown) => { provided[key] = value },
-    } as unknown as Context
-    apply(ctx)
+    const { context, provided } = sources({ trustedHosts: ['tv.local:3180'] })
+    provideWebRuntime(context)
     expect(provided.webRuntime).toEqual({ lanAddresses: [], trustedHosts: ['tv.local:3180'] })
+    const withoutFlags = sources({})
+    provideWebRuntime(withoutFlags.context)
+    expect(withoutFlags.provided.webRuntime).toEqual({ lanAddresses: [], trustedHosts: [] })
+  })
+
+  it('reads both services from a real plugin context', () => {
+    const ctx = new Context()
+    ctx.provide('webServer', { host: '127.0.0.1' })
+    ctx.provide('webStartup', { trustedHosts: ['tv.local:3180'] })
+    apply(ctx)
+    expect(ctx.get('webRuntime')).toEqual({ lanAddresses: [], trustedHosts: ['tv.local:3180'] })
   })
 })

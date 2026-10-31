@@ -6,6 +6,11 @@ import { accountViewOf, connectVibeDevAccount, pluginAccountView, VIBEDEV_ACCOUN
 const ORIGIN = 'http://127.0.0.1:19387'
 const LINKS = { topUp: 'https://vibedev.example/purchase', usage: 'https://vibedev.example/usage', register: 'https://vibedev.example' }
 
+/** A request body as the Host route receives it. */
+function parseBody(text: string): unknown {
+  return JSON.parse(text)
+}
+
 /** A Host serving the plugin's routes from a mutable view. */
 function host(initial: Record<string, unknown>) {
   const state: { view: Record<string, unknown> } = { view: { links: LINKS, models: { count: 0 }, ...initial } }
@@ -14,7 +19,7 @@ function host(initial: Record<string, unknown>) {
   const send = vi.fn(async (input: string, init?: RequestInit): Promise<Response> => {
     const url = new URL(input)
     const method = init?.method ?? 'GET'
-    calls.push({ method, path: url.pathname, ...typeof init?.body === 'string' ? { body: JSON.parse(init.body) as unknown } : {} })
+    calls.push({ method, path: url.pathname, ...typeof init?.body === 'string' ? { body: parseBody(init.body) } : {} })
     expect(init).toMatchObject({ credentials: 'include', redirect: 'error' })
     if (method === 'GET' && url.pathname === VIBEDEV_ACCOUNT_ROUTE) return Response.json(state.view)
     if (method === 'POST' && url.pathname === `${VIBEDEV_ACCOUNT_ROUTE}/sign-in`) {

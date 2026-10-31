@@ -110,6 +110,24 @@ function isMissing(error: unknown): boolean {
   return (error as NodeJS.ErrnoException | null)?.code === 'ENOENT'
 }
 
+/** Whether a parsed `global` object has the fields the import reads and writes. */
+function isWorkspaceGlobal(value: Json): value is Json & WorkspaceGlobal {
+  return typeof value.initialized === 'boolean' && isStrings(value.workspaceIds)
+    && (value.archivedSessionIds === undefined || isStrings(value.archivedSessionIds))
+    && (value.pinnedSessionIds === undefined || isStrings(value.pinnedSessionIds))
+}
+
+/** Whether a parsed workspace record has the fields the import reads and writes. */
+function isWorkspaceRecord(value: unknown): value is WorkspaceRecord {
+  return isJson(value) && typeof value.path === 'string' && typeof value.title === 'string' && isStrings(value.sessionIds)
+    && typeof value.createdAt === 'string' && typeof value.updatedAt === 'string'
+}
+
+/** Whether every value of a parsed `workspaces` table is a workspace record. */
+function isWorkspaceTable(value: Json): value is Record<string, WorkspaceRecord> {
+  return Object.values(value).every(isWorkspaceRecord)
+}
+
 /** The session persistence directory name for a session id (`encodeSegment` in its format module). */
 function sessionDirName(id: string): string {
   if (id === '.') return '~002E'
@@ -128,22 +146,11 @@ function parseStore(text: string): WorkspaceStore | undefined {
   if (!isJson(document) || !isJson(document.unit) || !isJson(document.global) || !isJson(document.tables)) return undefined
   if (document.unit.name !== 'workspace' || document.unit.version !== 2) return undefined
   const global = document.global
-  if (typeof global.initialized !== 'boolean' || !isStrings(global.workspaceIds)) return undefined
-  for (const key of ['archivedSessionIds', 'pinnedSessionIds']) {
-    if (global[key] !== undefined && !isStrings(global[key])) return undefined
-  }
+  if (!isWorkspaceGlobal(global)) return undefined
   document.tables.workspaces ??= {}
   const workspaces = document.tables.workspaces
-  if (!isJson(workspaces)) return undefined
-  for (const record of Object.values(workspaces)) {
-    if (!isJson(record) || typeof record.path !== 'string' || typeof record.title !== 'string' || !isStrings(record.sessionIds)
-      || typeof record.createdAt !== 'string' || typeof record.updatedAt !== 'string') return undefined
-  }
-  return {
-    document,
-    global: global as unknown as WorkspaceGlobal,
-    workspaces: workspaces as unknown as Record<string, WorkspaceRecord>,
-  }
+  if (!isJson(workspaces) || !isWorkspaceTable(workspaces)) return undefined
+  return { document, global, workspaces }
 }
 
 async function readStore(path: string): Promise<StoreRead> {

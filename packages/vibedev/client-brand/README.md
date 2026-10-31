@@ -23,7 +23,7 @@ This browser plugin fills the sidebar brand mark and name and the empty-conversa
 <a id="configuration-and-ownership"></a>
 ## Configuration and ownership
 
-Registrations follow their declaring slots and are removed when the plugin is disposed.
+Registrations follow their declaring slots and are removed when the plugin is disposed. The product name in the sidebar and in the marks' accessible label comes from the client locale namespace `vibedevBrand`, so the plugin injects `locale` as well as `slots`.
 
 <a id="model-experience"></a>
 ## Model Experience

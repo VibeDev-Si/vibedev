@@ -1,25 +1,20 @@
-import type { Context } from '@deepseek-ai/cordis'
+import { Context } from '@deepseek-ai/cordis'
 import { describe, expect, it } from 'vitest'
 import { installDesktopUpdateTaskControl } from '../src/update-tasks.ts'
 
-interface Response { writeHead(code: number): unknown; end(): unknown }
-type Handler = (request: { method?: string }, response: Response, next: () => Promise<unknown>) => Promise<unknown>
-
-/** The parts of the Host context the update control uses: the request hook and the task services. */
+/** A Host context with idle task services; requests reach the control through the real request waterfall. */
 function host() {
-  let handler: Handler | undefined
-  const ctx = {
-    effect: () => undefined,
-    on: (_name: string, listener: Handler) => { handler = listener },
-    get: (name: string) => name === 'agents' ? { list: () => [] } : name === 'jobs' ? { list: () => [] } : undefined,
-  } as unknown as Context
+  const ctx = new Context()
+  ctx.provide('agents', { list: () => [] } as never)
+  ctx.provide('jobs', { list: () => [] } as never)
   const control = installDesktopUpdateTaskControl(ctx)
-  /** One request that stays open until `finish` is called. */
+  /** One request that stays open until `finish` is called; the control reads only its method. */
   const open = (method: string | undefined) => {
     const done = Promise.withResolvers<undefined>()
     const status: number[] = []
-    const response: Response = { writeHead: (code) => { status.push(code) }, end: () => undefined }
-    const settled = handler!(method === undefined ? {} : { method }, response, () => done.promise)
+    const request = method === undefined ? {} : { method }
+    const response = { writeHead: (code: number) => { status.push(code) }, end: () => undefined }
+    const settled = ctx.waterfall('connection/request', request as never, response as never, async () => { await done.promise })
     return { finish: () => { done.resolve(undefined) }, settled, status }
   }
   return { control, open }
