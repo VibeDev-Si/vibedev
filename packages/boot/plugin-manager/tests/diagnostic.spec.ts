@@ -32,3 +32,8 @@ it('retains platform refusals in settled operation records', () => {
   const record = { ...input, operation: { ...input.operation, application: 'failed', changed: false, errorCode: 'unsupported-platform' } }
   expect(parsePluginOperationRecord(record)).toEqual(record)
 })
+
+it('reads a refusal earlier fork builds recorded as application-owned as management-required', () => {
+  const legacy = { ...input, operation: { ...input.operation, application: 'failed', changed: false, errorCode: 'application-owned' } }
+  expect(parsePluginOperationRecord(legacy)).toEqual({ ...legacy, operation: { ...legacy.operation, errorCode: 'management-required' } })
+})

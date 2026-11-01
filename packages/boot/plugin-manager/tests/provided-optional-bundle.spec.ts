@@ -86,7 +86,7 @@ async function fixture(options: { marketRows?: Record<string, unknown>[]; select
 it('shows an optional bundle whose rows the selected bundles already run as switched on and built in', async () => {
   const { manager, dir } = await fixture()
   expect((await manager.listBundles()).find(row => row.name === MARKET)).toMatchObject({
-    optional: true, enabled: true, readOnlyReason: 'application-owned', removable: false,
+    optional: true, enabled: true, readOnlyReason: 'management-required', applicationOwned: true, removable: false,
   })
   // Only the display changes: the profile still does not select the bundle.
   expect(readProfileManifest('test', dir).dsh?.profile?.bundles).toEqual(['core', DEFAULTS])
@@ -96,7 +96,7 @@ it('refuses to switch such a bundle off and leaves the profile as it was', async
   const { manager, files } = await fixture()
   const before = files()
   expect(await manager.setBundleEnabled(MARKET, false)).toMatchObject({
-    changed: false, application: 'failed', error: { code: 'application-owned' },
+    changed: false, application: 'failed', error: { code: 'management-required' },
   })
   expect(files()).toEqual(before)
 })
@@ -104,9 +104,9 @@ it('refuses to switch such a bundle off and leaves the profile as it was', async
 it('keeps the same reading when the profile also selects the bundle after the one that runs its rows', async () => {
   const { manager } = await fixture({ selected: ['core', DEFAULTS, MARKET] })
   expect((await manager.listBundles()).find(row => row.name === MARKET)).toMatchObject({
-    enabled: true, readOnlyReason: 'application-owned', removable: false,
+    enabled: true, readOnlyReason: 'management-required', applicationOwned: true, removable: false,
   })
-  expect(await manager.setBundleEnabled(MARKET, false)).toMatchObject({ application: 'failed', error: { code: 'application-owned' } })
+  expect(await manager.setBundleEnabled(MARKET, false)).toMatchObject({ application: 'failed', error: { code: 'management-required' } })
 })
 
 it('leaves an optional bundle switchable when a row it inserts sets a value the running rows do not hold', async () => {
@@ -117,4 +117,5 @@ it('leaves an optional bundle switchable when a row it inserts sets a value the 
   const market = (await manager.listBundles()).find(row => row.name === MARKET)
   expect(market).toMatchObject({ optional: true, enabled: false })
   expect(market?.readOnlyReason).toBeUndefined()
+  expect(market?.applicationOwned).toBeUndefined()
 })

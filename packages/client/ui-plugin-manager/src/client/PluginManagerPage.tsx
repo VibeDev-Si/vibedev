@@ -31,7 +31,7 @@ import {
   type ConfirmState, type InstallInputError, type InstallState, type InstallSubject, type PackageRow, type PackageView,
   type PluginManagerFace, type PluginManagerState, type RegistryChoice, type VersionCheck,
 } from './manager-store.ts'
-import { managementText, noticeText, packageText, registryText, restartText, rowText, type Translate } from './presentation.ts'
+import { managementText, noticeText, packageText, readOnlyText, registryText, restartText, rowText, type Translate } from './presentation.ts'
 import type { PluginPackageRef, PluginRowRef, PluginsSubject } from './slot-contract.ts'
 import type { ConfigPageForm } from './slot-contract.ts'
 import { UpdateDialog, VersionSection } from './versions.tsx'
@@ -227,8 +227,8 @@ function PackageArtwork({ src, row = false, size = row ? ROW_ARTWORK_SIZE : CARD
 }
 
 /**
- * A row's switch: locked, saying why, when the Host refuses to address the row through the profile patch. A
- * built-in row the profile left off offers only switching it back on.
+ * A row's switch: locked, saying why, when the Host refuses to address the row through the profile patch or the row
+ * runs a built-in plugin. A built-in row the profile left off offers only switching it back on.
  */
 function RowSwitch({ row, title, t, busy, onChange }: {
   readonly row: PackageRow
@@ -237,20 +237,21 @@ function RowSwitch({ row, title, t, busy, onChange }: {
   readonly busy: boolean
   readonly onChange: (enabled: boolean) => void
 }): ReactNode {
-  if (row.readOnlyReason === 'application-owned' && !row.enabled && row.entryId !== undefined) {
+  if (row.applicationOwned === true && !row.enabled && row.entryId !== undefined) {
     return (
       <Button variant="outline" size="sm" aria-label={t('enableBuiltInLabel', { name: title })} disabled={busy} onClick={() => { onChange(true) }}>
         {t('enableBuiltIn')}
       </Button>
     )
   }
-  const locked = row.readOnlyReason !== undefined || row.entryId === undefined
+  const reason = readOnlyText(row, t)
+  const locked = reason !== undefined || row.entryId === undefined
   return (
     <Switch
       checked={row.enabled}
       label={t('partToggle', { name: title })}
       disabled={busy || locked}
-      {...row.readOnlyReason === undefined ? {} : { title: managementText({ code: row.readOnlyReason }, t) }}
+      {...reason === undefined ? {} : { title: reason }}
       onChange={onChange}
     />
   )
@@ -411,6 +412,7 @@ function EnableSwitch({ pkg, title, t, busy, onSetEnabled }: {
   readonly busy: boolean
   readonly onSetEnabled: (enabled: boolean) => void
 }): ReactNode {
+  const reason = readOnlyText(pkg, t)
   return (
     <span className={css.bundleToggle}>
       <span className={css.toggleProgress} role="status">
@@ -420,9 +422,9 @@ function EnableSwitch({ pkg, title, t, busy, onSetEnabled }: {
       <Switch
         checked={pkg.enabled}
         label={t('enableToggle', { name: title })}
-        disabled={busy || pkg.readOnlyReason !== undefined || (!pkg.enabled && pkg.error !== undefined
+        disabled={busy || reason !== undefined || (!pkg.enabled && pkg.error !== undefined
           && (pkg.error.code === 'unsupported-platform' || !(pkg.availability === 'missing' && pkg.installTarget !== undefined)))}
-        {...pkg.readOnlyReason === undefined ? {} : { title: managementText({ code: pkg.readOnlyReason }, t) }}
+        {...reason === undefined ? {} : { title: reason }}
         onChange={onSetEnabled}
       />
     </span>
@@ -431,7 +433,7 @@ function EnableSwitch({ pkg, title, t, busy, onSetEnabled }: {
 
 /** Whether the application ships the package as part of itself: no switch, no uninstall, only a restore of its own copy. */
 function builtIn(pkg: PackageView): boolean {
-  return pkg.readOnlyReason === 'application-owned'
+  return pkg.applicationOwned === true
 }
 
 /** A built-in package that does not run, which can only be switched back on. */
@@ -776,6 +778,7 @@ function PackageDetail({
   const { title, description, beta } = packageText(pkg, resolveText)
   const newer = versionUpdate(versions)
   const status = packageStatus(pkg)
+  const readOnly = readOnlyText(pkg, t)
   const subject: PluginsSubject = { kind: 'bundle', pkg: packageRef(pkg) }
   return (
     <div className={css.detail} data-plugin-detail={pkg.name}>
@@ -845,11 +848,11 @@ function PackageDetail({
       </div>
       <MetadataError error={pkg.meta?.error} t={t} />
       {pkg.error === undefined ? null : <p className={css.reason} role="status">{t('reasonLabel')}: {managementText(pkg.error, t)}</p>}
-      {pkg.readOnlyReason === undefined
+      {readOnly === undefined
         ? null
         : (
           <p className={builtIn(pkg) ? `${css.reason} ${css.reasonBuiltIn}` : css.reason} role="status" data-plugin-reason={pkg.readOnlyReason}>
-            {managementText({ code: pkg.readOnlyReason }, t)}
+            {readOnly}
           </p>
         )}
       <div className={css.detailSections}>

@@ -23,13 +23,11 @@ declare module '@deepseek-ai/dsh-typert-protocol' {
 }
 
 /**
- * Reasons a profile control cannot modify its target. `application-owned` marks a plugin the launcher declares
- * application-owned (`installationPlugins`) and every bundle whose rows run one: it cannot be switched off or
- * removed, while switching it on, installing its exact newer release, and removing that profile copy stay allowed.
- * VibeDev fork: it also marks an official optional bundle whose rows the bundles selected before it already insert with
- * equal values, so the application runs them whichever way the bundle is set.
+ * Reasons a profile control cannot modify its target. VibeDev fork: an application-owned package, and every bundle whose
+ * rows run one, reports `management-required` together with `applicationOwned: true`, so clients built against the
+ * official SDK read only values it declares.
  */
-export type ReadOnlyReason = 'management-required' | 'unaddressable' | 'application-owned'
+export type ReadOnlyReason = 'management-required' | 'unaddressable'
 
 /** A package whose declared DSH requirements reject the running DSH version, without an exemption for the exact pair. */
 export interface IncompatiblePlugin {
@@ -57,14 +55,18 @@ export interface ManagementError {
  */
 export type RestartReason = 'no-hmr' | 'package-moved' | 'host-module' | 'unmanaged-plugin' | 'module-comparison'
 
-/**
- * One running-profile entry and its persistent control availability. An `application-owned` entry keeps its
- * `patchId` when the profile patch addresses it, so one the profile left switched off can be switched back on.
- */
+/** One running-profile entry and its persistent control availability. */
 export type PluginInfo = PluginInventoryEntry & (
-  | { patchId: string; readOnlyReason?: 'application-owned' }
+  | { patchId: string; readOnlyReason?: never }
   | { patchId?: never; readOnlyReason: ReadOnlyReason }
-)
+) & {
+  /**
+   * VibeDev fork: present on an entry that runs an application-owned plugin. Such an entry can be switched on but never
+   * off. With a `patchId` it carries no `readOnlyReason`, so one the profile left switched off can be switched back on;
+   * without one it reports `management-required`.
+   */
+  readonly applicationOwned?: true
+}
 
 /** One row a bundle's patch declares, with its live entry while the bundle contributes it. */
 export interface BundleRowInfo {
@@ -96,7 +98,7 @@ export interface BundleInfo {
   listedByDefault?: boolean
   /**
    * Selected in the profile manifest; a load error means its layer was skipped. VibeDev fork: also true for an official
-   * optional bundle whose rows the application already runs (`readOnlyReason: 'application-owned'`), selected or not.
+   * optional bundle whose rows the application already runs (`applicationOwned`), selected or not.
    */
   enabled: boolean
   /** Whether the profile declares this dependency; availability separately reports whether its files can be read. */
@@ -118,6 +120,14 @@ export interface BundleInfo {
    */
   updatable: boolean
   readOnlyReason?: ReadOnlyReason
+  /**
+   * VibeDev fork: present on a bundle that is or runs an application-owned plugin, and on an official optional bundle
+   * whose rows the application already runs; plugin management's own bundles report only `management-required`. Such a
+   * bundle reports `readOnlyReason: 'management-required'`: it can be selected again but never deselected or removed,
+   * except that an application-owned package stays `removable` while the profile holds its own copy, whose removal
+   * restores the shipped copy.
+   */
+  applicationOwned?: true
   error?: ManagementError
   /** The rows the bundle's patch inserts, in declaration order; empty when the patch cannot be read. */
   rows: BundleRowInfo[]
@@ -126,8 +136,8 @@ export interface BundleInfo {
   /**
    * Present for a package the application owns (its launcher's `installationPlugins`). The shipped copy is the floor; a
    * strictly newer copy the profile installed, compatible with the running dsh, replaces it from the next start, and
-   * removing that copy returns to the shipped one. `version` is the selected copy's. Such a package is read-only
-   * (`application-owned`) and `removable` only while the profile holds a copy of it.
+   * removing that copy returns to the shipped one. `version` is the selected copy's. Such a package carries
+   * `applicationOwned` and is `removable` only while the profile holds a copy of it.
    */
   application?: ApplicationCopyInfo
 }

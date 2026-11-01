@@ -2484,7 +2484,9 @@ describe('PluginManagerPage', () => {
     const { actions } = renderTab({
       packages: [pkg({
         name: '@vibedev-si/dsh-vibedev', meta: { title }, availability: 'installation', installed: false, removable: false,
-        readOnlyReason: 'application-owned', application: { shipped: '0.3.11', selected: 'installation' }, rows: [row({ moduleName: '@vibedev-si/dsh-vibedev', readOnlyReason: 'application-owned' })],
+        readOnlyReason: 'management-required', applicationOwned: true, application: { shipped: '0.3.11', selected: 'installation' },
+        // The Host addresses the running row through its patch, so it carries no read-only reason of its own.
+        rows: [row({ moduleName: '@vibedev-si/dsh-vibedev', applicationOwned: true })],
       })],
     })
     const card = document.querySelector('[data-plugin-package="@vibedev-si/dsh-vibedev"]') as HTMLElement
@@ -2494,7 +2496,8 @@ describe('PluginManagerPage', () => {
     const detail = document.querySelector('[data-plugin-detail]') as HTMLElement
     expect(within(detail).getByText(en.statusBuiltIn)).toBeTruthy()
     // The reason states how the plugin is, so it is not presented as a failure.
-    expect(within(detail).getByText(en.reasonApplicationOwned).getAttribute('data-plugin-reason')).toBe('application-owned')
+    expect(within(detail).getByText(en.reasonApplicationOwned).getAttribute('data-plugin-reason')).toBe('management-required')
+    expect(within(detail).queryByText(en.reasonManagementRequired)).toBeNull()
     expect(within(detail).queryByRole('switch', { name: en.enableToggle.replace('{name}', title) })).toBeNull()
     expect(within(detail).queryByRole('button', { name: en.uninstallLabel.replace('{name}', title) })).toBeNull()
     expect(within(detail).queryByRole('button', { name: en.restoreBuiltInLabel.replace('{name}', title) })).toBeNull()
@@ -2509,7 +2512,8 @@ describe('PluginManagerPage', () => {
     const { actions } = renderTab({
       packages: [pkg({
         name: '@vibedev-si/dsh-vibedev', meta: { title }, availability: 'installation', installed: true, removable: true,
-        version: '0.4.2', readOnlyReason: 'application-owned', application: { shipped: '0.3.11', local: '0.4.2', selected: 'profile' },
+        version: '0.4.2', readOnlyReason: 'management-required', applicationOwned: true,
+        application: { shipped: '0.3.11', local: '0.4.2', selected: 'profile' },
       })],
     })
     fireEvent.click(screen.getByRole('button', { name: en.openDetail.replace('{name}', title) }))
@@ -2523,13 +2527,19 @@ describe('PluginManagerPage', () => {
     const { actions } = renderTab({
       packages: [
         // A shipped bundle running a built-in plugin that an earlier profile deselected: listed only while it is off.
-        pkg({ name: '@vibedev/dsh-defaults', availability: 'installation', installed: false, removable: false, enabled: false, readOnlyReason: 'application-owned' }),
+        pkg({
+          name: '@vibedev/dsh-defaults', availability: 'installation', installed: false, removable: false, enabled: false,
+          readOnlyReason: 'management-required', applicationOwned: true,
+        }),
         pkg({
           name: '@vibedev-si/dsh-ecosystem', availability: 'installation', installed: false, removable: false, enabled: false,
-          readOnlyReason: 'application-owned', application: { shipped: '0.1.18', selected: 'installation' },
-          rows: [row({ entryId: 'include:vibedev-center' as PluginEntryId, rowId: 'vibedev-center', moduleName: '@vibedev-si/dsh-ecosystem', enabled: false, phase: null, readOnlyReason: 'application-owned' })],
+          readOnlyReason: 'management-required', applicationOwned: true, application: { shipped: '0.1.18', selected: 'installation' },
+          rows: [row({ entryId: 'include:vibedev-center' as PluginEntryId, rowId: 'vibedev-center', moduleName: '@vibedev-si/dsh-ecosystem', enabled: false, phase: null, applicationOwned: true })],
         }),
-        pkg({ name: '@vibedev/dsh-web-defaults', availability: 'installation', installed: false, removable: false, enabled: true, readOnlyReason: 'application-owned' }),
+        pkg({
+          name: '@vibedev/dsh-web-defaults', availability: 'installation', installed: false, removable: false, enabled: true,
+          readOnlyReason: 'management-required', applicationOwned: true,
+        }),
       ],
     })
     expect(screen.getAllByRole('listitem').map(card => card.getAttribute('data-plugin-package')).sort())
@@ -2553,7 +2563,7 @@ describe('PluginManagerPage', () => {
 
   it('confirms a restore by the package\'s title', () => {
     const { actions } = renderTab({
-      packages: [pkg({ name: '@vibedev-si/dsh-vibedev', readOnlyReason: 'application-owned' })],
+      packages: [pkg({ name: '@vibedev-si/dsh-vibedev', readOnlyReason: 'management-required', applicationOwned: true })],
       confirm: { action: 'restore', packageName: '@vibedev-si/dsh-vibedev' },
     })
     expect(screen.getByRole('dialog', { name: en.confirmRestoreTitle.replace('{name}', '@vibedev-si/dsh-vibedev') })).toBeTruthy()
@@ -2596,6 +2606,11 @@ describe('PluginManagerPage', () => {
       expect(screen.getByRole('alert').textContent).toContain(en.failedEnable.replace('{reason}', 'the tree rejected it'))
       set({ notice: { kind: 'failed', action: 'uninstall', code: 'bundle-in-use', reason: '', packageName: 'pkg-1', seq: 5 } })
       expect(screen.getByRole('alert').textContent).toContain(en.failedUninstall.replace('{reason}', en.reasonBundleInUse))
+      // A built-in plugin's refusal reads as built in, not as plugin management's own.
+      set({ notice: { kind: 'failed', action: 'restore', code: 'management-required', reason: '', packageName: 'pkg-1', applicationOwned: true, seq: 5 } })
+      expect(screen.getByRole('alert').textContent).toContain(en.failedRestore.replace('{reason}', en.reasonApplicationOwned))
+      set({ notice: { kind: 'failed', action: 'disable', code: 'management-required', reason: '', packageName: 'pkg-1', seq: 5 } })
+      expect(screen.getByRole('alert').textContent).toContain(en.failedDisable.replace('{reason}', en.reasonManagementRequired))
       set({ notice: { kind: 'failed', action: 'enable', code: 'incompatible-version', incompatible: [INCOMPATIBLE], reason: '', packageName: 'pkg-1', seq: 5 } })
       expect(screen.getByRole('alert').textContent).toContain(en.failedEnable.replace('{reason}', `${incompatibleText()} ${en.reasonIncompatibleInstalled}`))
       set({ notice: { kind: 'failed', action: 'rowDisable', code: 'operation-error', reason: 'EACCES', packageName: 'pkg-1', seq: 6 } })

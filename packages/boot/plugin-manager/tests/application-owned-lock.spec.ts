@@ -81,22 +81,29 @@ async function fixture(options: { owned: boolean; local?: string; bundles?: stri
 it('marks the application-owned bundle, the shipped bundle running it, and its rows application-owned', async () => {
   const { manager } = await fixture({ owned: true })
   const bundles = await manager.listBundles()
-  expect(bundles.find(row => row.name === OWNED)).toMatchObject({ readOnlyReason: 'application-owned', removable: false })
-  expect(bundles.find(row => row.name === DEFAULTS)).toMatchObject({ readOnlyReason: 'application-owned', removable: false })
-  // Plugin management keeps its own reason ahead of this one.
-  expect(bundles.find(row => row.name === 'core')).toMatchObject({ readOnlyReason: 'management-required' })
+  expect(bundles.find(row => row.name === OWNED)).toMatchObject({ readOnlyReason: 'management-required', applicationOwned: true, removable: false })
+  expect(bundles.find(row => row.name === DEFAULTS)).toMatchObject({ readOnlyReason: 'management-required', applicationOwned: true, removable: false })
+  // Plugin management's own bundle keeps only its own reason.
+  const core = bundles.find(row => row.name === 'core')
+  expect(core).toMatchObject({ readOnlyReason: 'management-required' })
+  expect(core?.applicationOwned).toBeUndefined()
   const plugins = await manager.listPlugins()
-  expect(plugins.find(row => row.moduleName === OWNED)).toMatchObject({ readOnlyReason: 'application-owned', enabled: true })
+  // The running row keeps its patch target and, as the official SDK requires of a row with one, no read-only reason.
+  const owned = plugins.find(row => row.moduleName === OWNED)
+  expect(owned).toMatchObject({ patchId: 'owned', applicationOwned: true, enabled: true })
+  expect(owned?.readOnlyReason).toBeUndefined()
   // The shipped bundle's other rows stay switchable.
-  expect(plugins.find(row => row.patchId === 'other')).toMatchObject({ enabled: true })
-  expect(plugins.find(row => row.patchId === 'other')?.readOnlyReason).toBeUndefined()
+  const other = plugins.find(row => row.patchId === 'other')
+  expect(other).toMatchObject({ enabled: true })
+  expect(other?.readOnlyReason).toBeUndefined()
+  expect(other?.applicationOwned).toBeUndefined()
 })
 
 it('refuses to switch off or remove what runs an application-owned plugin and leaves the profile as it was', async () => {
   const { manager, files } = await fixture({ owned: true })
   const before = files()
   const owned = (await manager.listPlugins()).find(row => row.moduleName === OWNED)!
-  const refused = { changed: false, application: 'failed', error: { code: 'application-owned' } }
+  const refused = { changed: false, application: 'failed', error: { code: 'management-required' } }
   expect(await manager.setPluginEnabled(owned.entryId, false)).toMatchObject(refused)
   expect(await manager.setBundleEnabled(OWNED, false)).toMatchObject(refused)
   expect(await manager.setBundleEnabled(DEFAULTS, false)).toMatchObject(refused)
@@ -115,10 +122,10 @@ it('refuses to switch off or remove what runs an application-owned plugin and le
 it('offers removing only a profile copy, which restores the shipped version at the next start', async () => {
   const { manager, dir } = await fixture({ owned: true, local: '1.1.0' })
   expect((await manager.listBundles()).find(row => row.name === OWNED)).toMatchObject({
-    readOnlyReason: 'application-owned', removable: true, installed: true, version: '1.1.0',
+    readOnlyReason: 'management-required', applicationOwned: true, removable: true, installed: true, version: '1.1.0',
     application: { shipped: '1.0.0', local: '1.1.0', selected: 'profile' },
   })
-  expect(await manager.setBundleEnabled(OWNED, false)).toMatchObject({ application: 'failed', error: { code: 'application-owned' } })
+  expect(await manager.setBundleEnabled(OWNED, false)).toMatchObject({ application: 'failed', error: { code: 'management-required' } })
   const pnpm = vi.spyOn(operations, 'runProfilePnpm').mockImplementation(async () => {
     rmSync(join(dir, 'node_modules', OWNED), { recursive: true, force: true })
     const manifest = readProfileManifest('test', dir)
@@ -130,9 +137,9 @@ it('offers removing only a profile copy, which restores the shipped version at t
   expect(await manager.removeBundle(OWNED)).toMatchObject({ application: 'restart-required', stage: 'remove', changed: true })
   expect(pnpm).toHaveBeenCalledWith(expect.anything(), ['remove', OWNED], expect.anything())
   expect((await manager.listBundles()).find(row => row.name === OWNED)).toMatchObject({
-    readOnlyReason: 'application-owned', removable: false, installed: false, application: { selected: 'installation' },
+    readOnlyReason: 'management-required', applicationOwned: true, removable: false, installed: false, application: { selected: 'installation' },
   })
-  expect(await manager.removeBundle(OWNED)).toMatchObject({ application: 'failed', error: { code: 'application-owned' } })
+  expect(await manager.removeBundle(OWNED)).toMatchObject({ application: 'failed', error: { code: 'management-required' } })
 })
 
 it('still installs an exact newer release of an application-owned plugin as its update', async () => {
@@ -153,42 +160,47 @@ it('still installs an exact newer release of an application-owned plugin as its 
     application: 'restart-required', bundle: OWNED, version: '1.1.0', changed: true,
   })
   expect((await manager.listBundles()).find(row => row.name === OWNED)).toMatchObject({
-    readOnlyReason: 'application-owned', removable: true, application: { local: '1.1.0', selected: 'profile' },
+    readOnlyReason: 'management-required', applicationOwned: true, removable: true, application: { local: '1.1.0', selected: 'profile' },
   })
 })
 
 it('switches back on an application-owned row an earlier profile left off, and never off again', async () => {
   const { manager, files } = await fixture({ owned: true, patch: [{ id: 'owned', disabled: true }] })
   const off = (await manager.listPlugins()).find(row => row.moduleName === OWNED)!
-  // Reported as it is: off, locked, and still addressable.
-  expect(off).toMatchObject({ enabled: false, readOnlyReason: 'application-owned', patchId: 'owned' })
+  // Reported as it is: off, locked, and still addressable, so without a read-only reason.
+  expect(off).toMatchObject({ enabled: false, applicationOwned: true, patchId: 'owned' })
+  expect(off.readOnlyReason).toBeUndefined()
   const before = files()
-  expect(await manager.setPluginEnabled(off.entryId, false)).toMatchObject({ changed: false, application: 'failed', error: { code: 'application-owned' } })
+  const refused = { changed: false, application: 'failed', error: { code: 'management-required' } }
+  expect(await manager.setPluginEnabled(off.entryId, false)).toMatchObject(refused)
   expect(files()).toEqual(before)
   expect(await manager.setPluginEnabled(off.entryId, true)).toMatchObject({ changed: true, application: 'applied' })
-  expect((await manager.listPlugins()).find(row => row.moduleName === OWNED)).toMatchObject({ enabled: true, readOnlyReason: 'application-owned' })
-  expect(await manager.setPluginEnabled(off.entryId, false)).toMatchObject({ changed: false, application: 'failed', error: { code: 'application-owned' } })
+  const on = (await manager.listPlugins()).find(row => row.moduleName === OWNED)!
+  expect(on).toMatchObject({ enabled: true, applicationOwned: true, patchId: 'owned' })
+  expect(on.readOnlyReason).toBeUndefined()
+  expect(await manager.setPluginEnabled(off.entryId, false)).toMatchObject(refused)
 })
 
 it('reports an application-owned row the profile patch cannot address and refuses to switch it either way', async () => {
   // A profile patch that inserts the same id again leaves no single row to edit.
   const { manager } = await fixture({ owned: true, patch: [{ insert: [{ id: 'owned', name: OWNED, disabled: true }] }] })
   const off = (await manager.listPlugins()).find(row => row.moduleName === OWNED)!
-  expect(off).toMatchObject({ enabled: false, readOnlyReason: 'application-owned' })
+  expect(off).toMatchObject({ enabled: false, readOnlyReason: 'management-required', applicationOwned: true })
   expect(off.patchId).toBeUndefined()
+  expect(await manager.setPluginEnabled(off.entryId, false)).toMatchObject({ changed: false, application: 'failed', error: { code: 'management-required' } })
   expect(await manager.setPluginEnabled(off.entryId, true)).toMatchObject({ changed: false, application: 'failed', error: { code: 'unaddressable' } })
 })
 
 it('selects again a shipped bundle running an application-owned plugin that an earlier profile deselected', async () => {
   const { manager } = await fixture({ owned: true, bundles: ['core'] })
   expect((await manager.listBundles()).find(row => row.name === DEFAULTS)).toMatchObject({
-    enabled: false, readOnlyReason: 'application-owned', removable: false,
+    enabled: false, readOnlyReason: 'management-required', applicationOwned: true, removable: false,
   })
   expect((await manager.listPlugins()).some(row => row.moduleName === OWNED)).toBe(false)
-  expect(await manager.setBundleEnabled(DEFAULTS, false)).toMatchObject({ changed: false, application: 'failed', error: { code: 'application-owned' } })
+  expect(await manager.setBundleEnabled(DEFAULTS, false)).toMatchObject({ changed: false, application: 'failed', error: { code: 'management-required' } })
   expect(await manager.setBundleEnabled(DEFAULTS, true)).toMatchObject({ changed: true, application: 'applied' })
   expect((await manager.listBundles()).find(row => row.name === DEFAULTS)?.enabled).toBe(true)
-  expect((await manager.listPlugins()).find(row => row.moduleName === OWNED)).toMatchObject({ enabled: true, readOnlyReason: 'application-owned' })
+  expect((await manager.listPlugins()).find(row => row.moduleName === OWNED)).toMatchObject({ enabled: true, applicationOwned: true })
 })
 
 it('locks no bundle whose patch it cannot read and keeps the read diagnostic', async () => {
@@ -203,14 +215,19 @@ it('locks no bundle whose patch it cannot read and keeps the read diagnostic', a
   const bundle = (await manager.listBundles()).find(row => row.name === 'broken')
   expect(bundle).toMatchObject({ removable: true, error: { code: 'operation-error' } })
   expect(bundle?.readOnlyReason).toBeUndefined()
+  expect(bundle?.applicationOwned).toBeUndefined()
 })
 
 it('locks nothing when the launcher declares no application-owned plugin', async () => {
   const { manager } = await fixture({ owned: false })
   const bundles = await manager.listBundles()
-  for (const name of [OWNED, DEFAULTS]) expect(bundles.find(row => row.name === name)?.readOnlyReason).toBeUndefined()
+  for (const name of [OWNED, DEFAULTS]) {
+    expect(bundles.find(row => row.name === name)?.readOnlyReason).toBeUndefined()
+    expect(bundles.find(row => row.name === name)?.applicationOwned).toBeUndefined()
+  }
   const owned = (await manager.listPlugins()).find(row => row.moduleName === OWNED)!
   expect(owned.readOnlyReason).toBeUndefined()
+  expect(owned.applicationOwned).toBeUndefined()
   expect(await manager.setPluginEnabled(owned.entryId, false)).toMatchObject({ changed: true, application: 'applied' })
   expect(await manager.setBundleEnabled(DEFAULTS, false)).toMatchObject({ changed: true, application: 'applied' })
 })

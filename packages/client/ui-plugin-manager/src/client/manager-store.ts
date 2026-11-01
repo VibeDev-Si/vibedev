@@ -77,6 +77,8 @@ export type ManagerNotice =
     /** The packages an `incompatible-version` refusal names. */
     readonly incompatible?: readonly IncompatiblePlugin[]
     readonly packageName?: string
+    /** Set when the target is or runs a plugin the application ships as part of itself. */
+    readonly applicationOwned?: true
     readonly seq: number
   }
 
@@ -98,6 +100,8 @@ export interface PackageRow {
   readonly diagnostic?: string
   /** Why the Host refuses to switch the row, when it does. */
   readonly readOnlyReason?: ReadOnlyReason
+  /** Present while the row's entry runs a plugin the application ships as part of itself, which the Host never switches off. */
+  readonly applicationOwned?: true
 }
 
 /** One bundle as the page shows it: the Host's bundle joined with the entries its rows run as. */
@@ -126,12 +130,14 @@ export interface PackageView {
   /** Whether the Host lists and installs newer registry versions of the bundle. */
   readonly updatable: boolean
   /**
-   * Whether the bundle is in the profile's layer list; a built-in plugin (`application-owned`) also counts as on while
+   * Whether the bundle is in the profile's layer list; a built-in plugin (`applicationOwned`) also counts as on while
    * one of its rows runs, since the application's own layers run it.
    */
   readonly enabled: boolean
   /** Why the Host refuses to switch the bundle off or remove it, when it does. */
   readonly readOnlyReason?: ReadOnlyReason
+  /** Present when the Host marks the bundle `applicationOwned`: built in, never switched off or uninstalled. */
+  readonly applicationOwned?: true
   /** Present for a package the application ships as part of itself: the shipped copy, and the profile's own when it holds one. */
   readonly application?: NonNullable<BundleInfo['application']>
   /** Why the Host cannot read or enable the bundle. */
@@ -535,8 +541,11 @@ function failureOf(
   }
 }
 
+/** What a failed action was doing, and to what. */
+type FailedSubject = Pick<Extract<ManagerNotice, { kind: 'failed' }>, 'action' | 'packageName' | 'applicationOwned'>
+
 /** The notice a thrown failure becomes: a refusal keeps its code, anything else its words. */
-function failedNotice(error: unknown, subject: { action: FailedAction; packageName?: string }, seq: number): ManagerNotice {
+function failedNotice(error: unknown, subject: FailedSubject, seq: number): ManagerNotice {
   const code = error instanceof RemoteAnswerError ? error.code : undefined
   const incompatible = error instanceof RemoteAnswerError ? error.incompatible : undefined
   return {
@@ -577,6 +586,7 @@ export function packageView(bundle: BundleInfo, plugins: readonly PluginInfo[]):
       ...row.meta === undefined ? {} : { meta: row.meta },
       ...row.entryId === undefined ? {} : { entryId: row.entryId },
       ...live?.readOnlyReason === undefined ? {} : { readOnlyReason: live.readOnlyReason },
+      ...live?.applicationOwned === undefined ? {} : { applicationOwned: live.applicationOwned },
     }
   })
   return {
@@ -589,13 +599,14 @@ export function packageView(bundle: BundleInfo, plugins: readonly PluginInfo[]):
     optional: bundle.optional,
     removable: bundle.removable,
     updatable: bundle.updatable,
-    enabled: bundle.enabled || (bundle.readOnlyReason === 'application-owned' && rows.some(row => row.enabled)),
+    enabled: bundle.enabled || (bundle.applicationOwned === true && rows.some(row => row.enabled)),
     rows,
     ...bundle.version === undefined ? {} : { version: bundle.version },
     ...bundle.source === undefined ? {} : { source: bundle.source },
     ...bundle.description === undefined ? {} : { description: bundle.description },
     ...bundle.meta === undefined ? {} : { meta: bundle.meta },
     ...bundle.readOnlyReason === undefined ? {} : { readOnlyReason: bundle.readOnlyReason },
+    ...bundle.applicationOwned === undefined ? {} : { applicationOwned: bundle.applicationOwned },
     ...bundle.application === undefined ? {} : { application: bundle.application },
     ...bundle.error === undefined ? {} : { error: bundle.error },
   }
@@ -861,7 +872,7 @@ export class PluginManagerController {
         const pkg = this.getSnapshot().packages.find(pkg => pkg.name === packageName)
         if (pkg === undefined) return
         // Only the built-in rows: an ordinary row of the same bundle the person switched off stays off.
-        const off = pkg.rows.flatMap(row => row.readOnlyReason === 'application-owned' && row.entryId !== undefined && !row.enabled
+        const off = pkg.rows.flatMap(row => row.applicationOwned === true && row.entryId !== undefined && !row.enabled
           ? [row.entryId] : [])
         void this.run(packageName, { packageName, action: 'enable' }, async () => {
           if (off.length === 0) {
@@ -873,13 +884,14 @@ export class PluginManagerController {
       },
       uninstall: (packageName) => {
         // A built-in plugin is never uninstalled: its removal takes away only the profile's newer copy.
-        const action = this.getSnapshot().packages.find(pkg => pkg.name === packageName)?.readOnlyReason === 'application-owned'
-          ? 'restore' as const : 'uninstall' as const
-        this.pendingConfirm = () => this.run(packageName, { packageName, action }, async () => {
-          if (action === 'uninstall') this.ctx.get('productAnalytics')?.track('confirm_uninstall_plugin', { plugin_name: packageName })
+        const builtIn = this.getSnapshot().packages.find(pkg => pkg.name === packageName)?.applicationOwned === true
+        const subject = builtIn ? { packageName, action: 'restore' as const, applicationOwned: true as const }
+          : { packageName, action: 'uninstall' as const }
+        this.pendingConfirm = () => this.run(packageName, subject, async () => {
+          if (!builtIn) this.ctx.get('productAnalytics')?.track('confirm_uninstall_plugin', { plugin_name: packageName })
           this.applied(await this.ctx.remote.pluginManager.removeBundle(packageName), packageName)
         })
-        this.patch({ confirm: { action, packageName } })
+        this.patch({ confirm: { action: subject.action, packageName } })
       },
       confirm: () => { void this.confirm() },
       cancelConfirm: () => { this.pendingConfirm = undefined; this.patch({ confirm: null }) },
@@ -1509,7 +1521,7 @@ export class PluginManagerController {
    */
   private async run(
     key: string,
-    subject: { action: FailedAction; packageName?: string },
+    subject: FailedSubject,
     action: () => Promise<void>,
   ): Promise<void> {
     if (this.disposed || this.getSnapshot().busy.includes(key)) return

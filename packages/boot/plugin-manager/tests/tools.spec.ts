@@ -241,6 +241,20 @@ it('keeps UI translation and listing metadata out of model-facing plugin and bun
   })
 })
 
+it('marks built-in plugins and the bundles running them in model-facing lists', async () => {
+  const { call, manager } = await fixture()
+  manager.listPlugins.mockImplementationOnce(async () => [{ entryId: 'include:owned', enabled: true, patchId: 'owned', applicationOwned: true }])
+  expect(JSON.parse(resultText(await call({ action: 'list_plugins' })))).toEqual({
+    entries: [{ entryId: 'include:owned', enabled: true, patchId: 'owned', applicationOwned: true }], total: 1, nextOffset: null,
+  })
+  manager.listBundles.mockImplementationOnce(async () => [{
+    name: 'owned', enabled: true, readOnlyReason: 'management-required', applicationOwned: true, rows: [],
+  }])
+  expect(JSON.parse(resultText(await call({ action: 'list_bundles' })))).toEqual({
+    entries: [{ name: 'owned', enabled: true, readOnlyReason: 'management-required', applicationOwned: true, rows: [] }], total: 1, nextOffset: null,
+  })
+})
+
 it('forwards all mutation actions and renders the returned outcome', async () => {
   const { call, manager } = await fixture()
   await call({ action: 'set_plugin', target: 'include:1', enabled: false })
@@ -308,7 +322,8 @@ it('tells the agent the next step for each change outcome it can act on', async 
   expect(await outcome({ changed: false, application: 'failed' })).toContain('Report the diagnostic')
   expect(await outcome({ changed: false, application: 'failed', error: { code: 'unsupported-platform' } }))
     .toBe('This bundle cannot run on the current Host platform; ask the user to use a supported Host.')
-  // A built-in plugin is refused as built in, and the agent learns that only a newer profile copy can be removed.
-  expect(await outcome({ changed: false, application: 'failed', error: { code: 'application-owned' } }))
-    .toBe('This plugin is built into the application and cannot be disabled or removed. Its update installs an exact newer version; remove_bundle on it removes only that newer profile copy, restoring the built-in version.')
+  // Plugin management's own entries and built-in plugins share the refusal; the agent learns that only a newer profile
+  // copy of a built-in plugin can be removed.
+  expect(await outcome({ changed: false, application: 'failed', error: { code: 'management-required' } }))
+    .toBe('This entry belongs to plugin management itself and cannot be changed. When list results mark it applicationOwned, it is built into the application instead: it cannot be disabled or removed, its update installs an exact newer version, and remove_bundle on it removes only that newer profile copy, restoring the built-in version.')
 })

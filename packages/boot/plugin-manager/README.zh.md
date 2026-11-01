@@ -47,9 +47,9 @@ kind: "package-reference"
 
 `listBundles` 将随附可选组合包和按需目录项标为 `official`，与包的安装状态独立。`availability` 表示可读取的安装随附包、profile 包，或 `missing`；按需目录项不计入未声明的传递依赖副本。`installed` 仅表示 profile 是否声明该依赖。尚未安装的按需条目携带内嵌的本地化元信息，以及 Host 生成、包含当前 DSH 版本与安装 spec 的 `installTarget`，无需访问注册表。profile 已声明但文件不可读的包保留依赖声明，并展示原有错误。
 
-launcher 在 `installationPlugins` 中声明的包会返回 `application`：内置版本、profile 自己的副本（如有），以及下次启动选中的副本。内置副本是保底版本。`inspect` 只接受比内置版本更高的精确版本，作为该包的更新。`installBundle` 将其装在内置副本旁边，不选中组合包，并返回 `restart-required`；有 HMR 时，这样的更新也会装到较早的 profile 副本之上，而不是以 `already-installed` 拒绝。更新必须通过兼容性检查，否则恢复 profile 文件。`removeBundle` 只移除 profile 副本，下次启动回到内置副本。整个过程中应用自身的层持续运行该包。这样的包，以及补丁插入了运行它的行的组合包，都以 `application-owned` 只读，`listPlugins` 也这样标记该包的条目：关闭其中任何一项，或在没有 profile 副本时调用 `removeBundle`，都以这个代码拒绝。开启仍然允许：profile 补丁能定位的条目保留 `patchId`，早先 profile 关掉的条目可以重新开启，已在运行的条目开启不做任何改动。没有声明 `installationPlugins` 的 launcher 不锁定任何东西。
+launcher 在 `installationPlugins` 中声明的包会返回 `application`：内置版本、profile 自己的副本（如有），以及下次启动选中的副本。内置副本是保底版本。`inspect` 只接受比内置版本更高的精确版本，作为该包的更新。`installBundle` 将其装在内置副本旁边，不选中组合包，并返回 `restart-required`；有 HMR 时，这样的更新也会装到较早的 profile 副本之上，而不是以 `already-installed` 拒绝。更新必须通过兼容性检查，否则恢复 profile 文件。`removeBundle` 只移除 profile 副本，下次启动回到内置副本。整个过程中应用自身的层持续运行该包。这样的包，以及补丁插入了运行它的行的组合包，都返回 `readOnlyReason: management-required` 和 `applicationOwned: true`，`listPlugins` 也给该包的条目标上 `applicationOwned`；因此基于官方 SDK 构建的客户端只会读到它声明过的取值。关闭其中任何一项，或在没有 profile 副本时调用 `removeBundle`，都以 `management-required` 拒绝。开启仍然允许：profile 补丁能定位的条目保留 `patchId`，不带 `readOnlyReason`，早先 profile 关掉的条目可以重新开启，已在运行的条目开启不做任何改动；补丁无法定位的条目返回 `management-required`。没有声明 `installationPlugins` 的 launcher 不锁定任何东西。
 
-官方可选组合包如果只插入在它之前选中的组合包已用相同取值插入过的行，同样返回 `enabled: true` 和 `readOnlyReason: application-owned`，无论 profile 是否选中它；app-boot 会跳过这样的层，所以它的行无论开关如何都在运行。关闭它会以 `application-owned` 拒绝，并且不改动任何 profile 文件。设置了其他取值的组合包仍是普通开关。
+官方可选组合包如果只插入在它之前选中的组合包已用相同取值插入过的行，同样返回 `enabled: true`、`readOnlyReason: management-required` 和 `applicationOwned: true`，无论 profile 是否选中它；app-boot 会跳过这样的层，所以它的行无论开关如何都在运行。关闭它会以 `management-required` 拒绝，并且不改动任何 profile 文件。设置了其他取值的组合包仍是普通开关。
 
 `inspect(spec, options)` 在任何东西安装之前读出 spec 指向什么：注册表包名通过 `pnpm view` 询问注册表，在 profile 目录中运行，因而与安装使用同样的代理与认证设置；绝对路径读取其 `package.json`；git 地址或 tarball 只答复自己的形式和它被拉取的 `host`。答复携带名称、版本、描述、该包是否声明组合包，以及作答的 `registry`，否则给出 `problem`：`invalid-spec`、`already-installed`、`not-found`、`not-a-package`、`not-a-bundle`、`network` 或 `unknown`，并附上问过的 `registries`。调用方的 `signal` 或 `inspectTimeoutMs` 会结束查询。
 
@@ -156,7 +156,7 @@ service 运行若在 `idleTimeoutMs` 内没有任何捕获输出即被终止，�
 
 #### 模型看到什么
 
-[`plugin_manager` 工具](../../../docs/tool-catalog.zh.md#deepseek-aidsh-plugin-manager) 列出插件条目和组合包，并执行影响整个 profile 的改动。结果包含保存状态变化、应用状态和包管理诊断。未直接应用的变更结果会增加 `nextStep`，这是一句根据应用状态、拒绝代码、包管理器失败类型或重启原因生成的说明，指出模型下一步做什么或告诉用户什么。管理操作不会向 Agent 注入消息。
+[`plugin_manager` 工具](../../../docs/tool-catalog.zh.md#deepseek-aidsh-plugin-manager) 列出插件条目和组合包，并执行影响整个 profile 的改动。结果包含保存状态变化、应用状态和包管理诊断。未直接应用的变更结果会增加 `nextStep`，这是一句根据应用状态、拒绝代码、包管理器失败类型或重启原因生成的说明，指出模型下一步做什么或告诉用户什么。在列表结果中，应用内置的插件及运行它们的组合包带有 `applicationOwned`，`management-required` 拒绝的 `nextStep` 据此把它们与插件管理自己的条目区分开。管理操作不会向 Agent 注入消息。
 
 #### Token 影响
 

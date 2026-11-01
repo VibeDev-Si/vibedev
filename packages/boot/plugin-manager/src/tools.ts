@@ -11,9 +11,8 @@ import { getDshRuntimeVersion } from '@deepseek-ai/dsh-app-boot'
 
 /** What the model does next for each refusal the manager reports. */
 const ERROR_STEPS: Record<ManagementError['code'], string> = {
-  'management-required': 'This entry belongs to plugin management itself and cannot be changed.',
+  'management-required': 'This entry belongs to plugin management itself and cannot be changed. When list results mark it applicationOwned, it is built into the application instead: it cannot be disabled or removed, its update installs an exact newer version, and remove_bundle on it removes only that newer profile copy, restoring the built-in version.',
   'unaddressable': 'This entry has no unique profile patch target; tell the user to edit the profile patch file directly.',
-  'application-owned': 'This plugin is built into the application and cannot be disabled or removed. Its update installs an exact newer version; remove_bundle on it removes only that newer profile copy, restoring the built-in version.',
   'unknown-plugin': 'Call list_plugins and retry with an exact entryId.',
   'invalid-spec': 'Retry with an npm package name, a git URL, a tarball URL, or an absolute local directory.',
   'already-installed': 'The package is already installed; to install another version, call remove_bundle first, then install_bundle again.',
