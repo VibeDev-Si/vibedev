@@ -69,10 +69,16 @@
   margin-right: 5px;
 }
 
-.sourceLink:hover,
 .sourceLink:focus-visible {
   text-decoration: underline dotted;
   text-underline-offset: 3px;
+}
+
+@media (hover: hover) {
+  .sourceLink:hover {
+    text-decoration: underline dotted;
+    text-underline-offset: 3px;
+  }
 }
 
 .snippet {
@@ -117,16 +123,27 @@
   text-decoration: none;
 }
 
-.fetchUrl:hover,
 .fetchUrl:focus-visible {
   text-decoration: underline dotted;
   text-underline-offset: 3px;
 }
 
+@media (hover: hover) {
+  .fetchUrl:hover {
+    text-decoration: underline dotted;
+    text-underline-offset: 3px;
+  }
+}
+
+.fetchTitle {
+  overflow-wrap: anywhere;
+}
+
 .fetchMeta {
   display: flex;
+  flex-wrap: wrap;
   align-items: baseline;
-  gap: 12px;
+  gap: 6px 12px;
 }
 
 .status {

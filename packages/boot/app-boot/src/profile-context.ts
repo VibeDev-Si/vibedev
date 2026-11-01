@@ -73,14 +73,23 @@ function addsNothing(rows: readonly EntryOptions[], row: Partial<EntryOptions>):
 }
 
 /**
- * Whether a layer's patches only insert top-level rows that each add nothing to the composition of `earlier`; a layer
- * that patches a row, inserts into a group, or inserts nothing applies as written.
+ * Whether a bundle's patches only insert top-level rows that each add nothing to the composition of `earlier`; a bundle
+ * that patches a row, inserts into a group, or inserts nothing applies as written. VibeDev fork: the plugin manager
+ * uses the same test to show an optional bundle whose rows the application already runs as built in.
+ * @param patches - the bundle's patch layer.
+ * @param earlier - the patches composed before it.
+ * @returns whether applying the layer would only repeat rows `earlier` already composes.
  */
-function repeatsEarlierRows(layer: ProfileLayer, earlier: readonly PatchOptions[]): boolean {
-  const rows = layer.patches.flatMap(patch => patch.insert ?? [])
-  if (rows.length === 0 || layer.patches.some(patch => patch.insert === undefined || patch.id !== undefined)) return false
+export function repeatsComposedRows(patches: readonly PatchOptions[], earlier: readonly PatchOptions[]): boolean {
+  const rows = patches.flatMap(patch => patch.insert ?? [])
+  if (rows.length === 0 || patches.some(patch => patch.insert === undefined || patch.id !== undefined)) return false
   const composed = composeEntries([[...earlier]])
   return rows.every(row => addsNothing(composed, row))
+}
+
+/** Whether a layer repeats the rows of the bundles before it; see {@link repeatsComposedRows}. */
+function repeatsEarlierRows(layer: ProfileLayer, earlier: readonly PatchOptions[]): boolean {
+  return repeatsComposedRows(layer.patches, earlier)
 }
 
 /** Read the selected bundles' patches, which apply before the profile patch file.

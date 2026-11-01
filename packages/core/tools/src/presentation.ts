@@ -376,10 +376,18 @@ export interface WebFetchResultView {
   kind: 'fetch'
   /** Replacement title for the completed call. Omit to keep the pending-state title. */
   title?: string
-  /** The final URL after allowed redirects. */
+  /** The final URL after allowed redirects; the requested URL when `contentSource` is `extracted`. */
   url: string
-  /** HTTP status code of the fetched response. */
+  /** HTTP status code of the fetched response; not observed when `contentSource` is `extracted`. */
   statusCode: number
+  /** VibeDev fork: requested URL, retained independently of the final URL. */
+  requestedUrl?: string
+  /** VibeDev fork: extracted page title, separate from the call's replacement title. */
+  pageTitle?: string
+  /** VibeDev fork: content acquisition method; `extracted` means `url` and `statusCode` were not observed. */
+  contentSource?: 'http' | 'extracted'
+  /** VibeDev fork: source-body completeness evidence; absence does not imply complete. */
+  sourceCompleteness?: 'unknown' | 'complete'
   /**
    * True when the provider capped the decoded body, or the output cap or a
    * pre-conversion source cut trimmed the rendered text (the effective

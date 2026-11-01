@@ -156,6 +156,61 @@ describe('WebRuntime execution resolution', () => {
   })
 })
 
+describe('WebRuntime search readiness', () => {
+  /** A search provider whose readiness answer is scripted and whose calls are recorded. */
+  function readyProvider(id: string, isAvailable: boolean, ready: boolean, asked: (string | undefined)[] = []): WebSearchProvider {
+    return {
+      ...makeSearchProvider(id, isAvailable, () => Promise.resolve(searchResult(id))),
+      ready: (llmProvider) => {
+        asked.push(llmProvider)
+        return Promise.resolve(ready)
+      },
+    }
+  }
+
+  it('answers from the selected provider and passes it the request route', async () => {
+    const { web } = await mountWeb({ searchProvider: 'deepseek' })
+    const asked: (string | undefined)[] = []
+    web.registerSearchProvider(readyProvider('deepseek', available, false, asked))
+    await expect(web.searchReady('deepseek-official')).resolves.toBe(false)
+    expect(asked).toEqual(['deepseek-official'])
+  })
+
+  it('does not ask a provider that search() would not select', async () => {
+    const { web } = await mountWeb({ searchProvider: 'exa' })
+    const deepseekAsked: (string | undefined)[] = []
+    web.registerSearchProvider(readyProvider('exa', available, true))
+    web.registerSearchProvider(readyProvider('deepseek', available, false, deepseekAsked))
+    await expect(web.searchReady('deepseek-official')).resolves.toBe(true)
+    expect(deepseekAsked).toEqual([])
+  })
+
+  it('asks the single usable provider when none is configured', async () => {
+    const { web } = await mountWeb()
+    web.registerSearchProvider(readyProvider('usable', available, false))
+    web.registerSearchProvider(readyProvider('unusable', unavailable, true))
+    await expect(web.searchReady(undefined)).resolves.toBe(false)
+  })
+
+  it('treats a selected provider without ready() as ready', async () => {
+    const { web } = await mountWeb()
+    web.registerSearchProvider(makeSearchProvider('plain', available, () => Promise.resolve(searchResult('plain'))))
+    await expect(web.searchReady('deepseek-official')).resolves.toBe(true)
+  })
+
+  it.each([
+    ['nothing is registered', {}, []],
+    ['the configured provider is not registered', { searchProvider: 'missing' }, [readyProvider('other', available, false)]],
+    ['the configured provider is unavailable', { searchProvider: 'down' }, [readyProvider('down', unavailable, false)]],
+    ['several usable providers are registered', {}, [readyProvider('a', available, false), readyProvider('b', available, false)]],
+  ] as const)('answers true when %s, leaving search() to report the failure', async (_label, config, providers) => {
+    const { web } = await mountWeb(config)
+    for (const provider of providers) web.registerSearchProvider(provider)
+    await expect(web.searchReady('deepseek-official')).resolves.toBe(true)
+    await expect(web.search({ query: 'q' })).rejects.toBeInstanceOf(WebError)
+  })
+})
+
 describe('WebRuntime maxResults enforcement', () => {
   it('truncates sources and sets truncated when a provider over-returns', async () => {
     const { web } = await mountWeb()
@@ -203,6 +258,89 @@ describe('WebRuntime fetch capability', () => {
     await expect(web.fetch({ url: 'https://example.com' })).rejects.toThrow(
       expect.objectContaining({ code: 'WEB_PROVIDER_UNAVAILABLE' }),
     )
+  })
+})
+
+describe('WebRuntime fetch readiness', () => {
+  /** A fetch provider whose readiness answer is scripted and whose calls are recorded. */
+  function readyFetchProvider(id: string, isAvailable: boolean, ready: boolean, asked: (string | undefined)[] = []): WebFetchProvider {
+    return {
+      ...makeFetchProvider(id, isAvailable, fetchResult(id)),
+      ready: (llmProvider) => {
+        asked.push(llmProvider)
+        return Promise.resolve(ready)
+      },
+    }
+  }
+
+  it('answers from the provider fetch() selects and passes it the request route', async () => {
+    const { web } = await mountWeb({ fetchProvider: 'deepseek' })
+    const asked: (string | undefined)[] = []
+    const httpAsked: (string | undefined)[] = []
+    web.registerFetchProvider(readyFetchProvider('deepseek', available, false, asked))
+    web.registerFetchProvider(readyFetchProvider('http', available, true, httpAsked))
+    await expect(web.fetchReady('deepseek-official')).resolves.toBe(false)
+    expect(asked).toEqual(['deepseek-official'])
+    expect(httpAsked).toEqual([])
+  })
+
+  it('treats a selected provider without ready() as ready', async () => {
+    const { web } = await mountWeb()
+    web.registerFetchProvider(makeFetchProvider('http', available, fetchResult('http')))
+    await expect(web.fetchReady('deepseek-official')).resolves.toBe(true)
+  })
+
+  it('answers true when no provider qualifies, leaving fetch() to report the failure', async () => {
+    const { web } = await mountWeb({ fetchProvider: 'down' })
+    web.registerFetchProvider(readyFetchProvider('down', unavailable, false))
+    await expect(web.fetchReady('deepseek-official')).resolves.toBe(true)
+    await expect(web.fetch({ url: 'https://example.com' })).rejects.toMatchObject({ code: 'WEB_PROVIDER_CONFIGURED_UNAVAILABLE' })
+  })
+})
+
+describe('WebRuntime registered fetch provider lookup', () => {
+  it('answers the registered instance without selecting, filtering or running it', async () => {
+    // The configured id names a provider that is not registered: a lookup is not a selection and must not care.
+    const { web } = await mountWeb({ fetchProvider: 'somewhere-else' })
+    let calls = 0
+    const provider: WebFetchProvider = {
+      id: 'http',
+      available: () => unavailable,
+      fetch: () => { calls++; return Promise.resolve(fetchResult('http')) },
+    }
+    const dispose = web.registerFetchProvider(provider)
+    try {
+      // Also answers an unusable provider: `available()` belongs to selection, not to the registry lookup.
+      expect(web.getFetchProvider('http')).toBe(provider)
+      expect(calls).toBe(0)
+    } finally { dispose() }
+  })
+
+  it('answers undefined for an unknown id and for an id in another capability', async () => {
+    const { web } = await mountWeb()
+    web.registerSearchProvider(makeSearchProvider('http', available, () => Promise.resolve(searchResult('http'))))
+    expect(web.getFetchProvider('http')).toBeUndefined()
+    expect(web.getFetchProvider('missing')).toBeUndefined()
+  })
+
+  it('follows the live registry across unmount and replacement', async () => {
+    const { ctx, web } = await mountWeb()
+    const mount = (provider: WebFetchProvider) => ctx.plugin(Object.assign((inner: Context) => {
+      inner.web.registerFetchProvider(provider)
+    }, { inject: ['web'] }))
+
+    const first = makeFetchProvider('http', available, fetchResult('first'))
+    const firstFiber = await mount(first)
+    expect(web.getFetchProvider('http')).toBe(first)
+
+    // A reloaded composition unregisters the old provider before it registers the replacement.
+    await firstFiber.dispose()
+    expect(web.getFetchProvider('http')).toBeUndefined()
+
+    const replacement = makeFetchProvider('http', available, fetchResult('second'))
+    await mount(replacement)
+    expect(web.getFetchProvider('http')).toBe(replacement)
+    await expect(web.fetch({ url: 'https://example.com' })).resolves.toMatchObject({ body: { content: 'second' } })
   })
 })
 

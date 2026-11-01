@@ -1,5 +1,6 @@
 VibeDev is unavailable
 The application could not start or stopped unexpectedly.
 Another VibeDev instance (such as vibedev-app web or the desktop app) is running. They cannot start at the same time. Quit the other running VibeDev instance, then restart.
+The diagnostic report could not be saved. You can provide a screenshot of this dialog when requesting support.
 Exit
 Restart

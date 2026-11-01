@@ -256,6 +256,48 @@ Additional instructions from: nested\AGENTS.md`,
 })
 
 describe('normalizeSessionLog', () => {
+  it.each(['comparison', 'fixture', 'stabilized-fixture'] as const)('normalizes quoted Windows cwd only in typed runtime context during %s', (mode) => {
+    const windowsCtx: NormalizeContext = { sessionIds: [], cwd: String.raw`C:\Users\runner\Temp\dsh-log-snap-case` }
+    const working = `Current working directory: ${JSON.stringify(windowsCtx.cwd)}.`
+    const sandbox = `Writable workspace: ${JSON.stringify(windowsCtx.cwd)}.`
+    const user = { type: 'user/message', data: {
+      role: 'user', content: [{ type: 'text', text: working }], source: { kind: 'user' },
+    } }
+    const raw = [
+      { type: 'session', version: 4, id: 's', createdAt: 1, cwd: mode === 'stabilized-fixture' ? '{{cwd}}' : windowsCtx.cwd },
+      { type: 'user/message', data: {
+        role: 'user', content: [{ type: 'text', text: `${working}\n${sandbox}\nOther: ${working}` }],
+        source: { kind: 'runtime-context', form: 'snapshot', sections: [
+          { name: 'working-directory:current', text: working },
+          { name: 'sandbox:policy', text: sandbox },
+          { name: 'other:literal', text: working },
+        ] },
+      } },
+      user,
+      { type: 'tool/result', data: { message: { role: 'tool', content: [{ type: 'text', text: working }] } } },
+    ].map(value => JSON.stringify(value)).join('\n')
+    const output = mode === 'comparison' ? normalizeSessionLog(raw, windowsCtx)
+      : tokenizeSessionFixtureCwd(raw, mode === 'stabilized-fixture' ? windowsCtx : undefined)
+    type MessageRecord = {
+      data: {
+        content?: { text: string }[]
+        source?: { sections: { name: string; text: string }[] }
+        message?: { content: { text: string }[] }
+      }
+    }
+    const records = output.split('\n').filter(line => line.trim() !== '')
+      .map(line => JSON.parse(line) as MessageRecord)
+    const context = records[1]!.data
+    const ordinary = mode !== 'fixture' ? working
+      : String.raw`Current working directory: "C:\\Users\\runner\\Temp\{{cwd}}".`
+    expect(context.content?.[0]?.text).toBe(`Current working directory: "{{cwd}}".\nWritable workspace: "{{cwd}}".\nOther: ${ordinary}`)
+    expect(context.source?.sections[0]?.text).toBe('Current working directory: "{{cwd}}".')
+    expect(context.source?.sections[1]?.text).toBe('Writable workspace: "{{cwd}}".')
+    expect(context.source?.sections[2]?.text).toBe(ordinary)
+    expect(records[2]!.data.content?.[0]?.text).toBe(ordinary)
+    expect(records[3]!.data.message?.content[0]?.text).toBe(ordinary)
+  })
+
   it.each([
     { format: 'full UUIDs', ids: ['bash-aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', 'bash-bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb'] },
     { format: 'short UUIDs', ids: ['bash-aaaaaaaaaaaaaaaa', 'bash-bbbbbbbbbbbbbbbb'] },

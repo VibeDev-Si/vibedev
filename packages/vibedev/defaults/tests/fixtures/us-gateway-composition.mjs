@@ -114,6 +114,7 @@ try {
       { id: 'system-prompt', name: pathToFileURL(createRequire(require.resolve('@deepseek-ai/dsh-tools')).resolve('@deepseek-ai/dsh-system-prompt')).href },
       { id: 'llm', name: pathToFileURL(require.resolve('@deepseek-ai/dsh-llm')).href },
       { id: 'tools', name: pathToFileURL(require.resolve('@deepseek-ai/dsh-tools')).href },
+      { id: 'tool-executor-native', name: pathToFileURL(require.resolve('@deepseek-ai/dsh-tool-executor-native')).href },
       { id: 'web', name: pathToFileURL(require.resolve('@deepseek-ai/dsh-web')).href, config: { searchProvider: 'vibedev-gateway' } },
     ]
     await writeFile(config, '[]\n')
@@ -132,7 +133,12 @@ assert.equal(ctx.pluginPackages.packageOf('@vibedev-si/dsh-vibedev', pathToFileU
     return ctx
   }
   const status = async (ctx, action) => {
-    const result = await ctx.tools.execute({ callId: `fixture-${action}`, name: 'media_account', arguments: { action }, signal: new AbortController().signal })
+    const batch = await ctx.tools.execute({
+      calls: [{ type: 'tool-call', id: `fixture-${action}`, name: 'media_account', arguments: JSON.stringify({ action }) }],
+      signal: new AbortController().signal,
+    })
+    const result = batch.results[0]?.result
+    assert.ok(result, 'the executor answers the media_account call')
     assert.notEqual(result.isError, true)
     return result.content.filter(part => part.type === 'text').map(part => part.text).join('\n')
   }

@@ -11,9 +11,8 @@ import { getDshRuntimeVersion } from '@deepseek-ai/dsh-app-boot'
 
 /** What the model does next for each refusal the manager reports. */
 const ERROR_STEPS: Record<ManagementError['code'], string> = {
-  'management-required': 'This entry belongs to plugin management itself and cannot be changed.',
+  'management-required': 'This entry belongs to plugin management itself and cannot be changed. When list results mark it applicationOwned, it is built into the application instead: it cannot be disabled or removed, its update installs an exact newer version, and remove_bundle on it removes only that newer profile copy, restoring the built-in version.',
   'unaddressable': 'This entry has no unique profile patch target; tell the user to edit the profile patch file directly.',
-  'application-owned': 'This plugin is built into the application and cannot be disabled or removed. Its update installs an exact newer version; remove_bundle on it removes only that newer profile copy, restoring the built-in version.',
   'unknown-plugin': 'Call list_plugins and retry with an exact entryId.',
   'invalid-spec': 'Retry with an npm package name, a git URL, a tarball URL, or an absolute local directory.',
   'already-installed': 'The package is already installed; to install another version, call remove_bundle first, then install_bundle again.',
@@ -24,6 +23,7 @@ const ERROR_STEPS: Record<ManagementError['code'], string> = {
   'bundle-in-use': 'Call list_plugins, disable the entries from other layers that still use this bundle, then retry.',
   'stale-approval': 'Call install_bundle again without approvedBuilds to read the current pendingBuilds.',
   'incompatible-version': 'Install a version compatible with the running DSH. A version exemption needs the user\'s explicit acceptance of crash and data-loss risk.',
+  'unsupported-platform': 'This bundle cannot run on the current Host platform; ask the user to use a supported Host.',
   'operation-error': 'Report the diagnostic to the user; retry only after its cause is addressed.',
 }
 
@@ -129,7 +129,10 @@ export function apply(ctx: Context): void {
           const rows = args.action === 'list_plugins' ? await manager.listPlugins() : await manager.listBundles()
           const entries = rows.slice(offset, offset + limit).map(({ meta: _meta, ...row }) =>
             'rows' in row
-              ? { ...row, rows: row.rows.map(({ meta: _rowMeta, ...declared }) => declared) }
+              // GUI listing and update eligibility do not change the tool's management operations.
+              ? (({ updatable: _updatable, listedByDefault: _listedByDefault, ...bundle }) => ({
+                ...bundle, rows: bundle.rows.map(({ meta: _rowMeta, ...declared }) => declared),
+              }))(row)
               : row)
           return JSON.stringify({ entries, total: rows.length,
             nextOffset: offset + entries.length < rows.length ? offset + entries.length : null })

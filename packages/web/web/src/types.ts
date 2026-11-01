@@ -42,15 +42,18 @@ export interface WebSearchResult {
 }
 
 /**
- * One citeable source. A source always has a URL; `title`, `snippet`, and
- * `publishedAt` are optional because not every provider returns them — forcing
+ * One citeable source. A source always has a URL; `title`, `snippet`, `summary`,
+ * and `publishedAt` are optional because not every provider returns them — forcing
  * adapters to invent them would make the seam lie (Perplexity citations may be
  * URL-only). `dsh-tool-web` renders `title ?? hostname(url)` for display.
  */
 export interface WebSearchSource {
   readonly url: string
   readonly title?: string
+  /** Short excerpt suited to display. */
   readonly snippet?: string
+  /** Longer excerpt suited to model reading; consumers bound its length. */
+  readonly summary?: string
   /** Publication/crawl timestamp as a provider-supplied ISO-8601 string. */
   readonly publishedAt?: string
 }
@@ -72,10 +75,34 @@ export interface WebFetchRequest {
  * represent the resource.
  */
 export interface WebFetchResult {
-  /** The final URL after allowed redirects (the request URL is in the request). */
+  /**
+   * The final URL after allowed redirects (the request URL is in the request). A
+   * provider that returns extracted page text (`contentSource: 'extracted'`)
+   * cannot observe it and reports the requested URL here.
+   */
   readonly url: string
-  /** HTTP status code of the fetched response. */
+  /**
+   * HTTP status code of the fetched response. A provider that returns extracted
+   * page text reports 200 for usable content without observing the target; read
+   * `contentSource` before presenting it as the target's status.
+   */
   readonly statusCode: number
+  /** VibeDev fork: the original requested URL, when the provider records it. */
+  readonly requestedUrl?: string
+  /** VibeDev fork: page title supplied by the provider, when available. */
+  readonly title?: string
+  /**
+   * VibeDev fork: how the content was obtained. `http`: `url` and `statusCode`
+   * were observed from the target. `extracted`: a page-extraction service
+   * returned text; the target's final URL and status are unknown and the two
+   * fields hold the requested URL and 200. Absent: unspecified; consumers treat
+   * the fields as observed, as before.
+   */
+  readonly contentSource?: 'http' | 'extracted'
+  /** VibeDev fork: evidence about the source response body before consumer limits; absence provides no completeness claim. */
+  readonly sourceCompleteness?: 'unknown' | 'complete'
+  /** VibeDev fork: markup of a `text` body; `markdown` when the provider returned Markdown. */
+  readonly bodyFormat?: 'markdown'
   /** Decoded body, classified by content kind. */
   readonly body: WebFetchBody
   /** True when the provider capped the decoded body. */
@@ -103,6 +130,14 @@ export interface WebSearchProvider {
   readonly id: string
   /** Cheap local usability check; must not make network calls. */
   available(): boolean
+  /**
+   * Whether a search made for a model request on the `llmProvider` chat route has a
+   * credential to send. Checks configuration only and must not make network calls.
+   * Omitted = ready.
+   * @param llmProvider - the provider route id of the model request, when known.
+   * @returns false when that request's searches could not authenticate.
+   */
+  ready?(llmProvider: string | undefined): Promise<boolean>
   /** Run one search; honor `signal` for cancellation. */
   search(request: WebSearchRequest, signal?: AbortSignal): Promise<WebSearchResult>
 }
@@ -115,6 +150,14 @@ export interface WebFetchProvider {
   readonly id: string
   /** Cheap local usability check; must not make network calls. */
   available(): boolean
+  /**
+   * Whether a fetch made for a model request on the `llmProvider` chat route has a
+   * credential to send. Checks configuration only and must not make network calls.
+   * Omitted = ready.
+   * @param llmProvider - the provider route id of the model request, when known.
+   * @returns false when that request's fetches could not authenticate.
+   */
+  ready?(llmProvider: string | undefined): Promise<boolean>
   /** Retrieve one URL; honor `signal` for cancellation. */
   fetch(request: WebFetchRequest, signal?: AbortSignal): Promise<WebFetchResult>
 }

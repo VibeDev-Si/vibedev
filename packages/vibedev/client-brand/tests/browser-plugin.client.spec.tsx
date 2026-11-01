@@ -4,7 +4,8 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { cleanup, render } from '@testing-library/react'
 import { SlotRegistry } from '@deepseek-ai/dsh-client-ui-renderer/client'
 import { apply, inject } from '../src/client/index.ts'
-import { VibeDevBrandMark, VibeDevBrandName, VibeDevHeroMark } from '../src/client/Brand.tsx'
+import { brandComponents } from '../src/client/Brand.tsx'
+import { dictionaries } from '../src/client/locales.ts'
 import { apply as hostApply } from '../src/index.ts'
 
 afterEach(() => {
@@ -17,16 +18,30 @@ const HOLES = [
   'conversation.hero.brand.mark',
 ] as const
 
+/** The client locale as the brand reads it: one namespace, the Chinese dictionary. */
+function locale() {
+  const registered: string[] = []
+  return {
+    registered,
+    service: {
+      register(ns: string) { registered.push(ns); return () => { registered.splice(registered.indexOf(ns), 1) } },
+      bind: () => (key: 'name') => dictionaries.zh[key],
+    },
+  }
+}
+
 async function bench(declare = true) {
   const ctx = new Context()
   await ctx.plugin(SlotRegistry).await()
   const slots = ctx.get('slots') as SlotRegistry
+  const brandLocale = locale()
+  ctx.provide('locale', brandLocale.service as never)
   const declareHoles = () => slots.register({
     name: 'root',
     children: Object.fromEntries(HOLES.map(name => [name, { kind: 'single', scope: 'root' }])),
   } as never, () => null)
   const disposeHoles = declare ? declareHoles() : undefined
-  return { ctx, slots, declareHoles, disposeHoles }
+  return { ctx, slots, declareHoles, disposeHoles, brandLocale }
 }
 
 describe('VibeDev browser-brand plugin', () => {
@@ -34,8 +49,8 @@ describe('VibeDev browser-brand plugin', () => {
     expect(hostApply).not.toThrow()
   })
 
-  it('declares only the slot service it uses', () => {
-    expect(inject).toEqual(['slots'])
+  it('declares only the services it uses', () => {
+    expect(inject).toEqual(['slots', 'locale'])
   })
 
   it('fills all three brand holes in every build profile and removes them on teardown', async () => {
@@ -43,6 +58,7 @@ describe('VibeDev browser-brand plugin', () => {
     const fiber = subject.ctx.plugin({ inject: [...inject], apply })
     await fiber.await()
     for (const hole of HOLES) expect(subject.slots.entries(hole)).toHaveLength(1)
+    expect(subject.brandLocale.registered).toEqual(['vibedevBrand'])
 
     subject.disposeHoles?.()
     for (const hole of HOLES) expect(subject.slots.entries(hole)).toHaveLength(0)
@@ -52,6 +68,7 @@ describe('VibeDev browser-brand plugin', () => {
 
     await fiber.dispose()
     for (const hole of HOLES) expect(subject.slots.entries(hole)).toHaveLength(0)
+    expect(subject.brandLocale.registered).toEqual([])
   })
 
   it('waits for holes declared after apply', async () => {
@@ -63,7 +80,8 @@ describe('VibeDev browser-brand plugin', () => {
     for (const hole of HOLES) expect(subject.slots.entries(hole)).toHaveLength(1)
   })
 
-  it('renders the glyph at each requested size and the name as text', () => {
+  it('renders the glyph at each requested size and the name from the locale', () => {
+    const { VibeDevBrandMark, VibeDevBrandName, VibeDevHeroMark } = brandComponents(key => dictionaries.en[key])
     const mark = render(<VibeDevBrandMark size={34} />)
     expect(mark.container.querySelector('svg')?.getAttribute('width')).toBe('34')
     expect(mark.container.querySelector('svg')?.getAttribute('aria-label')).toBe('VibeDev')
@@ -74,6 +92,7 @@ describe('VibeDev browser-brand plugin', () => {
     const hero = render(<VibeDevHeroMark size={56} className="hero-mark" />)
     expect(hero.container.querySelector('svg')?.getAttribute('width')).toBe('56')
     expect(hero.container.querySelector('svg')?.getAttribute('class')).toBe('hero-mark')
+    expect(hero.container.querySelector('svg')?.getAttribute('aria-label')).toBe('VibeDev')
     hero.unmount()
 
     const name = render(<VibeDevBrandName />)

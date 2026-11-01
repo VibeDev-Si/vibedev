@@ -1,7 +1,7 @@
 {
   "name": "@vibedev/dsh-web-defaults",
   "description": "VibeDev defaults over dsh-web-app: no product analytics to DeepSeek, no DeepSeek brand, and a Web port that never collides with an installed DeepSeek Harness",
-  "version": "0.2.1-rc.3",
+  "version": "0.2.2-alpha.2",
   "type": "module",
   "main": "lib/index.js",
   "types": "lib/types/index.d.ts",
@@ -10,11 +10,13 @@
       "types": "./lib/types/index.d.ts",
       "default": "./lib/index.js"
     },
+    "./locale/*.json": "./locale/*.json",
     "./src/*": "./src/*",
     "./package.json": "./package.json",
     "./cordis.patch.yml": "./cordis.patch.yml"
   },
   "files": [
+    "locale/*.json",
     "lib/index.js",
     "cordis.patch.yml",
     "lib/types/**/*.d.ts"

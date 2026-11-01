@@ -18,8 +18,11 @@ maybe('DeepSeek Search and Fetch real API', () => {
   it('returns Markdown from the Fetch API', async () => {
     const provider = new DeepSeekFetchApiProvider(() => ({ apiKey: apiKey!, baseURL }))
     const result = await provider.fetch({ url: 'https://example.com' }, AbortSignal.timeout(30_000))
-    expect(result.body.kind).toBe('text')
+    expect(result.body).toMatchObject({ kind: 'text' })
     expect(result.body.content.length).toBeGreaterThan(0)
-    expect(result.statusCode).toBe(200)
+    expect(result).toMatchObject({
+      url: 'https://example.com', statusCode: 200, requestedUrl: 'https://example.com', bodyFormat: 'markdown',
+      contentSource: 'extracted', sourceCompleteness: 'unknown',
+    })
   }, 40_000)
 })

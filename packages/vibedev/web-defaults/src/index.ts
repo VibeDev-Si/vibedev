@@ -31,6 +31,13 @@ export interface WebRuntimeValues {
 
 const ALL_INTERFACES_HOST = '0.0.0.0'
 
+/** One machine interface as `os.networkInterfaces()` reports it; only these fields decide LAN trust. */
+export interface LanInterface {
+  readonly address: string
+  readonly family: string
+  readonly internal: boolean
+}
+
 /**
  * The trust values for a bind host, as dsh-v0.2.1-alpha.1 computed them.
  * @param bindHost - the address the web server listens on.
@@ -39,14 +46,32 @@ const ALL_INTERFACES_HOST = '0.0.0.0'
  * @returns The `webRuntime` values.
  */
 export function resolveLanTrust(
-  bindHost: string, extra: readonly string[], interfaces: ReturnType<typeof networkInterfaces> = networkInterfaces(),
+  bindHost: string, extra: readonly string[],
+  interfaces: Readonly<Record<string, readonly LanInterface[] | undefined>> = networkInterfaces(),
 ): WebRuntimeValues {
   const lanAddresses = bindHost === ALL_INTERFACES_HOST
-    ? Object.values(interfaces).flat()
-      .filter((iface): iface is NonNullable<typeof iface> => iface !== undefined && iface.family === 'IPv4' && !iface.internal)
+    ? Object.values(interfaces).flatMap(list => list ?? [])
+      .filter(iface => iface.family === 'IPv4' && !iface.internal)
       .map(iface => iface.address)
     : []
   return { lanAddresses, trustedHosts: [...lanAddresses, ...extra] }
+}
+
+/** The plugin context as `webRuntime` reads it: the bound web server and the `dsh --profile web` startup values. */
+export interface WebRuntimeSources {
+  get(name: 'webServer'): { readonly host: string } | undefined
+  get(name: 'webStartup'): { readonly trustedHosts?: readonly string[] } | undefined
+  provide(name: 'webRuntime', value: WebRuntimeValues): void
+}
+
+/**
+ * Provide `webRuntime` from the bound web server and the `--trusted-host` values.
+ * @param sources - the plugin context, read through the services `inject` names.
+ */
+export function provideWebRuntime(sources: WebRuntimeSources): void {
+  const server = sources.get('webServer')
+  if (server === undefined) throw new Error('vibedev-web-runtime: the injected webServer service is unavailable')
+  sources.provide('webRuntime', resolveLanTrust(server.host, sources.get('webStartup')?.trustedHosts ?? []))
 }
 
 /**
@@ -54,6 +79,5 @@ export function resolveLanTrust(
  * @param ctx - the plugin context.
  */
 export function apply(ctx: Context): void {
-  const services = ctx as unknown as { webServer: { host: string }; webStartup: { trustedHosts?: readonly string[] } }
-  ctx.provide('webRuntime', resolveLanTrust(services.webServer.host, services.webStartup.trustedHosts ?? []))
+  provideWebRuntime(ctx)
 }

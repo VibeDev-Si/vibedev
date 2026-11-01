@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Valores predeterminados web de VibeDev",
+    "description": "Ajustes de VibeDev para la aplicación web y de escritorio: no envía análisis de producto a DeepSeek, activa la marca y el índice de complementos de VibeDev, y usa un puerto web que no choca con una instalación de DeepSeek Harness."
+  }
+}

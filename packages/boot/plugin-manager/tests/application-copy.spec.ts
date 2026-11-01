@@ -70,6 +70,8 @@ it('reports the shipped copy as the floor and a newer compatible profile copy as
   const updated = await fixture({ version: '0.1.13' })
   expect((await updated.manager.listBundles()).find(row => row.name === OWNED)).toMatchObject({
     installed: true, removable: true, version: '0.1.13', application: { shipped: '0.1.12', local: '0.1.13', selected: 'profile' },
+    // Still built in: only its profile copy is removable.
+    readOnlyReason: 'management-required', applicationOwned: true,
   })
   const leftover = await fixture({ version: '0.1.8' })
   expect((await leftover.manager.listBundles()).find(row => row.name === OWNED)).toMatchObject({
@@ -163,8 +165,9 @@ it('returns to the shipped copy by removing only the profile copy', async () => 
   expect(pnpm).toHaveBeenCalledWith(expect.anything(), ['remove', OWNED], expect.anything())
   expect(readProfileManifest('test', dir).dsh?.profile?.bundles).toEqual(['core'])
   expect((await manager.listBundles()).find(row => row.name === OWNED)).toMatchObject({
-    installed: false, removable: false, version: '0.1.12', application: { selected: 'installation' },
+    installed: false, removable: false, version: '0.1.12', readOnlyReason: 'management-required', applicationOwned: true,
+    application: { selected: 'installation' },
   })
   // With nothing of its own left, there is nothing to remove: the shipped package itself stays.
-  expect(await manager.removeBundle(OWNED)).toMatchObject({ application: 'failed', error: { code: 'application-owned' } })
+  expect(await manager.removeBundle(OWNED)).toMatchObject({ application: 'failed', error: { code: 'management-required' } })
 })

@@ -1,5 +1,6 @@
 /** Display labels and toast sentences for global plugin management. */
 
+import { EXPERIMENTAL_BUNDLES } from '@deepseek-ai/dsh-official-bundles'
 import type { IncompatiblePlugin, ManagementError, Registry, RestartReason } from '@deepseek-ai/dsh-api-remotes/client'
 import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots'
 import type { PluginManagerLocaleKey } from './locales.ts'
@@ -48,7 +49,6 @@ function registryHost(registry: string): string {
 const CODE_KEYS = {
   'management-required': 'reasonManagementRequired',
   'unaddressable': 'reasonUnaddressable',
-  'application-owned': 'reasonApplicationOwned',
   'unknown-plugin': 'reasonUnknownPlugin',
   'invalid-spec': 'reasonInvalidSpec',
   'already-installed': 'reasonAlreadyInstalled',
@@ -59,6 +59,7 @@ const CODE_KEYS = {
   'bundle-in-use': 'reasonBundleInUse',
   'stale-approval': 'reasonStaleApproval',
   'incompatible-version': 'reasonIncompatibleVersionUnnamed',
+  'unsupported-platform': 'reasonUnsupportedPlatform',
   'operation-error': 'reasonOperationError',
 } satisfies Record<ManagementError['code'], PluginManagerLocaleKey>
 
@@ -73,7 +74,8 @@ const FAILED_KEYS = {
 } satisfies Record<FailedAction, PluginManagerLocaleKey>
 
 /**
- * What a management error reads as: the code's sentence; for an incompatibility, one sentence per
+ * What a management error reads as: the code's sentence, or the built-in sentence for a `management-required`
+ * refusal of a plugin the application ships as part of itself; for an incompatibility, one sentence per
  * package it names, then the remedy for an install or for an installed plugin; or, for an operation error, the Host's diagnostic as it is.
  * @param error - the Host's code, its diagnostic, and the packages an incompatibility names.
  * @param t - the manager's translate seat.
@@ -85,6 +87,11 @@ export function managementText(error: {
   readonly incompatible?: readonly IncompatiblePlugin[]
   /** Set when the refused package is being installed rather than already installed; selects the incompatibility remedy. */
   readonly installing?: true
+  /**
+   * Set when the target is or runs a plugin the application ships as part of itself; selects the built-in sentence for
+   * `management-required`.
+   */
+  readonly applicationOwned?: true
 }, t: Translate): string {
   if (error.code === 'incompatible-version') {
     const named = error.incompatible ?? []
@@ -96,8 +103,21 @@ export function managementText(error: {
       }))
     return [...sentences, t(error.installing ? 'reasonIncompatibleInstall' : 'reasonIncompatibleInstalled')].join(t('sentenceSeparator'))
   }
+  if (error.code === 'management-required' && error.applicationOwned === true) return t('reasonApplicationOwned')
   if (error.code !== 'operation-error') return t(CODE_KEYS[error.code])
   return error.diagnostic === undefined || error.diagnostic === '' ? t('reasonOperationError') : error.diagnostic
+}
+
+/**
+ * Why the Host keeps a bundle or a row as it is, when it does. One that is or runs a plugin the application ships as
+ * part of itself reads as built in: the Host never switches it off, even where it names no read-only reason.
+ * @param target - the Host's read-only reason and application ownership.
+ * @param t - the manager's translate seat.
+ * @returns the sentence, or undefined while the Host lets the target change.
+ */
+export function readOnlyText(target: Pick<PackageRow, 'readOnlyReason' | 'applicationOwned'>, t: Translate): string | undefined {
+  if (target.applicationOwned === true) return managementText({ code: 'management-required', applicationOwned: true }, t)
+  return target.readOnlyReason === undefined ? undefined : managementText({ code: target.readOnlyReason }, t)
 }
 
 /**
@@ -122,7 +142,7 @@ export function packageText(
   return {
     title: pkg.meta?.title === undefined ? pkg.name : resolveText(pkg.meta.title),
     description: pkg.meta?.description === undefined ? undefined : resolveText(pkg.meta.description) || undefined,
-    beta: pkg.name.startsWith('@deepseek-ai/dsh-experimental-'),
+    beta: EXPERIMENTAL_BUNDLES.has(pkg.name),
   }
 }
 
@@ -181,6 +201,7 @@ export function noticeText(notice: ManagerNotice, t: Translate): string {
     case 'failed': {
       const reason = notice.code === undefined ? notice.reason : managementText({
         code: notice.code, diagnostic: notice.reason, ...notice.incompatible === undefined ? {} : { incompatible: notice.incompatible },
+        ...notice.applicationOwned === undefined ? {} : { applicationOwned: notice.applicationOwned },
       }, t)
       return t(FAILED_KEYS[notice.action], { reason: reason === '' ? t('reasonOperationError') : reason })
     }

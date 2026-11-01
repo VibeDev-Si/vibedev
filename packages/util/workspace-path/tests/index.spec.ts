@@ -18,6 +18,31 @@ describe('Workspace path helpers', () => {
     expect(fileAddressFor('s', '\\\\server\\share', '\\\\server\\share\\x.ts')).toBe('dsh-resource://file/session/s/x.ts')
   })
 
+  it.each([
+    ['C:\\WorkSpace', '/E:/WorkSpace/剧本.md', 'E:/WorkSpace/剧本.md'],
+    ['C:/WorkSpace', '/E:/WorkSpace/剧本.md', 'E:/WorkSpace/剧本.md'],
+    ['E:\\WorkSpace', '/E:/WorkSpace/剧本.md', '剧本.md'],
+    ['E:/WorkSpace', '/E:/WorkSpace/剧本.md', '剧本.md'],
+    ['C:\\WorkSpace', '/E:\\WorkSpace\\剧本.md', 'E:/WorkSpace/剧本.md'],
+    ['C:\\WorkSpace', '/e:/WorkSpace/剧本.md', 'e:/WorkSpace/剧本.md'],
+    ['\\\\host\\share\\WorkSpace', '/E:/WorkSpace/剧本.md', 'E:/WorkSpace/剧本.md'],
+    ['//host/share/WorkSpace', '/E:/WorkSpace/剧本.md', 'E:/WorkSpace/剧本.md'],
+  ])('addresses the drive-prefixed path %s / %s in its Windows Session', (cwd, path, expected) => {
+    const address = fileAddressFor('s', cwd, path)
+    expect(parseFileAddress(address)).toEqual({ scope: 'session', sessionId: 's', path: expected })
+    expect(address).toBe(fileAddressFor('s', cwd, path.slice(1)))
+  })
+
+  it.each(['/work', '/E:/posix-work', undefined, ''])('keeps a drive-like POSIX path when cwd is %s', (cwd) => {
+    expect(parseFileAddress(fileAddressFor('s', cwd, '/E:/WorkSpace/剧本.md')))
+      .toEqual({ scope: 'session', sessionId: 's', path: '/E:/WorkSpace/剧本.md' })
+  })
+
+  it.each(['/work/a.md', '//host/share/a.md', '//example.com/E:/file.md', '/E:notes.md', '/EE:/a.md'])('keeps %s verbatim in a Windows Session', (path) => {
+    expect(parseFileAddress(fileAddressFor('s', 'C:\\WorkSpace', path)))
+      .toEqual({ scope: 'session', sessionId: 's', path })
+  })
+
   it.each(['/workspace', undefined])('round-trips a parent-relative address with workspace root %s', (cwd) => {
     const address = fileAddressFor('s', cwd, '../outside/a.txt')
     expect(address).toBe('dsh-resource://file/session/s/../outside/a.txt')
@@ -35,6 +60,9 @@ describe('Workspace path helpers', () => {
 
   it('resolves relative paths without changing absolute paths', () => {
     expect(resolveWorkspacePath('/w', 'src/a.ts')).toBe('/w/src/a.ts')
+    expect(resolveWorkspacePath('/w', '././src/a.ts')).toBe('/w/src/a.ts')
+    expect(resolveWorkspacePath('C:\\w', '.\\src\\a.ts')).toBe('C:\\w\\src\\a.ts')
+    expect(resolveWorkspacePath('/w', '../a.ts')).toBe('/w/../a.ts')
     expect(resolveWorkspacePath('/w/', '/abs/a.ts')).toBe('/abs/a.ts')
     expect(resolveWorkspacePath(undefined, 'src/a.ts')).toBe('src/a.ts')
     expect(resolveWorkspacePath('', 'src/a.ts')).toBe('src/a.ts')
@@ -46,6 +74,20 @@ describe('Workspace path helpers', () => {
     expect(resolveWorkspacePath('C:\\', 'src\\a.ts')).toBe('C:\\src\\a.ts')
     expect(resolveWorkspacePath('C:\\work\\', 'src\\a.ts')).toBe('C:\\work\\src\\a.ts')
     expect(resolveWorkspacePath('C:/work/', 'src/a.ts')).toBe('C:/work/src/a.ts')
+  })
+
+  it('drops the slash before a drive root only in a Windows workspace (VibeDev fork)', () => {
+    // File menus, copy-path and previews resolve here, so they read the same file a click opens.
+    expect(resolveWorkspacePath('C:\\work', '/E:/notes/a.md')).toBe('E:/notes/a.md')
+    expect(resolveWorkspacePath('C:\\work', '/E:\\notes\\a.md')).toBe('E:\\notes\\a.md')
+    expect(resolveWorkspacePath('\\\\server\\share', '/E:/a.md')).toBe('E:/a.md')
+    expect(resolveWorkspacePath('//server/share', '/E:/a.md')).toBe('E:/a.md')
+    // POSIX and unknown workspaces keep it: `/E:/a.md` is a valid POSIX path there.
+    expect(resolveWorkspacePath('/work', '/E:/a.md')).toBe('/E:/a.md')
+    expect(resolveWorkspacePath(undefined, '/E:/a.md')).toBe('/E:/a.md')
+    // Only a single slash before `X:` followed by a separator is a drive root.
+    expect(resolveWorkspacePath('C:\\work', '//E:/a.md')).toBe('//E:/a.md')
+    expect(resolveWorkspacePath('C:\\work', '/E:a.md')).toBe('/E:a.md')
   })
 
   it('abbreviates only descendants of a POSIX home', () => {

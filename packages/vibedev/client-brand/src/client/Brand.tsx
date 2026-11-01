@@ -12,11 +12,14 @@ const CHEVRONS = [
   { d: 'M80 64L100 110L120 64L100 105Z', opacity: 1 },
 ] as const
 
+/** Brand copy read from the client locale (`./locales.ts`). */
+export type BrandText = (key: 'name') => string
+
 /**
  * The VibeDev mark without its tile. It paints with `currentColor`, so it
  * reads as ink in light themes and as the theme's text color in dark ones.
  */
-function VibeDevGlyph({ size, className }: { size: number; className?: string | undefined }) {
+function VibeDevGlyph({ size, label, className }: { size: number; label: string; className?: string | undefined }) {
   return (
     <svg
       width={size}
@@ -24,7 +27,7 @@ function VibeDevGlyph({ size, className }: { size: number; className?: string | 
       viewBox="30 27.5 140 140"
       fill="none"
       role="img"
-      aria-label="VibeDev"
+      aria-label={label}
       className={className}
       xmlns="http://www.w3.org/2000/svg"
     >
@@ -34,31 +37,40 @@ function VibeDevGlyph({ size, className }: { size: number; className?: string | 
 }
 
 /**
- * Sidebar mark at the size the sidebar asks for.
- * @param props - Host-supplied mark presentation.
- * @returns the VibeDev glyph.
+ * The three brand slot occupants, naming the product through `text`.
+ * @param text - Brand copy from the client locale.
+ * @returns the sidebar mark, the sidebar name and the blank-session hero mark.
  */
-export function VibeDevBrandMark({ size }: SidebarBrandMarkOwnerProps) {
-  return <VibeDevGlyph size={size} />
-}
+export function brandComponents(text: BrandText) {
+  /**
+   * Sidebar mark at the size the sidebar asks for.
+   * @param props - Host-supplied mark presentation.
+   * @returns the VibeDev glyph.
+   */
+  function VibeDevBrandMark({ size }: SidebarBrandMarkOwnerProps) {
+    return <VibeDevGlyph size={size} label={text('name')} />
+  }
 
-/**
- * Sidebar name beside the mark, in the client's brand font (Montserrat), as on the welcome page and installer.
- * @returns the VibeDev wordmark as text.
- */
-export function VibeDevBrandName() {
-  return (
-    <span style={{ fontFamily: 'var(--dsw-font-family-brand)', fontWeight: 500, fontSize: 16, letterSpacing: '0.01em' }}>
-      VibeDev
-    </span>
-  )
-}
+  /**
+   * Sidebar name beside the mark, in the client's brand font (Montserrat), as on the welcome page and installer.
+   * @returns the VibeDev wordmark as text.
+   */
+  function VibeDevBrandName() {
+    return (
+      <span style={{ fontFamily: 'var(--dsw-font-family-brand)', fontWeight: 500, fontSize: 16, letterSpacing: '0.01em' }}>
+        {text('name')}
+      </span>
+    )
+  }
 
-/**
- * Mark before the blank-session headline, replacing the animated fish.
- * @param props - Host-supplied size and geometry class.
- * @returns the VibeDev glyph.
- */
-export function VibeDevHeroMark({ size, className }: HeroBrandMarkOwnerProps) {
-  return <VibeDevGlyph size={size} className={className} />
+  /**
+   * Mark before the blank-session headline, replacing the animated fish.
+   * @param props - Host-supplied size and geometry class.
+   * @returns the VibeDev glyph.
+   */
+  function VibeDevHeroMark({ size, className }: HeroBrandMarkOwnerProps) {
+    return <VibeDevGlyph size={size} label={text('name')} className={className} />
+  }
+
+  return { VibeDevBrandMark, VibeDevBrandName, VibeDevHeroMark }
 }

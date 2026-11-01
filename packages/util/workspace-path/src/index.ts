@@ -10,6 +10,18 @@ function isWindowsStylePath(value: string): boolean {
 }
 
 /**
+ * VibeDev fork: in a Session whose workspace is a Windows drive or UNC path, drop a single slash before a drive root
+ * (`/E:/x.md` becomes `E:/x.md`); POSIX and unknown workspaces keep it, since `/E:/x.md` is a valid POSIX path there.
+ * @param cwd - the Session's workspace root, when known.
+ * @param path - the path as the caller holds it, in either separator spelling.
+ * @returns the path without that slash when the workspace is a Windows one, otherwise `path`.
+ */
+function withoutSlashBeforeDrive(cwd: string | undefined, path: string): string {
+  if (cwd === undefined || !(isWindowsStylePath(cwd) || cwd.startsWith('//'))) return path
+  return /^[/\\][A-Za-z]:[/\\]/.test(path) ? path.slice(1) : path
+}
+
+/**
  * Whether a path is absolute in either spelling the Host accepts: POSIX (`/a/b`) or Windows drive or UNC.
  * @param path - the path to classify.
  * @returns `true` for an absolute path; `false` for a Workspace-relative one.
@@ -19,17 +31,19 @@ export function isAbsoluteWorkspacePath(path: string): boolean {
 }
 
 /**
- * Resolve a Workspace-relative path into the Host-facing spelling used by path operations.
+ * Resolve a Workspace-relative path into the Host-facing spelling used by path operations. In a Windows drive or UNC
+ * workspace, a single slash before a drive-rooted path (`/C:/…`) is removed, as {@link fileAddressFor} removes it.
  * @param cwd - Session Workspace root, when known.
- * @param path - Absolute or Workspace-relative path.
+ * @param path - Absolute or Workspace-relative path; leading `./` segments are dropped when joining.
  * @returns an absolute path when a Workspace root is available, otherwise the original path.
  */
 export function resolveWorkspacePath(cwd: string | undefined, path: string): string {
-  if (isAbsoluteWorkspacePath(path)) return path
-  if (cwd === undefined || cwd === '') return path
+  const native = withoutSlashBeforeDrive(cwd, path)
+  if (isAbsoluteWorkspacePath(native)) return native
+  if (cwd === undefined || cwd === '') return native
   const separator = isWindowsStylePath(cwd) && cwd.includes('\\') ? '\\' : '/'
   const base = cwd.replace(/[/\\]+$/, '')
-  const relative = path.replace(/^[/\\]+/, '')
+  const relative = native.replace(/^(?:\.?[/\\])+/, '')
   return `${base}${separator}${relative}`
 }
 
@@ -83,14 +97,16 @@ export * from './file-address.ts'
  * The address for a path as a caller holds it: a relative path, or an absolute
  * path inside the Session's workspace, becomes a `session`-scoped address; an
  * absolute path outside it, or one whose workspace root is unknown, keeps its
- * absolute path in that Session's address.
+ * absolute path in that Session's address. In a Windows drive or UNC workspace,
+ * a single slash before a drive-rooted path (`/C:/…`) is removed; POSIX and unknown
+ * workspaces retain that slash.
  * @param sessionId - the Session the path is read in.
  * @param cwd - that Session's workspace root, when known.
  * @param path - absolute or workspace-relative path, in either separator spelling.
  * @returns the `dsh-resource://file/…` address.
  */
 export function fileAddressFor(sessionId: string, cwd: string | undefined, path: string): string {
-  const normalized = path.replace(/\\/g, '/')
+  const normalized = withoutSlashBeforeDrive(cwd, path).replace(/\\/g, '/')
   if (!isAbsoluteWorkspacePath(normalized)) return sessionFileAddress(sessionId, normalized)
   const root = cwd === undefined ? '' : cwd.replace(/\\/g, '/').replace(/\/+$/, '')
   if (root !== '' && normalized === root) return sessionFileAddress(sessionId, '')

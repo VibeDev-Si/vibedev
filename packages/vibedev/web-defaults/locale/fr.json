@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Paramètres web par défaut de VibeDev",
+    "description": "Réglages VibeDev pour l'application web et de bureau : aucune donnée d'analyse envoyée à DeepSeek, la marque et l'index de plugins VibeDev, et un port web qui n'entre pas en conflit avec un DeepSeek Harness installé."
+  }
+}

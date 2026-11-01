@@ -1,11 +1,12 @@
 /**
  * Deterministic HTTP provider for the web-fetch snapshot scenario: a small
- * HTML page (headings, named entities, a GFM table, nested formatting) on a
- * OS-assigned loopback port behind the real address-pinned transport. Recording
+ * UTF-8 HTML page with a malformed charset declaration on an
+ * OS-assigned loopback port behind the real HTTP transport. Recording
  * and replay therefore exercise fetch and markdown rendering without external
  * network while retaining the recorded request URL.
  */
 import { HttpFetchProvider } from '@deepseek-ai/dsh-web-fetch-http'
+import { pinFetchFixtureInputs } from '../fetch-fixture-environment.mjs'
 import { applyLoopbackServerEffect } from '../loopback-fixture-server.mjs'
 
 /** Model-visible URL retained by the recorded session. */
@@ -14,10 +15,10 @@ const RECORDED_URL = 'http://public.test:43117/menu.html'
 const PAGE = `<!doctype html>
 <html><head><title>Menu</title><style>.x{color:red}</style><script>ignored()</script></head>
 <body>
-<h1>Caf&eacute; menu</h1>
+<h1>Café menu</h1>
 <p>Prices include <strong>service &amp; <em>tax</em></strong> &mdash; updated daily.</p>
 <ul><li>Espresso</li><li>Flat white</li></ul>
-<table><thead><tr><th>Drink</th><th>Price</th></tr></thead><tbody><tr><td>Espresso</td><td>&euro;2</td></tr><tr><td>Flat white</td><td>&euro;3</td></tr></tbody></table>
+<table><thead><tr><th>Drink</th><th>Price</th></tr></thead><tbody><tr><td>Espresso</td><td>€2</td></tr><tr><td>Flat white</td><td>€3</td></tr></tbody></table>
 <p>See <a href="https://fixture.invalid/specials">today&rsquo;s specials</a>.</p>
 </body></html>
 `
@@ -26,7 +27,7 @@ const PAGE = `<!doctype html>
 export const name = 'web-fetch-fixture-server'
 
 /** Service used by the fixture provider. */
-export const inject = ['web']
+export const inject = ['web', 'skills']
 
 const LIMITS = {
   maxResponseBytes: 5_000_000,
@@ -41,16 +42,12 @@ const LIMITS = {
  * @param ctx - Cordis context; the effect disposes the server with the fiber.
  */
 export async function apply(ctx) {
+  pinFetchFixtureInputs(ctx)
   const readiness = Promise.withResolvers()
   let transportUrl
   let startupError
 
-  const resolveAddresses = async (hostname) => {
-    if (hostname !== 'public.test') throw new Error(`unexpected snapshot hostname: ${hostname}`)
-    return [{ address: '127.0.0.1', family: 4 }]
-  }
-
-  const provider = new HttpFetchProvider(LIMITS, resolveAddresses)
+  const provider = new HttpFetchProvider(LIMITS)
   const unregister = ctx.web.registerFetchProvider({
     id: provider.id,
     available: () => provider.available(),
@@ -59,7 +56,7 @@ export async function apply(ctx) {
       await readiness.promise
       if (startupError !== undefined) throw startupError
       const result = await provider.fetch({ url: transportUrl.toString() }, signal)
-      return { ...result, url: RECORDED_URL }
+      return { ...result, url: RECORDED_URL, requestedUrl: request.url }
     },
   })
   try {
@@ -67,7 +64,7 @@ export async function apply(ctx) {
       label: 'web-fetch-fixture-server',
       requestListener: (req, res) => {
         if (req.url === '/menu.html') {
-          res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' })
+          res.writeHead(200, { 'content-type': 'text/html; charset=gbk,utf-8' })
           res.end(PAGE)
           return
         }
@@ -76,6 +73,7 @@ export async function apply(ctx) {
       },
       onListening: (address) => {
         transportUrl = new URL(RECORDED_URL)
+        transportUrl.hostname = '127.0.0.1'
         transportUrl.port = String(address.port)
         readiness.resolve(undefined)
       },

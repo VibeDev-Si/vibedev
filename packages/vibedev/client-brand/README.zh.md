@@ -23,7 +23,7 @@ kind: "package-reference"
 <a id="configuration-and-ownership"></a>
 ## 配置与职责
 
-注册项跟随声明它们的插槽，在插件卸载时撤销。
+注册项跟随声明它们的插槽，在插件卸载时撤销。侧边栏中的产品名称和图标的无障碍标签来自客户端语言命名空间 `vibedevBrand`，因此插件除 `slots` 外还注入 `locale`。
 
 <a id="model-experience"></a>
 ## 模型体验
