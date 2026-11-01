@@ -4,12 +4,14 @@ This repository is VibeDev's fork of [deepseek-ai/deepseek-harness](https://gith
 `main` is an upstream release tag plus the VibeDev changes recorded here. The plan behind it lives outside the repo in
 `C:\vdp-tools\coordination\DSH-FORK-PLAN-1002.md`.
 
-- **Upstream base:** `dsh-v0.2.1-rc.3`, merged over `dsh-v0.2.1-rc.2` on 2026-10-24 (see Merges below).
-  Remote `upstream` tracks deepseek-ai/deepseek-harness.
+- **Upstream base:** upstream `master` as of the `dsh-v0.2.1-rc.5` sync (`dsh-v0.2.2-alpha.2` with `dsh-v0.2.1-rc.4`/`rc.5` merged in),
+  merged on 2026-11-01 (see Merges below). Remote `upstream` tracks deepseek-ai/deepseek-harness.
 - **Keep upstream identities that plugins depend on:** the `@deepseek-ai/*` package names, the runtime version, `DSH_*`
   variables, bundle row ids, the session format, and project-local `.dsh/` directories.
+- **Keep upstream public types compatible:** plugins compile against the official npm SDK, so exported declarations of
+  upstream packages only gain compatible additions; see [Public interfaces](#public-interfaces).
 - **Put VibeDev features in new packages** under `packages/vibedev/*`: `@vibedev/*` packages packed into the app with the
-  dsh release family and never published to npm. They carry the dsh family version (`0.2.1-rc.3` now), so an upstream merge
+  dsh release family and never published to npm. They carry the dsh family version (`0.2.2-alpha.2` now), so an upstream merge
   that moves the root version must move theirs too, or `release:pack` refuses the family.
 - **Override upstream bundle rows from our bundles.** Never edit `packages/bundle/*/cordis.patch.yml`; upstream adds rows to
   them in almost every release.
@@ -57,6 +59,17 @@ Login diagnostics (2026-10-09): the component retains an authoritative attempt t
 |---|---|---|
 | `@vibedev-si/dsh-vibedev` (npm, github.com/VibeDev-Si/dsh-vibedev, MIT; ours) | The VibeDev account plugin, also offered to DeepSeek Harness users: its own sign-in on the gateway (PKCE, app tokens, client `vibedev-plugin`), the gateway models on the `vibedev-gateway` route, web search provider `vibedev-gateway`, media tools and the `vibedevMedia` service. With `primary: true` its client takes the bottom launcher (`settings.launcher`, priority -1) and the first Settings sections ("VibeDev 账号", "VibeDev 媒体生成") | Pinned at an exact version in `@vibedev/dsh-defaults` (row `dsh-vibedev`, `primary: true`) and in `apps/cli` (so the Plugins page and the Host treat it as built in). Bumping it is an app release; it is exempt from pnpm's one-day release age in `pnpm-workspace.yaml` and in the Desktop runtime build project |
 | `@vibedev-si/dsh-ecosystem` (npm, github.com/VibeDev-Si/dsh-ecosystem; ours) | The VibeDev Ecosystem: discover, install and manage the plugins VibeDev makes. Built in since 2026-10-10 at an exact npm version (0.2.0; its pages share the account plugin's VibeDev entry and live sign-in state; its Community tab sends people to Plugins → Discover through `pluginNavigation.openTab('discover')` where the app provides it, and explains the way there when the call is missing or fails; since 0.1.17 it no longer lists the third-party DSH community market; since 0.1.16 it updates an installed plugin on hosts that refuse to install over it, dsh-v0.2.1-alpha.3 and later with HMR, by removing the exact installed version, installing the new one and putting the removed version back if that fails; since 0.1.15 it checks once at app start and shows a dot on its sidebar entry and a banner; since 0.1.14 it opens on the last verified catalog without a flash; 0.1.9 required `webRuntime` and stayed pending on alpha.2; since 0.1.12 the catalog lists no third-party prerequisite and no longer lists `dsh-better-sidebar` at all; since 0.1.13 it updates itself and the account plugin in place on this host): row `vibedev-center` with `config: { official: true }`, so the Plugins page lists it in the Official group (its `plugins.item` card opens the ecosystem panel) and its Host-protected component accepts newer compatible profile updates and restoration of the shipped version. A user install (DeepSeek Harness, Add plugin) passes no config and is unchanged. An app release that moves the ecosystem moves the CLI anchor and the web defaults together | Exact npm dependency of `apps/cli` (install anchor: supplied by the app, not removable, no second install) and `@vibedev/dsh-web-defaults` (insert row); Desktop Host installation plugin |
+
+## Public interfaces
+
+Plugins, VibeDev's own included (`@vibedev-si/dsh-vibedev`, `@vibedev-si/dsh-remote`), compile against the official npm SDK of the DSH version the desktop runs, so the exported declarations of upstream packages are part of their contract.
+
+- **Compatible additions are allowed:** a new export, an optional interface member, a class member, a re-exported name. A plugin that uses a VibeDev-only member declares it as an optional module augmentation and checks it before use, as `@vibedev-si/dsh-vibedev` does in `src/fetch/host-web.ts`.
+- **Every other change needs its row below and a reviewed entry** in `scripts/vibedev/public-surface.json`: `compatible` (judged compatible although not provably additive, such as a configuration field with a default), `internal` (not something plugins import: test support, page state, helpers reachable only through `./src/*`), or `incompatible` (avoid; the reason says why it stays).
+
+`pnpm run vibedev:public-surface` compares every exported declaration of `packages/*` (outside `packages/vibedev`) and `vendor/*` with the upstream commit recorded in that file. It lists the compatible additions and fails on a difference that is unrecorded, unreviewed, changed since its review, or no longer present. The comparison is syntax-level: comments, whitespace, `async` and private class members are ignored, and an unannotated exported value is a value change, recorded as a row instead.
+
+At an upstream merge, run it with `--upstream <merged upstream commit>`; `--write` records the commit and every new or changed difference as `unreviewed`. Classify each one, then commit the file with the merge.
 
 ## Changes to upstream files
 
@@ -142,6 +155,7 @@ Login diagnostics (2026-10-09): the component retains an authoritative attempt t
 | `scripts/release/process.ts` (`npmCommand`), `scripts/release/verify-packed-install.ts` (+ `verify-packed-install.spec.ts`, no longer skipped on Windows) | On Windows the verifier runs npm's JavaScript entry with the current Node instead of the `npm.cmd` shim; POSIX keeps `npm` | `spawnSync` cannot start the `.cmd` shim without a shell, so the packed-install check failed on Windows before it created its consumer | Yes |
 | New `packages/experimental/cua-macos/LICENSE`, `packages/experimental/inspector/LICENSE` | The MIT license text in both packages | The packaged third-party notices need each bundled package's license beside it | Yes |
 | Tests and expected outputs under `apps/desktop/tests`, `apps/web/tests`, `packages/api/workspace-controller/tests`, `packages/llm/*/tests`, `packages/boot/app-boot/tests`, `packages/boot/plugin-manager/tests`, `packages/client/ui-chat/tests`, `packages/client/ui-model-selection/tests`, `packages/client/ui-conversation/tests`, `packages/client/ui-plugin-manager/tests`, `packages/client/ui-settings-account/tests`, `packages/client/ui-settings-models/tests`, `packages/bundle/web-app/tests`, `packages/subagent/subagent-codex/tests`, `scripts/*.spec.ts` | Follow the changes above | — | No |
+| `package.json` (root; + new `scripts/vibedev/public-surface.{ts,spec.ts,json}`) | Script `vibedev:public-surface`: the public-interface check described in [Public interfaces](#public-interfaces), with its reviewed differences | Plugins compile against the official npm SDK, and an upstream merge must show every fork change to its exported declarations | No |
 
 ## Merges
 

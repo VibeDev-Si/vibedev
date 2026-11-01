@@ -1,0 +1,89 @@
+{
+  "upstream": "upstream/master",
+  "reviewed": {
+    "packages/boot/plugin-manager/src/types.ts#PluginInfo": {
+      "kind": "compatible",
+      "reason": "Upstream's two branches unchanged, intersected with the optional `applicationOwned` flag; every official value still type-checks. FORK-DELTA: application-owned plugin rows.",
+      "fork": "8ef64ba9430c",
+      "upstream": "a6b2ba9bef27"
+    },
+    "packages/client/ui-plugin-manager/src/client/index.ts#declare module '@deepseek-ai/cordis' Context": {
+      "kind": "compatible",
+      "reason": "Adds `openTab(tab)` to the `pluginNavigation` service the Plugins page provides; its other members are unchanged. FORK-DELTA: Plugins page tabs.",
+      "fork": "e0bffc9915dd",
+      "upstream": "f7c44ced37a7"
+    },
+    "packages/client/ui-plugin-manager/src/client/manager-store.ts#ConfirmState": {
+      "kind": "internal",
+      "reason": "Plugins page state: the built-in restore confirmation. FORK-DELTA: Plugins page built-in packages.",
+      "fork": "4a70c945a6ee",
+      "upstream": "b41282243bec"
+    },
+    "packages/client/ui-plugin-manager/src/client/manager-store.ts#FailedAction": {
+      "kind": "internal",
+      "reason": "Plugins page state: a failed built-in restore. FORK-DELTA: Plugins page built-in packages.",
+      "fork": "6affa6f24282",
+      "upstream": "e8ddcfc6aed1"
+    },
+    "packages/client/ui-plugin-manager/src/client/manager-store.ts#ManagerNotice": {
+      "kind": "internal",
+      "reason": "Plugins page state: failed notices carry `applicationOwned` so the built-in text survives. FORK-DELTA: Plugins page built-in packages.",
+      "fork": "7a98382ceec0",
+      "upstream": "a5372890f4da"
+    },
+    "packages/client/ui-plugin-manager/src/client/manager-store.ts#PluginManagerFace": {
+      "kind": "internal",
+      "reason": "The Plugins page's own store face (enable built-in, restore). FORK-DELTA: Plugins page built-in packages.",
+      "fork": "6e3ddfed9ff2",
+      "upstream": "c18b4a8d8f1b"
+    },
+    "packages/client/ui-plugin-manager/src/client/presentation.ts#managementText": {
+      "kind": "internal",
+      "reason": "Plugins page helper; takes `applicationOwned` to choose the built-in text. FORK-DELTA: Plugins page built-in packages.",
+      "fork": "893fe9f54449",
+      "upstream": "11ed2563ad91"
+    },
+    "packages/client/ui-settings-account/src/client/AccountMenu.tsx#AccountMenu": {
+      "kind": "internal",
+      "reason": "Account settings component props for the secondary DeepSeek account layout. FORK-DELTA: DeepSeek account as the second account.",
+      "fork": "a5662fdc9a5e",
+      "upstream": "0e96b23d4ee9"
+    },
+    "packages/client/ui-settings-account/src/client/SignInDialog.tsx#SignInDialog": {
+      "kind": "internal",
+      "reason": "Account settings component props (onboarding switch). FORK-DELTA: DeepSeek account as the second account.",
+      "fork": "431a1eb71053",
+      "upstream": "cd95e3446830"
+    },
+    "packages/client/ui-settings-account/src/contact-config.ts#ContactConfig": {
+      "kind": "compatible",
+      "reason": "Adds the configuration fields `secondary` (default false) and `onboarding` (default true); existing compositions need no change. FORK-DELTA: DeepSeek account as the second account.",
+      "fork": "c4ffe8eb3de4",
+      "upstream": "7b49c83e2a78"
+    },
+    "packages/sandbox/sandbox-windows-acl/src/ffi.ts#Win32Bindings": {
+      "kind": "internal",
+      "reason": "Native binding table reachable only through `./src/*`; gains three required members for the console step. FORK-DELTA: Windows sandbox runner console.",
+      "fork": "73b52019b211",
+      "upstream": "22403849b862"
+    },
+    "packages/sandbox/sandbox-windows-acl/src/token.ts#setTokenDefaultDaclGrant": {
+      "kind": "compatible",
+      "reason": "Adds the trailing parameter `accessMask` with a default of FILE_ALL_ACCESS; existing calls are unchanged. FORK-DELTA: Windows sandbox grants.",
+      "fork": "14f99fe22580",
+      "upstream": "428a9ff24659"
+    },
+    "packages/subagent/subagent-fork-in-process/src/index.ts#Config": {
+      "kind": "compatible",
+      "reason": "Adds the seed limits `maxSeedEvents`, `maxSeedTextBytes` and `maxSeedNodes` with defaults; a parent history over a limit now fails with FORK_CONTEXT_TOO_LARGE. FORK-DELTA: fork seed admission.",
+      "fork": "745a90375ed2",
+      "upstream": "54fb6532258e"
+    },
+    "packages/test-support/session-snapshot/src/normalize.ts#tokenizeSessionFixtureCwd": {
+      "kind": "internal",
+      "reason": "Test support: an optional runtime context for Fetch snapshot fixtures. FORK-DELTA: Fetch facts.",
+      "fork": "1a77c0faaea0",
+      "upstream": "01ae7078054e"
+    }
+  }
+}
