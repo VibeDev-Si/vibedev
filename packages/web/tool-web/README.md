@@ -241,7 +241,7 @@ Append-only; the error follows the reusable request prefix and does not invalida
 
 #### What the model sees
 
-A fetch with known target facts starts with `Fetched <finalUrl> (HTTP <statusCode>)`. Unobserved facts instead use `Requested <requestedUrl>`, `Final URL: unknown` and `Target HTTP status: unknown`; optional title, extraction method and unknown source completeness are separate facts. An untrusted-content notice precedes the decoded body. HTML conversion removes active and hidden elements; text Markdown passes through. Explicitly truncated content has the truncation footer, which makes no source-completeness claim. Failures become `Error: <message>`. Queries and requested URLs remain in call history.
+A fetch with known target facts starts with `Fetched <finalUrl> (HTTP <statusCode>)`. An extracted result (`contentSource: 'extracted'`) instead uses `Requested <requestedUrl>`, `Final URL: unknown` and `Target HTTP status: unknown`; optional title, extraction method and unknown source completeness are separate facts. An untrusted-content notice precedes the decoded body. HTML conversion removes active and hidden elements; text Markdown passes through. Explicitly truncated content has the truncation footer, which makes no source-completeness claim. Failures become `Error: <message>`. Queries and requested URLs remain in call history.
 
 #### Token effect
 

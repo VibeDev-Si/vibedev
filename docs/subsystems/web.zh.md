@@ -85,7 +85,7 @@ interface WebFetchRequest {
 }
 ```
 
-已知的目标HTTP状态是资源状态，不自动表示失败：直接抓取404/500可以返回其解码正文。`requestedUrl`独立保留请求，提供方未观测最终地址或目标状态时，`url`与`statusCode`为null。供应商API状态不可代替目标状态。`sourceCompleteness`描述消费方限额之前的源响应证据，缺失或`unknown`均不声明完整，单独的`truncated: false`也不证明完整。旧结果保留已记录事实；没有提供方标识时无法追溯旧值的获取方式。`WebError`表示不安全、不可用或无法表示的获取。
+已知的目标HTTP状态是资源状态，不自动表示失败：直接抓取404/500可以返回其解码正文。VibeDev 分支：`contentSource`说明内容的获取方式。`http`表示`url`与`statusCode`来自对目标的实际观测。`extracted`表示由页面提取服务返回文本：目标的最终地址和状态未知，这两个字段为保持接口类型而填入请求地址和200，消费方应将其显示为未知。`requestedUrl`独立保留请求，`bodyFormat: 'markdown'`标明正文为Markdown。`sourceCompleteness`描述消费方限额之前的源响应证据，缺失或`unknown`均不声明完整，单独的`truncated: false`也不证明完整。没有`contentSource`的结果按已观测读取，与之前相同。`WebError`表示不安全、不可用或无法表示的获取。
 
 ```ts type-equiv
 /**
@@ -95,18 +95,34 @@ interface WebFetchRequest {
  * represent the resource.
  */
 interface WebFetchResult {
-  /** Final URL after allowed redirects, or null when the provider cannot observe it. */
-  readonly url: string | null
-  /** Target HTTP status, or null when unavailable; never the supplier API status. */
-  readonly statusCode: number | null
-  /** Original requested URL. Older providers may omit it; consumers retain the request separately. */
+  /**
+   * The final URL after allowed redirects (the request URL is in the request). A
+   * provider that returns extracted page text (`contentSource: 'extracted'`)
+   * cannot observe it and reports the requested URL here.
+   */
+  readonly url: string
+  /**
+   * HTTP status code of the fetched response. A provider that returns extracted
+   * page text reports 200 for usable content without observing the target; read
+   * `contentSource` before presenting it as the target's status.
+   */
+  readonly statusCode: number
+  /** VibeDev fork: the original requested URL, when the provider records it. */
   readonly requestedUrl?: string
-  /** Page title supplied by the provider, when available. */
+  /** VibeDev fork: page title supplied by the provider, when available. */
   readonly title?: string
-  /** Whether the content is a directly read response or extracted page text. */
+  /**
+   * VibeDev fork: how the content was obtained. `http`: `url` and `statusCode`
+   * were observed from the target. `extracted`: a page-extraction service
+   * returned text; the target's final URL and status are unknown and the two
+   * fields hold the requested URL and 200. Absent: unspecified; consumers treat
+   * the fields as observed, as before.
+   */
   readonly contentSource?: 'http' | 'extracted'
-  /** Evidence about the source response body before consumer limits; absence provides no completeness claim. */
+  /** VibeDev fork: evidence about the source response body before consumer limits; absence provides no completeness claim. */
   readonly sourceCompleteness?: 'unknown' | 'complete'
+  /** VibeDev fork: markup of a `text` body; `markdown` when the provider returned Markdown. */
+  readonly bodyFormat?: 'markdown'
   /** Decoded body, classified by content kind. */
   readonly body: WebFetchBody
   /** True when the provider capped the decoded body. */
@@ -126,7 +142,7 @@ interface WebFetchResult {
  */
 type WebFetchBody =
   | { readonly kind: 'html'; readonly content: string }
-  | { readonly kind: 'text'; readonly content: string; readonly format?: 'markdown' }
+  | { readonly kind: 'text'; readonly content: string }
 ```
 
 ## 提供方可用性

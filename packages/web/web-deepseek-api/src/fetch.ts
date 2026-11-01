@@ -21,8 +21,11 @@ export interface DeepSeekFetchApiOptions extends DeepSeekWebAuth {
 }
 
 /**
- * Fetch page Markdown through the DeepSeek Fetch API. Target HTTP status, final
- * URL and source completeness remain unknown; the API's own status is not a target fact.
+ * Fetch page Markdown through the DeepSeek Fetch API. The API reports neither the
+ * target's status nor a final URL, and it fails when the target yields no usable
+ * content. A success keeps the seam's types: the requested URL and 200, marked
+ * `contentSource: 'extracted'` with unknown source completeness, so consumers do
+ * not present either as observed (VibeDev fork).
  */
 export class DeepSeekFetchApiProvider implements WebFetchProvider {
   readonly id = DEEPSEEK_FETCH_API_PROVIDER_ID
@@ -44,9 +47,9 @@ export class DeepSeekFetchApiProvider implements WebFetchProvider {
         decode: (payload): WebFetchResult => {
           if (!isRecord(payload) || typeof payload.content !== 'string') throw invalidResponse()
           return {
-            requestedUrl: request.url, url: null, statusCode: null,
+            url: request.url, statusCode: 200, requestedUrl: request.url,
             ...typeof payload.title === 'string' ? { title: payload.title } : {},
-            body: { kind: 'text', format: 'markdown', content: payload.content },
+            body: { kind: 'text', content: payload.content }, bodyFormat: 'markdown',
             truncated: false, contentSource: 'extracted', sourceCompleteness: 'unknown',
           }
         },

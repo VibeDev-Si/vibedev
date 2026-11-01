@@ -50,7 +50,7 @@ kind: "package-reference"
 
 ### 搜索与抓取
 
-`search()` 执行一次查询，返回可选的提供方答案与可引用的来源列表；服务强制执行 `request.maxResults`：截断 `sources[]` 并设置 `truncated`。`fetch()` 分别保留请求地址、已观测的最终 URL 和目标 HTTP 状态；后两者均可为 null。已知的非 2xx 目标响应是结果，供应商 API 状态不可代替它。提取的 Markdown 保持为文本，明确截断与来源正文完整性证据相互独立。
+`search()` 执行一次查询，返回可选的提供方答案与可引用的来源列表；服务强制执行 `request.maxResults`：截断 `sources[]` 并设置 `truncated`。`fetch()` 返回最终 URL 和目标 HTTP 状态。VibeDev 分支：它还单独保留请求地址，并说明内容的获取方式；对于提取的页面文本（`contentSource: 'extracted'`），最终 URL 和状态并未观测，这两个字段填入请求地址和 200，并显示为未知。已知的非 2xx 目标响应是结果。提取的 Markdown 保持为文本（`bodyFormat: 'markdown'`），明确截断与来源正文完整性证据相互独立。
 
 ```text
 // Search the web; sources[] is capped to maxResults:
@@ -165,7 +165,7 @@ const fetchOffered = await ctx.web.fetchReady('deepseek-official')
 - **没有观测接口**：没有提供方变更事件或能力状态查询；`searchReady()` 与 `fetchReady()` 只报告选中提供方的凭据就绪状态，选择失败时回答 true。可用性只能通过执行搜索或抓取并按抛出的 code 路由来观测，无提供方失败是通用的 `WEB_PROVIDER_UNAVAILABLE`，不枚举逐提供方原因（见 [Agent Note](../../../.agents/notes/archived/simplification/2026-07-04-drop-unconsumed-web-observation-surface.md)）。
 - **搜索请求只携带 `query` 与 `maxResults`**：提供方无关的控制项（新近程度、域名过滤条件、区域提示、搜索深度）暂缓至后端都能诚实支持时（见 [seam Agent Note](../../../.agents/notes/implemented/architecture/2026-06-24-web-capability-seam.zh.md)）。
 - **`WebFetchBody` 没有 `pdf` 分支**：可提取文本的 PDF 支持属于明确的延期工作；封闭联合会使新增该分支成为跨 web 包、由编译强制执行的变更。
-- **提取不证明传输事实**：提取提供方可返回 Markdown 与标题，但未观测最终 URL、目标状态、原始类型或完整来源正文。null 与 unknown 保留这些缺口，`truncated: false` 不提供完整性保证。
+- **提取不证明传输事实**：提取提供方可返回 Markdown 与标题，但未观测最终 URL、目标状态、原始类型或完整来源正文。`contentSource: 'extracted'` 标明这些缺口：此时最终 URL 和状态字段是占位值，消费方显示为未知（VibeDev 分支）；`truncated: false` 不提供完整性保证。
 
 <a id="dev-note"></a>
 ### 开发备注

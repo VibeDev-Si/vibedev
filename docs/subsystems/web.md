@@ -85,7 +85,7 @@ interface WebFetchRequest {
 }
 ```
 
-A known target HTTP status is resource state, not automatically a failure: a direct fetch of a `404`/`500` can return its decoded body. `requestedUrl` retains the request independently, while `url` and `statusCode` are null when the provider cannot observe the final address or target status. Supplier API status is never a substitute. `sourceCompleteness` describes evidence about the source response before consumer limits; missing or `unknown` makes no completeness claim, and `truncated: false` alone never proves it. A legacy result retains the facts that were recorded; absent provider identity cannot retrospectively establish how an old value was obtained. `WebError` covers unsafe, unavailable or unrepresentable retrieval.
+A known target HTTP status is resource state, not automatically a failure: a direct fetch of a `404`/`500` can return its decoded body. VibeDev fork: `contentSource` says how the content was obtained. `http` means `url` and `statusCode` were observed from the target. `extracted` means a page-extraction service returned text: the target's final address and status are unknown, and the two fields keep the seam's types by holding the requested URL and 200, so consumers present them as unknown. `requestedUrl` retains the request independently and `bodyFormat: 'markdown'` marks Markdown text. `sourceCompleteness` describes evidence about the source response before consumer limits; missing or `unknown` makes no completeness claim, and `truncated: false` alone never proves it. A result without `contentSource` is read as observed, as before. `WebError` covers unsafe, unavailable or unrepresentable retrieval.
 
 ```ts type-equiv
 /**
@@ -95,18 +95,34 @@ A known target HTTP status is resource state, not automatically a failure: a dir
  * represent the resource.
  */
 interface WebFetchResult {
-  /** Final URL after allowed redirects, or null when the provider cannot observe it. */
-  readonly url: string | null
-  /** Target HTTP status, or null when unavailable; never the supplier API status. */
-  readonly statusCode: number | null
-  /** Original requested URL. Older providers may omit it; consumers retain the request separately. */
+  /**
+   * The final URL after allowed redirects (the request URL is in the request). A
+   * provider that returns extracted page text (`contentSource: 'extracted'`)
+   * cannot observe it and reports the requested URL here.
+   */
+  readonly url: string
+  /**
+   * HTTP status code of the fetched response. A provider that returns extracted
+   * page text reports 200 for usable content without observing the target; read
+   * `contentSource` before presenting it as the target's status.
+   */
+  readonly statusCode: number
+  /** VibeDev fork: the original requested URL, when the provider records it. */
   readonly requestedUrl?: string
-  /** Page title supplied by the provider, when available. */
+  /** VibeDev fork: page title supplied by the provider, when available. */
   readonly title?: string
-  /** Whether the content is a directly read response or extracted page text. */
+  /**
+   * VibeDev fork: how the content was obtained. `http`: `url` and `statusCode`
+   * were observed from the target. `extracted`: a page-extraction service
+   * returned text; the target's final URL and status are unknown and the two
+   * fields hold the requested URL and 200. Absent: unspecified; consumers treat
+   * the fields as observed, as before.
+   */
   readonly contentSource?: 'http' | 'extracted'
-  /** Evidence about the source response body before consumer limits; absence provides no completeness claim. */
+  /** VibeDev fork: evidence about the source response body before consumer limits; absence provides no completeness claim. */
   readonly sourceCompleteness?: 'unknown' | 'complete'
+  /** VibeDev fork: markup of a `text` body; `markdown` when the provider returned Markdown. */
+  readonly bodyFormat?: 'markdown'
   /** Decoded body, classified by content kind. */
   readonly body: WebFetchBody
   /** True when the provider capped the decoded body. */
@@ -126,7 +142,7 @@ interface WebFetchResult {
  */
 type WebFetchBody =
   | { readonly kind: 'html'; readonly content: string }
-  | { readonly kind: 'text'; readonly content: string; readonly format?: 'markdown' }
+  | { readonly kind: 'text'; readonly content: string }
 ```
 
 ## Provider availability

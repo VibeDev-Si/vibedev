@@ -71,8 +71,8 @@ export function webCardModel(block: ToolCallBlock): WebCardModelProps | null {
       truncated: meta.truncated,
     }
   }
-  if (meta.url !== null && typeof meta.url !== 'string') return null
-  if (meta.statusCode !== null && (typeof meta.statusCode !== 'number' || !Number.isInteger(meta.statusCode))) return null
+  if (typeof meta.url !== 'string') return null
+  if (typeof meta.statusCode !== 'number' || !Number.isInteger(meta.statusCode)) return null
   if (meta.requestedUrl !== undefined && typeof meta.requestedUrl !== 'string') return null
   if (meta.title !== undefined && typeof meta.title !== 'string') return null
   if (meta.contentSource !== undefined && meta.contentSource !== 'http' && meta.contentSource !== 'extracted') return null

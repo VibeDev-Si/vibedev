@@ -16,8 +16,9 @@ describe('DeepSeek Fetch API', () => {
     vi.stubGlobal('fetch', fetchMock)
     const provider = fetchProvider({ ...options, baseURL: `${options.baseURL}/` })
     expect(await provider.fetch({ url: 'https://example.com/article' })).toEqual({
-      requestedUrl: 'https://example.com/article', url: null, statusCode: null, title: 'Example',
-      body: { kind: 'text', format: 'markdown', content: '# Article\n\nBody' }, truncated: false,
+      // The seam's types stay official: the requested URL and 200, marked as extracted rather than observed.
+      url: 'https://example.com/article', statusCode: 200, requestedUrl: 'https://example.com/article', title: 'Example',
+      body: { kind: 'text', content: '# Article\n\nBody' }, bodyFormat: 'markdown', truncated: false,
       contentSource: 'extracted', sourceCompleteness: 'unknown',
     })
     const [url, init] = fetchMock.mock.calls[0]!

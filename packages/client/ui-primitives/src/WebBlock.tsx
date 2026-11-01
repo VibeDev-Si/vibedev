@@ -39,17 +39,17 @@ export interface WebFetchBlockProps {
   kind: 'fetch'
   /** Localized chrome supplied by the owning render site. */
   labels: WebBlockLabels
-  /** The final URL after allowed redirects, or null when unobserved. */
-  url: string | null
-  /** Target response status, or null when unobserved. */
-  statusCode: number | null
-  /** Requested URL, distinct from the final URL. */
+  /** The final URL after allowed redirects; becomes a safe external link when http(s). Not observed when `contentSource` is `extracted`. */
+  url: string
+  /** HTTP status code of the fetched response. Not observed when `contentSource` is `extracted`. */
+  statusCode: number
+  /** VibeDev fork: requested URL, distinct from the final URL. */
   requestedUrl?: string | undefined
-  /** Provider-supplied page title. */
+  /** VibeDev fork: provider-supplied page title. */
   pageTitle?: string | undefined
-  /** Content acquisition method, when known. */
+  /** VibeDev fork: content acquisition method; `extracted` shows the final URL and status as unknown. */
   contentSource?: 'http' | 'extracted' | undefined
-  /** Completeness evidence about the source body, independent of explicit truncation. */
+  /** VibeDev fork: completeness evidence about the source body, independent of explicit truncation. */
   sourceCompleteness?: 'unknown' | 'complete' | undefined
   /** True when the provider or the output cap cut the fetched content. */
   truncated: boolean
@@ -60,17 +60,20 @@ export interface WebFetchBlockProps {
 /** A completed web retrieval card, discriminated by `kind`. */
 export type WebBlockProps = WebSearchBlockProps | WebFetchBlockProps
 
-/** Localized chrome for {@link WebBlock}. */
+/**
+ * Localized chrome for {@link WebBlock}. VibeDev fork: the five optional labels
+ * describe extracted fetch results; a render site that omits one omits that fact.
+ */
 export interface WebBlockLabels {
   noResults: string
   sourcesTruncated: string
   http: string
   contentTruncated: string
-  requestedUrl: string
-  finalUrlUnknown: string
-  targetStatusUnknown: string
-  extractedContent: string
-  sourceCompletenessUnknown: string
+  requestedUrl?: string | undefined
+  finalUrlUnknown?: string | undefined
+  targetStatusUnknown?: string | undefined
+  extractedContent?: string | undefined
+  sourceCompletenessUnknown?: string | undefined
   markdown: MarkdownLabels
 }
 
@@ -183,28 +186,34 @@ function WebSearchBlock({ answer, sources, truncated, labels, className }: WebSe
 }
 
 /**
- * The fetch card body: the linked URL and its HTTP status.
+ * The fetch card body: the linked URL and its HTTP status. VibeDev fork: for
+ * extracted page text the requested URL is shown, and the final URL and status
+ * as unknown, because neither was observed.
  * @param props - see {@link WebFetchBlockProps}.
  * @returns the fetch card element.
  */
 function WebFetchBlock({
   url, statusCode, requestedUrl, pageTitle, contentSource, sourceCompleteness, truncated, labels, className,
 }: WebFetchBlockProps) {
+  const extracted = contentSource === 'extracted'
+  const requested = extracted ? requestedUrl ?? url : requestedUrl
   return (
     <div className={clsx(css.block, css.fetch, className)} data-web="fetch">
       {pageTitle !== undefined && pageTitle !== '' && <div className={css.fetchTitle}>{pageTitle}</div>}
-      {url !== null && <SafeLink url={url} label={url} className={css.fetchUrl} />}
-      {requestedUrl !== undefined && requestedUrl !== url && (
+      {!extracted && <SafeLink url={url} label={url} className={css.fetchUrl} />}
+      {requested !== undefined && (extracted || requested !== url) && (
         <div className={css.fetchMeta}>
-          <span>{labels.requestedUrl}</span>
-          <SafeLink url={requestedUrl} label={requestedUrl} className={css.fetchUrl} />
+          {labels.requestedUrl !== undefined && <span>{labels.requestedUrl}</span>}
+          <SafeLink url={requested} label={requested} className={css.fetchUrl} />
         </div>
       )}
       <div className={css.fetchMeta}>
-        <span className={css.status}>{statusCode === null ? labels.targetStatusUnknown : <>{labels.http} {statusCode}</>}</span>
-        {url === null && <span>{labels.finalUrlUnknown}</span>}
-        {contentSource === 'extracted' && <span>{labels.extractedContent}</span>}
-        {sourceCompleteness === 'unknown' && <span>{labels.sourceCompletenessUnknown}</span>}
+        {extracted
+          ? labels.targetStatusUnknown !== undefined && <span className={css.status}>{labels.targetStatusUnknown}</span>
+          : <span className={css.status}>{labels.http} {statusCode}</span>}
+        {extracted && labels.finalUrlUnknown !== undefined && <span>{labels.finalUrlUnknown}</span>}
+        {extracted && labels.extractedContent !== undefined && <span>{labels.extractedContent}</span>}
+        {sourceCompleteness === 'unknown' && labels.sourceCompletenessUnknown !== undefined && <span>{labels.sourceCompletenessUnknown}</span>}
         {truncated && <span className={css.truncated}>{labels.contentTruncated}</span>}
       </div>
     </div>

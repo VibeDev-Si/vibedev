@@ -326,13 +326,15 @@ const renderCache = new WeakMap<WebFetchResult, Map<number, RenderedFetch>>()
  * @returns the bounded text and effective truncation.
  */
 function computeFetchOutput(result: WebFetchResult, maxOutputChars: number): RenderedFetch {
-  const facts = result.url === null || result.statusCode === null
-    ? `Requested ${result.requestedUrl ?? 'unknown'}\nFinal URL: ${result.url ?? 'unknown'}\nTarget HTTP status: ${result.statusCode ?? 'unknown'}`
+  // VibeDev fork: extracted page text never observed the target, so its `url` and `statusCode` are not reported as facts.
+  const extracted = result.contentSource === 'extracted'
+  const facts = extracted
+    ? `Requested ${result.requestedUrl ?? result.url}\nFinal URL: unknown\nTarget HTTP status: unknown`
     : `Fetched ${result.url} (HTTP ${result.statusCode})`
-  const requested = result.requestedUrl !== undefined && result.url !== null && result.requestedUrl !== result.url
+  const requested = !extracted && result.requestedUrl !== undefined && result.requestedUrl !== result.url
     ? `\nRequested ${result.requestedUrl}` : ''
   const title = result.title === undefined ? '' : `Title: ${result.title}\n\n`
-  const source = result.contentSource === 'extracted' ? '\nContent: extracted page text' : ''
+  const source = extracted ? '\nContent: extracted page text' : ''
   const completeness = result.sourceCompleteness === 'unknown' ? '\nSource completeness: unknown' : ''
   const header = `${facts}${requested}${source}${completeness}\n\n${EXTERNAL_WEB_CONTENT_NOTICE}\n\n`
   const rendered = renderBody(result.body, maxOutputChars)
@@ -377,17 +379,17 @@ export function presentFetchCall(args: { url: string }): GenericCallView {
  * header line (see the web-result-card Agent Note).
  */
 export interface WebFetchMeta {
-  /** The observed final URL, or null when unavailable. */
-  url: string | null
-  /** Observed target HTTP status, or null when unavailable. */
-  statusCode: number | null
-  /** The original requested URL, when recorded. */
+  /** The final URL after allowed redirects; the requested URL when `contentSource` is `extracted`. */
+  url: string
+  /** HTTP status code of the fetched response; not observed when `contentSource` is `extracted`. */
+  statusCode: number
+  /** VibeDev fork: the original requested URL, when recorded. */
   requestedUrl?: string
-  /** Provider-supplied page title. */
+  /** VibeDev fork: provider-supplied page title. */
   title?: string
-  /** Content acquisition method, when recorded. */
+  /** VibeDev fork: content acquisition method, when recorded. */
   contentSource?: 'http' | 'extracted'
-  /** Source-body completeness evidence, independent of truncation. */
+  /** VibeDev fork: source-body completeness evidence, independent of truncation. */
   sourceCompleteness?: 'unknown' | 'complete'
   /** True when the provider, a source cut, or the output cap trimmed the content. */
   truncated: boolean
@@ -426,7 +428,7 @@ export function fetchMetaFromValue(value: WebFetchResult, maxOutputChars: number
 export function fetchMetaFromResult(meta: unknown): WebFetchMeta | undefined {
   if (typeof meta !== 'object' || meta === null || Array.isArray(meta)) return undefined
   const { url, statusCode, truncated, requestedUrl, title, contentSource, sourceCompleteness } = meta as Record<string, unknown>
-  if ((url !== null && typeof url !== 'string') || (statusCode !== null && (typeof statusCode !== 'number' || !Number.isInteger(statusCode))) || typeof truncated !== 'boolean') return undefined
+  if (typeof url !== 'string' || typeof statusCode !== 'number' || typeof truncated !== 'boolean') return undefined
   if (requestedUrl !== undefined && typeof requestedUrl !== 'string' || title !== undefined && typeof title !== 'string') return undefined
   if (contentSource !== undefined && contentSource !== 'http' && contentSource !== 'extracted') return undefined
   if (sourceCompleteness !== undefined && sourceCompleteness !== 'unknown' && sourceCompleteness !== 'complete') return undefined
@@ -501,12 +503,19 @@ export function applyWebFetchTool(ctx: Context, timeoutMs: number, maxOutputChar
         type: 'object',
         additionalProperties: false,
         properties: {
-          url: { required: true, oneOf: [{ type: 'string' }, { type: 'null' }] },
-          statusCode: { required: true, oneOf: [{ type: 'integer' }, { type: 'null' }] },
+          url: {
+            type: 'string', required: true,
+            description: 'The final URL after redirects. When contentSource is "extracted", the requested URL; the final URL was not observed.',
+          },
+          statusCode: {
+            type: 'integer', required: true,
+            description: 'The target HTTP status. When contentSource is "extracted", 200 for usable content; the target status was not observed.',
+          },
           requestedUrl: { type: 'string' },
           title: { type: 'string' },
           contentSource: { type: 'string', enum: ['http', 'extracted'] },
           sourceCompleteness: { type: 'string', enum: ['unknown', 'complete'] },
+          bodyFormat: { type: 'string', const: 'markdown' },
           body: {
             required: true,
             oneOf: [
@@ -524,7 +533,6 @@ export function applyWebFetchTool(ctx: Context, timeoutMs: number, maxOutputChar
                 properties: {
                   kind: { type: 'string', required: true, const: 'text' },
                   content: { type: 'string', required: true },
-                  format: { type: 'string', const: 'markdown' },
                 },
               },
             ],
@@ -548,16 +556,12 @@ export function applyWebFetchTool(ctx: Context, timeoutMs: number, maxOutputChar
         url: result.url,
         statusCode: result.statusCode,
         requestedUrl: result.requestedUrl ?? input.url,
-        body: result.body.kind === 'text'
-          ? {
-            kind: result.body.kind, content: result.body.content,
-            ...result.body.format === undefined ? {} : { format: result.body.format },
-          }
-          : { kind: result.body.kind, content: result.body.content },
+        body: { kind: result.body.kind, content: result.body.content },
         truncated: result.truncated,
         ...result.title === undefined ? {} : { title: result.title },
         ...result.contentSource === undefined ? {} : { contentSource: result.contentSource },
         ...result.sourceCompleteness === undefined ? {} : { sourceCompleteness: result.sourceCompleteness },
+        ...result.bodyFormat === undefined ? {} : { bodyFormat: result.bodyFormat },
       }
     },
     presentCall: presentFetchCall,

@@ -110,10 +110,10 @@ describe('webCardModel', () => {
 
   it('keeps extracted result facts separate from its requested URL', () => {
     expect(webCardModel(settledFetch({ meta: {
-      requestedUrl: 'https://example.com/page', url: null, statusCode: null,
+      requestedUrl: 'https://example.com/page', url: 'https://example.com/page', statusCode: 200,
       title: 'Extracted article', contentSource: 'extracted', sourceCompleteness: 'unknown', truncated: false,
     } }))).toMatchObject({
-      kind: 'fetch', requestedUrl: 'https://example.com/page', url: null, statusCode: null,
+      kind: 'fetch', requestedUrl: 'https://example.com/page', url: 'https://example.com/page', statusCode: 200,
       pageTitle: 'Extracted article', contentSource: 'extracted', sourceCompleteness: 'unknown', truncated: false,
     })
   })
@@ -210,7 +210,7 @@ describe('chat row web body', () => {
 
   it('shows unknown target facts and extracted content in the fetch card', () => {
     const view = render(<WebRow {...rowProps(settledFetch({ meta: {
-      requestedUrl: 'https://example.com/page', url: null, statusCode: null,
+      requestedUrl: 'https://example.com/page', url: 'https://example.com/page', statusCode: 200,
       title: 'Extracted article', contentSource: 'extracted', sourceCompleteness: 'unknown', truncated: false,
     } }), 'web_fetch')} useContextMenu={contextMenuHook()} />)
     toggleRow(view)

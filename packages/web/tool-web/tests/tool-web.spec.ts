@@ -246,11 +246,11 @@ describe('fetch formatting', () => {
     body: { kind: 'html', content },
   }, NO_CAP).slice(HEADER.length)
 
-  it('renders extracted Markdown without inventing target HTTP facts or completeness', () => {
+  it('renders extracted Markdown without presenting target HTTP facts or completeness', () => {
     const content = '# Article\n\nLiteral <em>markup</em> and **Markdown**'
     const value = {
-      requestedUrl: 'https://request.test/article', url: null, statusCode: null,
-      title: 'Article title', body: { kind: 'text' as const, format: 'markdown' as const, content },
+      url: 'https://request.test/article', statusCode: 200, requestedUrl: 'https://request.test/article',
+      title: 'Article title', body: { kind: 'text' as const, content }, bodyFormat: 'markdown' as const,
       truncated: false, sourceCompleteness: 'unknown' as const, contentSource: 'extracted' as const,
     }
     const output = formatFetchOutput(value, NO_CAP)
@@ -260,10 +260,11 @@ describe('fetch formatting', () => {
     expect(output).toContain('Source completeness: unknown')
     expect(output).toContain(content)
     expect(output.indexOf(EXTERNAL_WEB_CONTENT_NOTICE)).toBeLessThan(output.indexOf('Title: Article title'))
+    // The placeholder status the extraction carries is never presented as the target's status.
     expect(output).not.toContain('HTTP 200')
     expect(output).not.toContain('Content truncated')
     expect(fetchMetaFromValue(value, NO_CAP)).toMatchObject({
-      requestedUrl: value.requestedUrl, url: null, statusCode: null, title: value.title,
+      requestedUrl: value.requestedUrl, url: value.url, statusCode: 200, title: value.title,
       contentSource: 'extracted', sourceCompleteness: 'unknown', truncated: false,
     })
     const capped = formatFetchOutput({ ...value, truncated: true }, NO_CAP)
@@ -497,9 +498,9 @@ describe('web_fetch presentation meta and result view', () => {
 
   it.each([
     { requestedUrl: 3 }, { title: false }, { contentSource: 'browser' },
-    { sourceCompleteness: 'partial' }, { statusCode: 200.5 },
+    { sourceCompleteness: 'partial' }, { url: null }, { statusCode: null },
   ])('rejects malformed extraction metadata %j', (invalid) => {
-    expect(fetchMetaFromResult({ url: null, statusCode: null, truncated: false, ...invalid })).toBeUndefined()
+    expect(fetchMetaFromResult({ url: 'https://a.test', statusCode: 200, truncated: false, ...invalid })).toBeUndefined()
   })
 
   it('falls back to the generic card on an error result', () => {
@@ -772,8 +773,8 @@ describe('tool-web execution through the real registry', () => {
     const fetchProvider = {
       id: 'stub-fetch', available: () => available,
       fetch: () => Promise.resolve({
-        requestedUrl: 'https://a.test', url: null, statusCode: null,
-        title: 'Article', body: { kind: 'text' as const, format: 'markdown' as const, content: '# Title\n\n<em>literal</em>' },
+        url: 'https://a.test', statusCode: 200, requestedUrl: 'https://a.test',
+        title: 'Article', body: { kind: 'text' as const, content: '# Title\n\n<em>literal</em>' }, bodyFormat: 'markdown' as const,
         contentSource: 'extracted' as const, sourceCompleteness: 'unknown' as const, truncated,
       }),
     }
@@ -781,14 +782,16 @@ describe('tool-web execution through the real registry', () => {
     try {
       const out = await call('web_fetch', { url: 'https://a.test' })
       expect(out.isError).toBe(false)
-      expect(out.value).toMatchObject({ url: null, statusCode: null, requestedUrl: 'https://a.test', body: { format: 'markdown' } })
-      expect(out.meta).toMatchObject({ url: null, statusCode: null, requestedUrl: 'https://a.test', sourceCompleteness: 'unknown', truncated })
+      expect(out.value).toMatchObject({ url: 'https://a.test', statusCode: 200, requestedUrl: 'https://a.test', bodyFormat: 'markdown', contentSource: 'extracted' })
+      expect(out.meta).toMatchObject({ url: 'https://a.test', statusCode: 200, requestedUrl: 'https://a.test', contentSource: 'extracted', sourceCompleteness: 'unknown', truncated })
       const text = out.content.map(block => block.type === 'text' ? block.text : '').join('')
       expect(text).toContain('<em>literal</em>')
-      expect(text).toContain('Target HTTP status: unknown')
+      // The model reads the facts as unknown: the placeholder 200 is never presented as the target's status.
+      expect(text).toContain('Requested https://a.test\nFinal URL: unknown\nTarget HTTP status: unknown')
+      expect(text).not.toContain('HTTP 200')
       expect(text.includes('Content truncated')).toBe(truncated)
       const view = ctx.tools.get('web_fetch')?.presentResult?.({ url: 'https://a.test' }, out)
-      expect(view).toMatchObject({ card: 'web', kind: 'fetch', url: null, statusCode: null, pageTitle: 'Article' })
+      expect(view).toMatchObject({ card: 'web', kind: 'fetch', url: 'https://a.test', statusCode: 200, contentSource: 'extracted', pageTitle: 'Article' })
     } finally { await fiber.dispose() }
   })
 

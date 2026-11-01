@@ -75,18 +75,34 @@ export interface WebFetchRequest {
  * represent the resource.
  */
 export interface WebFetchResult {
-  /** Final URL after allowed redirects, or null when the provider cannot observe it. */
-  readonly url: string | null
-  /** Target HTTP status, or null when unavailable; never the supplier API status. */
-  readonly statusCode: number | null
-  /** Original requested URL. Older providers may omit it; consumers retain the request separately. */
+  /**
+   * The final URL after allowed redirects (the request URL is in the request). A
+   * provider that returns extracted page text (`contentSource: 'extracted'`)
+   * cannot observe it and reports the requested URL here.
+   */
+  readonly url: string
+  /**
+   * HTTP status code of the fetched response. A provider that returns extracted
+   * page text reports 200 for usable content without observing the target; read
+   * `contentSource` before presenting it as the target's status.
+   */
+  readonly statusCode: number
+  /** VibeDev fork: the original requested URL, when the provider records it. */
   readonly requestedUrl?: string
-  /** Page title supplied by the provider, when available. */
+  /** VibeDev fork: page title supplied by the provider, when available. */
   readonly title?: string
-  /** Whether the content is a directly read response or extracted page text. */
+  /**
+   * VibeDev fork: how the content was obtained. `http`: `url` and `statusCode`
+   * were observed from the target. `extracted`: a page-extraction service
+   * returned text; the target's final URL and status are unknown and the two
+   * fields hold the requested URL and 200. Absent: unspecified; consumers treat
+   * the fields as observed, as before.
+   */
   readonly contentSource?: 'http' | 'extracted'
-  /** Evidence about the source response body before consumer limits; absence provides no completeness claim. */
+  /** VibeDev fork: evidence about the source response body before consumer limits; absence provides no completeness claim. */
   readonly sourceCompleteness?: 'unknown' | 'complete'
+  /** VibeDev fork: markup of a `text` body; `markdown` when the provider returned Markdown. */
+  readonly bodyFormat?: 'markdown'
   /** Decoded body, classified by content kind. */
   readonly body: WebFetchBody
   /** True when the provider capped the decoded body. */
@@ -104,7 +120,7 @@ export interface WebFetchResult {
  */
 export type WebFetchBody =
   | { readonly kind: 'html'; readonly content: string }
-  | { readonly kind: 'text'; readonly content: string; readonly format?: 'markdown' }
+  | { readonly kind: 'text'; readonly content: string }
 
 /**
  * A search-capable backend. Registered with `ctx.web.registerSearchProvider`.

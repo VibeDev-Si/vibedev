@@ -9932,7 +9932,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'WebFetchBody',
-    declaration: 'export type WebFetchBody = {\n    readonly kind: \'html\';\n    readonly content: string;\n} | {\n    readonly kind: \'text\';\n    readonly content: string;\n    readonly format?: \'markdown\';\n};',
+    declaration: 'export type WebFetchBody = {\n    readonly kind: \'html\';\n    readonly content: string;\n} | {\n    readonly kind: \'text\';\n    readonly content: string;\n};',
   },
   {
     name: 'WebFetchProvider',
@@ -9944,11 +9944,11 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'WebFetchResult',
-    declaration: 'export interface WebFetchResult {\n    readonly url: string | null;\n    readonly statusCode: number | null;\n    readonly requestedUrl?: string;\n    readonly title?: string;\n    readonly contentSource?: \'http\' | \'extracted\';\n    readonly sourceCompleteness?: \'unknown\' | \'complete\';\n    readonly body: WebFetchBody;\n    readonly truncated: boolean;\n}',
+    declaration: 'export interface WebFetchResult {\n    readonly url: string;\n    readonly statusCode: number;\n    readonly requestedUrl?: string;\n    readonly title?: string;\n    readonly contentSource?: \'http\' | \'extracted\';\n    readonly sourceCompleteness?: \'unknown\' | \'complete\';\n    readonly bodyFormat?: \'markdown\';\n    readonly body: WebFetchBody;\n    readonly truncated: boolean;\n}',
   },
   {
     name: 'WebFetchResultView',
-    declaration: 'export interface WebFetchResultView {\n    card: \'web\';\n    kind: \'fetch\';\n    title?: string;\n    url: string | null;\n    statusCode: number | null;\n    requestedUrl?: string;\n    pageTitle?: string;\n    contentSource?: \'http\' | \'extracted\';\n    sourceCompleteness?: \'unknown\' | \'complete\';\n    truncated: boolean;\n}',
+    declaration: 'export interface WebFetchResultView {\n    card: \'web\';\n    kind: \'fetch\';\n    title?: string;\n    url: string;\n    statusCode: number;\n    requestedUrl?: string;\n    pageTitle?: string;\n    contentSource?: \'http\' | \'extracted\';\n    sourceCompleteness?: \'unknown\' | \'complete\';\n    truncated: boolean;\n}',
   },
   {
     name: 'WebhookDeliveryId',

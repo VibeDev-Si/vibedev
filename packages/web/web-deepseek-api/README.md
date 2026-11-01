@@ -114,7 +114,7 @@ A returning or removed web tool changes the declared tools as [`dsh-tool-web`](.
 
 - The shared search request does not expose `localization`; the provider does not request full search content or consume `site_name`, `site_icon`, `rerank_score`, or `authority`. Returned summaries measured 1,000–2,300 characters on 2026-10-16, above the consumer's default cap.
 - In 2026-10-16 probes, different `ori_question` values left result order, scores, and summaries unchanged; the provider still sends it because the guide documents it as an intent signal.
-- Fetch supplies Markdown and an optional title, not the target response, final redirect address, original media type or completeness proof. Unknown facts remain null or unknown; API 404 means no usable extracted page content.
+- Fetch supplies Markdown and an optional title, not the target response, final redirect address, original media type or completeness proof. The result keeps the seam's types with the requested URL and 200, marked `contentSource: 'extracted'` with unknown source completeness, so consumers show the final URL and target status as unknown (VibeDev fork); API 404 means no usable extracted page content.
 - `available()` cannot query asynchronous credential stores; `ready()` does, so model steps withhold the tools when the store lacks the key. A direct `ctx.web.search()` or `ctx.web.fetch()` call can still fail with a missing-credential error.
 - When the official route chats through a gateway, operations still send the key to the configured API base and fail unless it accepts the key.
 
