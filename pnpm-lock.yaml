@@ -544,8 +544,8 @@ importers:
         specifier: 0.2.0
         version: 0.2.0
       '@vibedev-si/dsh-vibedev':
-        specifier: 0.5.0
-        version: 0.5.0(@deepseek-ai/cordis@vendor+cordis)(@deepseek-ai/dsh-attachment@packages+attachment+attachment)(@deepseek-ai/dsh-brand@packages+util+brand)(@deepseek-ai/dsh-credentials@packages+credentials+credentials)(@deepseek-ai/dsh-llm@packages+llm+llm)(@deepseek-ai/dsh-timeout@packages+util+timeout)(@deepseek-ai/dsh-tools@packages+core+tools)(@deepseek-ai/dsh-web@packages+web+web)(@deepseek-ai/schemastery@vendor+schemastery)
+        specifier: 0.5.3
+        version: 0.5.3(@deepseek-ai/cordis@vendor+cordis)(@deepseek-ai/dsh-attachment@packages+attachment+attachment)(@deepseek-ai/dsh-brand@packages+util+brand)(@deepseek-ai/dsh-credentials@packages+credentials+credentials)(@deepseek-ai/dsh-llm@packages+llm+llm)(@deepseek-ai/dsh-timeout@packages+util+timeout)(@deepseek-ai/dsh-tools@packages+core+tools)(@deepseek-ai/dsh-web-fetch-http@packages+web+web-fetch-http)(@deepseek-ai/dsh-web@packages+web+web)(@deepseek-ai/schemastery@vendor+schemastery)
       '@vibedev/dsh-defaults':
         specifier: workspace:*
         version: link:../../packages/vibedev/defaults
@@ -17621,8 +17621,8 @@ importers:
   packages/vibedev/defaults:
     dependencies:
       '@vibedev-si/dsh-vibedev':
-        specifier: 0.5.0
-        version: 0.5.0(@deepseek-ai/cordis@vendor+cordis)(@deepseek-ai/dsh-attachment@packages+attachment+attachment)(@deepseek-ai/dsh-brand@packages+util+brand)(@deepseek-ai/dsh-credentials@packages+credentials+credentials)(@deepseek-ai/dsh-llm@packages+llm+llm)(@deepseek-ai/dsh-timeout@packages+util+timeout)(@deepseek-ai/dsh-tools@packages+core+tools)(@deepseek-ai/dsh-web@packages+web+web)(@deepseek-ai/schemastery@vendor+schemastery)
+        specifier: 0.5.3
+        version: 0.5.3(@deepseek-ai/cordis@vendor+cordis)(@deepseek-ai/dsh-attachment@packages+attachment+attachment)(@deepseek-ai/dsh-brand@packages+util+brand)(@deepseek-ai/dsh-credentials@packages+credentials+credentials)(@deepseek-ai/dsh-llm@packages+llm+llm)(@deepseek-ai/dsh-timeout@packages+util+timeout)(@deepseek-ai/dsh-tools@packages+core+tools)(@deepseek-ai/dsh-web-fetch-http@packages+web+web-fetch-http)(@deepseek-ai/dsh-web@packages+web+web)(@deepseek-ai/schemastery@vendor+schemastery)
     devDependencies:
       '@deepseek-ai/cordis':
         specifier: workspace:~
@@ -21887,8 +21887,8 @@ packages:
     resolution: {integrity: sha512-Dq6B3nB54qr2+W1IiLbNWAyA/fvQVyVmtVn+BPQIhjxQdIC6KJ1is0dmjowm4tVGukCh/ZLqF/h+4mvBavNVwg==}
     engines: {node: '>=20'}
 
-  '@vibedev-si/dsh-vibedev@0.5.0':
-    resolution: {integrity: sha512-a699ZrGhh0rE2IxGXWx+X0MAxaMpaCy9sLdDc4xK2BiYYE88gtL+Tmnhs9Q+NOdJ/yuUxKDRQa4TELOBGOHsdg==}
+  '@vibedev-si/dsh-vibedev@0.5.3':
+    resolution: {integrity: sha512-ZB1bMQ7fiXrJzjE/SsZJ/BKERbOnB4v1WorFJ59TR6Cbf58P0RHV9xuxwt/aLqTwVJjUvuhmA6zCn437exXMRA==}
     engines: {node: '>=20'}
     peerDependencies:
       '@deepseek-ai/cordis': ^4.0.2
@@ -21899,6 +21899,7 @@ packages:
       '@deepseek-ai/dsh-timeout': '>=0.2.0-rc.2 <0.3.0'
       '@deepseek-ai/dsh-tools': '>=0.2.0-rc.2 <0.3.0'
       '@deepseek-ai/dsh-web': '>=0.2.0-rc.2 <0.3.0'
+      '@deepseek-ai/dsh-web-fetch-http': '>=0.2.0-rc.2 <0.3.0'
       '@deepseek-ai/schemastery': ^3.18.2
     bundledDependencies:
       - '@vibedev-si/dsh-ecosystem'
@@ -29355,7 +29356,7 @@ snapshots:
 
   '@vibedev-si/dsh-ecosystem@0.2.0': {}
 
-  '@vibedev-si/dsh-vibedev@0.5.0(@deepseek-ai/cordis@vendor+cordis)(@deepseek-ai/dsh-attachment@packages+attachment+attachment)(@deepseek-ai/dsh-brand@packages+util+brand)(@deepseek-ai/dsh-credentials@packages+credentials+credentials)(@deepseek-ai/dsh-llm@packages+llm+llm)(@deepseek-ai/dsh-timeout@packages+util+timeout)(@deepseek-ai/dsh-tools@packages+core+tools)(@deepseek-ai/dsh-web@packages+web+web)(@deepseek-ai/schemastery@vendor+schemastery)':
+  '@vibedev-si/dsh-vibedev@0.5.3(@deepseek-ai/cordis@vendor+cordis)(@deepseek-ai/dsh-attachment@packages+attachment+attachment)(@deepseek-ai/dsh-brand@packages+util+brand)(@deepseek-ai/dsh-credentials@packages+credentials+credentials)(@deepseek-ai/dsh-llm@packages+llm+llm)(@deepseek-ai/dsh-timeout@packages+util+timeout)(@deepseek-ai/dsh-tools@packages+core+tools)(@deepseek-ai/dsh-web-fetch-http@packages+web+web-fetch-http)(@deepseek-ai/dsh-web@packages+web+web)(@deepseek-ai/schemastery@vendor+schemastery)':
     dependencies:
       '@deepseek-ai/cordis': link:vendor/cordis
       '@deepseek-ai/dsh-attachment': link:packages/attachment/attachment
@@ -29365,6 +29366,7 @@ snapshots:
       '@deepseek-ai/dsh-timeout': link:packages/util/timeout
       '@deepseek-ai/dsh-tools': link:packages/core/tools
       '@deepseek-ai/dsh-web': link:packages/web/web
+      '@deepseek-ai/dsh-web-fetch-http': link:packages/web/web-fetch-http
       '@deepseek-ai/schemastery': link:vendor/schemastery
 
   '@vitejs/plugin-react@4.7.0(supports-color@9.4.0)(vite@6.4.3(@types/node@22.20.1)(jiti@2.7.0)(lightningcss@1.33.0)(tsx@4.23.13)(yaml@2.9.0))':
