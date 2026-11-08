@@ -4,14 +4,14 @@ This repository is VibeDev's fork of [deepseek-ai/deepseek-harness](https://gith
 `main` is an upstream release tag plus the VibeDev changes recorded here. The plan behind it lives outside the repo in
 `C:\vdp-tools\coordination\DSH-FORK-PLAN-1002.md`.
 
-- **Upstream base:** upstream `master` as of the `dsh-v0.2.1-rc.5` sync (`dsh-v0.2.2-alpha.2` with `dsh-v0.2.1-rc.4`/`rc.5` merged in),
-  merged on 2026-11-01 (see Merges below). Remote `upstream` tracks deepseek-ai/deepseek-harness.
+- **Upstream base:** upstream `master` as of `dsh-v0.2.2-rc.1`, merged on 2026-11-08 (see Merges below).
+  Remote `upstream` tracks deepseek-ai/deepseek-harness.
 - **Keep upstream identities that plugins depend on:** the `@deepseek-ai/*` package names, the runtime version, `DSH_*`
   variables, bundle row ids, the session format, and project-local `.dsh/` directories.
 - **Keep upstream public types compatible:** plugins compile against the official npm SDK, so exported declarations of
   upstream packages only gain compatible additions; see [Public interfaces](#public-interfaces).
 - **Put VibeDev features in new packages** under `packages/vibedev/*`: `@vibedev/*` packages packed into the app with the
-  dsh release family and never published to npm. They carry the dsh family version (`0.2.2-alpha.2` now), so an upstream merge
+  dsh release family and never published to npm. They carry the dsh family version (`0.2.2-rc.1` now), so an upstream merge
   that moves the root version must move theirs too, or `release:pack` refuses the family.
 - **Override upstream bundle rows from our bundles.** Never edit `packages/bundle/*/cordis.patch.yml`; upstream adds rows to
   them in almost every release.
@@ -49,7 +49,7 @@ This repository is VibeDev's fork of [deepseek-ai/deepseek-harness](https://gith
 
 ## Built-in external plugin
 
-Desktop pins `@vibedev-si/dsh-vibedev` 0.5.3 in the CLI anchor and defaults bundle, and `@vibedev-si/dsh-ecosystem` 0.2.0 in the CLI anchor and web defaults, with exact npm versions and registry integrity. The account plugin supplies one VibeDev entry with Account and Plugins; the ecosystem contributes its pages and update count through the Client service and slot, and reads only the shared sign-in state. Account navigation from Film keeps the existing gateway page values. The account archive includes the exact ecosystem companion; the application's explicit ecosystem row retains its configuration, so each plugin runs once. Production uses `https://api.vibedev.studio` with development keys disabled. The npm account tarball is bundled into the installer, and `check-bundled-plugins.ts` refuses pins that differ from npm latest. The plugin repositories are private; package installation uses npm archives.
+Desktop pins `@vibedev-si/dsh-vibedev` 0.6.0 in the CLI anchor and defaults bundle, and `@vibedev-si/dsh-ecosystem` 0.2.0 in the CLI anchor and web defaults, with exact npm versions and registry integrity. The account plugin supplies one VibeDev entry with Account and Plugins; the ecosystem contributes its pages and update count through the Client service and slot, and reads only the shared sign-in state. Account navigation from Film keeps the existing gateway page values. The account archive includes the exact ecosystem companion; the application's explicit ecosystem row retains its configuration, so each plugin runs once. Production uses `https://api.vibedev.studio` with development keys disabled. The npm account tarball is bundled into the installer, and `check-bundled-plugins.ts` refuses pins that differ from npm latest. The plugin repositories are private; package installation uses npm archives.
 
 That tarball is checked in under `apps/desktop/resources/bundled-account`. Package-set preparation verifies its identity, version and SHA-512 against the CLI dependency's exact npm version and the lockfile's registry integrity for it, then adds it to the existing local package closure and file overrides, so the installed runtime resolves the component from the verified local tarball. A missing or mismatched archive stops packaging before runtime installation.
 
