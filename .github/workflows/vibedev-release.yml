@@ -227,7 +227,9 @@ jobs:
   macos:
     name: macOS arm64（Developer ID 签名 + 公证）
     needs: prepare
-    runs-on: macos-14
+    # macos-15 是 Apple 芯片的标准机器；macos-14 已于 2026-11-02 退役，
+    # 再用它排队的任务会连 runner 都拿不到就被取消（0 步、1 秒结束）。
+    runs-on: macos-15
     timeout-minutes: 180
     steps:
       - uses: actions/checkout@v7.0.1
@@ -386,7 +388,7 @@ jobs:
           rm -f apps/desktop/.env.macos
           rm -rf "${RUNNER_TEMP:-/tmp}/vibedev-signing"
 
-  # Intel 版：macos-15-intel 是原生 x64 机器（macos-latest / macos-14 是 Apple 芯片）。
+  # Intel 版：macos-15-intel 是原生 x64 机器（macos-latest / macos-15 是 Apple 芯片）。
   # 用原生机器而不是在 arm64 上交叉编译，免得原生模块（node-pty 等）装错架构。
   # 这一步是独立 job：它失败不影响 arm64 和 Windows 出包。
   macos-x64:
