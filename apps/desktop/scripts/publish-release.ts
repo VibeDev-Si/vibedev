@@ -189,7 +189,7 @@ export function planReleasePublish(input: {
     steps,
     ...input.latest ? {
       latest: {
-        key: `desktop/dsh-latest-${platform === 'darwin' ? 'macos' : 'windows'}-${arch}.${platform === 'darwin' ? 'dmg' : 'exe'}`,
+        key: `desktop/vibedev-latest-${platform === 'darwin' ? 'macos' : 'windows'}-${arch}.${platform === 'darwin' ? 'dmg' : 'exe'}`,
         source: `${update.binaryKeyPrefix}/${installerFilename}`,
       },
     } : {},

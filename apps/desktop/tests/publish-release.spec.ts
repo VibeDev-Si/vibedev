@@ -95,7 +95,7 @@ describe('planReleasePublish', () => {
       environment: 'production', latest: true, feedText: feed(VERSION, `vibedev-${VERSION}-win-x64.exe`),
     })
     expect(windows.latest).toEqual({
-      key: 'desktop/dsh-latest-windows-x64.exe',
+      key: 'desktop/vibedev-latest-windows-x64.exe',
       source: `dsh-desk/bin/win-x64/vibedev-${VERSION}-win-x64.exe`,
     })
     const mac = planReleasePublish({
@@ -103,7 +103,7 @@ describe('planReleasePublish', () => {
       environment: 'production', latest: true, feedText: feed(VERSION, `vibedev-${VERSION}-mac-arm64.zip`),
     })
     expect(mac.latest).toEqual({
-      key: 'desktop/dsh-latest-macos-arm64.dmg',
+      key: 'desktop/vibedev-latest-macos-arm64.dmg',
       source: `dsh-desk/bin/mac-arm64/vibedev-${VERSION}-mac-arm64.dmg`,
     })
   })
@@ -197,7 +197,7 @@ describe('publishReleasePlan', () => {
       `dsh-desk/bin/win-x64/vibedev-${VERSION}-win-x64.exe`,
       `dsh-desk/bin/win-x64/vibedev-${VERSION}-win-x64.exe.blockmap`,
       'dsh-desk/feeds/win-x64/nightly.yml',
-      'desktop/dsh-latest-windows-x64.exe',
+      'desktop/vibedev-latest-windows-x64.exe',
     ])
     expect(server.fetched).toHaveLength(2)
     expect(server.copied).toHaveLength(1)

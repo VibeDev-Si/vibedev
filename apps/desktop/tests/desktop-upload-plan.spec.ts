@@ -156,7 +156,7 @@ describe('desktop upload plan', () => {
     expect(plan.artifacts).toHaveLength(1)
     expect(plan.artifacts[0]).toMatchObject({
       path: join(paths.artifactsRoot, 'vibedev-1.2.3-alpha.4-win-x64.exe'),
-      key: 'desktop/dsh-latest-windows-x64.exe', channelMetadata: false,
+      key: 'desktop/vibedev-latest-windows-x64.exe', channelMetadata: false,
     })
   })
 
