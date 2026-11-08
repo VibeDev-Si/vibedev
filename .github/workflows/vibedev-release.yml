@@ -106,7 +106,7 @@ jobs:
           tag="${{ steps.meta.outputs.tag }}"
           version="${{ steps.meta.outputs.version }}"
           {
-            echo "VibeDev 桌面版 \`$version\`（Windows x64 未签名 / macOS Apple 芯片已签名并公证）"
+            echo "VibeDev 桌面版 \`$version\`（Windows x64 未签名 / macOS 已签名并公证，Apple 芯片与 Intel）"
             echo
             git tag -l --format='%(contents)' "$tag" | sed '/^$/d'
             echo
