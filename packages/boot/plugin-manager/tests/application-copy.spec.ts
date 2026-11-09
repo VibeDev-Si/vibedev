@@ -80,6 +80,24 @@ it('reports the shipped copy as the floor and a newer compatible profile copy as
   })
 })
 
+it('shows the document of the copy the profile runs, not the shipped copy\'s', async () => {
+  const readme = (dir: string, markdown: string): void => { writeFileSync(join(dir, 'README.md'), markdown) }
+  const shippedDir = (profileDir: string): string => join(profileDir, '..', '..', 'node_modules', OWNED)
+  // A selected profile update reads like the version the page reports, not like the installer's copy.
+  const updated = await fixture({ version: '0.1.13' })
+  readme(shippedDir(updated.dir), '# Shipped 0.1.12\n')
+  readme(join(updated.dir, 'node_modules', OWNED), '# Updated 0.1.13\n')
+  expect(await updated.manager.readBundleDetail(OWNED, 'en')).toEqual({ status: 'found', origin: 'readme', path: 'README.md', markdown: '# Updated 0.1.13\n' })
+  // A copy the profile does not run (not newer than the shipped one) leaves the shipped document in place.
+  const leftover = await fixture({ version: '0.1.8' })
+  readme(shippedDir(leftover.dir), '# Shipped 0.1.12\n')
+  readme(join(leftover.dir, 'node_modules', OWNED), '# Leftover 0.1.8\n')
+  expect(await leftover.manager.readBundleDetail(OWNED, 'en')).toMatchObject({ markdown: '# Shipped 0.1.12\n' })
+  const shipped = await fixture()
+  readme(shippedDir(shipped.dir), '# Shipped 0.1.12\n')
+  expect(await shipped.manager.readBundleDetail(OWNED, 'en')).toMatchObject({ markdown: '# Shipped 0.1.12\n' })
+})
+
 it('inspects only an exact version above the shipped one as an update of an application-owned package', async () => {
   const { manager, dir } = await fixture()
   const view = vi.spyOn(operations, 'viewProfilePackage').mockResolvedValue({
