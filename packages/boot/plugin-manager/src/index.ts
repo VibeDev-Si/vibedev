@@ -170,13 +170,23 @@ interface UpdateTarget<B> {
 
 /**
  * Why an update cannot replace a listed bundle, or what it replaces.
+ *
+ * VibeDev fork: a package the application owns is offered too. Its update never removes anything: the exact newer
+ * release is installed into the profile beside the shipped copy and runs from the next start, so neither the shipped
+ * copy's missing `source` nor its `management-required` lock refuses it. The version an update must exceed is the one
+ * the profile runs (`version`), which is the shipped one unless a newer compatible profile copy is selected.
  * @param bundle The listed bundle, or undefined for a name the inventory does not list.
  * @param name The package name, for the refusal.
  * @returns The bundle, its installed version, and its registry spec; or the refusal's diagnostic.
  */
-function updateRefusal<B extends Pick<BundleInfo, 'name' | 'installed' | 'availability' | 'official' | 'version' | 'source' | 'readOnlyReason'>>(
+function updateRefusal<B extends Pick<BundleInfo, 'name' | 'installed' | 'availability' | 'official' | 'version' | 'source' | 'readOnlyReason' | 'application'>>(
   bundle: B | undefined, name: string,
 ): UpdateTarget<B> | string {
+  if (bundle?.application !== undefined) {
+    const running = bundle.version
+    if (running === undefined || semver.valid(running) === null) return `${bundle.name} declares no semver version`
+    return { bundle, installed: running, parsed: { kind: 'registry', spec: bundle.name, name: bundle.name } }
+  }
   if (bundle === undefined || !bundle.installed || bundle.availability !== 'profile' || bundle.official || bundle.source === undefined) {
     return `${name} is not a third-party package installed in this profile`
   }
@@ -671,8 +681,9 @@ export class PluginManager extends TypertRemoteService {
   }
 
   /** Read the published versions newer than an installed registry package's version, from the first registry that answers.
-   * Official bundles follow the DSH version and are not listed.
-   * @param name Installed profile dependency name.
+   * Official bundles follow the DSH version and are not listed. VibeDev fork: a package the application owns is listed
+   * above the copy the profile runs, which is the shipped one unless a newer compatible profile copy is selected.
+   * @param name Installed profile dependency name, or the name of a package the application owns.
    * @param options The registry asked first; absent, the one the package was installed from in this process, else the configured one.
    * @param signal Ends the lookups early.
    * @returns At most `versionListLimit` newer versions, newest first, with their tags, deprecation, bundle declaration,
@@ -722,8 +733,10 @@ export class PluginManager extends TypertRemoteService {
    * it must exist, declare a bundle, and accept the running DSH version, or nothing changes. With HMR the installed
    * version is removed, so its plugins stop, and the target is installed with the same selection; when that
    * installation fails or is cancelled, the removed version is installed again from the registry it came from.
-   * Without HMR the target is installed over the running version and the result reports the restart.
-   * @param name Installed profile dependency name.
+   * Without HMR the target is installed over the running version and the result reports the restart. VibeDev fork: a
+   * package the application owns is never removed: the target is installed into the profile beside the shipped copy
+   * and replaces it at the next start, so the result reports the restart and a failure leaves the running copy as it was.
+   * @param name Installed profile dependency name, or the name of a package the application owns.
    * @param version Exact published version newer than the installed one.
    * @param options The registry asked first, as for `listVersions`, and the request id naming the progress and the
    * target installation's logs and cancellation.
@@ -766,7 +779,9 @@ export class PluginManager extends TypertRemoteService {
     const installTarget = (): Promise<ChangeResult> => settled('install', spec, this.installBundle(spec, {
       saveExact: true, registry: checked.registry, enabled, ...requestId === undefined ? {} : { requestId },
     }))
-    if (this.ownerContext.get('hmr') === undefined) {
+    // VibeDev fork: the application keeps running its own copy of a package it owns, so the update is installed into
+    // the profile as it is and takes over at the next start. Nothing is removed first, so a failure reinstalls nothing.
+    if (bundle.application !== undefined || this.ownerContext.get('hmr') === undefined) {
       announce('installing')
       return { from, to: version, step: 'install', result: await installTarget() }
     }
