@@ -1,0 +1,17 @@
+/* VibeDev fork: the Plugins entry's glyph with the mark that updates are available. */
+.marked {
+  position: relative;
+  display: inline-flex;
+}
+
+/* A 7px dot on the glyph's top-right corner, ringed in the sidebar's ground so it reads on hover and selected fills. */
+.dot {
+  position: absolute;
+  top: -2px;
+  right: -3px;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--dsw-alias-state-error-primary);
+  box-shadow: 0 0 0 1.5px var(--dsw-specific-sidebar-fill);
+}
