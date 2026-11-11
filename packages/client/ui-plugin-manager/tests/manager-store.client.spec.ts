@@ -2504,6 +2504,19 @@ describe('version checks and updates', () => {
       await vi.waitFor(() => { expect(state().versions['dsh-better-sidebar']).toMatchObject({ phase: 'done', list: { installed: '0.17.0' } }) })
       expect(updates.getSnapshot()).toBe(0)
     })
+    it('neither checks nor counts a plugin installed from Git, whose newer versions a plugin index lists', async () => {
+      const GIT: BundleInfo = { ...BUNDLE, name: 'dsh-git', update: 'git' }
+      const listVersions = vi.fn((_name: string) => Promise.resolve(ok(LISTED)))
+      const { controller, face, state } = bench({ listVersions, listBundles: vi.fn(() => Promise.resolve(ok([GIT, UPDATABLE]))) })
+      await controller.checkUpdatesInBackground()
+      expect(listVersions.mock.calls.map(call => call[0])).toEqual(['dsh-better-sidebar'])
+      expect(controller.observeUpdates().getSnapshot()).toBe(1)
+      // A check of it that answered a list would not count either: the entry's mark follows registry updates.
+      face.checkVersions('dsh-git')
+      await vi.waitFor(() => { expect(state().versions['dsh-git']?.phase).toBe('done') })
+      expect(controller.observeUpdates().getSnapshot()).toBe(1)
+    })
+
     it('checks nothing in the background when the profile cannot be read, and never rejects', async () => {
       const listVersions = vi.fn(() => Promise.resolve(ok(LISTED)))
       const { controller, state } = bench({ listVersions, listBundles: vi.fn(() => Promise.resolve(refused('gateway/internal', 'offline'))) })
