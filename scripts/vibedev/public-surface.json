@@ -37,11 +37,23 @@
       "fork": "834c9f31415d",
       "upstream": "caa4c60c7dc2"
     },
+    "packages/client/ui-plugin-manager/src/client/PluginsPanelIcon.tsx#PluginsPanelIcon": {
+      "kind": "internal",
+      "reason": "The sidebar entry's own icon component, which now reads the count of available updates from its registration. FORK-DELTA: built-in plugin updates and the entry's update mark.",
+      "fork": "ee48dc62fe62",
+      "upstream": "88a8437cab47"
+    },
     "packages/client/ui-plugin-manager/src/client/presentation.ts#managementText": {
       "kind": "internal",
       "reason": "Plugins page helper; takes `applicationOwned` to choose the built-in text. FORK-DELTA: Plugins page built-in packages.",
       "fork": "893fe9f54449",
       "upstream": "11ed2563ad91"
+    },
+    "packages/client/ui-plugin-manager/src/client/versions.tsx#UpdateDialog": {
+      "kind": "internal",
+      "reason": "The Plugins page's own update dialog, with the optional `builtIn` prop that words a built-in plugin's update. FORK-DELTA: built-in plugin updates and the entry's update mark.",
+      "fork": "1e60dd5981ac",
+      "upstream": "038a00cd352a"
     },
     "packages/client/ui-settings-account/src/client/AccountMenu.tsx#AccountMenu": {
       "kind": "internal",

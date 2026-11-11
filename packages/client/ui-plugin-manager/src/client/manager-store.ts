@@ -33,6 +33,7 @@ import type {
   RestartReason,
 } from '@deepseek-ai/dsh-api-remotes/client'
 import { normalizeRegistry, NPMMIRROR_REGISTRY, OFFICIAL_NPM_REGISTRY, REGISTRY_URL } from '@deepseek-ai/dsh-plugin-manager/registry'
+import { HIDDEN_BUNDLES } from '@deepseek-ai/dsh-official-bundles'
 import { createSnapshotStore, type SnapshotStore } from '@deepseek-ai/dsh-client-store'
 import type { HostObservable } from '@deepseek-ai/dsh-client-ui-slots'
 import type { LocalizedText, PluginLocalizedMeta } from '@deepseek-ai/dsh-package-manifest'
@@ -373,6 +374,20 @@ export function updateCandidate(list: PluginVersionList): PluginVersion | undefi
  */
 export function installable(version: PluginVersion): boolean {
   return version.bundle && version.incompatible === undefined
+}
+
+/**
+ * VibeDev fork: how many packages a finished version check offers an update for, among the packages the Plugins page
+ * has a page for. A check still in flight, a refused one, and a package the page leaves out count nothing, so the
+ * number never announces an update the person cannot reach.
+ * @param state - the manager's snapshot.
+ * @returns the number of packages with an update on offer.
+ */
+export function availableUpdates(state: Pick<PluginManagerState, 'packages' | 'versions'>): number {
+  return state.packages.filter((pkg) => {
+    const check = state.versions[pkg.name]
+    return pkg.update === 'registry' && !HIDDEN_BUNDLES.has(pkg.name) && check?.phase === 'done' && updateCandidate(check.list) !== undefined
+  }).length
 }
 
 /**
@@ -753,6 +768,46 @@ export class PluginManagerController {
           row.entryId !== undefined && state.busy.includes(rowKey(row.entryId))) ?? false)
       },
       subscribe: listener => this.store.subscribe(listener),
+    }
+  }
+
+  /**
+   * VibeDev fork: observe how many packages have an update on offer, independently of the page's lifetime, for the
+   * sidebar entry's mark.
+   * @returns A read-only count; a subscriber hears only a change of the number, not every change of the page's state.
+   */
+  observeUpdates(): HostObservable<number> {
+    return {
+      getSnapshot: () => availableUpdates(this.getSnapshot()),
+      subscribe: (listener) => {
+        let last = availableUpdates(this.getSnapshot())
+        return this.store.subscribe(() => {
+          const next = availableUpdates(this.getSnapshot())
+          if (next === last) return
+          last = next
+          listener()
+        })
+      },
+    }
+  }
+
+  /**
+   * VibeDev fork: read the profile and check every registry package not checked yet, without the refresh spinner
+   * and without a notice, so the sidebar entry can mark an update before the page is ever opened. The page's own
+   * check of a package it opens is unaffected: a package already checked or being checked is left as it is.
+   * @returns settlement once the checks ended; a failed read checks nothing and is not reported.
+   */
+  async checkUpdatesInBackground(): Promise<void> {
+    if (this.disposed) return
+    try {
+      await this.load()
+      if (this.getSnapshot().status !== 'ready') return
+      // A disposed controller's checkVersions returns at once, so the loop needs no check of its own.
+      for (const pkg of this.getSnapshot().packages.filter(item => item.update === 'registry')) {
+        if (this.getSnapshot().versions[pkg.name] === undefined) await this.checkVersions(pkg.name)
+      }
+    } catch (_error) {
+      // A transport failure leaves the mark as it was; opening the page reads again and reports its own failures.
     }
   }
 
