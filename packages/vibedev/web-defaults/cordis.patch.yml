@@ -96,23 +96,25 @@
     personaSuffix: |-
       Plugins in VibeDev are installed, enabled, and removed on the Plugins page (Plugins → Add plugin), which installs into the profile this app runs. When the user asks to install a plugin, send them there with the package name. The command-line equivalent, when `vibedev-app` is on PATH, is `vibedev-app plugin --profile desktop add <package>` for the desktop app, which must be fully quit first. Plugin READMEs written for DeepSeek Harness say `dsh plugin --profile web add <package>`: never run that for VibeDev. A `dsh` command on PATH belongs to the separate DeepSeek Harness app, and a `web` profile is not the one the VibeDev desktop app loads.
 
-# The Creator preset, restated because a patch replaces its whole config. Its
-# only change is the `tool-plugin-market` row, switched off: the `plugin-market`
+# The Creator preset, restated because a patch replaces its whole config. Two
+# changes: the `tool-plugin-market` row is switched off (the `plugin-market`
 # row above mounts `pluginMarket` by default, which would otherwise add the
-# `plugin_market` tool to Creator sessions. tests/patch.spec.ts keeps the rest
-# equal to dsh-web-app's presets/cordis.patch.yml.
+# `plugin_market` tool to Creator sessions), and the persona names VibeDev as
+# the application being customized where upstream names DeepSeek Harness.
+# tests/patch.spec.ts keeps the rest equal to dsh-web-app's
+# presets/cordis.patch.yml.
 - id: preset-cordis
   config:
     id: cordis
     order: 4
     plugins:
-      # Same persona as `standard`: tool descriptions and the skill catalog carry
-      # the operating detail, and the skills own the preset-authoring rules.
+      # The dsh-doc skill owns plugin implementation and authorization guidance.
       - id: persona
         name: '@deepseek-ai/dsh-persona'
         config:
           prefix: >-
             You are a coding agent powered by the {{model}} model.
+            You help the user customize VibeDev itself.
       - id: agent-instructions
         name: '@deepseek-ai/dsh-agent-instructions'
         config:
@@ -188,6 +190,8 @@
         config:
           - id: tool-subagent-control
             name: '@deepseek-ai/dsh-tool-subagent-control'
+            config:
+              interrupt: false
           - id: tool-subagent
             name: '@deepseek-ai/dsh-tool-subagent'
             config:

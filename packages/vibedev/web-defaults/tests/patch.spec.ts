@@ -119,16 +119,26 @@ describe('VibeDev Web defaults bundle', () => {
     expect(ours).toEqual({ ...upstream, port: { __jsExpr: 'ctx.webStartup.port ?? 3180' } })
   })
 
-  it('restates the Creator preset with only its plugin_market tool row switched off', () => {
+  it('restates the Creator preset with its plugin_market tool row switched off and the product named VibeDev', () => {
     const upstream = rows(load(creatorPatch)).find(row => row.id === 'preset-cordis')?.config as { plugins: Row[] }
     const ours = targeted.find(row => row.id === 'preset-cordis')
     // No `name`: the row stays dsh-web-app's `@deepseek-ai/dsh-agent-preset` declaration.
     expect(ours?.name).toBeUndefined()
     expect(upstream.plugins.find(row => row.id === 'tool-plugin-market')?.disabled).toEqual({ __jsExpr: "!ctx.get('profileContext')" })
+    // The persona names the application the person customizes. Upstream names its own exactly once; if it rewords
+    // that sentence, this fails and the restatement is read again.
+    const persona = upstream.plugins.find(row => row.id === 'persona')?.config as { prefix: string }
+    expect(persona.prefix.split('DeepSeek Harness')).toHaveLength(2)
     expect(ours?.config).toEqual({
       ...upstream,
-      plugins: upstream.plugins.map(row => row.id === 'tool-plugin-market' ? { ...row, disabled: true } : row),
+      plugins: upstream.plugins.map((row) => {
+        if (row.id === 'tool-plugin-market') return { ...row, disabled: true }
+        if (row.id === 'persona') return { ...row, config: { ...row.config, prefix: persona.prefix.replace('DeepSeek Harness', 'VibeDev') } }
+        return row
+      }),
     })
+    const oursPersona = (ours?.config as { plugins: Row[] }).plugins.find(row => row.id === 'persona')?.config as { prefix: string }
+    expect(oursPersona.prefix).toBe('You are a coding agent powered by the {{model}} model. You help the user customize VibeDev itself.')
   })
 
   it('restates the web persona with the VibeDev identity and adds how VibeDev installs plugins', () => {

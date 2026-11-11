@@ -4,6 +4,8 @@ import type { AccountView } from '@deepseek-ai/dsh-deepseek-account/types'
 import { accountViewOf, connectVibeDevAccount, pluginAccountView, VIBEDEV_ACCOUNT_ROUTE } from '../src/vibedev-account-backend.ts'
 
 const ORIGIN = 'http://127.0.0.1:19387'
+/** The Host cookie `authenticateWebHost` returned; the native client keeps no cookie jar, so each request carries it. */
+const COOKIE = 'dsh-auth-fixture=signed'
 const LINKS = { topUp: 'https://vibedev.example/purchase', usage: 'https://vibedev.example/usage', register: 'https://vibedev.example' }
 
 /** A request body as the Host route receives it. */
@@ -15,12 +17,14 @@ function parseBody(text: string): unknown {
 function host(initial: Record<string, unknown>) {
   const state: { view: Record<string, unknown> } = { view: { links: LINKS, models: { count: 0 }, ...initial } }
   const calls: Array<{ method: string; path: string; body?: unknown }> = []
+  /** What each request carried, in order. */
+  const inits: Array<RequestInit | undefined> = []
   let attempts = 0
   const send = vi.fn(async (input: string, init?: RequestInit): Promise<Response> => {
     const url = new URL(input)
     const method = init?.method ?? 'GET'
     calls.push({ method, path: url.pathname, ...typeof init?.body === 'string' ? { body: parseBody(init.body) } : {} })
-    expect(init).toMatchObject({ credentials: 'include', redirect: 'error' })
+    inits.push(init)
     if (method === 'GET' && url.pathname === VIBEDEV_ACCOUNT_ROUTE) return Response.json(state.view)
     if (method === 'POST' && url.pathname === `${VIBEDEV_ACCOUNT_ROUTE}/sign-in`) {
       state.view = { ...state.view, pending: { url: 'https://vibedev.example/vibedev-link?state=s', expiresAt: 5_000 * ++attempts } }
@@ -37,14 +41,33 @@ function host(initial: Record<string, unknown>) {
     }
     return new Response('not found', { status: 404 })
   })
-  return { state, calls, send }
+  return { state, calls, inits, send }
 }
 
 describe('connectVibeDevAccount', () => {
+  it('sends the Host cookie on every request and uses no cookie jar', async () => {
+    // The Desktop Host rejects a request without its cookie, and a rejected probe reads as "no VibeDev account".
+    const h = host({ source: 'none', primary: true })
+    const account = (await connectVibeDevAccount(ORIGIN, COOKIE, h.send))!
+    await account.state()
+    await account.start()
+    await account.signOut()
+    expect(h.calls.map(call => `${call.method} ${call.path.slice(VIBEDEV_ACCOUNT_ROUTE.length)}`)).toEqual([
+      'GET ', 'GET ', 'POST /sign-in', 'GET ', 'POST /sign-out', 'GET ',
+    ])
+    for (const init of h.inits) {
+      expect(new Headers(init?.headers).get('cookie')).toBe(COOKIE)
+      expect(init).toMatchObject({ redirect: 'error' })
+      // `credentials` asks a browser session for its cookies; none is used here.
+      expect(init).not.toHaveProperty('credentials')
+    }
+    // A request that carries a body still declares it.
+    expect(new Headers(h.inits[2]?.headers).get('content-type')).toBe('application/json')
+  })
   it('returns to the login entry when credentials expire after a retained successful attempt', async () => {
     const succeeded = { id: 'login-success', phase: 'succeeded', expiresAt: 9000, gatewayOrigin: 'https://api.vibedev.studio' }
     const h = host({ source: 'plugin', primary: true, attempt: succeeded })
-    const account = (await connectVibeDevAccount(ORIGIN, h.send))!
+    const account = (await connectVibeDevAccount(ORIGIN, COOKIE, h.send))!
     expect((await account.state()).attempt?.phase).toBe('succeeded')
     // A refresh rejection removes the credential, while Host retains the old attempt for diagnostics.
     h.state.view = { ...h.state.view, source: 'none' }
@@ -63,7 +86,7 @@ describe('connectVibeDevAccount', () => {
       }
       return h.send(input, init)
     }
-    const account = (await connectVibeDevAccount(ORIGIN, send))!
+    const account = (await connectVibeDevAccount(ORIGIN, COOKIE, send))!
     await expect(account.start()).resolves.toMatchObject({ attempt: {
       id: 'login-listener', phase: 'failed', vibedevDiagnostic: { stage: 'listen', errorCode: 'callback' },
     } })
@@ -102,7 +125,7 @@ describe('connectVibeDevAccount', () => {
 
   it('keeps a fast terminal plugin failure across polls and lets a new attempt replace it', async () => {
     const h = host({ source: 'none', primary: true })
-    const account = (await connectVibeDevAccount(ORIGIN, h.send, { pendingMs: 5, idleMs: 5 }))!
+    const account = (await connectVibeDevAccount(ORIGIN, COOKIE, h.send, { pendingMs: 5, idleMs: 5 }))!
     const seen: AccountView[] = []
     const stop = account.watch((state) => { seen.push(state) }, () => {})
     try {
@@ -121,15 +144,15 @@ describe('connectVibeDevAccount', () => {
   })
 
   it('serves the welcome flow only when the plugin is the main account', async () => {
-    expect(await connectVibeDevAccount(ORIGIN, host({ source: 'none', primary: true }).send)).toBeDefined()
-    expect(await connectVibeDevAccount(ORIGIN, host({ source: 'none', primary: false }).send)).toBeUndefined()
-    expect(await connectVibeDevAccount(ORIGIN, host({ source: 'none' }).send)).toBeUndefined()
+    expect(await connectVibeDevAccount(ORIGIN, COOKIE, host({ source: 'none', primary: true }).send)).toBeDefined()
+    expect(await connectVibeDevAccount(ORIGIN, COOKIE, host({ source: 'none', primary: false }).send)).toBeUndefined()
+    expect(await connectVibeDevAccount(ORIGIN, COOKIE, host({ source: 'none' }).send)).toBeUndefined()
     // Another page (no plugin): final at once; a missing route or a failed connection is asked again, then given up.
     const page = vi.fn(async () => new Response('index'))
-    expect(await connectVibeDevAccount(ORIGIN, page, { probeDelayMs: 1 })).toBeUndefined()
+    expect(await connectVibeDevAccount(ORIGIN, COOKIE, page, { probeDelayMs: 1 })).toBeUndefined()
     expect(page).toHaveBeenCalledOnce()
     const missing = vi.fn(async () => new Response('missing', { status: 404 }))
-    expect(await connectVibeDevAccount(ORIGIN, missing, { probeTries: 3, probeDelayMs: 1 })).toBeUndefined()
+    expect(await connectVibeDevAccount(ORIGIN, COOKIE, missing, { probeTries: 3, probeDelayMs: 1 })).toBeUndefined()
     expect(missing).toHaveBeenCalledTimes(3)
   })
 
@@ -145,7 +168,7 @@ describe('connectVibeDevAccount', () => {
 
   it('starts a sign-in the plugin opens itself, and signs out', async () => {
     const h = host({ source: 'none', primary: true })
-    const account = (await connectVibeDevAccount(ORIGIN, h.send))!
+    const account = (await connectVibeDevAccount(ORIGIN, COOKIE, h.send))!
     const started = await account.start()
     expect(h.calls.find(call => call.method === 'POST')).toEqual({ method: 'POST', path: `${VIBEDEV_ACCOUNT_ROUTE}/sign-in`, body: { open: true } })
     expect(started.attempt).toMatchObject({ phase: 'waiting-browser', authorizeUrl: 'https://vibedev.example/vibedev-link?state=s' })
@@ -155,7 +178,7 @@ describe('connectVibeDevAccount', () => {
 
   it('reports a waiting sign-in that ends signed in as succeeded, once, even when it ends between idle polls', async () => {
     const h = host({ source: 'none', primary: true })
-    const account = (await connectVibeDevAccount(ORIGIN, h.send, { pendingMs: 5, idleMs: 60_000 }))!
+    const account = (await connectVibeDevAccount(ORIGIN, COOKIE, h.send, { pendingMs: 5, idleMs: 60_000 }))!
     const seen: AccountView[] = []
     const stop = account.watch((state) => { seen.push(state) }, () => {})
     await vi.waitFor(() => { expect(seen).toHaveLength(1) })
@@ -172,7 +195,7 @@ describe('connectVibeDevAccount', () => {
   it('reports a cancelled sign-in as cancelled and a lapsed one as expired', async () => {
     let now = 0
     const h = host({ source: 'none', primary: true })
-    const account = (await connectVibeDevAccount(ORIGIN, h.send, { pendingMs: 5, idleMs: 5, now: () => now }))!
+    const account = (await connectVibeDevAccount(ORIGIN, COOKIE, h.send, { pendingMs: 5, idleMs: 5, now: () => now }))!
     const seen: AccountView[] = []
     const stop = account.watch((state) => { seen.push(state) }, () => {})
     await account.start()

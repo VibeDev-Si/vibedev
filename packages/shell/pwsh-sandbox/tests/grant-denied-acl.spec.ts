@@ -12,7 +12,7 @@ import { join } from 'node:path'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
 import { resolvePwshPath } from '@deepseek-ai/dsh-pwsh-local'
-import { LocalSandboxProvider, SANDBOX_GRANT_DENIED, SandboxGrantDeniedError } from '@deepseek-ai/dsh-sandbox-local'
+import { LocalSandboxProvider, SandboxGrantDeniedError } from '@deepseek-ai/dsh-sandbox-local'
 import { aclGrantDeniedGuidance } from '@deepseek-ai/dsh-sandbox-windows-acl'
 import { SandboxPolicyService } from '@deepseek-ai/dsh-sandbox-policy'
 import { SessionId } from '@deepseek-ai/dsh-session'
@@ -70,7 +70,7 @@ describe.skipIf(process.platform !== 'win32' || !pwshAvailable())('a workspace t
 
     const refused = await run().then(() => undefined, (error: unknown) => error)
     expect(refused).toBeInstanceOf(SandboxGrantDeniedError)
-    expect(refused).toMatchObject({ code: SANDBOX_GRANT_DENIED, message: aclGrantDeniedGuidance({ kind: 'workspace', path: workspace }) })
+    expect(refused).toMatchObject({ code: 'SANDBOX_GRANT_DENIED', message: aclGrantDeniedGuidance({ kind: 'workspace', path: workspace }) })
     expect((refused as Error).message).toContain(`icacls "${workspace}" /grant "%USERNAME%:(OI)(CI)F" /T`)
     expect(existsSync(marker)).toBe(false)
 
