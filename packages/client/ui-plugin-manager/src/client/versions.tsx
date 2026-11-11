@@ -371,10 +371,15 @@ function outcomeOf(update: UpdateState, title: string, t: Translate): Omit<Summa
 }
 
 /** The update dialog: confirmation, then the Host's steps, then the outcome. */
-export function UpdateDialog({ update, title, t, onRun, onClose, onToggleOutput }: {
+export function UpdateDialog({ update, title, builtIn = false, t, onRun, onClose, onToggleOutput }: {
   readonly update: UpdateState
   /** The package's display title. */
   readonly title: string
+  /**
+   * VibeDev fork: whether the application ships the package as part of itself. Its update stops and removes nothing:
+   * the new version waits in the profile for a restart, and the shipped one stays to return to.
+   */
+  readonly builtIn?: boolean
   readonly t: Translate
   readonly onRun: () => void
   readonly onClose: () => void
@@ -415,7 +420,7 @@ export function UpdateDialog({ update, title, t, onRun, onClose, onToggleOutput 
               <dt>{t('updateSource')}</dt>
               <dd>{registryName(update.registry, t)}</dd>
             </dl>
-            <p className={css.updateText}>{t('updateDescription', { from: update.from, to: update.to })}</p>
+            <p className={css.updateText}>{t(builtIn ? 'updateBuiltInDescription' : 'updateDescription', { from: update.from, to: update.to })}</p>
           </>
         ) : (
           <>
