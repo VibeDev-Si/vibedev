@@ -1954,6 +1954,7 @@ export function PluginManagerPage(props: PluginManagerPageProps): ReactNode {
         <UpdateDialog
           update={state.update}
           title={updatePkg === undefined ? state.update.packageName : packageText(updatePkg, resolveText).title}
+          builtIn={updatePkg?.application !== undefined}
           t={t}
           onRun={props.runUpdate}
           onClose={props.closeUpdate}
