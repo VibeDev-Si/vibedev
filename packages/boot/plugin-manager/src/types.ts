@@ -119,7 +119,9 @@ export interface BundleInfo {
    * How `updateBundle` replaces the bundle, absent when it cannot: `registry` for a third-party profile dependency saved
    * as a registry spec under its own name, whose newer versions `listVersions` reads; `git` for one saved as a Git spec
    * pinned to a full commit, which updates to another commit of the same repository directory. Either needs a semver
-   * manifest version and no plugin management.
+   * manifest version and no plugin management. VibeDev fork: also `registry` for a package the application owns
+   * (`application`) whose running copy declares a semver version; its update installs the newer release into the
+   * profile beside the shipped copy and takes over at the next start.
    */
   update?: 'registry' | 'git'
   readOnlyReason?: ReadOnlyReason
@@ -388,7 +390,9 @@ export interface PluginUpdateProgress {
 /**
  * How an update ended. `result` belongs to the last step that ran: the target check, the removal of the installed
  * version, or the target's installation. `restore` is present when the target's installation failed or was cancelled
- * after the installed version was removed, and reports the reinstallation of that version.
+ * after the installed version was removed, and reports the reinstallation of that version. VibeDev fork: the update of
+ * a package the application owns removes nothing, so it never reports `remove` or `restore`, and its installed target
+ * answers `restart-required`.
  */
 export interface PluginUpdateResult {
   readonly from: string

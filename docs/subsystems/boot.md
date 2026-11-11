@@ -257,8 +257,9 @@ Manage profile files and apply their declared reload lifecycle.
 @Remote async inspect(spec: string, options?: InspectOptions, signal?: AbortSignal): Promise<PluginSpecInspection>
 
 /** Read the published versions newer than an installed registry package's version, from the first registry that answers.
- * Official bundles follow the DSH version and are not listed.
- * @param name Installed profile dependency name.
+ * Official bundles follow the DSH version and are not listed. VibeDev fork: a package the application owns is listed
+ * above the copy the profile runs, which is the shipped one unless a newer compatible profile copy is selected.
+ * @param name Installed profile dependency name, or the name of a package the application owns.
  * @param options The registry asked first; absent, the one the package was installed from in this process, else the configured one.
  * @param signal Ends the lookups early.
  * @returns At most `versionListLimit` newer versions, newest first, with their tags, deprecation, bundle declaration,
@@ -276,8 +277,10 @@ Manage profile files and apply their declared reload lifecycle.
  * `version`. With HMR the installed version is removed, so its plugins stop, and the target is installed with the same
  * selection; when that installation fails or is cancelled, the removed version is installed again: a registry copy
  * from the registry it came from, a Git copy from its saved spec. Without HMR the target is installed over the running
- * version and the result reports the restart.
- * @param name Installed profile dependency name.
+ * version and the result reports the restart. VibeDev fork: a package the application owns is never removed: the
+ * target is installed into the profile beside the shipped copy and replaces it at the next start, so the result
+ * reports the restart and a failure leaves the running copy as it was.
+ * @param name Installed profile dependency name, or the name of a package the application owns.
  * @param version Exact version newer than the installed one.
  * @param options The registry asked first, as for `listVersions`; the Git spec of `version`, required for and accepted
  * only by a bundle `listBundles` lists with `update: 'git'`; and the request id naming the progress and the target
