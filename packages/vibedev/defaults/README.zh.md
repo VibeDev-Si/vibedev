@@ -23,7 +23,7 @@ kind: "package-bundle"
 <a id="configuration-and-ownership"></a>
 ## 配置与职责
 
-行配置以 [cordis.patch.yml](cordis.patch.yml) 为准，可被 profile 和 home 层覆盖；账号插件使用 npm 精确版本依赖。在 Web 和 Desktop 中，其 VibeDev 入口包含「账户」和「插件」，插件页面由生态提供。
+行配置以 [cordis.patch.yml](cordis.patch.yml) 为准，可被 profile 和 home 层覆盖；账号插件使用 npm 精确版本依赖。在 Web 和 Desktop 中，其 VibeDev 入口显示账户页面。应用不随附 VibeDev 生态，所以入口没有「插件」分区。
 
 正式配置使用 `https://api.vibedev.studio`，禁用开发密钥回退（`apiKeyEnv: ''`），用户登录后再选模型。媒体链接始终使用服务器返回的完整签名 URL，预期存储域为 `https://media.vibedev.studio`。每个 origin 都有独立凭据和媒体状态；历史未标注的登录和任务记录保留但不恢复，升级后需重新登录。候选 overlay 不再随包提供。本地验证不解除服务器503挡板，不发出真实模型或付费媒体请求；见[升级指南](../../../docs/upgrade-guide/v0.2.1-alpha.1/vibedev-gateway/guide.zh.md)。
 

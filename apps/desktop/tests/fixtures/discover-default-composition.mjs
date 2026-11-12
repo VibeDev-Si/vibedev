@@ -28,7 +28,7 @@ const profile = app.loadProfileDirectory('dsh', profileDir, installAnchor)
 const { ctx, shutdown } = await runProfile({
   environment: app.loadLayeredEnv('dsh'),
   profile: 'desktop',
-  resolvedProfile: { profile, installAnchor, installationPlugins: ['@vibedev-si/dsh-vibedev', '@vibedev-si/dsh-ecosystem'] },
+  resolvedProfile: { profile, installAnchor, installationPlugins: ['@vibedev-si/dsh-vibedev'] },
   patchFiles: [],
   args: ['--no-open', '--host', '127.0.0.1', '--port', '0'],
 })

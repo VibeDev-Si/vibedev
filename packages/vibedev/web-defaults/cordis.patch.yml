@@ -45,16 +45,6 @@
     - id: vibedev-web-runtime
       name: '@vibedev/dsh-web-defaults'
 
-# The VibeDev Ecosystem is built into VibeDev: same row id and package as a user
-# install, so an install a profile already has is replaced by this one (installationPlugins
-# in the Desktop Host). `official: true` lists it in the Official group of the Plugins page
-# (opening the card opens the ecosystem) and says its updates come with the app.
-- insert:
-    - id: vibedev-center
-      name: '@vibedev-si/dsh-ecosystem'
-      config:
-        official: true
-
 # Discover, the Plugins page tab that lists the plugins of plugin market indexes,
 # is on by default with VibeDev's reviewed index. Upstream mounts the same two
 # rows only through its optional custom plugin markets bundle; app-boot skips
