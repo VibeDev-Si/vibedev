@@ -258,7 +258,7 @@ Manage profile files and apply their declared reload lifecycle.
 
 /** Read the published versions newer than an installed registry package's version, from the first registry that answers.
  * Official bundles follow the DSH version and are not listed. VibeDev fork: a package the application owns is listed
- * above the copy the profile runs, which is the shipped one unless a newer compatible profile copy is selected.
+ * above the copy the next start selects, which is the shipped one unless the profile holds a newer compatible copy.
  * @param name Installed profile dependency name, or the name of a package the application owns.
  * @param options The registry asked first; absent, the one the package was installed from in this process, else the configured one.
  * @param signal Ends the lookups early.
@@ -278,8 +278,11 @@ Manage profile files and apply their declared reload lifecycle.
  * selection; when that installation fails or is cancelled, the removed version is installed again: a registry copy
  * from the registry it came from, a Git copy from its saved spec. Without HMR the target is installed over the running
  * version and the result reports the restart. VibeDev fork: a package the application owns is never removed: the
- * target is installed into the profile beside the shipped copy and replaces it at the next start, so the result
- * reports the restart and a failure leaves the running copy as it was.
+ * target is installed into the profile, over any copy the profile holds and the spec that copy was saved with, and is
+ * selected at the next start, so the result reports the restart, without a reason. The shipped copy keeps running
+ * untouched, and a failed installation puts the profile's manifest and lockfile back. A profile copy that is already
+ * running has its files replaced under it, as an installation without HMR replaces them, so HMR may start the plugin
+ * on the new files before the restart.
  * @param name Installed profile dependency name, or the name of a package the application owns.
  * @param version Exact version newer than the installed one.
  * @param options The registry asked first, as for `listVersions`; the Git spec of `version`, required for and accepted

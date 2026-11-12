@@ -25,7 +25,7 @@ kind: "package-bundle"
 
 完整行配置以 [cordis.patch.yml](cordis.patch.yml) 为准，其中包含 Web 身份与当前 profile 的插件安装指引。
 
-本 bundle 不为 VibeDev 生态（`@vibedev-si/dsh-ecosystem`）插入任何行，VibeDev 不再随附它；插件通过「发现」查找和安装。自己安装并在运行生态的 profile 把它作为普通插件保留，带它自己的行和侧栏入口，可以在「插件」页卸载。profile 里装着但没有运行的副本（内置生态更新后留下的那份）会在桌面应用下次启动时卸载。Desktop Host 只把一个插件声明为应用内置，即 `@vibedev/dsh-defaults` 带来的账号插件：不能关闭或卸载，但兼容的较新 profile 副本可以更新它，移除副本后重启即可恢复应用附带的版本。它只运行一份副本。
+本 bundle 不为 VibeDev 生态（`@vibedev-si/dsh-ecosystem`）插入任何行，VibeDev 不再随附它；插件通过「发现」查找和安装。自己安装并在运行生态的 profile 把它作为普通插件保留，带它自己的行和侧栏入口，可以在「插件」页卸载。profile 里装着但没有运行的副本（内置生态更新后留下的那份）只清理一次：在不再随附生态的版本第一次启动桌面应用时卸载；之后自己安装再关掉的副本会保留。Desktop Host 只把一个插件声明为应用内置，即 `@vibedev/dsh-defaults` 带来的账号插件：不能关闭或卸载，但兼容的较新 profile 副本可以更新它，移除副本后重启即可恢复应用附带的版本。它只运行一份副本。
 
 本包模块本身就是 `vibedev-web-runtime` 行：dsh-v0.2.1-alpha.2 用 `webStartup` 取代了 `webRuntime` 服务，而为早期版本编写的插件（媒体预览、Better Sidebar）依赖 `webRuntime`。该行按 alpha.1 的方式提供它，取值来自监听地址与 `--trusted-host`。
 

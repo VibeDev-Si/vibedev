@@ -180,10 +180,12 @@ interface UpdatePlan {
  * Why an update cannot replace a listed bundle, or what it replaces.
  *
  * VibeDev fork: a package the application owns is offered too, as a registry copy. Its update never removes anything:
- * the exact newer release is installed into the profile beside the shipped copy and runs from the next start, so
- * neither the shipped copy's missing `source` nor its `management-required` lock refuses it. The version an update
- * must exceed is the one the profile runs (`version`), which is the shipped one unless a newer compatible profile copy
- * is selected.
+ * the exact newer release is installed into the profile, over any copy the profile holds, and is selected at the next
+ * start, so
+ * neither the shipped copy's missing `source` nor its `management-required` lock refuses it, nor do the checks for a
+ * third-party profile dependency. The version an update must exceed is the one the next start selects (`version`): the
+ * shipped one, unless the profile holds a newer compatible copy. After an update that still waits for its restart that
+ * is the waiting version, so the same update is not offered again.
  * @param bundle The listed bundle, or undefined for a name the inventory does not list.
  * @param name The package name, for the refusal.
  * @returns The bundle, its installed version, and how it was installed; or the refusal's diagnostic.
@@ -191,10 +193,11 @@ interface UpdatePlan {
 function updateRefusal<B extends Pick<BundleInfo, 'name' | 'installed' | 'availability' | 'official' | 'version' | 'source' | 'readOnlyReason' | 'application'>>(
   bundle: B | undefined, name: string,
 ): UpdateTarget<B> | string {
+  // VibeDev fork: an application-owned package is a registry target, whatever spec its profile copy was saved with.
   if (bundle?.application !== undefined) {
-    const running = bundle.version
-    if (running === undefined || semver.valid(running) === null) return `${bundle.name} declares no semver version`
-    return { kind: 'registry', bundle, installed: running, parsed: { kind: 'registry', spec: bundle.name, name: bundle.name } }
+    const selected = bundle.version
+    if (selected === undefined || semver.valid(selected) === null) return `${bundle.name} declares no semver version`
+    return { kind: 'registry', bundle, installed: selected, parsed: { kind: 'registry', spec: bundle.name, name: bundle.name } }
   }
   if (bundle === undefined || !bundle.installed || bundle.availability !== 'profile' || bundle.official || bundle.source === undefined) {
     return `${name} is not a third-party package installed in this profile`
@@ -700,7 +703,7 @@ export class PluginManager extends TypertRemoteService {
 
   /** Read the published versions newer than an installed registry package's version, from the first registry that answers.
    * Official bundles follow the DSH version and are not listed. VibeDev fork: a package the application owns is listed
-   * above the copy the profile runs, which is the shipped one unless a newer compatible profile copy is selected.
+   * above the copy the next start selects, which is the shipped one unless the profile holds a newer compatible copy.
    * @param name Installed profile dependency name, or the name of a package the application owns.
    * @param options The registry asked first; absent, the one the package was installed from in this process, else the configured one.
    * @param signal Ends the lookups early.
@@ -758,8 +761,11 @@ export class PluginManager extends TypertRemoteService {
    * selection; when that installation fails or is cancelled, the removed version is installed again: a registry copy
    * from the registry it came from, a Git copy from its saved spec. Without HMR the target is installed over the running
    * version and the result reports the restart. VibeDev fork: a package the application owns is never removed: the
-   * target is installed into the profile beside the shipped copy and replaces it at the next start, so the result
-   * reports the restart and a failure leaves the running copy as it was.
+   * target is installed into the profile, over any copy the profile holds and the spec that copy was saved with, and is
+   * selected at the next start, so the result reports the restart, without a reason. The shipped copy keeps running
+   * untouched, and a failed installation puts the profile's manifest and lockfile back. A profile copy that is already
+   * running has its files replaced under it, as an installation without HMR replaces them, so HMR may start the plugin
+   * on the new files before the restart.
    * @param name Installed profile dependency name, or the name of a package the application owns.
    * @param version Exact version newer than the installed one.
    * @param options The registry asked first, as for `listVersions`; the Git spec of `version`, required for and accepted
@@ -798,8 +804,9 @@ export class PluginManager extends TypertRemoteService {
       saveExact, enabled, expected: { name, version },
       ...registry === undefined ? {} : { registry }, ...requestId === undefined ? {} : { requestId },
     }))
-    // VibeDev fork: the application keeps running its own copy of a package it owns, so the update is installed into
-    // the profile as it is and takes over at the next start. Nothing is removed first, so a failure reinstalls nothing.
+    // VibeDev fork: the update of a package the application owns is installed into the profile as it is and selected at
+    // the next start. Nothing is removed first, so a failure reinstalls nothing. The shipped copy keeps running
+    // untouched; a profile copy that is running has its files replaced, as they are without HMR.
     if (bundle.application !== undefined || this.ownerContext.get('hmr') === undefined) {
       announce('installing')
       return { from, to: version, step: 'install', result: await installTarget() }
@@ -1153,7 +1160,8 @@ export class PluginManager extends TypertRemoteService {
       result.target = name
       result.stage = 'enable'
       return this.configure(async () => {
-        // The application's own layers already run an application-owned package; its copy changes at the next start.
+        // The application's own layers already run an application-owned package; its copy changes at the next start. No
+        // restart reason is named: the generic ones advise uninstalling first, which does not apply to it.
         if (this.applicationOwned(name)) return 'restart-required'
         if (options?.enabled !== false) await this.selectBundle(name, true)
         // Without HMR the replaced package's plugins keep running until the restart the result already reports.

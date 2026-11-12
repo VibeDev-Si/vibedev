@@ -120,8 +120,8 @@ export interface BundleInfo {
    * as a registry spec under its own name, whose newer versions `listVersions` reads; `git` for one saved as a Git spec
    * pinned to a full commit, which updates to another commit of the same repository directory. Either needs a semver
    * manifest version and no plugin management. VibeDev fork: also `registry` for a package the application owns
-   * (`application`) whose running copy declares a semver version; its update installs the newer release into the
-   * profile beside the shipped copy and takes over at the next start.
+   * (`application`) whose selected copy declares a semver version; its update installs the newer release into the
+   * profile, over any copy the profile holds, and that copy is selected at the next start.
    */
   update?: 'registry' | 'git'
   readOnlyReason?: ReadOnlyReason
@@ -336,7 +336,10 @@ export interface PluginVersion {
   readonly incompatible?: IncompatiblePlugin
 }
 
-/** The versions a registry offers for an installed registry package, read without changing the profile. */
+/**
+ * The versions a registry offers for an installed registry package, read without changing the profile. VibeDev fork:
+ * also for a package the application owns, above the copy the next start selects.
+ */
 export type PluginVersionList =
   | {
     readonly status: 'listed'
@@ -352,7 +355,10 @@ export type PluginVersionList =
   }
   | {
     readonly status: 'refused'
-    /** `not-updatable`: the package is not an installed profile dependency resolved from a registry. */
+    /**
+     * `not-updatable`: the package is not an installed profile dependency resolved from a registry. VibeDev fork: nor a
+     * package the application owns whose selected copy declares a semver version.
+     */
     readonly problem: 'not-updatable' | 'not-found' | 'network' | 'unknown'
     readonly reason: string
     /** The registries asked, in order; empty for `not-updatable`. */
@@ -392,7 +398,7 @@ export interface PluginUpdateProgress {
  * version, or the target's installation. `restore` is present when the target's installation failed or was cancelled
  * after the installed version was removed, and reports the reinstallation of that version. VibeDev fork: the update of
  * a package the application owns removes nothing, so it never reports `remove` or `restore`, and its installed target
- * answers `restart-required`.
+ * answers `restart-required` without a `restartReason`.
  */
 export interface PluginUpdateResult {
   readonly from: string

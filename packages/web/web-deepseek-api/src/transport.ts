@@ -234,9 +234,6 @@ export async function dispatchDeepSeekWeb<T>(
       // malformed/non-JSON error body (normal for gateway 5xx/429s) can only
       // cost a richer provider message, never the real error.
     }
-    if (status === 404 && guidance.subject === 'Fetch') {
-      throw new WebError('DeepSeek Fetch did not extract usable page content. The target HTTP status is unknown.', 'WEB_FETCH_NO_CONTENT')
-    }
     // The account service released this token only for its inference
     // origin, so the endpoint is not what the user must change.
     if (status === 401 && auth.kind === 'account') {
@@ -247,6 +244,11 @@ export async function dispatchDeepSeekWeb<T>(
       throw aborted ?? accountRejectedError(message)
     }
     if (aborted !== undefined) throw aborted
+    // VibeDev fork: a Fetch 404 says the service extracted no page, not that the endpoint is wrong. It is read after the
+    // cancellation above, so a fetch cancelled while this body was read still ends as cancelled.
+    if (status === 404 && guidance.subject === 'Fetch') {
+      throw new WebError('DeepSeek Fetch did not extract usable page content. The target HTTP status is unknown.', 'WEB_FETCH_NO_CONTENT')
+    }
     throw searchEndpointError(guidance, endpoint, message)
   }
   /* jscpd:ignore-end */

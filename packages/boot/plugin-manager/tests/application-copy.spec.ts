@@ -184,22 +184,25 @@ function ownedRegistry() {
   return view
 }
 
-/** A pnpm stand-in whose `add` writes the named version of the owned package into the profile. */
+/**
+ * A pnpm stand-in whose `add` writes the named version of the owned package into the profile. A failing one has
+ * already saved the dependency when it fails, as pnpm rewrites the manifest before it installs.
+ */
 function ownedPnpm(dir: string, fails = false) {
   const pnpm = vi.spyOn(operations, 'runProfilePnpm').mockImplementation(async (_context, args) => {
-    if (fails) return { exitCode: 1, output: 'ERR_PNPM_FETCH_404  Not Found - 404', truncated: false, logPath: join(dir, 'pnpm.log'), kind: 'not-found' as const }
     const version = String(args[1]).slice(OWNED.length + 1)
-    writePackage(join(dir, 'node_modules', OWNED), version)
     const manifest = readProfileManifest('test', dir)
     manifest.dependencies = { ...manifest.dependencies, [OWNED]: version }
     writeFileSync(join(dir, 'package.json'), JSON.stringify(manifest))
+    if (fails) return { exitCode: 1, output: 'ERR_PNPM_FETCH_404  Not Found - 404', truncated: false, logPath: join(dir, 'pnpm.log'), kind: 'not-found' as const }
+    writePackage(join(dir, 'node_modules', OWNED), version)
     return { exitCode: 0, output: 'installed', truncated: false, logPath: join(dir, 'pnpm.log') }
   })
   onTestFinished(() => { pnpm.mockRestore() })
   return pnpm
 }
 
-it('offers an application-owned package for updates, from the copy the profile runs', async () => {
+it('offers an application-owned package for updates, from the copy the next start selects', async () => {
   ownedRegistry()
   // Only the shipped copy: every published version above it is newer.
   const shipped = await fixture()
@@ -228,7 +231,7 @@ it('offers an application-owned package for updates, from the copy the profile r
   expect(await archived.manager.listVersions(OWNED)).toMatchObject({ status: 'listed', installed: '0.1.13', versions: [{ version: '0.1.15' }, { version: '0.1.14' }] })
 })
 
-it('does not offer an application-owned package whose running copy declares no semver version', async () => {
+it('does not offer an application-owned package whose selected copy declares no semver version', async () => {
   const view = ownedRegistry()
   const { manager, dir } = await fixture()
   writeFileSync(join(dir, '..', '..', 'node_modules', OWNED, 'package.json'), JSON.stringify({ name: OWNED, version: 'nightly', dsh: BUNDLE }))
@@ -259,6 +262,8 @@ it('updates an application-owned package by installing its profile copy, removin
   expect(updated.restore).toBeUndefined()
   expect(steps).toEqual(['checking', 'installing'])
   expect(pnpm.mock.calls.map(call => call[1])).toEqual([['add', `${OWNED}@0.1.13`, '--save-exact']])
+  // The run is undone unless it installs exactly this package at this version.
+  expect(pnpm.mock.calls[0]?.[2]).toMatchObject({ expected: { name: OWNED, version: '0.1.13' } })
   // The profile holds the copy without selecting it: the application's own layers run the package.
   expect(readProfileManifest('test', dir).dsh?.profile?.bundles).not.toContain(OWNED)
   expect((await manager.listBundles()).find(row => row.name === OWNED)).toMatchObject({
@@ -270,17 +275,18 @@ it('updates an application-owned package by installing its profile copy, removin
   expect(pnpm.mock.calls.map(call => call[1])).toEqual([['add', `${OWNED}@0.1.14`, '--save-exact']])
 })
 
-it('leaves the running copy as it was when an application-owned update is refused or fails', async () => {
+it('leaves the profile as it was when an application-owned update is refused or fails', async () => {
   const { manager, dir, ctx } = await fixture({ version: '0.1.13' })
   await withHmr(ctx)
   ownedRegistry()
   const pnpm = ownedPnpm(dir, true)
   const before = readProfileManifest('test', dir).dependencies
-  // Not newer than the copy the profile runs, and a version the running dsh rejects: nothing is asked of pnpm.
+  // Not newer than the selected copy, and a version the running dsh rejects: nothing is asked of pnpm.
   expect(await manager.updateBundle(OWNED, '0.1.13')).toMatchObject({ step: 'check', result: { application: 'failed', changed: false, error: { code: 'invalid-spec' } } })
   expect(await manager.updateBundle(OWNED, '0.1.15')).toMatchObject({ step: 'check', result: { application: 'failed', error: { code: 'incompatible-version' } } })
   expect(pnpm).not.toHaveBeenCalled()
-  // A failed installation reinstalls nothing, because nothing was removed: the earlier copy is still the one selected.
+  // A failed installation reinstalls nothing, because nothing was removed, and the dependency pnpm had already saved
+  // goes back: the earlier copy is still the one declared and selected.
   const failed = await manager.updateBundle(OWNED, '0.1.14')
   expect(failed).toMatchObject({ from: '0.1.13', to: '0.1.14', step: 'install', result: { application: 'failed', changed: false } })
   expect(failed.restore).toBeUndefined()

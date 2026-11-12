@@ -294,20 +294,13 @@ void imageProtocol
 void imageProtocolBack
 
 
-it('exposes channel choices and scoped subscriptions without exposing updater objects', async () => {
+it('offers no update channel choice, because VibeDev publishes one update feed (VibeDev fork)', async () => {
   vi.stubGlobal('location', new URL('dsh-app://app/index.html'))
   await import('../src/preload-app.ts')
   const api = electron.contextBridge.exposeInMainWorld.mock.calls.find(([name]) => name === 'dshDesktop')?.[1] as DshDesktopProductApi
-  await api.updates.channels.get()
-  await api.updates.channels.set('stable')
-  expect(electron.ipcRenderer.invoke.mock.calls).toEqual([[DESKTOP_IPC.updatesChannelGet], [DESKTOP_IPC.updatesChannelSet, 'stable']])
-  const listener = vi.fn()
-  const dispose = api.updates.channels.subscribe(listener)
-  const handler = electron.ipcRenderer.on.mock.calls.find(([channel]) => channel === DESKTOP_IPC.updatesChannelChanged)?.[1] as
-    (event: unknown, state: unknown) => void
-  const state = { channel: 'stable', packagedChannel: 'nightly', changing: false }
-  handler({}, state)
-  expect(listener).toHaveBeenCalledWith(state)
-  dispose()
-  expect(electron.ipcRenderer.off).toHaveBeenCalledWith(DESKTOP_IPC.updatesChannelChanged, handler)
+  // Settings shows its channel row only for a carrier that offers channels. A person who chose the feed VibeDev never
+  // publishes would get no further update.
+  expect(api.updates).not.toHaveProperty('channels')
+  expect(Object.keys(api.updates).sort()).toEqual(['open', 'status', 'subscribe'])
+  expect(electron.ipcRenderer.on.mock.calls.some(([channel]) => channel === DESKTOP_IPC.updatesChannelChanged)).toBe(false)
 })

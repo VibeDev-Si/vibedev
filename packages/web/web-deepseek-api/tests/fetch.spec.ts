@@ -57,6 +57,13 @@ describe('DeepSeek Fetch API', () => {
     expect(error.message).not.toContain('HTTP 404')
     expect(fetchMock).toHaveBeenCalledOnce()
   })
+  it('reports a fetch cancelled while its 404 body is read as cancelled, not as a page without content', async () => {
+    // VibeDev fork: the 404 reading must not come before the cancellation the body read recorded.
+    const body = new Response('', { status: 404 })
+    vi.spyOn(body, 'json').mockRejectedValue(new DOMException('aborted', 'AbortError'))
+    vi.stubGlobal('fetch', vi.fn(async () => body))
+    await expect(fetchProvider(options).fetch({ url: 'https://example.com' })).rejects.toMatchObject({ code: 'WEB_ABORTED' })
+  })
   it('names the Fetch settings in endpoint guidance', async () => {
     vi.stubGlobal('fetch', vi.fn(async () => jsonResponse({ error: { message: 'unavailable' } }, { status: 503 })))
     await expect(fetchProvider(options).fetch({ url: 'https://example.com' })).rejects.toMatchObject({

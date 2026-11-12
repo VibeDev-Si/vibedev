@@ -21,7 +21,7 @@
   ],
   "license": "UNLICENSED",
   "dependencies": {
-    "@vibedev-si/dsh-vibedev": "0.7.3"
+    "@vibedev-si/dsh-vibedev": "0.8.0"
   },
   "peerDependencies": {
     "@deepseek-ai/cordis": "workspace:~"
