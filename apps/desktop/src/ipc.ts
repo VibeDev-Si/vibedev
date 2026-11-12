@@ -103,7 +103,8 @@ export interface DshDesktopProductApi {
    */
   deviceInfo(): Promise<string>
   readonly updates: {
-    readonly channels: DesktopChannelBridge
+    /** VibeDev fork: optional, and the VibeDev preload offers none: one update feed is published. */
+    readonly channels?: DesktopChannelBridge
     status(): Promise<DesktopUpdatePresentation>
     open(): Promise<void>
     subscribe(listener: (state: DesktopUpdatePresentation) => void): () => void

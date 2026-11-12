@@ -136,11 +136,11 @@ async function main(): Promise<void> {
   const url = ctx.connection.authenticatedUrl(`${ctx.webServer.protocol}//127.0.0.1:${String(ctx.webServer.port)}`)
   if (process.connected) process.send?.({ type: 'ready', url, injections: ctx.webServer.collectIndexInjections(ctx.connection.browserPeer) }, (error) => { if (error !== null) console.error(error) })
   // VibeDev fork: after the window can load, uninstall the copy of the retired VibeDev Ecosystem that an update of the
-  // formerly built-in plugin left in the profile. It runs once per start and never delays or fails the start.
-  void removeEcosystemLeftover(ctx).then((leftover) => {
+  // formerly built-in plugin left in the profile. It runs once per profile and never delays or fails the start.
+  void removeEcosystemLeftover(ctx, projectDir).then((leftover) => {
     if (leftover.outcome === 'removed') console.warn('desktop profile: uninstalled the leftover copy of the retired VibeDev Ecosystem')
     if (leftover.outcome === 'failed') console.error(`desktop profile: could not uninstall the leftover VibeDev Ecosystem copy: ${leftover.reason}`)
-  })
+  }).catch((error: unknown) => { console.error('desktop profile: the leftover VibeDev Ecosystem check failed', error) })
 }
 
 if (import.meta.main) {
