@@ -3155,6 +3155,42 @@ describe('registry versions and updates', () => {
     expect(within(dialog()).getByText(en.updateTitle.replace('{name}', 'dsh-better-sidebar'))).toBeTruthy()
   })
 
+  describe('a built-in plugin', () => {
+    const ACCOUNT = '@vibedev-si/dsh-vibedev'
+    /** The account plugin as the Host lists it: shipped at 0.7.3, optionally with a newer profile copy selected. */
+    const builtIn = (local?: string): PackageView => pkg({
+      name: ACCOUNT, meta: { title: 'VibeDev account' }, availability: 'installation', update: 'registry', version: local ?? '0.7.3',
+      installed: local !== undefined, removable: local !== undefined, readOnlyReason: 'management-required', applicationOwned: true,
+      application: local === undefined ? { shipped: '0.7.3', selected: 'installation' } : { shipped: '0.7.3', local, selected: 'profile' },
+    })
+    const newer: VersionCheck = { phase: 'done', checkedAt: 0, list: { status: 'listed', installed: '0.7.3', registry: null, attempts: [{ registry: null }], versions: [v('0.8.0')], omitted: 0 } }
+    const openAccount = (navigation: ReturnType<typeof renderTab>['navigation']) => {
+      act(() => { navigation.actions.setView({ kind: 'package', name: ACCOUNT }) })
+    }
+
+    it('checks its versions and offers its update like any registry plugin', () => {
+      const { actions, navigation } = renderTab({ packages: [builtIn()], versions: { [ACCOUNT]: newer } })
+      const card = document.querySelector(`[data-plugin-package="${ACCOUNT}"]`) as HTMLElement
+      expect(within(card).getByText(en.statusUpdateAvailable)).toBeTruthy()
+      openAccount(navigation)
+      expect(actions.ensureVersions).toHaveBeenCalledExactlyOnceWith(ACCOUNT)
+      expect(within(section()).getByText('Update to 0.8.0 available')).toBeTruthy()
+      fireEvent.click(within(detail()).getAllByRole('button', { name: 'Update to 0.8.0' })[0]!)
+      expect(actions.openUpdate).toHaveBeenCalledExactlyOnceWith(ACCOUNT, '0.8.0')
+      // Still built in: no uninstall, and nothing to restore while only the shipped copy exists.
+      expect(within(detail()).queryByRole('button', { name: en.uninstallLabel.replace('{name}', 'VibeDev account') })).toBeNull()
+      expect(within(detail()).queryByRole('button', { name: en.restoreBuiltInLabel.replace('{name}', 'VibeDev account') })).toBeNull()
+    })
+
+    it('confirms its update as one that keeps the running version until a restart', () => {
+      const update: UpdateState = { ...base, packageName: ACCOUNT, from: '0.7.3', to: '0.8.0', source: { kind: 'registry', registry: null } }
+      renderTab({ packages: [builtIn()], update })
+      expect(within(dialog()).getByText(en.updateBuiltInDescription.replaceAll('{from}', '0.7.3').replace('{to}', '0.8.0'))).toBeTruthy()
+      // Nothing stops and nothing is reinstalled, so the ordinary warning does not apply.
+      expect(within(dialog()).queryByText(en.updateDescription.replaceAll('{from}', '0.7.3').replace('{to}', '0.8.0'))).toBeNull()
+    })
+  })
+
   it('follows the running steps and keeps the dialog open', () => {
     const { actions } = renderTab({ packages: [updatable()], update: { ...base, phase: 'running', steps: ['checking', 'removing'] } })
     const steps = [...dialog().querySelectorAll('li')].map(item => [item.getAttribute('data-state'), item.textContent])
