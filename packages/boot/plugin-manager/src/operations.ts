@@ -432,9 +432,11 @@ interface PnpmAttempt {
 }
 
 /** Execute pnpm once inside a profile whose caller has already established that no earlier run is writing.
- * Newly installed or updated direct dependencies are checked even when activation is disabled;
- * an untouched dependency never blocks an unrelated operation and stays denied at startup.
- * Compatibility denial restores the profile manifest and lockfile, but leaves downloaded modules on disk.
+ * Newly installed or updated direct dependencies are checked even when activation is disabled. With `expected`, each
+ * of them must be the expected package, which must be installed at its version with a bundle declaration. Any other
+ * untouched dependency never blocks an unrelated operation and stays denied at startup.
+ * A denial before pnpm runs changes nothing; one after it restores the profile manifest and lockfile and reinstalls
+ * the restored lockfile, while downloaded files stay in the pnpm store.
  * The release-age exemptions are folded immediately before pnpm starts and again once it has exited,
  * so a run that never starts (a refused compatibility preflight, a caller that already withdrew)
  * leaves the profile's policy exactly as its author wrote it.
@@ -443,7 +445,8 @@ interface PnpmAttempt {
  * @param options Output, activation and cancellation policy.
  * @param savedFiles The profile files a run may rewrite, as the caller read them while the profile was quiescent.
  * @returns Exit status, whether the silence bound stopped the run, the diagnostic path, and whether the fold rewrote the settings.
- * A compatibility denial returns exit code 1. Service output is bounded; CLI output uses inherited descriptors.
+ * A compatibility or `expected` denial returns exit code 1 and names what it refused.
+ * Service output is bounded; CLI output uses inherited descriptors.
  * Unsupported Host activation returns exit code 1 with named diagnostics; installed dependencies remain,
  * and no bundle selection changes are saved. Other reconciliation or filesystem errors reject.
  * The diagnostic file is closed on return or rejection, including preparation and spawn failures.

@@ -718,6 +718,8 @@ export class PluginManagerController {
   private disposed = false
   /** A successful managed-profile read remains usable even when it returned no bundles. */
   private hasCachedInventory = false
+  /** VibeDev fork: whether the last profile read was a background one that failed; the page reads again when it opens. */
+  private backgroundReadFailed = false
   private pendingConfirm: (() => Promise<void>) | undefined
   /** Cancels the check the dialog has in flight. */
   private inspectAbort: AbortController | undefined
@@ -795,20 +797,66 @@ export class PluginManagerController {
    * VibeDev fork: read the profile and check every registry package not checked yet, without the refresh spinner
    * and without a notice, so the sidebar entry can mark an update before the page is ever opened. The page's own
    * check of a package it opens is unaffected: a package already checked or being checked is left as it is.
-   * @returns settlement once the checks ended; a failed read checks nothing and is not reported.
+   *
+   * A background check leaves no failure behind for the page to show. A profile read that did not end ready is read
+   * again when the page opens, and a check the registry refused is forgotten, so the page checks that package itself.
+   * @returns Whether nothing is left to try: every registry package has an answer, or the Host manages no profile.
+   * False asks the caller to run the check again later.
    */
-  async checkUpdatesInBackground(): Promise<void> {
-    if (this.disposed) return
+  async checkUpdatesInBackground(): Promise<boolean> {
+    if (this.disposed) return true
     try {
-      await this.load()
-      if (this.getSnapshot().status !== 'ready') return
-      // A disposed controller's checkVersions returns at once, so the loop needs no check of its own.
-      for (const pkg of this.getSnapshot().packages.filter(item => item.update === 'registry')) {
-        if (this.getSnapshot().versions[pkg.name] === undefined) await this.checkVersions(pkg.name)
-      }
+      // A profile the page already read is not read again behind its back; a read in flight is awaited as it is.
+      const status = this.getSnapshot().status
+      if (status === 'idle' || status === 'error') await this.load()
+      else if (this.inFlight !== undefined) await this.inFlight
     } catch (_error) {
-      // A transport failure leaves the mark as it was; opening the page reads again and reports its own failures.
+      this.failUnfinishedRead()
     }
+    const read = this.backgroundRead()
+    if (read !== 'ready') return read === 'nothing-to-check'
+    let complete = true
+    for (const pkg of this.getSnapshot().packages.filter(item => item.update === 'registry')) {
+      if (this.getSnapshot().versions[pkg.name] !== undefined) continue
+      try {
+        // A disposed controller's checkVersions returns at once, so the loop needs no check of its own.
+        await this.checkVersions(pkg.name)
+      } catch (_error) {
+        // The transport threw before an answer; the unfinished check is forgotten below.
+      }
+      if (!this.keepBackgroundCheck(pkg.name)) complete = false
+    }
+    return complete
+  }
+
+  /** VibeDev fork: a transport that threw left the read unfinished; it is the failed read a manual refresh reports. */
+  private failUnfinishedRead(): void {
+    if (!this.disposed && this.getSnapshot().status === 'loading') this.patch({ status: 'error' })
+  }
+
+  /**
+   * VibeDev fork: what a background profile read ended as. A failed one is remembered, so the page, which was not open
+   * to show it, reads again when it opens.
+   */
+  private backgroundRead(): 'ready' | 'nothing-to-check' | 'failed' {
+    const status = this.getSnapshot().status
+    if (this.disposed || status === 'unavailable') return 'nothing-to-check'
+    if (status === 'ready') return 'ready'
+    this.backgroundReadFailed = true
+    return 'failed'
+  }
+
+  /**
+   * VibeDev fork: keep a background check that got an answer; forget one the registry refused or that never finished,
+   * as if it was never asked, so neither the list toolbar nor the plugin's page shows a failure nobody asked for.
+   * @param packageName - the package just checked.
+   * @returns Whether the check is kept.
+   */
+  private keepBackgroundCheck(packageName: string): boolean {
+    const { [packageName]: check, ...versions } = this.getSnapshot().versions
+    if (check?.phase === 'done' && check.list.status !== 'refused') return true
+    if (!this.disposed) this.patch({ versions })
+    return false
   }
 
   /** Stop publishing and drop every late settlement. */
@@ -841,7 +889,8 @@ export class PluginManagerController {
       retryDetail: (name, version, language, fromNpm) => { details.retry(name, version, language, fromNpm) },
       detailImage: (name, document, destination, fromNpm) => details.image(name, document, destination, fromNpm),
       configForm: id => this.ctx.configForms.get(id),
-      ensure: () => { if (this.getSnapshot().status === 'idle') void this.load() },
+      // VibeDev fork: a background read that failed was never shown, so opening the page reads again instead of showing it.
+      ensure: () => { if (this.getSnapshot().status === 'idle' || this.backgroundReadFailed) void this.load() },
       refresh: () => { void this.refresh() },
       openInstall: () => {
         this.ctx.get('productAnalytics')?.track('plugin_add_button_click', {})
@@ -1162,6 +1211,7 @@ export class PluginManagerController {
    */
   load(): Promise<void> {
     if (this.disposed) return Promise.resolve()
+    this.backgroundReadFailed = false
     void this.reconcileInstall()
     if (this.inFlight !== undefined) {
       this.rerun = true

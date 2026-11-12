@@ -2517,17 +2517,58 @@ describe('version checks and updates', () => {
       expect(controller.observeUpdates().getSnapshot()).toBe(1)
     })
 
-    it('checks nothing in the background when the profile cannot be read, and never rejects', async () => {
+    it('checks nothing in the background when the profile cannot be read, never rejects, and lets the page read again', async () => {
       const listVersions = vi.fn(() => Promise.resolve(ok(LISTED)))
-      const { controller, state } = bench({ listVersions, listBundles: vi.fn(() => Promise.resolve(refused('gateway/internal', 'offline'))) })
-      await expect(controller.checkUpdatesInBackground()).resolves.toBeUndefined()
+      const listBundles = vi.fn<() => Promise<ReturnType<typeof ok<BundleInfo[]>> | ReturnType<typeof refused>>>(() => Promise.resolve(refused('gateway/internal', 'offline')))
+      const { controller, face, state } = bench({ listVersions, listBundles })
+      // False asks the caller to try again later.
+      await expect(controller.checkUpdatesInBackground()).resolves.toBe(false)
       expect(listVersions).not.toHaveBeenCalled()
       expect(state().notice).toBeNull()
       expect(controller.observeUpdates().getSnapshot()).toBe(0)
-      // A transport that throws is swallowed too: the mark is not worth an error.
-      const thrown = bench({ listVersions, inventory: vi.fn(() => Promise.reject(new Error('socket closed'))) })
-      await expect(thrown.controller.checkUpdatesInBackground()).resolves.toBeUndefined()
+      // The page was not open to show that failure, so opening it reads the profile again instead of showing it.
+      listBundles.mockResolvedValue(ok([UPDATABLE]))
+      face.ensure()
+      await vi.waitFor(() => { expect(state().status).toBe('ready') })
+      expect(listBundles).toHaveBeenCalledTimes(2)
+      // A transport that throws is swallowed too, and does not leave the page loading for ever.
+      const inventory = vi.fn<() => Promise<unknown>>(() => Promise.reject(new Error('socket closed')))
+      const thrown = bench({ listVersions, inventory })
+      await expect(thrown.controller.checkUpdatesInBackground()).resolves.toBe(false)
       expect(listVersions).not.toHaveBeenCalled()
+      expect(thrown.state().status).not.toBe('loading')
+      inventory.mockResolvedValue(ok({ entries: [], managementAvailable: true }))
+      thrown.face.ensure()
+      await vi.waitFor(() => { expect(thrown.state().status).toBe('ready') })
+    })
+
+    it('forgets a check the registry refused in the background, so the mark can be tried again and the page checks afresh', async () => {
+      const listVersions = vi.fn((_name: string) => Promise.resolve(refused('gateway/internal', 'offline')))
+      const { controller, face, state } = bench({ listVersions, listBundles: vi.fn(() => Promise.resolve(ok([UPDATABLE]))) })
+      await expect(controller.checkUpdatesInBackground()).resolves.toBe(false)
+      // No failed check is left for the list toolbar or the plugin's Versions section to show.
+      expect(state().versions['dsh-better-sidebar']).toBeUndefined()
+      expect(state().status).toBe('ready')
+      // Opening the plugin's page checks it, as it does for a plugin never checked.
+      listVersions.mockResolvedValue(ok(LISTED) as never)
+      face.ensureVersions('dsh-better-sidebar')
+      await vi.waitFor(() => {
+        expect(state().versions['dsh-better-sidebar']).toMatchObject({ phase: 'done', list: { status: 'listed' } })
+      })
+      expect(controller.observeUpdates().getSnapshot()).toBe(1)
+      // A later background check has nothing left to ask and nothing to retry.
+      await expect(controller.checkUpdatesInBackground()).resolves.toBe(true)
+      expect(listVersions).toHaveBeenCalledTimes(2)
+    })
+
+    it('answers that nothing is left to try when every registry plugin was checked, or the Host manages no profile', async () => {
+      const listVersions = vi.fn(() => Promise.resolve(ok(LISTED)))
+      const { controller } = bench({ listVersions, listBundles: vi.fn(() => Promise.resolve(ok([UPDATABLE]))) })
+      await expect(controller.checkUpdatesInBackground()).resolves.toBe(true)
+      const unmanaged = bench({ inventory: vi.fn(() => Promise.resolve(ok({ entries: [], managementAvailable: false }))) })
+      await expect(unmanaged.controller.checkUpdatesInBackground()).resolves.toBe(true)
+      unmanaged.controller.dispose()
+      await expect(unmanaged.controller.checkUpdatesInBackground()).resolves.toBe(true)
     })
   })
 

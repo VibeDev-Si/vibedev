@@ -3182,10 +3182,12 @@ describe('registry versions and updates', () => {
       expect(within(detail()).queryByRole('button', { name: en.restoreBuiltInLabel.replace('{name}', 'VibeDev account') })).toBeNull()
     })
 
-    it('confirms its update as one that keeps the running version until a restart', () => {
+    it('confirms its update as one that takes effect after a restart', () => {
       const update: UpdateState = { ...base, packageName: ACCOUNT, from: '0.7.3', to: '0.8.0', source: { kind: 'registry', registry: null } }
       renderTab({ packages: [builtIn()], update })
-      expect(within(dialog()).getByText(en.updateBuiltInDescription.replaceAll('{from}', '0.7.3').replace('{to}', '0.8.0'))).toBeTruthy()
+      // It promises nothing about the version in use: a profile copy that is running has its files replaced.
+      expect(en.updateBuiltInDescription).not.toContain('{from}')
+      expect(within(dialog()).getByText(en.updateBuiltInDescription.replace('{to}', '0.8.0'))).toBeTruthy()
       // Nothing stops and nothing is reinstalled, so the ordinary warning does not apply.
       expect(within(dialog()).queryByText(en.updateDescription.replaceAll('{from}', '0.7.3').replace('{to}', '0.8.0'))).toBeNull()
     })
