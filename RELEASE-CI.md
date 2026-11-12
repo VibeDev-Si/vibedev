@@ -102,12 +102,11 @@ git push origin desktop-v0.2.1-alpha.2.20261013.3
 
 ### 内置插件必须是 npm 最新版
 
-`prepare` job 会拒绝发版（不建草稿 Release、不打包）：只要 tag 里内置的 VibeDev 插件（账号插件 `@vibedev-si/dsh-vibedev`、生态中心 `@vibedev-si/dsh-ecosystem`）有一个不是 npm latest，或在 `apps/cli/package.json`、`packages/vibedev/defaults/package.json`、`packages/vibedev/web-defaults/package.json` 里版本不一致，它就会失败。比 npm latest 新也算失败（npm 上还没有）。打 tag 前先在本地跑 `pnpm --dir apps/desktop run check:bundled-plugins`，每个包一行，全是 `OK` 才行。
+`prepare` job 会拒绝发版（不建草稿 Release、不打包）：只要 tag 里内置的 VibeDev 插件（现在只有账号插件 `@vibedev-si/dsh-vibedev`）不是 npm latest，或在 `apps/cli/package.json`、`packages/vibedev/defaults/package.json`、`packages/vibedev/web-defaults/package.json` 里版本不一致，它就会失败。比 npm latest 新也算失败（npm 上还没有）。打 tag 前先在本地跑 `pnpm --dir apps/desktop run check:bundled-plugins`，每个包一行，全是 `OK` 才行。
 
 升版本：先把插件发到 npm，再改 pin。
 
-- 生态中心：在 `apps/cli/package.json` 和 `packages/vibedev/web-defaults/package.json` 里写精确版本（如 `0.1.15`）。
-- 账号插件：同样写 npm 精确版本（如 `0.3.5`），同时改 `apps/cli/package.json` 和 `packages/vibedev/defaults/package.json`。插件仓库是私有的，不要再用 `raw.githubusercontent.com` 或 GitHub 归档地址：CI 匿名安装会 404，`check:bundled-plugins` 也会拒绝。再把 `apps/desktop/resources/bundled-account/` 里的旧 tgz 换成 npm 上这个版本的 tarball，文件名为 `vibedev-si-dsh-vibedev-<版本>.tgz`，它的 sha512 必须等于 npm 的 `dist.integrity`。打包时会对照 pin 和 lockfile 校验它。
+- 账号插件：写 npm 精确版本（如 `0.3.5`），同时改 `apps/cli/package.json` 和 `packages/vibedev/defaults/package.json`。插件仓库是私有的，不要再用 `raw.githubusercontent.com` 或 GitHub 归档地址：CI 匿名安装会 404，`check:bundled-plugins` 也会拒绝。再把 `apps/desktop/resources/bundled-account/` 里的旧 tgz 换成 npm 上这个版本的 tarball，文件名为 `vibedev-si-dsh-vibedev-<版本>.tgz`，它的 sha512 必须等于 npm 的 `dist.integrity`。打包时会对照 pin 和 lockfile 校验它。
 - 最后跑 `pnpm install --lockfile-only`，确认 `pnpm-lock.yaml` 只改了这个插件的条目，再跑 `pnpm install --frozen-lockfile`。
 
 ## 推下载服务器

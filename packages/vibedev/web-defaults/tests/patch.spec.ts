@@ -70,13 +70,11 @@ describe('VibeDev Web defaults bundle', () => {
     ])
   })
 
-  it('inserts the VibeDev brand, the webRuntime compatibility row, the built-in VibeDev Ecosystem and Discover', () => {
+  it('inserts the VibeDev brand, the webRuntime compatibility row and Discover', () => {
     expect(inserted).toEqual([
       { id: 'vibedev-brand', name: '@vibedev/dsh-client-brand' },
       // This package itself: provides `webRuntime` for plugins written before dsh-v0.2.1-alpha.2.
       { id: 'vibedev-web-runtime', name: '@vibedev/dsh-web-defaults' },
-      // Same row id as a user install, so the Desktop Host's installation copy replaces a profile copy.
-      { id: 'vibedev-center', name: '@vibedev-si/dsh-ecosystem', config: { official: true } },
       // Discover reads VibeDev's reviewed index unless the profile saves its own sources.
       {
         id: 'plugin-market', name: '@deepseek-ai/dsh-plugin-market',
@@ -86,7 +84,7 @@ describe('VibeDev Web defaults bundle', () => {
     ])
     expect(Object.keys(manifest.dependencies ?? {})).toEqual([
       '@deepseek-ai/dsh-client-ui-plugin-market', '@deepseek-ai/dsh-plugin-market',
-      '@vibedev/dsh-client-brand', '@vibedev-si/dsh-ecosystem',
+      '@vibedev/dsh-client-brand',
     ])
     expect(manifest.dependencies?.['@deepseek-ai/dsh-plugin-market']).toBe('workspace:*')
     expect(manifest.dependencies?.['@deepseek-ai/dsh-client-ui-plugin-market']).toBe('workspace:*')
@@ -106,11 +104,14 @@ describe('VibeDev Web defaults bundle', () => {
     expect(rows(bundle).map(row => row.id)).toEqual(['plugin-market', 'ui-plugin-market'])
   })
 
-  it('pins the ecosystem exactly, at the version the CLI install anchor ships', () => {
+  it('ships no VibeDev Ecosystem: no row, and neither this bundle nor the CLI install anchor depends on it', () => {
+    // The ecosystem is retired. A profile that installed it itself keeps it as an ordinary plugin with its own row; the
+    // application neither inserts a row for it nor brings the package.
+    const ECOSYSTEM = '@vibedev-si/dsh-ecosystem'
     const cli = JSON.parse(readFileSync(resolve(root, '../../../apps/cli/package.json'), 'utf8')) as Manifest
-    const pinned = manifest.dependencies?.['@vibedev-si/dsh-ecosystem']
-    expect(pinned).toMatch(/^\d+\.\d+\.\d+$/)
-    expect(cli.dependencies?.['@vibedev-si/dsh-ecosystem']).toBe(pinned)
+    expect(rows(parsed).filter(row => row.id === 'vibedev-center' || row.name === ECOSYSTEM)).toEqual([])
+    expect(manifest.dependencies?.[ECOSYSTEM]).toBeUndefined()
+    expect(cli.dependencies?.[ECOSYSTEM]).toBeUndefined()
   })
 
   it('restates the upstream webserver config (TLS included) with only the fallback port changed', () => {

@@ -543,9 +543,6 @@ importers:
       '@deepseek-ai/schemastery':
         specifier: link:../../vendor/schemastery
         version: link:../../vendor/schemastery
-      '@vibedev-si/dsh-ecosystem':
-        specifier: 0.2.0
-        version: 0.2.0
       '@vibedev-si/dsh-vibedev':
         specifier: 0.7.3
         version: 0.7.3(@deepseek-ai/cordis@vendor+cordis)(@deepseek-ai/dsh-attachment@packages+attachment+attachment)(@deepseek-ai/dsh-brand@packages+util+brand)(@deepseek-ai/dsh-credentials@packages+credentials+credentials)(@deepseek-ai/dsh-llm@packages+llm+llm)(@deepseek-ai/dsh-timeout@packages+util+timeout)(@deepseek-ai/dsh-tools@packages+core+tools)(@deepseek-ai/dsh-web-fetch-http@packages+web+web-fetch-http)(@deepseek-ai/dsh-web@packages+web+web)(@deepseek-ai/schemastery@vendor+schemastery)
@@ -18098,9 +18095,6 @@ importers:
       '@deepseek-ai/dsh-plugin-market':
         specifier: workspace:*
         version: link:../../boot/plugin-market
-      '@vibedev-si/dsh-ecosystem':
-        specifier: 0.2.0
-        version: 0.2.0
       '@vibedev/dsh-client-brand':
         specifier: workspace:*
         version: link:../client-brand
@@ -22308,10 +22302,6 @@ packages:
 
   '@upsetjs/venn.js@2.0.0':
     resolution: {integrity: sha512-WbBhLrooyePuQ1VZxrJjtLvTc4NVfpOyKx0sKqioq9bX1C1m7Jgykkn8gLrtwumBioXIqam8DLxp88Adbue6Hw==}
-
-  '@vibedev-si/dsh-ecosystem@0.2.0':
-    resolution: {integrity: sha512-Dq6B3nB54qr2+W1IiLbNWAyA/fvQVyVmtVn+BPQIhjxQdIC6KJ1is0dmjowm4tVGukCh/ZLqF/h+4mvBavNVwg==}
-    engines: {node: '>=20'}
 
   '@vibedev-si/dsh-vibedev@0.7.3':
     resolution: {integrity: sha512-WhwbVesQVq5AGMsX1z71FKJadB4MJ8cE7+LYwn/vV31hJXz0FoUGLTDRWnSU6JfmyzULKqQxqB4sNkKf5DB6MQ==}
@@ -29779,8 +29769,6 @@ snapshots:
     optionalDependencies:
       d3-selection: 3.0.0
       d3-transition: 3.0.1(d3-selection@3.0.0)
-
-  '@vibedev-si/dsh-ecosystem@0.2.0': {}
 
   '@vibedev-si/dsh-vibedev@0.7.3(@deepseek-ai/cordis@vendor+cordis)(@deepseek-ai/dsh-attachment@packages+attachment+attachment)(@deepseek-ai/dsh-brand@packages+util+brand)(@deepseek-ai/dsh-credentials@packages+credentials+credentials)(@deepseek-ai/dsh-llm@packages+llm+llm)(@deepseek-ai/dsh-timeout@packages+util+timeout)(@deepseek-ai/dsh-tools@packages+core+tools)(@deepseek-ai/dsh-web-fetch-http@packages+web+web-fetch-http)(@deepseek-ai/dsh-web@packages+web+web)(@deepseek-ai/schemastery@vendor+schemastery)':
     dependencies:

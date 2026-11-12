@@ -106,6 +106,23 @@ describe('VibeDev defaults bundle', () => {
     expect(cli.dependencies?.['@vibedev-si/dsh-vibedev']).toBe(spec)
   })
 
+  it('names as application-owned, and exempts from the release age, only plugins the installation ships', () => {
+    // app-boot refuses to start when the Desktop Host names an application-owned plugin the installation lacks, and an
+    // exemption for a package nothing installs would outlive the reason it was granted for.
+    const repository = resolve(root, '../../..')
+    const cli = JSON.parse(readFileSync(resolve(repository, 'apps/cli/package.json'), 'utf8')) as Manifest
+    const shipped = Object.keys(cli.dependencies ?? {}).filter(name => name.startsWith('@vibedev-si/'))
+    expect(shipped).toEqual(['@vibedev-si/dsh-vibedev'])
+    const host = readFileSync(resolve(repository, 'apps/desktop-host/src/index.ts'), 'utf8')
+    const owned = /installationPlugins: \[([^\]]*)\]/.exec(host)?.[1]?.split(',').map(name => name.trim().replace(/^'|'$/g, ''))
+    expect(owned).toEqual(shipped)
+    const scoped = (text: string): string[] => [...text.matchAll(/'(@vibedev-si\/[a-z0-9-]+)'/g)].map(match => match[1] as string)
+    const runtimeProject = readFileSync(resolve(repository, 'apps/desktop/src/project-manager.ts'), 'utf8')
+    expect(scoped(/RELEASE_AGE_EXCLUDE = (.*)/.exec(runtimeProject)?.[1] ?? '')).toEqual(shipped)
+    const workspace = yaml.load(readFileSync(resolve(repository, 'pnpm-workspace.yaml'), 'utf8')) as { minimumReleaseAgeExclude?: string[] }
+    expect((workspace.minimumReleaseAgeExclude ?? []).filter(name => name.startsWith('@vibedev-si/'))).toEqual(shipped)
+  })
+
   it('searches through the VibeDev plugin instead of DeepSeek, keeping the upstream fetch provider', () => {
     const parsed = loadPatch(resolve(root, 'cordis.patch.yml'))
     const upstream = rows(loadPatch(basePatch)).find(row => row.id === 'web')?.config
