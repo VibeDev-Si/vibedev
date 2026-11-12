@@ -34,8 +34,8 @@
     "packages/client/ui-plugin-manager/src/client/manager-store.ts#PluginManagerFace": {
       "kind": "internal",
       "reason": "The Plugins page's own store face (enable built-in, restore). FORK-DELTA: Plugins page built-in packages.",
-      "fork": "6e3ddfed9ff2",
-      "upstream": "c18b4a8d8f1b"
+      "fork": "834c9f31415d",
+      "upstream": "caa4c60c7dc2"
     },
     "packages/client/ui-plugin-manager/src/client/presentation.ts#managementText": {
       "kind": "internal",
@@ -46,8 +46,8 @@
     "packages/client/ui-settings-account/src/client/AccountMenu.tsx#AccountMenu": {
       "kind": "internal",
       "reason": "Account settings component props for the secondary DeepSeek account layout. FORK-DELTA: DeepSeek account as the second account.",
-      "fork": "a5662fdc9a5e",
-      "upstream": "0e96b23d4ee9"
+      "fork": "e741a2b441cf",
+      "upstream": "44afe548642d"
     },
     "packages/client/ui-settings-account/src/client/SignInDialog.tsx#SignInDialog": {
       "kind": "internal",
@@ -58,8 +58,8 @@
     "packages/client/ui-settings-account/src/contact-config.ts#ContactConfig": {
       "kind": "compatible",
       "reason": "Adds the configuration fields `secondary` (default false) and `onboarding` (default true); existing compositions need no change. FORK-DELTA: DeepSeek account as the second account.",
-      "fork": "c4ffe8eb3de4",
-      "upstream": "7b49c83e2a78"
+      "fork": "4c82b8cd3c4c",
+      "upstream": "03890ed99288"
     },
     "packages/sandbox/sandbox-windows-acl/src/ffi.ts#Win32Bindings": {
       "kind": "internal",

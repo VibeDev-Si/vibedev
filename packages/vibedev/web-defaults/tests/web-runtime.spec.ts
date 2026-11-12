@@ -2,7 +2,8 @@
 
 import { describe, expect, it } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
-import { apply, inject, name, provideWebRuntime, resolveLanTrust, type WebRuntimeSources, type WebRuntimeValues } from '../src/index.ts'
+import { apply, inject, name } from '../src/index.ts'
+import { provideWebRuntime, resolveLanTrust, type WebRuntimeSources, type WebRuntimeValues } from '../src/web-runtime.ts'
 
 const interfaces = {
   loopback: [{ address: '127.0.0.1', family: 'IPv4', internal: true }],

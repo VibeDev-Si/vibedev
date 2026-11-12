@@ -95,14 +95,18 @@ export function accountViewOf(view: PluginAccountView, attempt?: AccountView['at
 const attemptId = (expiresAt: number): SignInAttemptId => `vibedev-${expiresAt}` as SignInAttemptId
 
 /**
- * Connect the welcome flow to the plugin's account routes.
+ * Connect the welcome flow to the plugin's account routes. They are Host routes, so every request sends `cookie`
+ * explicitly, as the welcome RPC client does; no cookie jar is used (a jar kept one Host cookie per launch, and their
+ * header outgrew the Host's limit).
  * @param origin - Host Web origin.
- * @param send - authenticated fetch (the Electron session's, carrying the Web cookie).
+ * @param cookie - Cookie header returned by `authenticateWebHost` for this Host.
+ * @param send - HTTP client for Host requests.
  * @param options - poll intervals and clock, for tests.
  * @returns the backend, or undefined when the plugin does not serve the main account (absent, disabled, or not primary).
  */
 export async function connectVibeDevAccount(
   origin: string,
+  cookie: string,
   send: (input: string, init?: RequestInit) => Promise<Response>,
   options: {
     readonly pendingMs?: number
@@ -115,7 +119,7 @@ export async function connectVibeDevAccount(
   const url = (path = ''): string => new URL(`${VIBEDEV_ACCOUNT_ROUTE}${path}`, origin).href
   let latestAttempt: SignInAttemptId | undefined
   const read = async (fresh = false): Promise<PluginAccountView> => {
-    const response = await send(url(fresh ? '?fresh=1' : ''), { credentials: 'include', redirect: 'error' })
+    const response = await send(url(fresh ? '?fresh=1' : ''), { redirect: 'error', headers: { cookie } })
     if (!response.ok) throw new Error(`vibedev account: HTTP ${response.status}`)
     const view = pluginAccountView(await response.json())
     latestAttempt = view.attempt?.id
@@ -123,8 +127,8 @@ export async function connectVibeDevAccount(
   }
   const post = async (path: string, body: Record<string, unknown> = {}): Promise<void> => {
     const response = await send(url(path), {
-      method: 'POST', credentials: 'include', redirect: 'error',
-      headers: { 'content-type': 'application/json' }, body: JSON.stringify(body),
+      method: 'POST', redirect: 'error',
+      headers: { 'content-type': 'application/json', cookie }, body: JSON.stringify(body),
     })
     if (!response.ok) throw new Error(`vibedev account: HTTP ${response.status}`)
     await response.body?.cancel()
@@ -135,7 +139,7 @@ export async function connectVibeDevAccount(
   for (let tries = 0; tries < (options.probeTries ?? 3); tries++) {
     if (tries > 0) await new Promise(resolve => setTimeout(resolve, options.probeDelayMs ?? 300))
     let response: Response
-    try { response = await send(url(), { credentials: 'include', redirect: 'error' }) } catch { continue }
+    try { response = await send(url(), { redirect: 'error', headers: { cookie } }) } catch { continue }
     if (!response.ok) { await response.body?.cancel(); continue }
     try { first = pluginAccountView(await response.json()) } catch { return undefined }
     break

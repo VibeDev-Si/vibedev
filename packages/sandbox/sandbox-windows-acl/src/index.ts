@@ -60,7 +60,7 @@ export { AclWriteGrant } from './grant.ts'
 export { AclGrantDeniedError } from './acl.ts'
 export { aclGrantDeniedGuidance } from './grant-guidance.ts'
 export type { AclGrantTarget } from './grant-guidance.ts'
-export { assertTempRootOutsideWorkspace } from './path-boundary.ts'
+export { assertTempRootOutsideWorkspace, isTempRootInsideWorkspace } from './path-boundary.ts'
 export { tempWriteSid, workspaceWriteSid } from './workspace-sid.ts'
 export { ACL_DIAGNOSIS_SKILL, registerAclDiagnosisSkill } from './acl-skill.ts'
 /** Construction options: the workspace/temp allowlists and their distinct SID identities. */

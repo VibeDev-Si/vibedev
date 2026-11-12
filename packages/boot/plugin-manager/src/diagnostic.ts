@@ -58,6 +58,7 @@ const operation: z.ZodType<PluginOperation> = z.discriminatedUnion('phase', [
         'stale-approval': 'stale-approval',
         'incompatible-version': 'incompatible-version',
         'unsupported-platform': 'unsupported-platform',
+        'unexpected-package': 'unexpected-package',
         'operation-error': 'operation-error',
       } satisfies { [K in ManagementError['code']]: K }),
       // VibeDev fork: earlier builds of the fork recorded the refusals of application-owned plugins as

@@ -34,7 +34,6 @@ export const en = {
   quotaTitle: 'No balance available',
   quotaDescription: 'The DeepSeek account has no balance left, so DeepSeek models cannot start a new task. Would you like to top up? You can also top up later in Settings → DeepSeek account.',
   quotaTopUp: 'Top up',
-  bonusNoticeTitle: 'Bonus credited',
 } as const
 /** Account locale keys. */
 export type AccountKey = keyof typeof en
@@ -71,7 +70,6 @@ export const zh: Record<AccountKey, string> = {
   quotaTitle: '当前无可用余额',
   quotaDescription: 'DeepSeek 账号没有可用额度时，无法用 DeepSeek 的模型开始新的任务，是否前往充值？或者可以稍后前往 设置 → DeepSeek 账号 进行充值。',
   quotaTopUp: '去充值',
-  bonusNoticeTitle: '赠金已到账',
 }
 
 /** Japanese copy, checked against the English keys. */
@@ -135,7 +133,6 @@ export const ja = {
   'quotaTitle': '残高がありません',
   'quotaDescription': 'DeepSeek アカウントの残高がないため、DeepSeek のモデルで新しいタスクを開始できません。チャージしますか？後から設定 → DeepSeek アカウントでチャージすることもできます。',
   'quotaTopUp': 'チャージ',
-  'bonusNoticeTitle': 'ボーナスが付与されました',
 } satisfies Record<keyof typeof en, string>
 
 /** Spanish dictionary, checked against the English keys. */
@@ -171,7 +168,6 @@ export const es = {
   quotaTitle: 'No hay saldo disponible',
   quotaDescription: 'La cuenta DeepSeek no tiene saldo disponible, así que los modelos de DeepSeek no pueden iniciar una nueva tarea. ¿Quieres recargar? También puedes recargar más tarde en Configuración → Cuenta DeepSeek.',
   quotaTopUp: 'Recargar',
-  bonusNoticeTitle: 'Bono acreditado',
 } satisfies Record<keyof typeof en, string>
 
 /** French dictionary, checked against the English keys. */
@@ -207,7 +203,6 @@ export const fr = {
   quotaTitle: 'Aucun solde disponible',
   quotaDescription: "Le compte DeepSeek n'a plus de solde disponible, les modèles DeepSeek ne peuvent donc pas démarrer de nouvelle tâche. Souhaitez-vous recharger ? Vous pouvez également recharger plus tard dans Paramètres → Compte DeepSeek.",
   quotaTopUp: 'Recharger',
-  bonusNoticeTitle: 'Bonus crédité',
 } satisfies Record<keyof typeof en, string>
 
 /** German dictionary, checked against the English keys. */
@@ -243,7 +238,6 @@ export const de = {
   quotaTitle: 'Kein Guthaben verfügbar',
   quotaDescription: 'Das DeepSeek-Konto hat kein Guthaben mehr, daher können DeepSeek-Modelle keine neue Aufgabe starten. Möchten Sie aufladen? Sie können das Guthaben auch später unter Einstellungen → DeepSeek-Konto aufladen.',
   quotaTopUp: 'Auffüllen',
-  bonusNoticeTitle: 'Bonus gutgeschrieben',
 } satisfies Record<keyof typeof en, string>
 
 /** Russian dictionary, checked against the English keys. */
@@ -279,7 +273,6 @@ export const ru = {
   quotaTitle: 'Нет доступного баланса',
   quotaDescription: 'На аккаунте DeepSeek не осталось баланса, поэтому модели DeepSeek не могут запустить новую задачу. Хотите пополнить счет? Вы также можете пополнить счет позже в «Настройки» → «Аккаунт DeepSeek».',
   quotaTopUp: 'Пополнить',
-  bonusNoticeTitle: 'Бонус начислен',
 } satisfies Record<keyof typeof en, string>
 
 /** Portuguese dictionary, checked against the English keys. */
@@ -315,5 +308,4 @@ export const pt = {
   quotaTitle: 'Nenhum saldo disponível',
   quotaDescription: 'A conta DeepSeek não tem saldo disponível, então os modelos DeepSeek não podem iniciar uma nova tarefa. Você gostaria de recarregar? Você também pode recarregar mais tarde em Configurações → Conta DeepSeek.',
   quotaTopUp: 'Recarregar',
-  bonusNoticeTitle: 'Bônus creditado',
 } satisfies Record<keyof typeof en, string>
