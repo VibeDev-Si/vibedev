@@ -9,7 +9,7 @@ English | [中文](README.zh.md)
 
 ## Summary
 
-This bundle follows `dsh-web-app`: it disables DeepSeek product analytics and branding, loads the VibeDev browser brand, turns on Discover with VibeDev's plugin index, places the DeepSeek account in the secondary sidebar entry and configures the Web server.
+This bundle follows `dsh-web-app`: it disables DeepSeek product analytics, branding and account notices, loads the VibeDev browser brand, turns on Discover with VibeDev's plugin index, places the DeepSeek account in the secondary sidebar entry and configures the Web server.
 
 ## Table of Contents
 

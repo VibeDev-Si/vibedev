@@ -49,6 +49,7 @@ export const PRODUCT_PACKAGE_POLICY: Readonly<Record<string, ProductPackagePolic
   'packages/client/ui-dockkit': { category: 'web-distribution', reason: 'Layout library bundled into the Web distribution.' },
   'packages/util/package-manifest': { category: 'declarations', reason: 'Shared package metadata declarations have no runtime mount.' },
   // VibeDev fork: upstream product defaults that @vibedev/dsh-web-defaults turns off (FORK-DELTA "VibeDev packages").
+  'packages/client/ui-account-notifications': { category: 'optional', reason: 'DeepSeek account notices and product announcements; VibeDev shows none of them.' },
   'packages/client/ui-brand-official': { category: 'optional', reason: 'DeepSeek brand slots; VibeDev shows its own brand instead.' },
   'packages/client/ui-settings-session-log': { category: 'optional', reason: 'Session-log upload toggle; VibeDev uploads no session logs.' },
   'packages/host/product-telemetry-otel': { category: 'optional', reason: 'Product analytics to DeepSeek; VibeDev sends none.' },

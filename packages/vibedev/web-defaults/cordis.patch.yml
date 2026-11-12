@@ -20,6 +20,12 @@
 - id: ui-brand-official
   disabled: true
 
+# DeepSeek's account notices are off. The channel also carries DeepSeek's own product
+# announcements, and it reports to DeepSeek when a notice is shown, opened or dismissed.
+# VibeDev's messages come from the VibeDev account plugin.
+- id: ui-account-notifications
+  disabled: true
+
 # The DeepSeek account is the second account (the VibeDev account plugin, inserted by
 # @vibedev/dsh-defaults, is the main one): its entry moves up into the sidebar
 # foot's action row, leaving the bottom row to the VibeDev account, and the

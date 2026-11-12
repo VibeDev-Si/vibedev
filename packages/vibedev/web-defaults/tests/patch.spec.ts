@@ -64,9 +64,11 @@ describe('VibeDev Web defaults bundle', () => {
     expect(manifest.dsh?.bundle?.patch).toBe('./cordis.patch.yml')
   })
 
-  it('disables DeepSeek analytics, the session-log upload toggle, and the official brand', () => {
+  it('disables DeepSeek analytics, the session-log upload toggle, the official brand, and DeepSeek account notices', () => {
     expect(targeted.filter(row => row.disabled === true).map(row => row.id)).toEqual([
       'desktop-product-telemetry', 'product-analytics', 'ui-settings-session-log', 'ui-brand-official',
+      // DeepSeek's notice channel carries its own product announcements and reports what a person does with them.
+      'ui-account-notifications',
     ])
   })
 

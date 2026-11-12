@@ -9,7 +9,7 @@ kind: "package-bundle"
 
 ## 概述
 
-本 bundle 在 `dsh-web-app` 之后加载，停用 DeepSeek 产品分析和品牌，加载 VibeDev 浏览器品牌，用 VibeDev 插件索引开启「发现」，把 DeepSeek 账号放在侧边栏副账号入口，并配置 Web 服务。
+本 bundle 在 `dsh-web-app` 之后加载，停用 DeepSeek 产品分析、品牌和账号通知，加载 VibeDev 浏览器品牌，用 VibeDev 插件索引开启「发现」，把 DeepSeek 账号放在侧边栏副账号入口，并配置 Web 服务。
 
 ## 目录
 
