@@ -54,6 +54,12 @@ export interface PackageOperationOptions {
   idleTimeoutMs?: number
   /** Bound on the pre-install registry lookup, in milliseconds; without one a fixed bound applies. */
   lookupTimeoutMs?: number
+  /**
+   * The bundle package and manifest version the run must install. A run that leaves this package missing, at another
+   * version, or without a bundle declaration or bundle patches that load, or that adds or changes another direct
+   * dependency, is undone like a compatibility rejection after it.
+   */
+  expected?: { readonly name: string; readonly version: string }
 }
 
 /** Resolve relative package specs against the caller's directory.
@@ -380,7 +386,8 @@ async function refuseRecordedRun(dir: string, active: string, options: PackageOp
  * the entry it would hide), and a refusal that the fold answered is retried once
  * with the same command from the same files. The retry is a whole operation: its
  * own pre-install compatibility check, output bounds, cancellation, post-install
- * checks and bundle reconciliation. A run that fails again reports that failure.
+ * checks, `expected` check and bundle reconciliation. A run that fails again reports
+ * that failure.
  *
  * Nothing here reads or writes a profile file before {@link activeRecordedRun}
  * has established that no earlier run is still rewriting them: a run recorded by
@@ -390,6 +397,7 @@ async function refuseRecordedRun(dir: string, active: string, options: PackageOp
  * @param args Pnpm arguments, before relative path anchoring.
  * @param options Output, activation and cancellation policy.
  * @returns The last run's exit status, whether the silence bound stopped it, and its diagnostic path.
+ * A compatibility or `expected` denial returns exit code 1 and names what it refused.
  */
 export async function runProfilePnpm(
   context: PackageOperationContext, args: readonly string[], options: PackageOperationOptions,
@@ -424,9 +432,11 @@ interface PnpmAttempt {
 }
 
 /** Execute pnpm once inside a profile whose caller has already established that no earlier run is writing.
- * Newly installed or updated direct dependencies are checked even when activation is disabled;
- * an untouched dependency never blocks an unrelated operation and stays denied at startup.
- * Compatibility denial restores the profile manifest and lockfile, but leaves downloaded modules on disk.
+ * Newly installed or updated direct dependencies are checked even when activation is disabled. With `expected`, each
+ * of them must be the expected package, which must be installed at its version with a bundle declaration. Any other
+ * untouched dependency never blocks an unrelated operation and stays denied at startup.
+ * A denial before pnpm runs changes nothing; one after it restores the profile manifest and lockfile and reinstalls
+ * the restored lockfile, while downloaded files stay in the pnpm store.
  * The release-age exemptions are folded immediately before pnpm starts and again once it has exited,
  * so a run that never starts (a refused compatibility preflight, a caller that already withdrew)
  * leaves the profile's policy exactly as its author wrote it.
@@ -435,7 +445,8 @@ interface PnpmAttempt {
  * @param options Output, activation and cancellation policy.
  * @param savedFiles The profile files a run may rewrite, as the caller read them while the profile was quiescent.
  * @returns Exit status, whether the silence bound stopped the run, the diagnostic path, and whether the fold rewrote the settings.
- * A compatibility denial returns exit code 1. Service output is bounded; CLI output uses inherited descriptors.
+ * A compatibility or `expected` denial returns exit code 1 and names what it refused.
+ * Service output is bounded; CLI output uses inherited descriptors.
  * Unsupported Host activation returns exit code 1 with named diagnostics; installed dependencies remain,
  * and no bundle selection changes are saved. Other reconciliation or filesystem errors reject.
  * The diagnostic file is closed on return or rejection, including preparation and spawn failures.
@@ -466,6 +477,14 @@ async function runProfilePnpmOnce(
   const restore = (): Promise<void> => restoreProfileFiles(savedFiles)
   /** Packages a compatibility check refused; callers render them for their own surface. */
   const incompatible: IncompatiblePlugin[] = []
+  /** Why the post-install check undoes a successful run. */
+  const warnings: string[] = []
+  /** What `options.expected` found wrong with the run, `unexpected-package` taking precedence. */
+  let unmet: PackageResult['unmet']
+  const fail = (code: NonNullable<PackageResult['unmet']>, warning: string): void => {
+    if (unmet !== 'unexpected-package') unmet = code
+    warnings.push(warning)
+  }
   const rejected = async (warnings: readonly string[], restoration: string): Promise<PackageResult> => {
     const diagnostic = `\ndsh: installation rejected: ${warnings.join('\n')}\ndsh: ${restoration}.\n`
     await log.write(diagnostic)
@@ -619,7 +638,8 @@ async function runProfilePnpmOnce(
     // A terminated run's exit status says nothing about what it wrote, so it never reconciles the selection.
     if (exitCode === 0 && !control.stalled) {
       const after = readProfileManifest('dsh', dir)
-      const warnings: string[] = []
+      const { expected } = options
+      let seen = false
       for (const [name, spec] of Object.entries(directDependencies(after))) {
         const packageDir = join(dir, 'node_modules', name)
         const installed = optionalFile(join(packageDir, 'package.json'))
@@ -630,6 +650,18 @@ async function runProfilePnpmOnce(
         const issues: IncompatiblePlugin[] = []
         try {
           const manifest = readProfileManifest('dsh', packageDir)
+          const installedAs = `${name}@${String(manifest.version)}`
+          const wanted = expected === undefined ? undefined : `${expected.name}@${expected.version}`
+          // The expected package is checked even when the run left it as it was, as adding its saved spec again does.
+          if (name === expected?.name) {
+            seen = true
+            if (installedAs !== wanted) fail('unexpected-package', `${installedAs} is installed where ${String(wanted)} was expected`)
+            else if (manifest.dsh?.bundle === undefined) fail('not-bundle', `${installedAs} declares no bundle`)
+            // The caller loads these patches next; one that cannot load is refused here, while its modules can go back.
+            else for (const file of bundlePatchPaths(packageDir, manifest.dsh.bundle)) loadOverlayPatches('dsh', file)
+          } else if (wanted !== undefined && !untouched) {
+            fail('unexpected-package', `${installedAs} is installed where ${wanted} was expected`)
+          }
           for (const candidate of [manifest, ...bundleComponentManifests(manifest, packageDir, context.installAnchor)]) {
             const issue = evaluatePluginCompatibility(candidate, readProfileVersionExemptions(dir))
             if (issue !== undefined && !issue.exempted) {
@@ -651,6 +683,7 @@ async function runProfilePnpmOnce(
           options.onOutput?.(notice, 'stderr')
         }
       }
+      if (expected !== undefined && !seen) fail('unexpected-package', `${expected.name}@${expected.version} is not installed`)
       if (warnings.length > 0) {
         // A bundle component's requirements need installed contents, so this rejection lands after pnpm
         // replaced the tree: restore the files, then reinstall the restored lockfile so the version
@@ -698,6 +731,7 @@ async function runProfilePnpmOnce(
     result: {
       exitCode, output: output.toString('utf8'), truncated, logPath,
       ...control.stalled ? { timedOut: true } : {}, ...incompatible.length > 0 ? { incompatible } : {},
+      ...unmet === undefined ? {} : { unmet },
     },
     folded,
   }

@@ -65,6 +65,8 @@ function createProductApi(): DshDesktopProductApi {
       },
     },
     updates: {
+      // VibeDev fork: no `channels`. Settings offers its Stable/Nightly row only for a carrier that has them, and
+      // VibeDev publishes one update feed, so choosing the other would end the application's updates.
       status: () => ipcRenderer.invoke(DESKTOP_IPC.updatesStatus) as Promise<DesktopUpdatePresentation>,
       open: () => ipcRenderer.invoke(DESKTOP_IPC.updatesOpen) as Promise<void>,
       subscribe(listener) {

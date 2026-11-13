@@ -26,7 +26,7 @@ import type {} from '@deepseek-ai/dsh-plugin-manager/types'
 import { PluginManagerPage } from './PluginManagerPage.tsx'
 import { createPluginHeaderRef } from './header-scroll.ts'
 import { PluginRefreshToast, type PluginRefreshToastFace } from './PluginRefreshToast.tsx'
-import { PluginsPanelIcon } from './PluginsPanelIcon.tsx'
+import { PluginsPanelIcon, type PluginsPanelIconFace } from './PluginsPanelIcon.tsx'
 import { configLedgerSource } from './config-ledger.ts'
 import { tabLedgerSource } from './tab-ledger.ts'
 import { PluginManagerController } from './manager-store.ts'
@@ -71,7 +71,7 @@ export type { ConfigLedger, OfficialItem } from './config-ledger.ts'
 export type { PluginManagerFace } from './manager-store.ts'
 export type { PluginManagerLocaleKey } from './locales.ts'
 export type {
-  ConfigPageForm, PluginActivationOwnerProps, PluginAddActionsProps, PluginTabInstall, PluginTabProps,
+  ConfigPageForm, PluginActivationOwnerProps, PluginAddActionsProps, PluginTabInstall, PluginTabProps, PluginTabUpdate,
   PluginConfigViewProps, PluginDetailProps, PluginPackageRef, PluginRowRef, PluginsSubject,
 } from './slot-contract.ts'
 
@@ -87,6 +87,21 @@ export const NS = 'pluginManager'
 
 /** The id shared by the sidebar entry and the main panel it opens. */
 export const PANEL_ID = 'plugins' as MainPanelId
+
+/**
+ * VibeDev fork: how long after the entry appears the first update check waits. The check reads the profile and asks
+ * the registry about each registry plugin, so it stays out of the application's start.
+ */
+export const UPDATE_CHECK_DELAY_MS = 20_000
+
+/**
+ * VibeDev fork: how long a check that could not finish waits before it is tried again. An application that starts at
+ * sign-in often has no network yet when the first check runs.
+ */
+export const UPDATE_CHECK_RETRY_MS = 5 * 60_000
+
+/** VibeDev fork: how many update checks one entry starts at most, the first one included. */
+export const UPDATE_CHECK_ATTEMPTS = 3
 
 /** Services required by the sidebar registration, the Remote methods, and access; the inventory says whether the Host manages a profile. */
 export const inject = ['slots', 'locale', 'remote', 'remote.pluginManager', 'remote.pluginInventory', 'remote.pluginRegistryProbe', 'configForms', 'layout', 'remoteAccess']
@@ -178,12 +193,31 @@ export function apply(ctx: ClientContext): void {
       })
       yield () => { void disposeNavigation() }
     })
+    // VibeDev fork: the entry marks available updates, so someone who never opens the page still learns of one. One
+    // check runs a while after the entry appears, and again a few times while it cannot finish; the page's own checks
+    // keep the count current afterwards.
+    const updates = controller.observeUpdates()
+    let nextCheck: ReturnType<typeof setTimeout> | undefined
+    let stopped = false
+    const scheduleCheck = (attempt: number): void => {
+      nextCheck = setTimeout(() => {
+        void controller.checkUpdatesInBackground().then((complete) => {
+          if (!complete && !stopped && attempt < UPDATE_CHECK_ATTEMPTS) scheduleCheck(attempt + 1)
+        })
+      }, attempt === 1 ? UPDATE_CHECK_DELAY_MS : UPDATE_CHECK_RETRY_MS)
+    }
+    scheduleCheck(1)
+    yield () => {
+      stopped = true
+      clearTimeout(nextCheck)
+    }
     yield ctx.slots.inject('sidebar.panellist', () => ctx.slots.register({
       name: 'sidebar.panellist',
       id: PANEL_ID,
       order: 0,
       label: () => t('panel'),
       locale: NS,
+      inject: (): PluginsPanelIconFace => ({ hooks: { updates } }),
     }, PluginsPanelIcon))
   })
 }

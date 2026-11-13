@@ -9,7 +9,7 @@ English | [中文](README.zh.md)
 
 ## Summary
 
-This bundle follows `dsh-web-app`: it disables DeepSeek product analytics and branding, loads the VibeDev browser brand, builds in the VibeDev Ecosystem, turns on Discover with VibeDev's plugin index, places the DeepSeek account in the secondary sidebar entry and configures the Web server.
+This bundle follows `dsh-web-app`: it disables DeepSeek product analytics, branding and account notices, loads the VibeDev browser brand, turns on Discover with VibeDev's plugin index, places the DeepSeek account in the secondary sidebar entry and configures the Web server.
 
 ## Table of Contents
 
@@ -25,7 +25,7 @@ This bundle follows `dsh-web-app`: it disables DeepSeek product analytics and br
 
 [cordis.patch.yml](cordis.patch.yml) owns the complete patched rows, including the Web persona and current-profile plugin installation guidance.
 
-The VibeDev Ecosystem (`@vibedev-si/dsh-ecosystem`, pinned exactly here and in the CLI install anchor) is inserted with its own row id `vibedev-center` and `config: { official: true }`. It contributes Plugins to the account plugin's single VibeDev entry, shares its sign-in state and reports available updates there. The Desktop Host declares both plugins application-owned: they cannot be switched off or uninstalled, but a newer compatible profile copy can update either one, and removing that copy restores the shipped version after a restart. Only one copy of each plugin runs.
+This bundle inserts no row for the VibeDev Ecosystem (`@vibedev-si/dsh-ecosystem`), which VibeDev no longer ships; plugins are found and installed through Discover. A profile that installed the ecosystem itself and runs it keeps it as an ordinary plugin with its own row and sidebar entry, and can uninstall it on the Plugins page. A copy a profile holds but does not run, as an update of the built-in ecosystem left it, is cleaned up once: it is uninstalled the first time the desktop app starts in a release without the ecosystem. A copy installed and switched off after that stays. The Desktop Host declares one plugin application-owned, the account plugin from `@vibedev/dsh-defaults`: it cannot be switched off or uninstalled, but a newer compatible profile copy can update it, and removing that copy restores the shipped version after a restart. Only one copy of it runs.
 
 The package module itself is the row `vibedev-web-runtime`: dsh-v0.2.1-alpha.2 replaced the `webRuntime` service with `webStartup`, and plugins written for earlier releases (the media viewer, Better Sidebar) inject `webRuntime`. The row provides it as alpha.1 did, from the bind host and the `--trusted-host` values.
 

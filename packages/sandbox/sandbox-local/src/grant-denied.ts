@@ -16,7 +16,7 @@ export const SANDBOX_GRANT_DENIED = 'SANDBOX_GRANT_DENIED'
  * workspace root is unchanged and a refused private temp directory is removed. The message is the windows-acl
  * guidance (`aclGrantDeniedGuidance`): the folder, why the user's rights block the grant, and the fixes in order.
  * The provider holds no state for the refused grant, so a later call grants again and succeeds once the folder's
- * permissions allow it. Every other grant failure keeps its own error.
+ * permissions allow it. Every other grant failure, and a refusal whose cleanup failed too, is a `SandboxPreparationError`.
  */
 export class SandboxGrantDeniedError extends HarnessError {
   /** The refused directory and the directory a fix addresses. */
@@ -34,11 +34,12 @@ export class SandboxGrantDeniedError extends HarnessError {
 }
 
 /**
- * Raise Windows' access-denied refusal of a write grant as {@link SandboxGrantDeniedError}.
+ * Read Windows' access-denied refusal of a write grant as {@link SandboxGrantDeniedError}.
  * @param error - the failure of the grant on `target.path`.
  * @param target - the directory the grant targeted and the directory a fix addresses.
- * @returns the typed error for an access-denied refusal, or `error` itself for every other failure.
+ * @returns the typed error for an access-denied refusal; `undefined` for every other failure, which the caller
+ *   reports as a preparation failure.
  */
-export function grantFailure(error: unknown, target: AclGrantTarget): unknown {
-  return error instanceof AclGrantDeniedError ? new SandboxGrantDeniedError(target, error) : error
+export function grantDenied(error: unknown, target: AclGrantTarget): SandboxGrantDeniedError | undefined {
+  return error instanceof AclGrantDeniedError ? new SandboxGrantDeniedError(target, error) : undefined
 }

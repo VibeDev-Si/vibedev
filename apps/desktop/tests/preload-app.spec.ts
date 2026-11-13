@@ -292,3 +292,15 @@ const imageProtocol = (value: import('../src/ipc.ts').DshDesktopProductApi['file
 const imageProtocolBack = (value: DesktopFileDrag): import('../src/ipc.ts').DshDesktopProductApi['fileDrag'] => value
 void imageProtocol
 void imageProtocolBack
+
+
+it('offers no update channel choice, because VibeDev publishes one update feed (VibeDev fork)', async () => {
+  vi.stubGlobal('location', new URL('dsh-app://app/index.html'))
+  await import('../src/preload-app.ts')
+  const api = electron.contextBridge.exposeInMainWorld.mock.calls.find(([name]) => name === 'dshDesktop')?.[1] as DshDesktopProductApi
+  // Settings shows its channel row only for a carrier that offers channels. A person who chose the feed VibeDev never
+  // publishes would get no further update.
+  expect(api.updates).not.toHaveProperty('channels')
+  expect(Object.keys(api.updates).sort()).toEqual(['open', 'status', 'subscribe'])
+  expect(electron.ipcRenderer.on.mock.calls.some(([channel]) => channel === DESKTOP_IPC.updatesChannelChanged)).toBe(false)
+})

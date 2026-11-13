@@ -3,6 +3,7 @@
  * official bundle the installation offers, before it is installed, from the npm file CDNs at its offered version. Reads
  * keep no state; an image request resolves its bundle and document again.
  */
+import { join } from 'node:path'
 import semver from 'semver'
 import { resolveBundleDir } from '@deepseek-ai/dsh-app-boot'
 import type { ProfileContext } from '@deepseek-ai/dsh-app-boot'
@@ -26,6 +27,20 @@ export interface BundleDetailOptions {
 }
 
 /**
+ * The directory of the copy a profile runs: an application-owned package's own profile copy when the profile selected
+ * it (strictly newer than the shipped copy and compatible; see `applicationCopyOf`), otherwise the installation-first
+ * resolution every other bundle uses. `listBundles()` reports the selected copy's version, so its document must come
+ * from the same copy.
+ * @param bundle - the bundle as `listBundles()` reports it.
+ * @param profile - the profile whose copy is read.
+ * @returns the bundle's absolute directory.
+ */
+function bundleDirOf(bundle: BundleInfo, profile: ProfileContext): string {
+  if (bundle.application?.selected === 'profile') return join(profile.dir, 'node_modules', bundle.name)
+  return resolveBundleDir('dsh', bundle.name, profile.installAnchor, profile.dir)
+}
+
+/**
  * The files of a listed bundle: its directory when its files can be read, otherwise its offered npm version.
  * @param bundle - the bundle as `listBundles()` reports it.
  * @param preferred - npm file CDNs to ask first for an offered version; see `npmFileSourceOrder`.
@@ -37,7 +52,7 @@ function filesOf(bundle: BundleInfo, preferred: readonly string[], options: Bund
   if (bundle.availability !== 'missing') {
     let dir: string
     try {
-      dir = resolveBundleDir('dsh', bundle.name, options.profile.installAnchor, options.profile.dir)
+      dir = bundleDirOf(bundle, options.profile)
     } catch (error) {
       throw new RemoteError('plugin-manager/unknown-bundle', (error as Error).message, { name: bundle.name }, { cause: error })
     }

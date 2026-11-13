@@ -33,12 +33,13 @@ import type {
   RestartReason,
 } from '@deepseek-ai/dsh-api-remotes/client'
 import { normalizeRegistry, NPMMIRROR_REGISTRY, OFFICIAL_NPM_REGISTRY, REGISTRY_URL } from '@deepseek-ai/dsh-plugin-manager/registry'
+import { HIDDEN_BUNDLES } from '@deepseek-ai/dsh-official-bundles'
 import { createSnapshotStore, type SnapshotStore } from '@deepseek-ai/dsh-client-store'
 import type { HostObservable } from '@deepseek-ai/dsh-client-ui-slots'
 import type { LocalizedText, PluginLocalizedMeta } from '@deepseek-ai/dsh-package-manifest'
 import type { SettingsDescribeFace, ConfigForms } from '@deepseek-ai/dsh-client-ui-settings/client'
 import type { ConfigLedger } from './config-ledger.ts'
-import type { PluginTabInstall } from './slot-contract.ts'
+import type { PluginTabInstall, PluginTabUpdate } from './slot-contract.ts'
 import type { PluginTab } from './tab-ledger.ts'
 import { shortName } from './presentation.ts'
 import { BundleDetailController, type BundleDetailsState } from './detail-store.ts'
@@ -127,8 +128,8 @@ export interface PackageView {
   readonly optional: boolean
   /** Whether the Host removes the bundle: a profile dependency, or a selection that neither the profile nor the installation holds. */
   readonly removable: boolean
-  /** Whether the Host lists and installs newer registry versions of the bundle. */
-  readonly updatable: boolean
+  /** How the Host updates the bundle: `registry` lists and installs newer registry versions; `git` installs a Git spec a tab names. */
+  readonly update?: BundleInfo['update']
   /**
    * Whether the bundle is in the profile's layer list; a built-in plugin (`applicationOwned`) also counts as on while
    * one of its rows runs, since the application's own layers run it.
@@ -375,13 +376,34 @@ export function installable(version: PluginVersion): boolean {
   return version.bundle && version.incompatible === undefined
 }
 
+/**
+ * VibeDev fork: how many packages a finished version check offers an update for, among the packages the Plugins page
+ * has a page for. A check still in flight, a refused one, and a package the page leaves out count nothing, so the
+ * number never announces an update the person cannot reach.
+ * @param state - the manager's snapshot.
+ * @returns the number of packages with an update on offer.
+ */
+export function availableUpdates(state: Pick<PluginManagerState, 'packages' | 'versions'>): number {
+  return state.packages.filter((pkg) => {
+    const check = state.versions[pkg.name]
+    return pkg.update === 'registry' && !HIDDEN_BUNDLES.has(pkg.name) && check?.phase === 'done' && updateCandidate(check.list) !== undefined
+  }).length
+}
+
+/**
+ * Where an update's target comes from: the registry that listed it, which the Host checks and installs it from, or
+ * the pinned Git spec a Discover entry names.
+ */
+export type UpdateSource =
+  | { readonly kind: 'registry'; readonly registry: Registry }
+  | { readonly kind: 'git'; readonly spec: string }
+
 /** One update from its confirmation to its outcome. */
 export interface UpdateState {
   readonly packageName: string
   readonly from: string
   readonly to: string
-  /** The registry that listed the target; the Host checks and installs it there. */
-  readonly registry: Registry
+  readonly source: UpdateSource
   readonly phase: 'confirm' | 'running' | 'done'
   /** The steps the Host announced, in order; the last one runs while the update does. */
   readonly steps: readonly PluginUpdateStep[]
@@ -445,7 +467,7 @@ export interface PluginManagerFace {
   detailImage: BundleDetailController['image']
   /** Read the Host once the tab first renders. */
   ensure: () => void
-  /** Read the Host again, then check every updatable package for newer versions. */
+  /** Read the Host again, then check every registry package for newer versions. */
   refresh: () => void
   openInstall: () => void
   /**
@@ -495,12 +517,18 @@ export interface PluginManagerFace {
   /** Switch one of a bundle's rows on or off in the profile's user layer. */
   setRowEnabled: (entryId: PluginEntryId, enabled: boolean) => void
   dismissNotice: () => void
-  /** Ask the Host for an updatable package's newer versions, again when asked again. */
+  /** Ask the Host for a registry package's newer versions, again when asked again. */
   checkVersions: (packageName: string) => void
   /** Check a package's versions once: a package already checked or being checked is left as it is. */
   ensureVersions: (packageName: string) => void
   /** Ask before replacing a package's installed version with a listed newer one. */
   openUpdate: (packageName: string, version: string) => void
+  /**
+   * Ask before replacing a Git copy with a newer Git version another tab names, such as a Discover entry, from the
+   * version the list holds; ignored unless the list holds the package as a Git copy, and while an update runs.
+   * @param target - the package, the target version, and its Git spec.
+   */
+  openGitUpdate: (target: PluginTabUpdate) => void
   /** Start the confirmed update. */
   runUpdate: () => void
   /** Leave the confirmation or the outcome; a running update keeps its dialog. */
@@ -598,7 +626,7 @@ export function packageView(bundle: BundleInfo, plugins: readonly PluginInfo[]):
     ...bundle.listedByDefault === undefined ? {} : { listedByDefault: bundle.listedByDefault },
     optional: bundle.optional,
     removable: bundle.removable,
-    updatable: bundle.updatable,
+    ...bundle.update === undefined ? {} : { update: bundle.update },
     enabled: bundle.enabled || (bundle.applicationOwned === true && rows.some(row => row.enabled)),
     rows,
     ...bundle.version === undefined ? {} : { version: bundle.version },
@@ -690,6 +718,10 @@ export class PluginManagerController {
   private disposed = false
   /** A successful managed-profile read remains usable even when it returned no bundles. */
   private hasCachedInventory = false
+  /** VibeDev fork: whether the page asked for the profile. Until it does, a failed background read is not its to show. */
+  private pageAsked = false
+  /** VibeDev fork: packages whose running check the background started and the page has not asked about since. */
+  private readonly backgroundChecks = new Set<string>()
   private pendingConfirm: (() => Promise<void>) | undefined
   /** Cancels the check the dialog has in flight. */
   private inspectAbort: AbortController | undefined
@@ -743,6 +775,98 @@ export class PluginManagerController {
     }
   }
 
+  /**
+   * VibeDev fork: observe how many packages have an update on offer, independently of the page's lifetime, for the
+   * sidebar entry's mark.
+   * @returns A read-only count; a subscriber hears only a change of the number, not every change of the page's state.
+   */
+  observeUpdates(): HostObservable<number> {
+    return {
+      getSnapshot: () => availableUpdates(this.getSnapshot()),
+      subscribe: (listener) => {
+        let last = availableUpdates(this.getSnapshot())
+        return this.store.subscribe(() => {
+          const next = availableUpdates(this.getSnapshot())
+          if (next === last) return
+          last = next
+          listener()
+        })
+      },
+    }
+  }
+
+  /**
+   * VibeDev fork: read the profile and check every registry package not checked yet, without the refresh spinner
+   * and without a notice, so the sidebar entry can mark an update before the page is ever opened. The page's own
+   * check of a package it opens is unaffected: a package already checked or being checked is left as it is.
+   *
+   * A background check leaves no failure behind for a page that was not open. A profile read that did not end ready
+   * is undone, so the page reads the profile itself when it opens, and a check the registry refused is forgotten, so
+   * the page checks that package itself. A failure the page asked about meanwhile stays, for the page to show.
+   * @returns Whether nothing is left to try: every registry package has an answer, or the Host manages no profile.
+   * False asks the caller to run the check again later.
+   */
+  async checkUpdatesInBackground(): Promise<boolean> {
+    if (this.disposed) return true
+    try {
+      // A profile the page already read is not read again behind its back; a read in flight is awaited as it is.
+      const status = this.getSnapshot().status
+      if (status === 'idle' || status === 'error') await this.load()
+      else if (this.inFlight !== undefined) await this.inFlight
+    } catch (_error) {
+      this.failUnfinishedRead()
+    }
+    const read = this.backgroundRead()
+    if (read !== 'ready') return read === 'nothing-to-check'
+    let complete = true
+    for (const pkg of this.getSnapshot().packages.filter(item => item.update === 'registry')) {
+      if (this.getSnapshot().versions[pkg.name] !== undefined) continue
+      try {
+        // A disposed controller's checkVersions returns at once, so the loop needs no check of its own.
+        await this.checkVersions(pkg.name, true)
+      } catch (_error) {
+        // The transport threw before an answer; the unfinished check is forgotten below.
+      }
+      if (!this.keepBackgroundCheck(pkg.name)) complete = false
+    }
+    return complete
+  }
+
+  /** VibeDev fork: a transport that threw left the read unfinished; it is the failed read a manual refresh reports. */
+  private failUnfinishedRead(): void {
+    if (!this.disposed && this.getSnapshot().status === 'loading') this.patch({ status: 'error' })
+  }
+
+  /**
+   * VibeDev fork: what a background profile read ended as. A read that failed before the page ever asked for the
+   * profile is undone, so the page opens on an unread profile and reads it with its own skeleton and its own failure.
+   * Once the page asked, the error stays for it to show with its Retry.
+   */
+  private backgroundRead(): 'ready' | 'nothing-to-check' | 'failed' {
+    const status = this.getSnapshot().status
+    if (this.disposed || status === 'unavailable') return 'nothing-to-check'
+    if (status === 'ready') return 'ready'
+    if (!this.pageAsked) this.patch({ status: 'idle' })
+    return 'failed'
+  }
+
+  /**
+   * VibeDev fork: keep a background check that got an answer. One the registry refused is forgotten, as if it was
+   * never asked, so neither the list toolbar nor the plugin's page shows a failure nobody asked for; unless the page
+   * asked about the package while the check ran, which makes the refusal the page's to show, with its Retry. A check
+   * that never finished is forgotten either way, since nothing is running it any more.
+   * @param packageName - the package just checked.
+   * @returns Whether the package has an answer that offers or rules out an update.
+   */
+  private keepBackgroundCheck(packageName: string): boolean {
+    const owned = this.backgroundChecks.delete(packageName)
+    const { [packageName]: check, ...versions } = this.getSnapshot().versions
+    if (check?.phase === 'done' && check.list.status !== 'refused') return true
+    const shown = !owned && check?.phase === 'done'
+    if (!shown && check !== undefined && !this.disposed) this.patch({ versions })
+    return false
+  }
+
   /** Stop publishing and drop every late settlement. */
   dispose(): void {
     this.disposed = true
@@ -773,7 +897,11 @@ export class PluginManagerController {
       retryDetail: (name, version, language, fromNpm) => { details.retry(name, version, language, fromNpm) },
       detailImage: (name, document, destination, fromNpm) => details.image(name, document, destination, fromNpm),
       configForm: id => this.ctx.configForms.get(id),
-      ensure: () => { if (this.getSnapshot().status === 'idle') void this.load() },
+      ensure: () => {
+        // VibeDev fork: from here a failed read is the page's to show; see `backgroundRead`.
+        this.pageAsked = true
+        if (this.getSnapshot().status === 'idle') void this.load()
+      },
       refresh: () => { void this.refresh() },
       openInstall: () => {
         this.ctx.get('productAnalytics')?.track('plugin_add_button_click', {})
@@ -905,14 +1033,20 @@ export class PluginManagerController {
       dismissNotice: () => { this.patch({ notice: null }) },
       checkVersions: (packageName) => { void this.checkVersions(packageName) },
       ensureVersions: (packageName) => {
+        // VibeDev fork: a check the background is running for this package is now the page's to show.
+        this.backgroundChecks.delete(packageName)
         if (this.getSnapshot().versions[packageName] === undefined) void this.checkVersions(packageName)
       },
       openUpdate: (packageName, version) => {
         const check = this.getSnapshot().versions[packageName]
         if (this.getSnapshot().update?.phase === 'running' || check?.phase !== 'done' || check.list.status !== 'listed') return
-        this.patch({ update: {
-          packageName, from: check.list.installed, to: version, registry: check.list.registry, phase: 'confirm', steps: [], result: null, outputOpen: false,
-        } })
+        this.openUpdateDialog(packageName, check.list.installed, version, { kind: 'registry', registry: check.list.registry })
+      },
+      openGitUpdate: ({ packageName, version, spec }) => {
+        const { packages, update } = this.getSnapshot()
+        const pkg = packages.find(item => item.name === packageName)
+        if (update?.phase === 'running' || pkg?.update !== 'git' || pkg.version === undefined) return
+        this.openUpdateDialog(packageName, pkg.version, version, { kind: 'git', spec })
       },
       runUpdate: () => { void this.runUpdate() },
       closeUpdate: () => { if (this.getSnapshot().update?.phase !== 'running') this.patch({ update: null }) },
@@ -943,6 +1077,11 @@ export class PluginManagerController {
     return started
   }
 
+  /** Show an update's confirmation. */
+  private openUpdateDialog(packageName: string, from: string, to: string, source: UpdateSource): void {
+    this.patch({ update: { packageName, from, to, source, phase: 'confirm', steps: [], result: null, outputOpen: false } })
+  }
+
   /**
    * Follow the Host's steps of this tab's update.
    * @param progress - a request id and step received from the Host.
@@ -953,8 +1092,13 @@ export class PluginManagerController {
     this.patch({ update: { ...update, steps: [...update.steps, progress.step] } })
   }
 
-  /** Read one package's newer versions; a transport failure reads as an unknown refusal. */
-  private async checkVersions(packageName: string): Promise<void> {
+  /**
+   * Read one package's newer versions; a transport failure reads as an unknown refusal. VibeDev fork: a check the page
+   * asks for is the page's to show, even one the background is already running; `background` marks the other kind.
+   */
+  private async checkVersions(packageName: string, background = false): Promise<void> {
+    if (background) this.backgroundChecks.add(packageName)
+    else this.backgroundChecks.delete(packageName)
     const { versions, update } = this.getSnapshot()
     // A check during the package's update would answer for the version being replaced.
     if (this.disposed || versions[packageName]?.phase === 'checking' || (update?.phase === 'running' && update.packageName === packageName)) return
@@ -965,35 +1109,37 @@ export class PluginManagerController {
     this.patchVersions(packageName, { phase: 'done', list, checkedAt: Date.now() })
   }
 
-  /** Check the updatable packages one after another, so one click starts at most one package's registry lookups. */
+  /** Check the registry packages one after another, so one click starts at most one package's registry lookups. */
   private async checkAllVersions(): Promise<void> {
-    for (const pkg of this.getSnapshot().packages.filter(item => item.updatable)) await this.checkVersions(pkg.name)
+    for (const pkg of this.getSnapshot().packages.filter(item => item.update === 'registry')) await this.checkVersions(pkg.name)
   }
 
-  /** Hand the confirmed update to the Host, keep its outcome, then read the package and its versions again. */
+  /** Hand the confirmed update to the Host, keep its outcome, then read the package and a registry package's versions again. */
   private async runUpdate(): Promise<void> {
     const update = this.getSnapshot().update
     if (this.disposed || update === null || update.phase !== 'confirm') return
     const requestId = randomUUID() as PluginInstallRequestId
     const running: UpdateState = { ...update, phase: 'running', steps: [], requestId, result: null }
     this.patch({ update: running })
-    const answer = await this.ctx.remote.pluginManager.updateBundle(update.packageName, update.to, { registry: update.registry, requestId })
+    const { source } = update
+    const answer = await this.ctx.remote.pluginManager.updateBundle(update.packageName, update.to,
+      source.kind === 'registry' ? { registry: source.registry, requestId } : { spec: source.spec, requestId })
     // Nothing closes or replaces a running update before its answer; after disposal `patch` publishes nothing.
     const current = this.getSnapshot().update as UpdateState
     this.patch({ update: { ...current, phase: 'done', ...answer.ok ? { result: answer.value } : { lost: answer.error.message } } })
     await this.load()
-    await this.checkVersions(update.packageName)
+    if (source.kind === 'registry') await this.checkVersions(update.packageName)
   }
 
   /**
-   * Forget the checks that no longer describe a listed package: one that left the list or stopped being updatable, and
-   * one answered for another installed version, after a reinstallation or a change from another surface.
+   * Forget the checks that no longer describe a listed package: one that left the list or stopped being a registry
+   * package, and one answered for another installed version, after a reinstallation or a change from another surface.
    */
   private dropStaleVersions(): void {
     const { packages, versions } = this.getSnapshot()
     const current = Object.fromEntries(Object.entries(versions).filter(([name, check]) => {
       const pkg = packages.find(item => item.name === name)
-      return pkg?.updatable === true && (check.phase === 'checking' || check.list.status !== 'listed' || check.list.installed === pkg.version)
+      return pkg?.update === 'registry' && (check.phase === 'checking' || check.list.status !== 'listed' || check.list.installed === pkg.version)
     }))
     if (Object.keys(current).length !== Object.keys(versions).length) this.patch({ versions: current })
   }
@@ -1094,7 +1240,7 @@ export class PluginManagerController {
   }
 
   /**
-   * Keep manual refresh feedback until its coalesced reads and the version checks of the updatable packages settle,
+   * Keep manual refresh feedback until its coalesced reads and the version checks of the registry packages settle,
    * without clearing cached cards; a failed read checks nothing.
    */
   private async refresh(): Promise<void> {

@@ -9,7 +9,7 @@ kind: "package-bundle"
 
 ## 概述
 
-本 bundle 在 `dsh-web-app` 之后加载，停用 DeepSeek 产品分析和品牌，加载 VibeDev 浏览器品牌，内置 VibeDev 生态，用 VibeDev 插件索引开启「发现」，把 DeepSeek 账号放在侧边栏副账号入口，并配置 Web 服务。
+本 bundle 在 `dsh-web-app` 之后加载，停用 DeepSeek 产品分析、品牌和账号通知，加载 VibeDev 浏览器品牌，用 VibeDev 插件索引开启「发现」，把 DeepSeek 账号放在侧边栏副账号入口，并配置 Web 服务。
 
 ## 目录
 
@@ -25,7 +25,7 @@ kind: "package-bundle"
 
 完整行配置以 [cordis.patch.yml](cordis.patch.yml) 为准，其中包含 Web 身份与当前 profile 的插件安装指引。
 
-VibeDev 生态（`@vibedev-si/dsh-ecosystem`，在此处与 CLI 安装锚点精确固定同一版本）以它自己的行 id `vibedev-center` 插入，并带 `config: { official: true }`。它在账号插件的单一 VibeDev 入口中提供「插件」，共享登录状态并提示可用更新。Desktop Host 将两个插件声明为应用内置：不能关闭或卸载，但兼容的较新 profile 副本可以分别更新它们，移除副本后重启即可恢复应用附带的版本。每个插件只运行一份副本。
+本 bundle 不为 VibeDev 生态（`@vibedev-si/dsh-ecosystem`）插入任何行，VibeDev 不再随附它；插件通过「发现」查找和安装。自己安装并在运行生态的 profile 把它作为普通插件保留，带它自己的行和侧栏入口，可以在「插件」页卸载。profile 里装着但没有运行的副本（内置生态更新后留下的那份）只清理一次：在不再随附生态的版本第一次启动桌面应用时卸载；之后自己安装再关掉的副本会保留。Desktop Host 只把一个插件声明为应用内置，即 `@vibedev/dsh-defaults` 带来的账号插件：不能关闭或卸载，但兼容的较新 profile 副本可以更新它，移除副本后重启即可恢复应用附带的版本。它只运行一份副本。
 
 本包模块本身就是 `vibedev-web-runtime` 行：dsh-v0.2.1-alpha.2 用 `webStartup` 取代了 `webRuntime` 服务，而为早期版本编写的插件（媒体预览、Better Sidebar）依赖 `webRuntime`。该行按 alpha.1 的方式提供它，取值来自监听地址与 `--trusted-host`。
 

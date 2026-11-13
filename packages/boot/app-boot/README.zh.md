@@ -27,6 +27,8 @@ kind: "package-library"
 
 用此包启动应用是一个小而显式的入口：你给它一个配置文件，它运行整个启动过程。本节说明你能做什么、能得到什么；每个结果背后的 helper 调用记录在下方可折叠的实现章节中。
 
+profile 加载时会从 `dsh.profile.bundles` 移除已停用的安装方 bundle 选项，仅在需要时重写 manifest，保留其他字段。[Team 迁移](../../../docs/upgrade-guide/v0.2.1-rc.2/session-team-mode/guide.zh.md)说明默认组合与保留的行覆盖。
+
 ### 何时使用
 
 在实现共享 `dsh` launcher 或嵌入其低层启动 helper 时使用它。产品功能应放入 profile 组合包，而不是新增应用 bin；只向已运行应用添加插件的代码直接挂载插件即可。
@@ -55,11 +57,11 @@ profile 导入插件前，DSH 会将其声明的 DSH 版本要求与 `getDshRunt
 
 精确版本豁免保存在 profile 自己的 `compatibility.json` 中，而不是 `package.json`，因此写豁免不会触及依赖清单、组合包列表或 Cordis patch 文件。它把精确的 `package-name@version` 键映射到精确 DSH 运行时版本列表；插件升级和 DSH 升级都不继承授权。文件缺失表示没有豁免。文件损坏绝不会阻止 profile 启动：读取器接受的记录仍然生效，每条被拒绝的记录会与插件拒绝信息一起输出到 stderr，此后该文件被视为只读，因此授予或撤销会拒绝执行并要求用户手工修复，而不是覆盖用户的内容。[插件管理器](../plugin-manager/README.zh.md#version-compatibility-and-exemptions)负责每次变更所需的授权、撤销与风险确认。`validatePluginVersionExemption(packageVersion, runtimeVersion)` 校验规范的精确身份而不授予权限；身份非法时抛出错误。
 
-组合包可以用 `dsh.bundle.platforms` 声明非空的 Node Host 平台名称列表，例如 `["darwin"]`。启动器在读取组合包 patch 前验证此声明。Host 不受支持时会跳过整个配置层，保留已保存的选择，并通过 `skippedBundles` 报告原因；其他配置层继续生效。省略此字段时允许所有平台。值必须是 Node 平台名，`macos` 等别名无效。浏览器所在机器的平台不决定 Host 是否受支持。
+组合包可以用 `dsh.bundle.platforms` 声明非空的 Node Host 平台名称列表，例如 `["darwin"]`。 额外的 `wsl` 值允许带有 WSL 进程或内核标记的 Linux Host；`linux` 仍允许所有 Linux Host。平台准入不代表 Windows 互操作或桌面已可用。启动器在读取组合包 patch 前验证此声明。Host 不受支持时会跳过整个配置层，保留已保存的选择，并通过 `skippedBundles` 报告原因；其他配置层继续生效。省略此字段时允许所有平台。值必须是 Node 平台名或 `wsl`，`macos` 等别名无效。浏览器所在机器的平台不决定 Host 是否受支持。
 
 你的机器本地偏好同样位于 harness home 中：
 
-- **`.env`**——你的普通环境层：调用目录的文件优先于 harness home 的文件，两者都低于继承环境。在文件中设置的进程启动变量（如 `PATH`、`DSH_*`、`XDG_*`）会被拒绝：请改为导出这些变量。四个代理名（`HTTP_PROXY`、`HTTPS_PROXY`、`ALL_PROXY`、`NO_PROXY`）只从 harness home 的文件接受，绝不从调用目录的文件接受——后者随 clone 一起到来。对于只想加载某个目录 `.env` 的非产品 bin，文件缺失不影响启动，文件无法加载时输出一行带标签的警告。
+- **`.env`**——你的普通环境层：调用目录的文件优先于 harness home 的文件，两者都低于继承环境。在文件中设置的进程启动变量（如 `PATH`、`DSH_*`、`XDG_*`）会被拒绝：请改为导出这些变量。四个代理名（`HTTP_PROXY`、`HTTPS_PROXY`、`ALL_PROXY`、`NO_PROXY`，大小写不限）和 DeepSeek 端点变量名（`DEEPSEEK_BASE_URL`、`DEEPSEEK_SEARCH_BASE_URL`，须按此拼写）只从 harness home 的文件接受，绝不从调用目录的文件接受——后者随 clone 一起到来。对于只想加载某个目录 `.env` 的非产品 bin，文件缺失不影响启动，文件无法加载时输出一行带标签的警告。
 - **`cordis.patch.yml`**——你的 tweak 层，应用在所有组合包层之后（先应用逐 profile 的文件，再应用 home 级文件，因此后者优先级更高）：替换某个条目的整个配置（重述你要保留的字段）、插入新条目，或在启动时插值 `!!js` 表达式。patch 指定的条目不存在时输出 stderr 警告；空文件或仅含注释的文件会导致启动失败——如需禁用该层，请改用 `[]`。
 
 启用的 `dsh-hmr` 插件会监视 profile manifest 与两份用户 patch 文件，重新读取按顺序排列的组合包层，并应用[重载失败策略](#startup-and-reload-failures)。[DSH HMR](../hmr/README.zh.md) 将这些重载与[插件管理器](../plugin-manager/README.zh.md)的配置写入串行化；包操作在其队列之外执行。启动器不安装 HMR 或监视器；HMR 被禁用或不存在时，更改需要重启。
@@ -70,7 +72,7 @@ profile 导入插件前，DSH 会将其声明的 DSH 版本要求与 `getDshRunt
 
 `sanitizeProfile(binName, profileDir, bundles)` 提供文件恢复，无需加载插件或解析 patch。Desktop 在原生致命错误恢复中调用它。调用前必须停止 profile 并排除并发 profile 写入。它将 profile 的 `cordis.patch.yml` 重命名为带唯一 `.bak-<timestamp>` 后缀的同目录备份，并恢复调用方指定的 bundle 列表，保留已安装包和其他 manifest 字段。时间戳为 Unix 毫秒数；同名备份已存在时追加序号（`-1`、`-2`、……），时间戳保持不变。返回值为备份路径；patch 不存在时返回 `undefined`，缺失的 profile 不会被创建。下次启动的 profile 初始化会重新创建空 patch。home 级 patch 不变。无效 profile JSON 在修改前报错；后续错误向调用方抛出，保留已完成的修改供重试。
 
-应用 launcher 可以通过 `installationPlugins` 声明自己拥有的组件，这些包名必须存在于安装图中。内置副本是保底版本。profile 自己声明、并放在自身 `node_modules` 中的副本，只有在版本严格更新且与当前 dsh 兼容时才会取代它。`applicationCopyOf` 作出这一判断，并报告两个版本。保留内置副本的自有条目带有 `applicationOwned: true`：当前 profile 中的 ESM、CommonJS 和包元数据查询优先选择内置组件，而非本地副本。本地副本更新并胜出的条目不带该标记，由原生本地优先顺序选中该副本。该判断每个进程只做一次。刷新和自有 Worker 保留该判断，期间安装的副本在重启后生效。其它包名继续保留原生本地优先顺序。如果另一应用 bundle 已经插入自有插件，`readProfilePatches` 会在应用用户和 home 覆盖前省略该插件重复的独立 bundle 层。这不写入 profile 文件，也不绕过兼容性检查。VibeDev 以此方式声明其内置账号组件和生态组件。
+应用 launcher 可以通过 `installationPlugins` 声明自己拥有的组件，这些包名必须存在于安装图中。内置副本是保底版本。profile 自己声明、并放在自身 `node_modules` 中的副本，只有在版本严格更新且与当前 dsh 兼容时才会取代它。`applicationCopyOf` 作出这一判断，并报告两个版本。保留内置副本的自有条目带有 `applicationOwned: true`：当前 profile 中的 ESM、CommonJS 和包元数据查询优先选择内置组件，而非本地副本。本地副本更新并胜出的条目不带该标记，由原生本地优先顺序选中该副本。该判断每个进程只做一次。刷新和自有 Worker 保留该判断，期间安装的副本在重启后生效。其它包名继续保留原生本地优先顺序。如果另一应用 bundle 已经插入自有插件，`readProfilePatches` 会在应用用户和 home 覆盖前省略该插件重复的独立 bundle 层。这不写入 profile 文件，也不绕过兼容性检查。VibeDev 以此方式声明其内置账号组件。
 
 与是否自有无关：若所选 bundle 的补丁只插入顶层行，且这些行对它之前各 bundle 的组合结果没有任何增补，`readProfilePatches` 也会省略该 bundle：对每一行，组合结果中恰有一个顶层行具有相同 id、指向同一插件，并且该行设置的每个字段都取相同的值，`!!js` 值按源文本比较。再次插入这样的行会留下两行，Loader 挂载后一行，插件列表和设置却无法定位其中任何一行。设置了其他值、插入其他行或修补某行的 bundle 按原样应用，两行都会被组合。profile 文件保持不变。VibeDev 的 Web 默认配置插入的两行「发现」包含可选「自定义插件市场」bundle 在这两行上设置的全部字段，使该 bundle 成为多余。
 

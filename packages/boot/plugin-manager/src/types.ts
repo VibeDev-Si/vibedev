@@ -40,7 +40,7 @@ export interface IncompatiblePlugin {
 
 /** Localizable management failure and optional external diagnostic. */
 export interface ManagementError {
-  code: ReadOnlyReason | 'unknown-plugin' | 'invalid-spec' | 'already-installed' | 'ambiguous-install' | 'not-bundle' | 'not-removable' | 'stop-profile' | 'bundle-in-use' | 'stale-approval' | 'incompatible-version' | 'unsupported-platform' | 'operation-error'
+  code: ReadOnlyReason | 'unknown-plugin' | 'invalid-spec' | 'already-installed' | 'ambiguous-install' | 'not-bundle' | 'not-removable' | 'stop-profile' | 'bundle-in-use' | 'stale-approval' | 'incompatible-version' | 'unsupported-platform' | 'unexpected-package' | 'operation-error'
   diagnostic?: string
   /** Present with `incompatible-version`: the packages the running DSH version rejects. */
   incompatible?: IncompatiblePlugin[]
@@ -97,8 +97,9 @@ export interface BundleInfo {
   /** Default GUI visibility after package and Host checks; selected or profile-installed bundles remain manageable. */
   listedByDefault?: boolean
   /**
-   * Selected in the profile manifest; a load error means its layer was skipped. VibeDev fork: also true for an official
-   * optional bundle whose rows the application already runs (`applicationOwned`), selected or not.
+   * Selected in the profile manifest; a selected bundle whose layer was skipped carries the load `error`, and none of
+   * its `rows` has an `entryId`. VibeDev fork: also true for an official optional bundle whose rows the application
+   * already runs (`applicationOwned`), selected or not.
    */
   enabled: boolean
   /** Whether the profile declares this dependency; availability separately reports whether its files can be read. */
@@ -115,10 +116,14 @@ export interface BundleInfo {
   optional: boolean
   removable: boolean
   /**
-   * Whether `listVersions` and `updateBundle` accept the bundle: a third-party profile dependency saved as a registry
-   * spec under its own name, whose installed manifest declares a semver version, and that carries no plugin management.
+   * How `updateBundle` replaces the bundle, absent when it cannot: `registry` for a third-party profile dependency saved
+   * as a registry spec under its own name, whose newer versions `listVersions` reads; `git` for one saved as a Git spec
+   * pinned to a full commit, which updates to another commit of the same repository directory. Either needs a semver
+   * manifest version and no plugin management. VibeDev fork: also `registry` for a package the application owns
+   * (`application`) whose selected copy declares a semver version; its update installs the newer release into the
+   * profile, over any copy the profile holds, and that copy is selected at the next start.
    */
-  updatable: boolean
+  update?: 'registry' | 'git'
   readOnlyReason?: ReadOnlyReason
   /**
    * VibeDev fork: present on a bundle that is or runs an application-owned plugin, and on an official optional bundle
@@ -195,6 +200,12 @@ export interface PackageResult {
   timedOut?: boolean
   /** Present when a compatibility check refused the run: the packages the running DSH version rejects. */
   incompatible?: IncompatiblePlugin[]
+  /**
+   * Present when an `expected` check refused the run: `unexpected-package` when the run left the expected package
+   * missing or at another version, or added or changed another direct dependency; otherwise `not-bundle` when the
+   * expected package declares no bundle. The output names what the run installed.
+   */
+  unmet?: 'unexpected-package' | 'not-bundle'
 }
 
 /** Persisted change and independently observed application outcome. */
@@ -242,6 +253,13 @@ export interface InstallBundleOptions {
   approvedBuilds?: string[]
   /** The registry asked first; absent, the configured one. The configured fallbacks follow while a registry is unreachable or stale. */
   registry?: Registry
+  /**
+   * The package and manifest version the spec must install. An installation that leaves this package missing or at
+   * another version, or that adds or changes another direct dependency, is undone with its profile files and modules
+   * before its bundle loads, and fails with `unexpected-package`; one whose package declares no bundle is undone the
+   * same way and fails with `not-bundle`, and one whose bundle patches cannot load fails as an operation error.
+   */
+  expected?: { readonly name: string; readonly version: string }
 }
 
 /** Where an inspection asks. */
@@ -318,7 +336,10 @@ export interface PluginVersion {
   readonly incompatible?: IncompatiblePlugin
 }
 
-/** The versions a registry offers for an installed registry package, read without changing the profile. */
+/**
+ * The versions a registry offers for an installed registry package, read without changing the profile. VibeDev fork:
+ * also for a package the application owns, above the copy the next start selects.
+ */
 export type PluginVersionList =
   | {
     readonly status: 'listed'
@@ -334,7 +355,10 @@ export type PluginVersionList =
   }
   | {
     readonly status: 'refused'
-    /** `not-updatable`: the package is not an installed profile dependency resolved from a registry. */
+    /**
+     * `not-updatable`: the package is not an installed profile dependency resolved from a registry. VibeDev fork: nor a
+     * package the application owns whose selected copy declares a semver version.
+     */
     readonly problem: 'not-updatable' | 'not-found' | 'network' | 'unknown'
     readonly reason: string
     /** The registries asked, in order; empty for `not-updatable`. */
@@ -351,6 +375,11 @@ export interface ListVersionsOptions {
 export interface UpdateBundleOptions {
   /** The registry asked first, normally the one that answered `listVersions`; absent, as for `listVersions`. */
   readonly registry?: Registry
+  /**
+   * The Git spec of the target version: required for a bundle listed with `update: 'git'`, where it must pin a full
+   * commit of the installed copy's repository directory, and refused for any other.
+   */
+  readonly spec?: string
   /** Names the update's progress and the target installation's logs; `cancelInstall` stops only that installation. */
   readonly requestId?: PluginInstallRequestId
 }
@@ -367,7 +396,9 @@ export interface PluginUpdateProgress {
 /**
  * How an update ended. `result` belongs to the last step that ran: the target check, the removal of the installed
  * version, or the target's installation. `restore` is present when the target's installation failed or was cancelled
- * after the installed version was removed, and reports the reinstallation of that version.
+ * after the installed version was removed, and reports the reinstallation of that version. VibeDev fork: the update of
+ * a package the application owns removes nothing, so it never reports `remove` or `restore`, and its installed target
+ * answers `restart-required` without a `restartReason`.
  */
 export interface PluginUpdateResult {
   readonly from: string

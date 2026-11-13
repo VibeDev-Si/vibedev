@@ -12,7 +12,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
 import { SandboxBashExecutor } from '@deepseek-ai/dsh-bash-sandbox'
 import { AclGrantDeniedError, aclGrantDeniedGuidance } from '@deepseek-ai/dsh-sandbox-windows-acl'
-import { LocalSandboxProvider, SANDBOX_GRANT_DENIED, SandboxGrantDeniedError } from '@deepseek-ai/dsh-sandbox-local'
+import { LocalSandboxProvider, SandboxGrantDeniedError } from '@deepseek-ai/dsh-sandbox-local'
 import { SandboxPolicyService } from '@deepseek-ai/dsh-sandbox-policy'
 import { SessionId } from '@deepseek-ai/dsh-session'
 import SessionProjectionRegistry from '@deepseek-ai/dsh-session-projection'
@@ -64,12 +64,12 @@ describe('a refused windows-acl grant through the bash executor', () => {
     grantState.failure = path => new AclGrantDeniedError(path)
     const { workspace, error } = await failure()
     expect(error).toBeInstanceOf(SandboxGrantDeniedError)
-    expect(error).toMatchObject({ code: SANDBOX_GRANT_DENIED, message: aclGrantDeniedGuidance({ kind: 'workspace', path: workspace }) })
+    expect(error).toMatchObject({ code: 'SANDBOX_GRANT_DENIED', message: aclGrantDeniedGuidance({ kind: 'workspace', path: workspace }) })
   })
 
-  it('passes any other grant failure through unchanged', async () => {
+  it('reports any other grant failure as a preparation failure that carries it', async () => {
     const other = new Error('SetNamedSecurityInfoW failed (Win32 1307): grantWrite(x)')
     grantState.failure = () => other
-    expect((await failure()).error).toBe(other)
+    expect((await failure()).error).toMatchObject({ name: 'SandboxPreparationError', code: 'SANDBOX_PREPARATION_FAILED', cause: other })
   })
 })

@@ -64,19 +64,19 @@ describe('VibeDev Web defaults bundle', () => {
     expect(manifest.dsh?.bundle?.patch).toBe('./cordis.patch.yml')
   })
 
-  it('disables DeepSeek analytics, the session-log upload toggle, and the official brand', () => {
+  it('disables DeepSeek analytics, the session-log upload toggle, the official brand, and DeepSeek account notices', () => {
     expect(targeted.filter(row => row.disabled === true).map(row => row.id)).toEqual([
       'desktop-product-telemetry', 'product-analytics', 'ui-settings-session-log', 'ui-brand-official',
+      // DeepSeek's notice channel carries its own product announcements and reports what a person does with them.
+      'ui-account-notifications',
     ])
   })
 
-  it('inserts the VibeDev brand, the webRuntime compatibility row, the built-in VibeDev Ecosystem and Discover', () => {
+  it('inserts the VibeDev brand, the webRuntime compatibility row and Discover', () => {
     expect(inserted).toEqual([
       { id: 'vibedev-brand', name: '@vibedev/dsh-client-brand' },
       // This package itself: provides `webRuntime` for plugins written before dsh-v0.2.1-alpha.2.
       { id: 'vibedev-web-runtime', name: '@vibedev/dsh-web-defaults' },
-      // Same row id as a user install, so the Desktop Host's installation copy replaces a profile copy.
-      { id: 'vibedev-center', name: '@vibedev-si/dsh-ecosystem', config: { official: true } },
       // Discover reads VibeDev's reviewed index unless the profile saves its own sources.
       {
         id: 'plugin-market', name: '@deepseek-ai/dsh-plugin-market',
@@ -86,7 +86,7 @@ describe('VibeDev Web defaults bundle', () => {
     ])
     expect(Object.keys(manifest.dependencies ?? {})).toEqual([
       '@deepseek-ai/dsh-client-ui-plugin-market', '@deepseek-ai/dsh-plugin-market',
-      '@vibedev/dsh-client-brand', '@vibedev-si/dsh-ecosystem',
+      '@vibedev/dsh-client-brand',
     ])
     expect(manifest.dependencies?.['@deepseek-ai/dsh-plugin-market']).toBe('workspace:*')
     expect(manifest.dependencies?.['@deepseek-ai/dsh-client-ui-plugin-market']).toBe('workspace:*')
@@ -106,11 +106,14 @@ describe('VibeDev Web defaults bundle', () => {
     expect(rows(bundle).map(row => row.id)).toEqual(['plugin-market', 'ui-plugin-market'])
   })
 
-  it('pins the ecosystem exactly, at the version the CLI install anchor ships', () => {
+  it('ships no VibeDev Ecosystem: no row, and neither this bundle nor the CLI install anchor depends on it', () => {
+    // The ecosystem is retired. A profile that installed it itself keeps it as an ordinary plugin with its own row; the
+    // application neither inserts a row for it nor brings the package.
+    const ECOSYSTEM = '@vibedev-si/dsh-ecosystem'
     const cli = JSON.parse(readFileSync(resolve(root, '../../../apps/cli/package.json'), 'utf8')) as Manifest
-    const pinned = manifest.dependencies?.['@vibedev-si/dsh-ecosystem']
-    expect(pinned).toMatch(/^\d+\.\d+\.\d+$/)
-    expect(cli.dependencies?.['@vibedev-si/dsh-ecosystem']).toBe(pinned)
+    expect(rows(parsed).filter(row => row.id === 'vibedev-center' || row.name === ECOSYSTEM)).toEqual([])
+    expect(manifest.dependencies?.[ECOSYSTEM]).toBeUndefined()
+    expect(cli.dependencies?.[ECOSYSTEM]).toBeUndefined()
   })
 
   it('restates the upstream webserver config (TLS included) with only the fallback port changed', () => {
@@ -119,16 +122,26 @@ describe('VibeDev Web defaults bundle', () => {
     expect(ours).toEqual({ ...upstream, port: { __jsExpr: 'ctx.webStartup.port ?? 3180' } })
   })
 
-  it('restates the Creator preset with only its plugin_market tool row switched off', () => {
+  it('restates the Creator preset with its plugin_market tool row switched off and the product named VibeDev', () => {
     const upstream = rows(load(creatorPatch)).find(row => row.id === 'preset-cordis')?.config as { plugins: Row[] }
     const ours = targeted.find(row => row.id === 'preset-cordis')
     // No `name`: the row stays dsh-web-app's `@deepseek-ai/dsh-agent-preset` declaration.
     expect(ours?.name).toBeUndefined()
     expect(upstream.plugins.find(row => row.id === 'tool-plugin-market')?.disabled).toEqual({ __jsExpr: "!ctx.get('profileContext')" })
+    // The persona names the application the person customizes. Upstream names its own exactly once; if it rewords
+    // that sentence, this fails and the restatement is read again.
+    const persona = upstream.plugins.find(row => row.id === 'persona')?.config as { prefix: string }
+    expect(persona.prefix.split('DeepSeek Harness')).toHaveLength(2)
     expect(ours?.config).toEqual({
       ...upstream,
-      plugins: upstream.plugins.map(row => row.id === 'tool-plugin-market' ? { ...row, disabled: true } : row),
+      plugins: upstream.plugins.map((row) => {
+        if (row.id === 'tool-plugin-market') return { ...row, disabled: true }
+        if (row.id === 'persona') return { ...row, config: { ...row.config, prefix: persona.prefix.replace('DeepSeek Harness', 'VibeDev') } }
+        return row
+      }),
     })
+    const oursPersona = (ours?.config as { plugins: Row[] }).plugins.find(row => row.id === 'persona')?.config as { prefix: string }
+    expect(oursPersona.prefix).toBe('You are a coding agent powered by the {{model}} model. You help the user customize VibeDev itself.')
   })
 
   it('restates the web persona with the VibeDev identity and adds how VibeDev installs plugins', () => {

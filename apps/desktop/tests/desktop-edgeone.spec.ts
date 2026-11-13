@@ -25,8 +25,8 @@ describe('production EdgeOne configuration', () => {
   it('uses the upload plan URL verbatim and derives only cache-only destinations', () => {
     const url = 'https://download.deepseek.com/changed/installer.dmg'
     expect(resolveDesktopPurgeConfig(environment, 'mac-arm64', url).publicUrl).toBe(url)
-    expect(resolveDesktopPurgeConfig(environment, 'win-x64').publicUrl).toBe('https://download.vibedev.studio/desktop/dsh-latest-windows-x64.exe')
-    expect(resolveDesktopPurgeConfig(environment, 'mac-x64').publicUrl).toBe('https://download.vibedev.studio/desktop/dsh-latest-macos-x64.dmg')
+    expect(resolveDesktopPurgeConfig(environment, 'win-x64').publicUrl).toBe('https://download.vibedev.studio/desktop/vibedev-latest-windows-x64.exe')
+    expect(resolveDesktopPurgeConfig(environment, 'mac-x64').publicUrl).toBe('https://download.vibedev.studio/desktop/vibedev-latest-macos-x64.dmg')
   })
 })
 

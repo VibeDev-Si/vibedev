@@ -1,7 +1,7 @@
 {
   "name": "@vibedev/dsh-web-defaults",
   "description": "VibeDev defaults over dsh-web-app: no product analytics to DeepSeek, no DeepSeek brand, and a Web port that never collides with an installed DeepSeek Harness",
-  "version": "0.2.2-alpha.2",
+  "version": "0.2.2-rc.2",
   "type": "module",
   "main": "lib/index.js",
   "types": "lib/types/index.d.ts",
@@ -25,8 +25,7 @@
   "dependencies": {
     "@deepseek-ai/dsh-client-ui-plugin-market": "workspace:*",
     "@deepseek-ai/dsh-plugin-market": "workspace:*",
-    "@vibedev/dsh-client-brand": "workspace:*",
-    "@vibedev-si/dsh-ecosystem": "0.2.0"
+    "@vibedev/dsh-client-brand": "workspace:*"
   },
   "peerDependencies": {
     "@deepseek-ai/cordis": "workspace:~"

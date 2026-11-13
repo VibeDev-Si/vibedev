@@ -13,7 +13,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
 import { aclGrantDeniedGuidance } from '@deepseek-ai/dsh-sandbox-windows-acl'
 import type { NativePtr, Win32Bindings } from '@deepseek-ai/dsh-sandbox-windows-acl/src/ffi.ts'
-import { LocalSandboxProvider, SANDBOX_GRANT_DENIED, SandboxGrantDeniedError } from '@deepseek-ai/dsh-sandbox-local'
+import { LocalSandboxProvider, SandboxGrantDeniedError } from '@deepseek-ai/dsh-sandbox-local'
 import { SandboxPolicyService } from '@deepseek-ai/dsh-sandbox-policy'
 import { SessionId } from '@deepseek-ai/dsh-session'
 import SessionProjectionRegistry from '@deepseek-ai/dsh-session-projection'
@@ -107,7 +107,7 @@ describe('a refused windows-acl grant through the pwsh executor', () => {
       const error = await failure()
       expect(error).toBeInstanceOf(SandboxGrantDeniedError)
       expect(error).toMatchObject({
-        name: 'SandboxGrantDeniedError', code: SANDBOX_GRANT_DENIED,
+        name: 'SandboxGrantDeniedError', code: 'SANDBOX_GRANT_DENIED',
         message: aclGrantDeniedGuidance({ kind: 'workspace', path: workspace }),
         cause: { name: 'AclGrantDeniedError', api: 'SetNamedSecurityInfoW', win32Code: 5, path: workspace },
       })
@@ -117,15 +117,18 @@ describe('a refused windows-acl grant through the pwsh executor', () => {
     }
   })
 
-  it('passes any other Win32 failure of the grant through unchanged', async () => {
+  it('reports any other Win32 failure of the grant as a preparation failure that carries it', async () => {
     grantState.applyResult = 1307 // ERROR_INVALID_OWNER
     const { ctx, workspace, spawn, failure } = await setup()
     try {
       const error = await failure()
       expect(error).not.toBeInstanceOf(SandboxGrantDeniedError)
       expect(error).toMatchObject({
-        name: 'Win32Error', api: 'SetNamedSecurityInfoW', win32Code: 1307,
-        message: `SetNamedSecurityInfoW failed (Win32 1307): grantWrite(${workspace})`,
+        name: 'SandboxPreparationError', code: 'SANDBOX_PREPARATION_FAILED',
+        cause: {
+          name: 'Win32Error', api: 'SetNamedSecurityInfoW', win32Code: 1307,
+          message: `SetNamedSecurityInfoW failed (Win32 1307): grantWrite(${workspace})`,
+        },
       })
       expect(spawn).not.toHaveBeenCalled()
     } finally {

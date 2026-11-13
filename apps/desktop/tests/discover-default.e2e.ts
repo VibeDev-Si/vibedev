@@ -25,7 +25,7 @@ const built = ['apps/cli/lib/profile-boot.js', 'packages/boot/app-boot/lib/index
   .every(path => existsSync(join(repository, path)))
 const MARKET_BUNDLE = '@deepseek-ai/dsh-experimental-plugin-market-bundle'
 const TEST_BUNDLE = 'vibedev-discover-test-index'
-const INSTALLATION_PLUGINS = ['@vibedev-si/dsh-vibedev', '@vibedev-si/dsh-ecosystem']
+const INSTALLATION_PLUGINS = ['@vibedev-si/dsh-vibedev']
 
 /** A format-1 index with two plugins. */
 const INDEX = {

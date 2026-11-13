@@ -25,7 +25,6 @@ const BUNDLE: BundleInfo = {
   source: 'dsh-better-sidebar@^0.16.0',
   optional: false,
   removable: true,
-  updatable: false,
   rows: [{ rowId: 'sidebar', moduleName: 'dsh-better-sidebar', entryId: ROW_ENTRY }, { rowId: 'theme', moduleName: 'dsh-better-sidebar/theme' }],
   overrides: [],
 }
@@ -132,7 +131,7 @@ describe('packageView', () => {
   it('joins a bundle with the entries its rows run as', () => {
     expect(packageView(BUNDLE, PLUGINS)).toEqual({
       name: 'dsh-better-sidebar', version: '0.16.0', description: 'A sidebar.', source: 'dsh-better-sidebar@^0.16.0',
-      installed: true, official: false, availability: 'profile', optional: false, removable: true, updatable: false, enabled: false,
+      installed: true, official: false, availability: 'profile', optional: false, removable: true, enabled: false,
       rows: [
         { rowId: 'sidebar', moduleName: 'dsh-better-sidebar', entryId: ROW_ENTRY, enabled: true, phase: 'active' },
         { rowId: 'theme', moduleName: 'dsh-better-sidebar/theme', enabled: false, phase: null },
@@ -140,13 +139,13 @@ describe('packageView', () => {
     })
     // A row the inventory no longer lists, a protected row, and a bundle the Host cannot read.
     const protectedBundle: BundleInfo = {
-      name: '@deepseek-ai/dsh-base', enabled: true, installed: false, official: false, availability: 'installation', optional: false, removable: false, updatable: false, readOnlyReason: 'management-required',
+      name: '@deepseek-ai/dsh-base', enabled: true, installed: false, official: false, availability: 'installation', optional: false, removable: false, readOnlyReason: 'management-required',
       error: { code: 'operation-error', diagnostic: 'broken' },
       rows: [{ rowId: 'core', moduleName: '@deepseek-ai/dsh-base', entryId: 'include:core' as PluginEntryId }, { rowId: 'gone', moduleName: 'x', entryId: 'include:gone' as PluginEntryId }],
       overrides: [],
     }
     expect(packageView(protectedBundle, PLUGINS)).toEqual({
-      name: '@deepseek-ai/dsh-base', installed: false, official: false, availability: 'installation', optional: false, removable: false, updatable: false, enabled: true, readOnlyReason: 'management-required',
+      name: '@deepseek-ai/dsh-base', installed: false, official: false, availability: 'installation', optional: false, removable: false, enabled: true, readOnlyReason: 'management-required',
       error: { code: 'operation-error', diagnostic: 'broken' },
       rows: [
         { rowId: 'core', moduleName: '@deepseek-ai/dsh-base', entryId: 'include:core', enabled: true, phase: 'active', readOnlyReason: 'management-required' },
@@ -158,7 +157,7 @@ describe('packageView', () => {
 
 describe('sortPackages', () => {
   it('orders packages by the short name a person reads, not by the Host order or enablement', async () => {
-    const plain = { enabled: true, installed: true, official: false, availability: 'profile' as const, optional: false, removable: true, updatable: false, rows: [], overrides: [] }
+    const plain = { enabled: true, installed: true, official: false, availability: 'profile' as const, optional: false, removable: true, rows: [], overrides: [] }
     const zeta: BundleInfo = { ...plain, name: 'dsh-zeta' }
     const alpha: BundleInfo = { ...plain, name: '@acme/dsh-alpha', enabled: false }
     const views = [zeta, BUNDLE, alpha].map(bundle => packageView(bundle, PLUGINS))
@@ -858,7 +857,7 @@ describe('PluginManagerController', () => {
 
   it('accepts a bundled package without optional version or description and reports a lost activation reply', async () => {
     const shipped: BundleInfo = { name: '@acme/shipped-exploration', installed: false, official: true, enabled: false,
-      availability: 'installation', optional: true, removable: false, updatable: false, listedByDefault: false, rows: [], overrides: [] }
+      availability: 'installation', optional: true, removable: false, listedByDefault: false, rows: [], overrides: [] }
     const { plugins, face, state, controller } = bench({
       listBundles: vi.fn(() => Promise.resolve(ok([shipped]))),
       setBundleEnabled: vi.fn(() => Promise.resolve(refused('gateway/internal', 'offline'))),
@@ -2064,14 +2063,14 @@ it('reports a successful install with only documented result fields', async () =
 
 const CATALOG: BundleInfo = {
   name: '@deepseek-ai/dsh-subagent-codex', official: true, availability: 'missing', installed: false, optional: false,
-  enabled: false, removable: false, updatable: false, rows: [], overrides: [],
+  enabled: false, removable: false, rows: [], overrides: [],
   installTarget: { spec: '@deepseek-ai/dsh-subagent-codex@2.0.0', version: '2.0.0' },
 }
 
-it.each(['registry', 'source'] as const)('installs a typed default-hidden Official name using its %s target', async (mode) => {
-  const name = '@deepseek-ai/dsh-cua-bundle'
-  const spec = mode === 'source' ? 'link:/workspace/cua-bundle' : `${name}@2.0.0`
-  const entry = { ...CATALOG, name, listedByDefault: false, installTarget: { spec, version: '2.0.0' } }
+it.each(['registry', 'source'] as const)('installs a typed Official catalog name using its %s target', async (mode) => {
+  const name = CATALOG.name
+  const spec = mode === 'source' ? 'link:/workspace/subagent-codex' : `${name}@2.0.0`
+  const entry = { ...CATALOG, installTarget: { spec, version: '2.0.0' } }
   const { controller, plugins, face, state } = bench({ listBundles: vi.fn().mockResolvedValue(ok([entry])) })
   await controller.load()
   face.openInstall()
@@ -2299,7 +2298,7 @@ it('deselects a source bundle whose target is unavailable without starting insta
 })
 
 describe('version checks and updates', () => {
-  const UPDATABLE: BundleInfo = { ...BUNDLE, updatable: true }
+  const UPDATABLE: BundleInfo = { ...BUNDLE, update: 'registry' }
   const LISTED = {
     status: 'listed' as const, installed: '0.16.0', registry: MIRROR, omitted: 0,
     attempts: [{ registry: null, problem: 'network' as const, reason: 'ETIMEDOUT' }, { registry: MIRROR }],
@@ -2346,7 +2345,7 @@ describe('version checks and updates', () => {
     await vi.waitFor(() => { expect(state().versions['dsh-a']?.phase).toBe('done') })
     await vi.waitFor(() => { expect(state().versions['dsh-better-sidebar']?.phase).toBe('done') })
     // Another surface reinstalled one package at another version and replaced the other by a linked copy.
-    listBundles.mockResolvedValue(ok([{ ...UPDATABLE, version: '0.17.0' }, { ...UPDATABLE, name: 'dsh-a', updatable: false }]))
+    listBundles.mockResolvedValue(ok([{ ...UPDATABLE, version: '0.17.0' }, { ...BUNDLE, name: 'dsh-a' }]))
     await controller.load()
     expect(state().versions).toEqual({})
   })
@@ -2388,7 +2387,8 @@ describe('version checks and updates', () => {
     await vi.waitFor(() => { expect(state().versions['dsh-better-sidebar']?.phase).toBe('done') })
     face.openUpdate('dsh-better-sidebar', '0.17.0')
     expect(state().update).toEqual({
-      packageName: 'dsh-better-sidebar', from: '0.16.0', to: '0.17.0', registry: MIRROR, phase: 'confirm', steps: [], result: null, outputOpen: false,
+      packageName: 'dsh-better-sidebar', from: '0.16.0', to: '0.17.0', source: { kind: 'registry', registry: MIRROR },
+      phase: 'confirm', steps: [], result: null, outputOpen: false,
     })
     face.closeUpdate()
     expect(state().update).toBeNull()
@@ -2429,6 +2429,175 @@ describe('version checks and updates', () => {
     expect(state().update).toBeNull()
   })
 
+  describe('the count of available updates (VibeDev fork)', () => {
+    const OTHER: BundleInfo = { ...UPDATABLE, name: 'dsh-a' }
+    /** A bundle the Plugins page leaves out, as the profile's own bundles are. */
+    const HIDDEN: BundleInfo = { ...UPDATABLE, name: '@deepseek-ai/dsh-base' }
+    const NOTHING_NEWER = { ...LISTED, versions: [] }
+
+    it('counts the packages whose finished check offers an update, and tells its subscribers', async () => {
+      const listVersions = vi.fn(async (name: string) => ok(name === 'dsh-a' ? NOTHING_NEWER : LISTED))
+      const { controller, face } = bench({ listVersions, listBundles: vi.fn(() => Promise.resolve(ok([UPDATABLE, OTHER]))) })
+      const updates = controller.observeUpdates()
+      const seen: number[] = []
+      onTestFinished(updates.subscribe(() => { seen.push(updates.getSnapshot()) }))
+      expect(updates.getSnapshot()).toBe(0)
+      await controller.load()
+      // A check in flight offers nothing yet.
+      face.checkVersions('dsh-better-sidebar')
+      expect(updates.getSnapshot()).toBe(0)
+      await vi.waitFor(() => { expect(updates.getSnapshot()).toBe(1) })
+      face.checkVersions('dsh-a')
+      await vi.waitFor(() => { expect(controller.getSnapshot().versions['dsh-a']?.phase).toBe('done') })
+      expect(updates.getSnapshot()).toBe(1)
+      expect(seen.at(-1)).toBe(1)
+      // Subscribers hear the count, not every change of the page's state.
+      expect(new Set(seen)).toEqual(new Set([1]))
+    })
+
+    it('leaves out a refused check and a package the page does not list', async () => {
+      const listVersions = vi.fn(async (name: string) => name === 'dsh-a' ? refused('gateway/internal', 'offline') : ok(LISTED))
+      const { controller, face, state } = bench({ listVersions, listBundles: vi.fn(() => Promise.resolve(ok([HIDDEN, OTHER]))) })
+      await controller.load()
+      face.checkVersions('@deepseek-ai/dsh-base')
+      face.checkVersions('dsh-a')
+      await vi.waitFor(() => { expect(state().versions['dsh-a']?.phase).toBe('done') })
+      await vi.waitFor(() => { expect(state().versions['@deepseek-ai/dsh-base']?.phase).toBe('done') })
+      expect(controller.observeUpdates().getSnapshot()).toBe(0)
+    })
+
+    it('reads the profile and checks every updatable package once in the background, without the refresh spinner', async () => {
+      const listVersions = vi.fn((_name: string) => Promise.resolve(ok(LISTED)))
+      const listBundles = vi.fn(() => Promise.resolve(ok([UPDATABLE, OTHER, { ...BUNDLE, name: 'dsh-linked' }])))
+      const { controller, state } = bench({ listVersions, listBundles })
+      const phases: string[] = []
+      onTestFinished(controller.observeUpdates().subscribe(() => {}))
+      const check = controller.checkUpdatesInBackground()
+      phases.push(state().refreshStatus)
+      await check
+      phases.push(state().refreshStatus)
+      expect(phases).toEqual(['idle', 'idle'])
+      expect(listVersions.mock.calls.map(call => call[0])).toEqual(['dsh-a', 'dsh-better-sidebar'])
+      expect(controller.observeUpdates().getSnapshot()).toBe(2)
+      // A package already checked is not asked again, so a second background check costs no registry lookup.
+      await controller.checkUpdatesInBackground()
+      expect(listVersions).toHaveBeenCalledTimes(2)
+    })
+
+    it('drops a package from the count once its update is installed', async () => {
+      // An ordinary plugin runs the new version at once; a built-in one keeps running the old copy until a restart, but
+      // the Host already reports the profile copy as its version, so neither is offered the same update again.
+      const listBundles = vi.fn(() => Promise.resolve(ok([UPDATABLE])))
+      const listVersions = vi.fn(() => Promise.resolve(ok(LISTED)))
+      const updateBundle = vi.fn(async () => {
+        listBundles.mockResolvedValue(ok([{ ...UPDATABLE, version: '0.17.0' }]))
+        listVersions.mockResolvedValue(ok({ ...LISTED, installed: '0.17.0', versions: [] }))
+        return ok(UPDATED)
+      })
+      const { controller, face, state } = bench({ listBundles, listVersions, updateBundle })
+      await controller.checkUpdatesInBackground()
+      const updates = controller.observeUpdates()
+      expect(updates.getSnapshot()).toBe(1)
+      face.openUpdate('dsh-better-sidebar', '0.17.0')
+      face.runUpdate()
+      await vi.waitFor(() => { expect(state().update?.phase).toBe('done') })
+      await vi.waitFor(() => { expect(state().versions['dsh-better-sidebar']).toMatchObject({ phase: 'done', list: { installed: '0.17.0' } }) })
+      expect(updates.getSnapshot()).toBe(0)
+    })
+    it('neither checks nor counts a plugin installed from Git, whose newer versions a plugin index lists', async () => {
+      const GIT: BundleInfo = { ...BUNDLE, name: 'dsh-git', update: 'git' }
+      const listVersions = vi.fn((_name: string) => Promise.resolve(ok(LISTED)))
+      const { controller, face, state } = bench({ listVersions, listBundles: vi.fn(() => Promise.resolve(ok([GIT, UPDATABLE]))) })
+      await controller.checkUpdatesInBackground()
+      expect(listVersions.mock.calls.map(call => call[0])).toEqual(['dsh-better-sidebar'])
+      expect(controller.observeUpdates().getSnapshot()).toBe(1)
+      // A check of it that answered a list would not count either: the entry's mark follows registry updates.
+      face.checkVersions('dsh-git')
+      await vi.waitFor(() => { expect(state().versions['dsh-git']?.phase).toBe('done') })
+      expect(controller.observeUpdates().getSnapshot()).toBe(1)
+    })
+
+    it('checks nothing in the background when the profile cannot be read, never rejects, and lets the page read again', async () => {
+      const listVersions = vi.fn(() => Promise.resolve(ok(LISTED)))
+      const listBundles = vi.fn<() => Promise<ReturnType<typeof ok<BundleInfo[]>> | ReturnType<typeof refused>>>(() => Promise.resolve(refused('gateway/internal', 'offline')))
+      const { controller, face, state } = bench({ listVersions, listBundles })
+      // False asks the caller to try again later.
+      await expect(controller.checkUpdatesInBackground()).resolves.toBe(false)
+      expect(listVersions).not.toHaveBeenCalled()
+      expect(state().notice).toBeNull()
+      expect(controller.observeUpdates().getSnapshot()).toBe(0)
+      // The page was not open to show that failure, so it finds the profile unread: opening it reads, with its skeleton.
+      expect(state().status).toBe('idle')
+      listBundles.mockResolvedValue(ok([UPDATABLE]))
+      face.ensure()
+      await vi.waitFor(() => { expect(state().status).toBe('ready') })
+      expect(listBundles).toHaveBeenCalledTimes(2)
+      // A transport that throws is swallowed too, and does not leave the page loading for ever.
+      const inventory = vi.fn<() => Promise<unknown>>(() => Promise.reject(new Error('socket closed')))
+      const thrown = bench({ listVersions, inventory })
+      await expect(thrown.controller.checkUpdatesInBackground()).resolves.toBe(false)
+      expect(listVersions).not.toHaveBeenCalled()
+      expect(thrown.state().status).toBe('idle')
+      inventory.mockResolvedValue(ok({ entries: [], managementAvailable: true }))
+      thrown.face.ensure()
+      await vi.waitFor(() => { expect(thrown.state().status).toBe('ready') })
+    })
+
+    it('leaves the error the page is showing when a background read fails after the page asked', async () => {
+      const listBundles = vi.fn(() => Promise.resolve(refused('gateway/internal', 'offline')))
+      const { controller, face, state } = bench({ listBundles })
+      face.ensure()
+      await vi.waitFor(() => { expect(state().status).toBe('error') })
+      await expect(controller.checkUpdatesInBackground()).resolves.toBe(false)
+      // The open page keeps its error and its Retry.
+      expect(state().status).toBe('error')
+    })
+
+    it('forgets a check the registry refused in the background, so the mark can be tried again and the page checks afresh', async () => {
+      const listVersions = vi.fn((_name: string) => Promise.resolve(refused('gateway/internal', 'offline')))
+      const { controller, face, state } = bench({ listVersions, listBundles: vi.fn(() => Promise.resolve(ok([UPDATABLE]))) })
+      await expect(controller.checkUpdatesInBackground()).resolves.toBe(false)
+      // No failed check is left for the list toolbar or the plugin's Versions section to show.
+      expect(state().versions['dsh-better-sidebar']).toBeUndefined()
+      expect(state().status).toBe('ready')
+      // Opening the plugin's page checks it, as it does for a plugin never checked.
+      listVersions.mockResolvedValue(ok(LISTED) as never)
+      face.ensureVersions('dsh-better-sidebar')
+      await vi.waitFor(() => {
+        expect(state().versions['dsh-better-sidebar']).toMatchObject({ phase: 'done', list: { status: 'listed' } })
+      })
+      expect(controller.observeUpdates().getSnapshot()).toBe(1)
+      // A later background check has nothing left to ask and nothing to retry.
+      await expect(controller.checkUpdatesInBackground()).resolves.toBe(true)
+      expect(listVersions).toHaveBeenCalledTimes(2)
+    })
+
+    it('keeps a refused background check for a plugin whose page was opened meanwhile, for that page to show', async () => {
+      let answer: (value: ReturnType<typeof refused>) => void = () => undefined
+      const listVersions = vi.fn((_name: string) => new Promise<ReturnType<typeof refused>>((resolve) => { answer = resolve }))
+      const { controller, face, state } = bench({ listVersions, listBundles: vi.fn(() => Promise.resolve(ok([UPDATABLE]))) })
+      const background = controller.checkUpdatesInBackground()
+      await vi.waitFor(() => { expect(state().versions['dsh-better-sidebar']).toEqual({ phase: 'checking' }) })
+      // The person opens the plugin's page while the background check is still asking: the answer is theirs to see.
+      face.ensureVersions('dsh-better-sidebar')
+      answer(refused('gateway/internal', 'offline'))
+      await expect(background).resolves.toBe(false)
+      // Forgetting it would leave the open Versions section on its checking line, with nothing running.
+      expect(state().versions['dsh-better-sidebar']).toMatchObject({ phase: 'done', list: { status: 'refused' } })
+      expect(listVersions).toHaveBeenCalledTimes(1)
+    })
+
+    it('answers that nothing is left to try when every registry plugin was checked, or the Host manages no profile', async () => {
+      const listVersions = vi.fn(() => Promise.resolve(ok(LISTED)))
+      const { controller } = bench({ listVersions, listBundles: vi.fn(() => Promise.resolve(ok([UPDATABLE]))) })
+      await expect(controller.checkUpdatesInBackground()).resolves.toBe(true)
+      const unmanaged = bench({ inventory: vi.fn(() => Promise.resolve(ok({ entries: [], managementAvailable: false }))) })
+      await expect(unmanaged.controller.checkUpdatesInBackground()).resolves.toBe(true)
+      unmanaged.controller.dispose()
+      await expect(unmanaged.controller.checkUpdatesInBackground()).resolves.toBe(true)
+    })
+  })
+
   it('keeps a lost update answer as unknown and ignores an answer after disposal', async () => {
     const updateBundle = vi.fn().mockResolvedValueOnce(refused('gateway/internal', 'socket closed'))
     const listVersions = vi.fn(() => Promise.resolve(ok(LISTED)))
@@ -2450,6 +2619,39 @@ describe('version checks and updates', () => {
     late.resolve(ok(UPDATED))
     await late.promise
     expect(state().update?.phase).toBe('running')
+  })
+
+  it('confirms a Git update another tab names once the list holds the package, runs it with the spec, and checks no versions', async () => {
+    const spec = 'git+https://git.example/o/plugins.git#bbbbbbb&path:/packages/sidebar'
+    const answer = deferred<ReturnType<typeof ok<typeof UPDATED>>>()
+    const updateBundle = vi.fn(() => answer.promise)
+    const listVersions = vi.fn(() => Promise.resolve(ok(LISTED)))
+    const listBundles = vi.fn(() => Promise.resolve(ok([
+      { ...BUNDLE, update: 'git' as const, source: 'git+https://git.example/o/plugins.git#aaaaaaa&path:/packages/sidebar' },
+      { ...BUNDLE, name: 'dsh-registry', update: 'registry' as const },
+    ])))
+    const { controller, face, state } = bench({ updateBundle, listVersions, listBundles })
+    const target = { packageName: 'dsh-better-sidebar', version: '0.17.0', spec }
+    // The installed version comes from the list, which holds nothing before its first read and only Git copies update so.
+    face.openGitUpdate(target)
+    expect(state().update).toBeNull()
+    await controller.load()
+    face.openGitUpdate({ ...target, packageName: 'dsh-registry' })
+    expect(state().update).toBeNull()
+    face.openGitUpdate(target)
+    expect(state().update).toEqual({
+      packageName: 'dsh-better-sidebar', from: '0.16.0', to: '0.17.0', source: { kind: 'git', spec }, phase: 'confirm', steps: [], result: null, outputOpen: false,
+    })
+    face.runUpdate()
+    const requestId = state().update?.requestId as PluginInstallRequestId
+    expect(updateBundle).toHaveBeenCalledWith('dsh-better-sidebar', '0.17.0', { spec, requestId })
+    face.openGitUpdate({ ...target, version: '1.0.0' })
+    expect(state().update).toMatchObject({ phase: 'running', to: '0.17.0' })
+    answer.resolve(ok(UPDATED))
+    await vi.waitFor(() => { expect(state().update).toMatchObject({ phase: 'done', result: UPDATED }) })
+    await vi.waitFor(() => { expect(listBundles).toHaveBeenCalledTimes(2) })
+    await new Promise((resolve) => { setTimeout(resolve, 0) })
+    expect(listVersions).not.toHaveBeenCalled()
   })
 })
 

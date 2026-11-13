@@ -11,7 +11,7 @@ import { SlotRegistry } from '@deepseek-ai/dsh-client-ui-renderer/client'
 import { resolveSlotLabel } from '@deepseek-ai/dsh-client-ui-slots'
 import { allowAllAccess, StaticRemoteAccess, TestRemote, usePinnedBrowserLanguages } from '@deepseek-ai/dsh-client-test-runtime'
 import * as settings from '@deepseek-ai/dsh-client-ui-settings/client'
-import { apply, inject, NS, PANEL_ID } from '../src/client/index.ts'
+import { apply, inject, NS, PANEL_ID, UPDATE_CHECK_ATTEMPTS, UPDATE_CHECK_DELAY_MS, UPDATE_CHECK_RETRY_MS } from '../src/client/index.ts'
 import { PluginManagerPage } from '../src/client/PluginManagerPage.tsx'
 import { PluginRefreshToast, type PluginRefreshToastFace } from '../src/client/PluginRefreshToast.tsx'
 import { PluginsPanelIcon } from '../src/client/PluginsPanelIcon.tsx'
@@ -285,10 +285,12 @@ describe('ui-plugin-manager browser plugin', () => {
     const icon = b.slots.entries('sidebar.panellist')[0]!
     expect(icon.component).toBe(PluginsPanelIcon)
     const unread = () => { throw new Error('The sidebar icon must not read application state') }
-    const glyph = render(<PluginsPanelIcon size={18} active={false}
+    const glyph = render(<PluginsPanelIcon size={18} active={false} useUpdates={select => select(0)} t={b.locale.bind(NS)}
       usePanelInfo={unread} useSessions={unread} useSessionStatus={unread} useSessionRetainInfo={unread}
       useWorkspaces={unread} useContextMenu={contextMenuHook()} useResource={unread} {...allowAllAccess} />)
     expect(glyph.container.querySelector('svg')?.getAttribute('width')).toBe('18')
+    // Nothing to update: the glyph alone, with no mark.
+    expect(glyph.container.querySelector('[data-plugin-updates]')).toBeNull()
     expect(icon.options).toMatchObject({ id: PANEL_ID, order: 0 })
     expect(icon.locale).toBe(NS)
     expect(resolveSlotLabel(icon.options.label)).toBe('插件')
@@ -358,5 +360,106 @@ describe('ui-plugin-manager browser plugin', () => {
     b.remote.emit('plugin-manager/changed', [{ reason: 'install' }])
     await Promise.resolve()
     expect(b.list).toHaveBeenCalledTimes(3)
+  })
+  it('marks the sidebar entry while updates are available, and says how many (VibeDev fork)', async () => {
+    const b = await bench()
+    declare(b.slots)
+    await b.ctx.plugin({ inject: [...inject], apply }).await()
+    const entry = b.slots.entries('sidebar.panellist')[0]!
+    const injected: object = entry.inject!()
+    const updates = (injected as { hooks: { updates: { getSnapshot(): number } } }).hooks.updates
+    expect(updates.getSnapshot()).toBe(0)
+    const unread = () => { throw new Error('The sidebar icon must not read application state') }
+    const t = b.locale.bind(NS)
+    const icon = (count: number) => render(<PluginsPanelIcon size={16} active={false} useUpdates={select => select(count)} t={t}
+      usePanelInfo={unread} useSessions={unread} useSessionStatus={unread} useSessionRetainInfo={unread}
+      useWorkspaces={unread} useContextMenu={contextMenuHook()} useResource={unread} {...allowAllAccess} />)
+    const marked = icon(2)
+    const mark = marked.container.querySelector('[data-plugin-updates]')
+    expect(mark?.getAttribute('data-plugin-updates')).toBe('2')
+    // The sidebar hides the glyph from assistive technology, so the count is said in the mark's title only.
+    expect(mark?.getAttribute('title')).toBe('2 个插件可更新')
+    expect(marked.container.querySelector('svg')?.getAttribute('width')).toBe('16')
+    b.locale.setLocale('en')
+    expect(icon(1).container.querySelector('[data-plugin-updates]')?.getAttribute('title')).toBe('Updates available: 1')
+  })
+
+  it('checks for updates once in the background shortly after start, only while the Peer may list bundles (VibeDev fork)', async () => {
+    vi.useFakeTimers()
+    onTestFinished(() => { vi.useRealTimers() })
+    const b = await bench()
+    declare(b.slots)
+    const fiber = b.ctx.plugin({ inject: [...inject], apply })
+    await fiber.await()
+    // Nothing is read at start: the check waits, so it never competes with the application coming up.
+    expect(b.list).not.toHaveBeenCalled()
+    await vi.advanceTimersByTimeAsync(UPDATE_CHECK_DELAY_MS - 1)
+    expect(b.list).not.toHaveBeenCalled()
+    await vi.advanceTimersByTimeAsync(1)
+    expect(b.list).toHaveBeenCalledTimes(1)
+    // The check is one read, not a poll.
+    await vi.advanceTimersByTimeAsync(UPDATE_CHECK_DELAY_MS * 4)
+    expect(b.list).toHaveBeenCalledTimes(1)
+    await fiber.dispose()
+
+    // A plugin disposed before the delay never reads.
+    const early = await bench()
+    declare(early.slots)
+    const gone = early.ctx.plugin({ inject: [...inject], apply })
+    await gone.await()
+    await gone.dispose()
+    await vi.advanceTimersByTimeAsync(UPDATE_CHECK_DELAY_MS * 2)
+    expect(early.list).not.toHaveBeenCalled()
+
+    // A Peer that may not list bundles has no entry to mark and reads nothing.
+    const denied = await bench(() => false)
+    declare(denied.slots)
+    await denied.ctx.plugin({ inject: [...inject], apply }).await()
+    await vi.advanceTimersByTimeAsync(UPDATE_CHECK_DELAY_MS * 2)
+    expect(denied.list).not.toHaveBeenCalled()
+  })
+
+  it('tries the background check again after one that could not finish, a few times at most (VibeDev fork)', async () => {
+    vi.useFakeTimers()
+    onTestFinished(() => { vi.useRealTimers() })
+    // The network is often not up 20 s after the application starts at sign-in; one failed read must not cost the session its mark.
+    const b = await bench()
+    const offline = { ok: false as const, error: { code: 'gateway/internal', message: 'offline' } }
+    b.list.mockResolvedValue(offline as never)
+    declare(b.slots)
+    const fiber = b.ctx.plugin({ inject: [...inject], apply })
+    await fiber.await()
+    await vi.advanceTimersByTimeAsync(UPDATE_CHECK_DELAY_MS)
+    expect(b.list).toHaveBeenCalledTimes(1)
+    // The next attempt waits its own, longer delay.
+    await vi.advanceTimersByTimeAsync(UPDATE_CHECK_RETRY_MS - 1)
+    expect(b.list).toHaveBeenCalledTimes(1)
+    await vi.advanceTimersByTimeAsync(1)
+    expect(b.list).toHaveBeenCalledTimes(2)
+    // It stops after the last attempt, whatever the answer.
+    await vi.advanceTimersByTimeAsync(UPDATE_CHECK_RETRY_MS * (UPDATE_CHECK_ATTEMPTS + 2))
+    expect(b.list).toHaveBeenCalledTimes(UPDATE_CHECK_ATTEMPTS)
+    await fiber.dispose()
+
+    // A check that finished is not repeated, and a plugin disposed between attempts starts no further one.
+    const recovering = await bench()
+    recovering.list.mockResolvedValueOnce(offline as never)
+    declare(recovering.slots)
+    const second = recovering.ctx.plugin({ inject: [...inject], apply })
+    await second.await()
+    await vi.advanceTimersByTimeAsync(UPDATE_CHECK_DELAY_MS + UPDATE_CHECK_RETRY_MS)
+    expect(recovering.list).toHaveBeenCalledTimes(2)
+    await vi.advanceTimersByTimeAsync(UPDATE_CHECK_RETRY_MS * 3)
+    expect(recovering.list).toHaveBeenCalledTimes(2)
+    await second.dispose()
+    const leaving = await bench()
+    leaving.list.mockResolvedValue(offline as never)
+    declare(leaving.slots)
+    const third = leaving.ctx.plugin({ inject: [...inject], apply })
+    await third.await()
+    await vi.advanceTimersByTimeAsync(UPDATE_CHECK_DELAY_MS)
+    await third.dispose()
+    await vi.advanceTimersByTimeAsync(UPDATE_CHECK_RETRY_MS * 3)
+    expect(leaving.list).toHaveBeenCalledTimes(1)
   })
 })

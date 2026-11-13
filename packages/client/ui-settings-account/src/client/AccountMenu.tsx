@@ -1,28 +1,29 @@
 /** Sidebar account launcher and locally authoritative sign-out action. */
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import {
   Toast, Menu, IconEllipsisOutlineMedium, IconPaperPlaneOutlineMedium, IconSettingsOutlineMedium, IconUserOutlineMedium,
 } from '@deepseek-ai/dsh-client-ui-primitives'
-import type { InjectFace, PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots'
+import type { InjectFace, PropsLocale, PropsRuntime, PropsRenderSlots } from '@deepseek-ai/dsh-client-ui-slots'
 import type { AccountSectionInjected } from './AccountSection.tsx'
 import { SignOutDialog } from './SignOutDialog.tsx'
 import { SignInDialog } from './SignInDialog.tsx'
 import { LogoutIcon } from './LogoutIcon.tsx'
 import { AccountAvatar } from './AccountAvatar.tsx'
-import { AccountNoticeStack } from './AccountNotice.tsx'
+import type {} from './account-ui.ts'
 import css from './AccountMenu.module.css'
 
 /** Account launcher composed by the settings shell. */
-export type AccountMenuProps = PropsRuntime<'settings.launcher'> & PropsLocale<'settings.account'> & InjectFace<AccountSectionInjected>
+export type AccountMenuProps = PropsRuntime<'settings.launcher'> & PropsRenderSlots<'settings.launcher.notifications'> & PropsLocale<'settings.account'> & InjectFace<AccountSectionInjected>
 
 /**
  * VibeDev: the DeepSeek account as the second account. The VibeDev account plugin's launcher holds the bottom row of
  * the sidebar, and this smaller entry sits in the foot's action row above it (`sidebar.footer.action`), still hosting
- * the DeepSeek sign-in and sign-out dialogs and its toasts. The settings shell's navigation does not reach that row,
- * so the menu leaves out Settings (the main launcher has it), the feedback form (DeepSeek Harness's own) and the API
- * Key choice (the DeepSeek API-key route is off in VibeDev).
+ * the DeepSeek sign-in and sign-out dialogs, its toasts and its account notices. The settings shell's navigation does
+ * not reach that row, so the menu leaves out Settings (the main launcher has it), the feedback form (DeepSeek
+ * Harness's own) and the API Key choice (the DeepSeek API-key route is off in VibeDev), and a notice's action that
+ * opens the account's Settings section does nothing here.
  */
-export type SecondaryAccountMenuProps = PropsRuntime<'sidebar.footer.action'> & PropsLocale<'settings.account'> & InjectFace<AccountSectionInjected>
+export type SecondaryAccountMenuProps = PropsRuntime<'sidebar.footer.action'> & PropsRenderSlots<'settings.launcher.notifications'> & PropsLocale<'settings.account'> & InjectFace<AccountSectionInjected>
 
 /** @param props - the action row's geometry and the account operations. @returns the DeepSeek account entry. */
 export function SecondaryAccountMenu(props: SecondaryAccountMenuProps) {
@@ -35,10 +36,9 @@ export function SecondaryAccountMenu(props: SecondaryAccountMenuProps) {
  */
 export function AccountMenu({
   subscribeSessionExpired, subscribeModelSignInRequired, wide, settingsShortcut, openSettings, openOnboarding, settingsOpen,
-  useAccount, useTheme, signOut, hasRunningAccountTasks, refreshAccount, bonusNoticeShown, bonusNoticeDismissed,
+  useAccount, useTheme, signOut, hasRunningAccountTasks, refreshAccount, renderSlot,
   contactUs, showLogin, start, cancel, avatarFailed, t, secondary = false,
 }: AccountMenuProps & { readonly secondary?: boolean }) {
-  const anchor = useRef<HTMLDivElement>(null)
   // The launcher outlives the panel, so a false-to-true edge is one Settings entry:
   // re-renders, section switches and tab switches inside one open must not read again.
   const settingsWasOpen = useRef(false)
@@ -68,13 +68,13 @@ export function AccountMenu({
   }
   // The plugin's start publishes `loginFailed` before it rejects, so the dialog owns the report.
   const beginSignIn = (): void => { setOpen(false); void start().catch(() => undefined) }
-  return <div ref={anchor} className={css.root} data-inset={signedIn && wide}>
+  const openAccount = useCallback(() => { openSettings('account') }, [openSettings])
+  return <div className={css.root} data-inset={signedIn && wide}>
     {signInNotice > 0 && <Toast key={signInNotice} text={t('modelSignInRequired')} onDone={() => { setSignInNotice(0) }} />}
     {expiryNotice && <Toast text={t('sessionExpired')} onDone={() => { setExpiryNotice(false) }} />}
-    {signedIn && !account.desktopOnboardingVisible && !account.onboarding && account.notices && <AccountNoticeStack
-      notices={account.notices}
-      anchor={anchor} title={t('bonusNoticeTitle')} closeLabel={t('close')}
-      onShown={bonusNoticeShown} onDismiss={bonusNoticeDismissed} />}
+    <div className={css.notifications} hidden={!wide}>{renderSlot('settings.launcher.notifications', {
+      active: signedIn && !account.desktopOnboardingVisible && !account.onboarding, openAccount,
+    })}</div>
     <Menu open={open} side="top" portal autoFocus className={css.anchor} listClassName={signedIn ? undefined : css.signedOutMenu}
       anchor={<button ref={trigger} type="button" className={css.trigger} data-collapsed={!wide} data-signed-out={!signedIn}
         data-secondary={secondary} aria-label={t(secondary ? 'deepSeekMenu' : 'menu')}
