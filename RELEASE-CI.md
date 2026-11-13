@@ -120,13 +120,15 @@ Mac 资产包含安装包、ZIP、blockmap、`nightly-mac.yml` 和记录 commit 
 # 先看一眼要做什么（只读 GitHub，不碰服务器）
 corepack pnpm --dir apps/desktop run upload:release:win:x64 \
   --tag desktop-v0.2.1-alpha.2.20261013.4 \
-  --ssh root@64.204.25.8 --identity <私钥> --known-hosts <known_hosts> \
+  --ssh root@64.204.25.216 --identity <私钥> --known-hosts <known_hosts> \
   --root /data/vibedev-download/public --latest --dry-run
 
 # 确认无误后去掉 --dry-run 真跑
 ```
 
 macOS 把 `upload:release:win:x64` 换成 `upload:release:mac:arm64`（Intel 是 `mac:x64`）。
+
+服务器：`download.vibedev.studio` 解析到 `64.204.25.216`、`64.204.24.138`、`64.204.24.195`，三个地址是同一台机器、同一把主机密钥，`--ssh` 用哪个都行；原来的 `64.204.25.8` 已在 2026-10-29 停用。`--identity` 用 `vmrack_us_ed25519`，`--known-hosts` 用 `vmrack_us_known_hosts`，里面记着这几个地址的主机密钥。
 
 它做的事：
 
