@@ -171,7 +171,7 @@ describe('web e2e: the composer model switch is the default for later sessions',
       expect(popupBounds!.x).toBeCloseTo(commandMenuBounds!.x)
       expect(await search.getAttribute('placeholder')).toBe('搜索模型…')
       // Command menu height changes where the pointer lands in the model popup.
-      await page.getByRole('option', { name: 'Acme Large', exact: true }).hover()
+      await page.getByRole('menuitemradio', { name: 'Acme Large', exact: true }).hover()
       await compareOrRefreshGolden(
         fileURLToPath(new URL('./expected/default-model/command-picker.expected.md', import.meta.url)),
         await captureStableAria(page, '[aria-label="/model 选项"]', scaffold.workspaceCwd),
@@ -221,13 +221,13 @@ describe('web e2e: the composer model switch is the default for later sessions',
       await devicePage.getByRole('option', { name: /^模型/ }).click()
       const search = devicePage.getByRole('textbox', { name: '筛选选项', exact: true })
       await search.waitFor()
-      await devicePage.getByRole('option', { name: /Origin Large/ }).waitFor()
+      await devicePage.getByRole('menuitemradio', { name: /Origin Large/ }).waitFor()
       expect(await search.evaluate(input => document.activeElement === input)).toBe(automatic)
       await search.click()
       expect(await search.evaluate(input => document.activeElement === input)).toBe(true)
       await search.fill('Origin')
-      await devicePage.getByRole('option', { name: /Origin Large/ }).waitFor()
-      expect(await devicePage.getByRole('option', { name: /Acme/ }).count()).toBe(0)
+      await devicePage.getByRole('menuitemradio', { name: /Origin Large/ }).waitFor()
+      expect(await devicePage.getByRole('menuitemradio', { name: /Acme/ }).count()).toBe(0)
       await search.press('Escape')
       await composer.fill('')
       expect(consoleWatch.pageErrors).toEqual([])
@@ -331,12 +331,12 @@ describe('web e2e: the composer model switch is the default for later sessions',
       await page.getByRole('button', { name: '添加文件或调用指令', exact: true }).click()
       await page.getByRole('option', { name: /^模型/ }).click()
       const popup = page.locator('[aria-label="/model 选项"]')
-      await popup.getByRole('option').first().waitFor()
-      expect(await readGroups(popup, 'option')).toEqual(order)
-      expect(await checkSticky(popup, popup.getByRole('listbox'))).toEqual(sticky)
+      await popup.getByRole('menuitemradio').first().waitFor()
+      expect(await readGroups(popup, 'menuitemradio')).toEqual(order)
+      expect(await checkSticky(popup, popup.getByRole('menu', { name: '/model 匹配项', exact: true }))).toEqual(sticky)
       const popupSearch = page.getByRole('textbox', { name: '筛选选项', exact: true })
       await popupSearch.fill('  ACMLG  ')
-      expect(await readGroups(popup, 'option')).toEqual(filtered)
+      expect(await readGroups(popup, 'menuitemradio')).toEqual(filtered)
       expect(await popupSearch.evaluate(node => node === node.ownerDocument.activeElement)).toBe(true)
     } finally {
       await page.keyboard.press('Escape')
@@ -406,7 +406,7 @@ describe('web e2e: the composer model switch is the default for later sessions',
       await trigger.click()
       await page.getByRole('menuitem', { name: /模型/ }).click()
       const scroller = page.getByRole('menu', { name: '模型', exact: true })
-      const headings = surface.locator('section[role="group"] > div')
+      const headings = surface.locator('[data-menu-group] > [data-menu-group-heading]')
       const readPinned = () => headings.evaluateAll(nodes => nodes.map(node => node.hasAttribute('data-stuck')))
       const resetScroll = async (): Promise<void> => {
         await scroller.evaluate((node) => { node.scrollTop = 0 })
@@ -544,7 +544,7 @@ describe('web e2e: the composer model switch is the default for later sessions',
           if (platform === 'web') html.removeAttribute('data-platform')
           else html.setAttribute('data-platform', platform)
           body.toggleAttribute('data-ds-dark-theme', dark)
-          const headings = [...menu.querySelectorAll('section[role="group"] > div')]
+          const headings = [...menu.querySelectorAll('[data-menu-group] > [data-menu-group-heading]')]
           return {
             platform, dark,
             headingFills: [...new Set(headings.map(heading => getComputedStyle(heading).backgroundColor))],

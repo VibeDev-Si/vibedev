@@ -11,13 +11,13 @@
  * null; the overlay slot stays mounted. The card height clamps to the space
  * above the composer.
  */
-import { MenuGroup, MenuSurface, observeStickyMenuGroups } from '@deepseek-ai/dsh-client-ui-primitives'
+import { MenuGroup, MenuPinButton, MenuSurface, observeStickyMenuGroups } from '@deepseek-ai/dsh-client-ui-primitives'
 import { Fragment, useEffect, useMemo, useRef } from 'react'
 import { useSyncExternalStore } from 'react'
 import clsx from 'clsx'
 import { IconCheckOutlineRegular, isMobileDevice, RiskConfirmation, useAnchoredMaxHeight } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots'
-import { filterOptions } from './popup.ts'
+import { filterOptions, visibleOptions } from './popup.ts'
 import type { SelectOption } from './contract.ts'
 import { groupOptions } from './option-groups.ts'
 import type { PopupSelectController } from './popup.ts'
@@ -48,9 +48,12 @@ export function PopupSelectView({ popup, t }: PopupSelectViewProps) {
   const cardRef = useRef<HTMLDivElement>(null)
   const searchRef = useRef<HTMLInputElement>(null)
   const viewportRef = useRef<HTMLDivElement>(null)
-  const rows = useMemo(() => filterOptions(state.options, state.search, state.searchMode),
+  const rows = useMemo(() => visibleOptions(state), [state.options, state.search, state.searchMode])
+  const groups = useMemo(() => groupOptions(filterOptions(state.options, state.search, state.searchMode)),
     [state.options, state.search, state.searchMode])
-  const groups = useMemo(() => groupOptions(rows), [rows])
+  const interactive = state.options.some(option => option.pin !== undefined || option.group?.disclosure !== undefined)
+  const searching = state.search.trim() !== ''
+  const skipScroll = useRef(false)
   useEffect(() => {
     const viewport = viewportRef.current
     if (viewport === null) return
@@ -64,8 +67,12 @@ export function PopupSelectView({ popup, t }: PopupSelectViewProps) {
   // The search input keeps focus while arrows move a virtual highlight, so
   // the browser never scrolls the active row into view — do it here.
   useEffect(() => {
+    if (skipScroll.current) {
+      skipScroll.current = false
+      return
+    }
     if (active === null) return
-    cardRef.current?.querySelector('[aria-selected="true"]')?.scrollIntoView({ block: 'nearest' })
+    cardRef.current?.querySelector('[aria-selected="true"], [data-popup-highlighted]')?.scrollIntoView({ block: 'nearest' })
   }, [active, rows, state.confirming])
 
   // Any outside pointer interaction dismisses —
@@ -97,6 +104,22 @@ export function PopupSelectView({ popup, t }: PopupSelectViewProps) {
     : state.options.length === 0 ? state.searchLabels.empty : state.searchLabels.noResults
 
   const onKeyDown = (ev: React.KeyboardEvent<HTMLDivElement>): void => {
+    if (ev.nativeEvent.isComposing) return
+    const fromSearch = ev.target === searchRef.current
+    const fromButton = ev.target instanceof HTMLButtonElement
+    if (interactive && ((ev.key === 'Tab' && !(fromSearch && ev.shiftKey))
+      || (fromButton && (ev.key === 'ArrowDown' || ev.key === 'ArrowUp')))) {
+      const buttons = viewportRef.current?.querySelectorAll<HTMLButtonElement>('button:not([disabled])') ?? []
+      const controls = [searchRef.current, ...Array.from(buttons).filter(button => button.closest('[hidden]') === null)]
+      if (controls.length === 1 && ev.key === 'Tab') return
+      ev.preventDefault()
+      const at = controls.findIndex(control => control === document.activeElement)
+      const direction = ev.shiftKey || ev.key === 'ArrowUp' ? -1 : 1
+      controls[(at + controls.length + direction) % controls.length]?.focus()
+      return
+    }
+    // Let a focused native button (including Retry) execute its own action.
+    if (ev.key === 'Enter' && fromButton) return
     // ArrowLeft/ArrowRight fall through on purpose: the search input keeps
     // its native caret movement.
     switch (ev.key) {
@@ -133,24 +156,45 @@ export function PopupSelectView({ popup, t }: PopupSelectViewProps) {
     }
   }
 
-  const renderOption = (option: SelectOption, index: number) => (
-    <div
-      key={option.id}
-      role="option"
-      aria-selected={index === state.active}
-      aria-label={option.badge === undefined ? undefined : `${option.label} ${option.badge}`}
-      className={clsx(css.row, index === state.active && css.rowActive)}
-      onClick={() => { void popup.select(index) }}
-      onMouseEnter={() => { popup.highlight(index) }}
-    >
-      <span className={css.label}>
-        <span className={css.labelText}>{option.label}</span>
-        {option.badge !== undefined && <sup className={css.badge}>{option.badge}</sup>}
-      </span>
-      {option.detail !== undefined && <span className={css.detail}>{option.detail}</span>}
-      {option.active === true && <span className={css.check}><IconCheckOutlineRegular /></span>}
-    </div>
-  )
+  const update = (action: () => readonly SelectOption[]): void => {
+    skipScroll.current = true
+    popup.updateOptions(action)
+  }
+  const renderOption = (option: SelectOption, index: number) => {
+    const label = (
+      <>
+        <span className={css.label}>
+          <span className={css.labelText}>{option.label}</span>
+          {option.badge !== undefined && <sup className={css.badge}>{option.badge}</sup>}
+        </span>
+        {option.detail !== undefined && <span className={css.detail}>{option.detail}</span>}
+        {option.active === true && <span className={css.check}><IconCheckOutlineRegular /></span>}
+      </>
+    )
+    const className = clsx(css.row, index === state.active && css.rowActive)
+    if (!interactive) return (
+      <div key={option.id} role="option" aria-selected={index === state.active}
+        aria-label={option.badge === undefined ? undefined : `${option.label} ${option.badge}`} className={className}
+        onClick={() => { void popup.select(index) }} onMouseEnter={() => { popup.highlight(index) }}>
+        {label}
+      </div>
+    )
+    const pin = option.pin
+    return (
+      <div key={option.id} role="presentation" className={css.actionableRow}>
+        <button type="button" role="menuitemradio" aria-checked={option.active === true} disabled={state.submitting}
+          className={className} data-popup-highlighted={index === state.active ? '' : undefined}
+          onClick={() => { void popup.select(index) }} onMouseEnter={() => { popup.highlight(index) }}
+          onFocus={() => { popup.highlight(index) }}>
+          {label}
+        </button>
+        {pin !== undefined && <MenuPinButton {...pin} disabled={state.submitting} toggle={(button) => {
+          if (document.activeElement === button) searchRef.current?.focus({ preventScroll: true })
+          update(pin.toggle)
+        }} />}
+      </div>
+    )
+  }
   let optionIndex = 0
   return (
     <>
@@ -182,14 +226,22 @@ export function PopupSelectView({ popup, t }: PopupSelectViewProps) {
           )}
           {state.status === 'pending' && <div className={css.status}>{t('status.loading')}</div>}
           {state.submitting && <div className={css.status}>{t('status.applying')}</div>}
-          {state.status === 'ready' && rows.length === 0 && <div className={css.status}>{emptyLabel}</div>}
+          {state.status === 'ready' && groups.length === 0 && <div className={css.status}>{emptyLabel}</div>}
           {state.status === 'ready' && (
-            <div ref={viewportRef} role="listbox" aria-label={t('listbox.aria', { command: String(state.command) })} className={css.viewport}>
-              {groups.map(({ group, rows: groupRows }) => group === undefined
-                ? <Fragment key="ungrouped">{groupRows.map(option => renderOption(option, optionIndex++))}</Fragment>
-                : <MenuGroup key={`group:${group.name}`} label={group.label}>
-                  {groupRows.map(option => renderOption(option, optionIndex++))}
-                </MenuGroup>)}
+            <div ref={viewportRef} role={interactive ? 'menu' : 'listbox'}
+              aria-label={t('listbox.aria', { command: String(state.command) })} className={css.viewport}>
+              {groups.map(({ group, rows: groupRows }) => {
+                if (group === undefined) return <Fragment key="ungrouped">{groupRows.map(option => renderOption(option, optionIndex++))}</Fragment>
+                const disclosure = searching ? undefined : group.disclosure
+                return (
+                  <MenuGroup key={`group:${group.name}`} label={group.label}
+                    disclosure={disclosure === undefined ? undefined : {
+                      expanded: disclosure.expanded, disabled: state.submitting, toggle: () => { update(disclosure.toggle) },
+                    }}>
+                    {disclosure?.expanded !== false && groupRows.map(option => renderOption(option, optionIndex++))}
+                  </MenuGroup>
+                )
+              })}
             </div>
           )}
         </MenuSurface>

@@ -565,6 +565,8 @@ interface LlmModelInfo {
    * omits it, and no model request or Session event carries it.
    */
   badge?: LlmModelBadge
+  /** Optional display grouping and pin hints from the catalog. */
+  picker?: LlmModelPickerInfo
 }
 ```
 

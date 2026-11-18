@@ -11,6 +11,7 @@
 import { Context } from '@deepseek-ai/cordis'
 import { describe, expect, it, vi } from 'vitest'
 import { createScope } from '@deepseek-ai/dsh-api-session-controller/client'
+import type { ModelProviderGroup } from '@deepseek-ai/dsh-api-session-controller/types'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import { LocaleRuntime } from '@deepseek-ai/dsh-client-locale/client'
 import { createSnapshotStore, type SnapshotStore } from '@deepseek-ai/dsh-client-store'
@@ -76,7 +77,7 @@ async function bench(locale: 'zh' | 'en' = 'zh') {
   // Whether the Host advertises available models for the current route.
   let routable = true
   let catalogFailure = false
-  let groups = GROUPS
+  let groups: readonly ModelProviderGroup[] = GROUPS
   let selectionFailure: RemoteError<'session/writer-held'> | undefined
   const sessionRemote = {
     modelCatalog: () => {
@@ -196,7 +197,7 @@ async function bench(locale: 'zh' | 'en' = 'zh') {
     setHostCurrent: (selection: ModelSelection) => { defaultSelection = selection },
     setProjected: (id: SessionId, value: ModelSelectionProjection) => { projections.get(id)?.set(value) },
     address: (id: SessionId) => { addressed.add(id) },
-    setGroups: (next: typeof GROUPS) => { groups = next },
+    setGroups: (next: readonly ModelProviderGroup[]) => { groups = next },
     setCatalogFailure: (next: boolean) => { catalogFailure = next },
     setRoutable: (next: boolean) => { routable = next },
     blockOf: (key: string) => blocks.get(sid(key)),
@@ -281,6 +282,40 @@ describe('ui-model-selection dual entry', () => {
       const options = await b.popup().options(projection('s1'), new AbortController().signal)
       expect([...new Set(options.map(option => option.group?.name))])
         .toEqual(['vibedev-gateway', 'deepseek-account', 'deepseek-official', 'external'])
+    } finally {
+      await b.ctx.fiber.dispose()
+    }
+  })
+
+  it('shares personal pins with /model and keeps the relay and regular routes distinct', async () => {
+    const b = await bench()
+    try {
+      const family = { id: 'claude', label: 'Claude' }
+      b.setGroups([
+        { id: 'vibedev-gateway', name: 'VibeDev', models: [
+          { id: 'same-id', name: 'Opus', picker: { family, pinOrder: 0 } },
+          { id: 'sonnet', name: 'Sonnet', picker: { family } },
+        ] },
+        { id: 'vibedev-relay', name: '中转', models: [{ id: 'same-id', name: 'Opus', picker: { family } }] },
+      ])
+      b.remote.emit('llm/adapters-updated', [])
+      b.mint('s1')
+      const context = projection('s1')
+      const signal = new AbortController().signal
+      const before = await b.popup().options(context, signal)
+      expect(before.map(option => option.group?.label)).toEqual(['常用', 'Claude', 'Claude · 中转'])
+      const face = b.seat().inject!(sid('s1'))
+      expect(face.togglePin).toBeTypeOf('function')
+      face.togglePin?.('vibedev-relay', 'same-id')
+      const after = await b.popup().options(context, signal)
+      expect(after.slice(0, 2).map(option => [option.group?.label, option.detail, option.searchKey])).toEqual([
+        ['常用', 'VibeDev', 'same-id'], ['常用', '中转', 'same-id'],
+      ])
+      await b.popup().onSelect(after[1]!, context)
+      expect(b.hostCurrent()).toMatchObject({ provider: 'vibedev-relay', model: 'same-id' })
+      face.togglePin?.('vibedev-gateway', 'same-id')
+      const remaining = await b.popup().options(context, signal)
+      expect(remaining.filter(option => option.group?.label === '常用').map(option => option.detail)).toEqual(['中转'])
     } finally {
       await b.ctx.fiber.dispose()
     }

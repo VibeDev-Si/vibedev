@@ -21,6 +21,16 @@ export interface SelectConfirmation {
 export interface SelectOptionGroup {
   readonly name: string
   readonly label: string
+  /** Optional local disclosure. Hidden rows still participate in search. */
+  readonly disclosure?: { readonly expanded: boolean; readonly toggle: () => readonly SelectOption[] }
+}
+
+/** Local favorite action beside an option. Returns the newly ordered rows without reloading the catalog. */
+export interface SelectOptionPin {
+  readonly label: string
+  readonly title: string
+  readonly pinned: boolean
+  readonly toggle: () => readonly SelectOption[]
 }
 
 /** Search behavior selected by the popup owner. */
@@ -33,8 +43,12 @@ export interface SelectOption {
   /** Optional short marker rendered as a superscript beside the label. */
   readonly badge?: string
   readonly detail?: string
+  /** Secondary lookup key for fuzzy-label search. */
+  readonly searchKey?: string
   /** Equal group names share a sticky heading; groups retain first-occurrence order. */
   readonly group?: SelectOptionGroup
+  /** Independent action for menus with editable favorites. */
+  readonly pin?: SelectOptionPin
   /**
    * The row the shell's highlight parks on when the panel opens, so an accept
    * gesture made without looking confirms the value in use. A business package

@@ -1090,6 +1090,32 @@ it('places account and official models before third-party models', async () => {
   await expect(`${names.join('\n')}\n`).toMatchFileSnapshot('./expected/account-first.txt')
 })
 
+it('shows preferred models first, keeps family headings, and finds an exact id in a large catalog', () => {
+  const family = { id: 'claude', label: 'Claude' }
+  const groups = [{ id: 'vibedev-gateway', name: 'VibeDev', models: [
+    { id: 'claude-opus-5-5', name: 'Claude Opus', picker: { family, pinOrder: 1 } },
+    { id: 'claude-sonnet-5', name: 'Claude Sonnet', picker: { family } },
+    { id: 'gpt-5.5', name: 'GPT', picker: { family: { id: 'gpt', label: 'GPT / Codex' } } },
+    ...Array.from({ length: 47 }, (_, index) => ({ id: `legacy-id-${index}`, name: `Legacy ${index}` })),
+  ] }, { id: 'vibedev-relay', name: '中转', models: [
+    { id: 'relay-claude-opus-x2', name: 'Claude Opus', picker: { family, pinOrder: 0 } },
+  ] }]
+  const select = vi.fn(async (_selection: ModelSelection) => ({ ok: true as const, value: undefined }))
+  render(<ModelSelect renderSlot={renderLabel} locked={false} available
+    directory={createSnapshotStore(state({ current: null, groups }))}
+    load={vi.fn()} resolveText={resolveText} select={select} t={t} />)
+  fireEvent.click(screen.getByRole('button', { name: '请选择模型' }))
+  const pinned = screen.getByRole('group', { name: '常用' })
+  const rows = Array.from(pinned.querySelectorAll('[role="menuitemradio"]'))
+  expect(rows.map(row => row.textContent)).toEqual(['Claude Opus中转', 'Claude OpusVibeDev'])
+  expect(screen.getByText('GPT / Codex')).toBeTruthy()
+  expect(screen.getByText('其他')).toBeTruthy()
+  fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'relay-claude-opus-x2' } })
+  expect(screen.getAllByRole('menuitemradio')).toHaveLength(1)
+  fireEvent.click(screen.getByRole('menuitemradio'))
+  expect(select).toHaveBeenCalledWith({ provider: 'vibedev-relay', model: 'relay-claude-opus-x2' })
+})
+
 it.each([en, zh])('localizes the account group while preserving external names', (copy) => {
   const groups = ['deepseek-account', 'custom'].map(id => ({
     id, name: id === 'deepseek-account' ? 'DeepSeek Account' : 'My Gateway',

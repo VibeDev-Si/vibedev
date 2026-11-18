@@ -1,5 +1,6 @@
 /** Accessible menu groups with shared sticky-heading presentation and viewport observation. */
 import { useId, type ReactNode } from 'react'
+import { IconChevronRightOutlineRegular, IconPinFillRegular, IconPinOutlineRegular } from './icons/index.tsx'
 import css from './MenuGroup.module.css'
 
 /**
@@ -7,14 +8,47 @@ import css from './MenuGroup.module.css'
  * @param props - Caller-localized label and optional menu rows.
  * @returns A section named by its direct heading, followed by the supplied children.
  */
-export function MenuGroup({ label, children }: { label: string; children?: ReactNode }) {
+export function MenuGroup({ label, children, disclosure }: {
+  label: string
+  children?: ReactNode
+  disclosure?: { readonly expanded: boolean; readonly disabled?: boolean; readonly toggle: () => void } | undefined
+}) {
   const headingId = useId()
+  const contentsId = `${headingId}-contents`
   return (
     <section role="group" aria-labelledby={headingId} data-menu-group="" className={css.group}>
       <span aria-hidden="true" data-menu-group-start="" className={css.start} />
-      <div id={headingId} data-menu-group-heading="" className={css.heading}>{label}</div>
-      {children}
+      {disclosure === undefined
+        ? <div id={headingId} data-menu-group-heading="" className={css.heading}>{label}</div>
+        : <>
+          <div data-menu-group-heading="" className={css.disclosureHeading}>
+            <button id={headingId} type="button" role="menuitem" className={css.disclosure}
+              disabled={disclosure.disabled} aria-expanded={disclosure.expanded} aria-controls={contentsId}
+              onClick={disclosure.toggle}>
+              <IconChevronRightOutlineRegular size={12} className={css.arrow} />
+              <span>{label}</span>
+            </button>
+          </div>
+          <div id={contentsId} role="presentation" hidden={!disclosure.expanded}>{children}</div>
+        </>}
+      {disclosure === undefined && children}
     </section>
+  )
+}
+
+/** Independent row action for a favorite. The caller owns the preference. */
+export function MenuPinButton({ label, title, pinned, disabled, toggle }: {
+  label: string
+  title: string
+  pinned: boolean
+  disabled?: boolean
+  toggle: (button: HTMLButtonElement) => void
+}) {
+  return (
+    <button type="button" role="menuitemcheckbox" aria-checked={pinned} aria-label={label} title={title}
+      className={css.pin} disabled={disabled} onClick={(event) => { toggle(event.currentTarget) }}>
+      {pinned ? <IconPinFillRegular size={14} /> : <IconPinOutlineRegular size={14} />}
+    </button>
   )
 }
 

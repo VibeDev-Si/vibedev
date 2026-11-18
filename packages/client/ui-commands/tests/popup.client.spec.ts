@@ -56,6 +56,11 @@ describe('filterOptions', () => {
     { id: 'a-prefix', label: 'Flash Lite', group: alpha, active: true },
   ]
 
+  it('matches the extra search key without displaying it as the label', () => {
+    const model = { id: 'relay/opus', label: 'Claude Opus', searchKey: 'relay-claude-opus-x2', group: beta }
+    expect(filterOptions([...grouped, model], 'relay-claude-opus-x2', 'fuzzy-label')).toEqual([model])
+  })
+
   it('keeps provider order while ranking fuzzy label matches within each group', () => {
     expect(filterOptions(grouped, '')).toEqual([grouped[0], grouped[2], grouped[1]])
     expect(filterOptions(grouped, ' FLASH ', 'fuzzy-label')).toEqual([grouped[2], grouped[0], grouped[1]])

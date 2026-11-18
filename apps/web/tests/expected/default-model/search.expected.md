@@ -5,3 +5,4 @@
     - group "Acme Gateway":
       - text: Acme Gateway
       - menuitemradio "Acme Large"
+      - menuitemcheckbox "常用模型：Acme Large"

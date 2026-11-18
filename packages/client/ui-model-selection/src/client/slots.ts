@@ -64,6 +64,10 @@ export interface ModelSelectInjected {
   directory: SnapshotStore<ModelDirectoryState>
   /** Ensure the shared advisory catalog is loaded (errors land on the store). */
   load: () => void
+  /** Toggle an available route in the local favorites list. */
+  togglePin?: (provider: string, model: string) => void
+  /** Change one local group's disclosure without changing the route. */
+  toggleGroup?: (key: string) => void
   /**
    * Choose a catalog badge's provider-authored text for the active locale.
    * @param text - the badge's literal text or translations.

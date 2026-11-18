@@ -182,4 +182,79 @@ describe.skipIf(MODE === 'record')('web e2e: catalog model badges', () => {
     }
     expect(tripwire.pageErrors).toEqual([])
   })
+
+  it('pins without selecting and shares remembered family disclosure across both pickers', async () => {
+    const regular = 'vibedev-gateway'
+    const relay = 'vibedev-relay'
+    const family = { id: 'claude', label: 'Claude' }
+    class PickerAdapter extends LlmAdapter {
+      override providerInfo(provider: string) {
+        return { id: provider, name: provider === regular ? 'VibeDev' : '中转' }
+      }
+      override async listModels(provider: string) {
+        return provider === regular ? [
+          { provider, id: 'test-opus', name: 'Opus', picker: { family, pinOrder: 0 } },
+          { provider, id: 'test-sonnet', name: 'Sonnet', picker: { family } },
+          { provider, id: 'test-legacy', name: 'Legacy' },
+        ] : [{ provider, id: 'test-relay-opus', name: 'Opus', picker: { family } }]
+      }
+      override async *stream(): AsyncIterable<StreamChunk> { throw new Error('catalog-only scenario') }
+    }
+    const unregister = scaffold.ctx.llm.registerAdapter([regular, relay], new PickerAdapter())
+    const trigger = page.getByRole('button', { name: /^选择模型/ })
+    const menu = page.getByRole('menu', { name: '模型', exact: true })
+    const composer = page.locator('[data-composer-input][contenteditable="true"]').first()
+    const familyHeading = menu.getByRole('menuitem', { name: 'Claude', exact: true })
+    try {
+      const selected = scaffold.ctx.agentDefaultModel.currentSelection()
+      await trigger.click()
+      await page.getByRole('menuitem', { name: /^模型/ }).click()
+      await familyHeading.waitFor({ timeout: 5_000 })
+      expect(await menu.getByRole('group', { name: 'VibeDev', exact: true }).count()).toBe(0)
+      const relayGroup = menu.getByRole('group', { name: 'Claude · 中转', exact: true })
+      const pin = relayGroup.getByRole('menuitemcheckbox', { name: /Opus/ })
+      await pin.click()
+      const favorites = menu.getByRole('group', { name: '常用', exact: true })
+      expect(await favorites.getByRole('menuitemcheckbox', { name: /Opus/, checked: true }).count()).toBe(2)
+      expect(scaffold.ctx.agentDefaultModel.currentSelection()).toEqual(selected)
+      expect(await favorites.getByText('中转', { exact: true }).count()).toBe(1)
+
+      await familyHeading.press('Enter')
+      expect(await familyHeading.getAttribute('aria-expanded')).toBe('false')
+      expect(await menu.getByRole('menuitemradio', { name: 'Sonnet', exact: true }).count()).toBe(0)
+      await page.getByRole('searchbox', { name: '搜索模型…' }).fill('test-sonnet')
+      await menu.getByRole('menuitemradio', { name: 'Sonnet', exact: true }).waitFor()
+      await page.getByRole('button', { name: '清除搜索', exact: true }).click()
+      expect(await familyHeading.getAttribute('aria-expanded')).toBe('false')
+      await page.keyboard.press('Escape')
+      await page.keyboard.press('Escape')
+
+      await composer.fill('/model')
+      await page.getByRole('option', { name: /^模型/ }).click()
+      const popup = page.getByRole('menu', { name: '/model 匹配项', exact: true })
+      const popupHeading = popup.getByRole('menuitem', { name: 'Claude', exact: true })
+      await popupHeading.waitFor()
+      expect(await popupHeading.getAttribute('aria-expanded')).toBe('false')
+      const search = page.getByRole('textbox', { name: '筛选选项', exact: true })
+      await search.fill('test-relay-opus')
+      const popupFavorites = popup.getByRole('group', { name: '常用', exact: true })
+      await popupFavorites.getByRole('menuitemcheckbox', { name: /Opus/, checked: true }).click()
+      expect(await popupFavorites.count()).toBe(0)
+      expect(scaffold.ctx.agentDefaultModel.currentSelection()).toEqual(selected)
+      await search.press('Escape')
+
+      await page.reload({ waitUntil: 'load' })
+      await trigger.click()
+      await page.getByRole('menuitem', { name: /^模型/ }).click()
+      await familyHeading.waitFor()
+      expect(await familyHeading.getAttribute('aria-expanded')).toBe('false')
+      expect(await menu.getByRole('group', { name: 'Claude · 中转' })
+        .getByRole('menuitemcheckbox', { name: /Opus/, checked: false }).count()).toBe(1)
+      expect(tripwire.pageErrors).toEqual([])
+    } finally {
+      await page.keyboard.press('Escape')
+      await page.keyboard.press('Escape')
+      unregister()
+    }
+  })
 })
