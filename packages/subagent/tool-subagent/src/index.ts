@@ -24,14 +24,14 @@ import {
   hasConfiguredLlmSelection,
   hasDelegationModelRequest,
   preflightChildLlmRoute,
+  readDelegationModelRequest,
   requestedAgentOptions,
 } from './model-selection.ts'
-import type { DelegationModelRequest } from './model-selection.ts'
 import { registerListSubagentModels } from './list-models.ts'
 import { SubagentPresetSelection, type PresetSelectionConfig, type PresetSelectionRequest } from './preset-selection.ts'
 import {
   subagentModelSelectionProjectionDefinition,
-  subagentModelSelectionPolicy,
+  allowedChildRoutes,
 } from './model-selection-state.ts'
 
 export const name = 'tool-subagent'
@@ -278,13 +278,15 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
           throw new Error('subagent tool requires a calling agent (exec.agent was undefined)')
         }
 
-        const routes = subagentModelSelectionPolicy(subagentModelSelectionProjectionHandle, parent.session)
-        const modelSelectionPolicy = routes === undefined ? undefined : { routes }
         const agentPreset = presets.resolve(args as PresetSelectionRequest)
-        const modelRequest = args as DelegationModelRequest
+        const modelRequest = readDelegationModelRequest(args)
+        const explicitRoute = hasDelegationModelRequest(modelRequest)
+        const routes = modelSelectionEnabled && explicitRoute
+          ? allowedChildRoutes(ctx, subagentModelSelectionProjectionHandle, parent.session)
+          : undefined
+        const modelSelectionPolicy = routes === undefined ? undefined : { routes }
         const parentOptions = parentAgentOptionsForDelegation(parent)
-        const requiresRoutePreflight = hasDelegationModelRequest(modelRequest)
-          || hasConfiguredLlmSelection(config.agentOptions)
+        const requiresRoutePreflight = explicitRoute || hasConfiguredLlmSelection(config.agentOptions)
         const configuredChildAgentOptions = requiresRoutePreflight && providerRouteDefaults !== undefined
           ? { ...providerRouteDefaults, ...config.agentOptions }
           : config.agentOptions
@@ -300,7 +302,7 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
           if (llm === undefined) {
             throw new Error('cannot resolve the selected child LLM route because the `llm` service is unavailable')
           }
-          const inheritParentReasoningEffort = providerRouteDefaults === undefined && !hasDelegationModelRequest(modelRequest)
+          const inheritParentReasoningEffort = providerRouteDefaults === undefined && !explicitRoute
           await preflightChildLlmRoute(
             llm,
             parentOptions,

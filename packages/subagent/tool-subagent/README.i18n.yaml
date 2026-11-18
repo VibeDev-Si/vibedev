@@ -27,14 +27,14 @@
   en: e28a206c65151ec0
   zh: 1372242076549ca4
 /deepseek-ai-dsh-tool-subagent/use-this-package/selecting-a-child-llm:
-  en: fb47e667c543dfc6
-  zh: fa450e808dd5dc7f
+  en: dfdbbda7d3e0a612
+  zh: 2663242796b5e9f5
 /deepseek-ai-dsh-tool-subagent/understand-the-implementation:
   en: 6ce5f749256a7e6c
   zh: a4f2adb04a70d9cf
 /deepseek-ai-dsh-tool-subagent/understand-the-implementation/design-concept:
-  en: 373abf7c7aa3e4f1
-  zh: be0b4d4a7371d360
+  en: bf11d4812631ac9d
+  zh: 24be8629156fc7f7
 /deepseek-ai-dsh-tool-subagent/understand-the-implementation/activation-ownership:
   en: ef692c4d17290920
   zh: b1d0d3dab011e2cd
@@ -45,8 +45,8 @@
   en: 1733728ac5aa6bb0
   zh: 341ffc6e21a289af
 /deepseek-ai-dsh-tool-subagent/understand-the-implementation/source-map:
-  en: 181b32db8839119a
-  zh: a9e8625b236d6fc4
+  en: 8977e79402ce5b85
+  zh: 6ea7c2c827c62f55
 /deepseek-ai-dsh-tool-subagent/further-exploration:
   en: fa3c9a967b636afb
   zh: a9ce930a9766d5cb
@@ -69,8 +69,8 @@
   en: a4ca31b9cbacda6b
   zh: 91ac3e0784a14697
 /deepseek-ai-dsh-tool-subagent/model-experience/model-selection-and-discovery/what-the-model-sees:
-  en: 44bd1c2d49d0bbc1
-  zh: 7ae63df1cc3f56f2
+  en: d2858733cdfd3913
+  zh: f37941a027a2e102
 /deepseek-ai-dsh-tool-subagent/model-experience/model-selection-and-discovery/token-effect:
   en: 3a55d6616c00746b
   zh: 4b0ef3dbff2c67ce

@@ -5,7 +5,7 @@ import { mountWorkingDirectoryFixture } from '../../subagent/tests/working-direc
 import { describe, expect, it, vi } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
 import { assembleContextFor } from '@deepseek-ai/dsh-agent'
-import { ToolCallId } from '@deepseek-ai/dsh-llm'
+import { LlmAdapter, ToolCallId } from '@deepseek-ai/dsh-llm'
 import { Session, SessionId } from '@deepseek-ai/dsh-session'
 import type { SessionEvent } from '@deepseek-ai/dsh-session'
 import Loader from '@deepseek-ai/cordis-plugin-loader'
@@ -260,6 +260,49 @@ describe('SubagentModelSelectionConfig', () => {
     } finally {
       await ctx.fiber.dispose()
     }
+  })
+
+  it('uses saved model permissions for the next discovery or delegation in an existing Session', async () => {
+    const ctx = await boot(false)
+    const route = { provider: 'vibedev-gateway', model: 'gpt-6.2-astra' }
+    const adapter = new class extends LlmAdapter {
+      override listModels() { return Promise.resolve([{ ...route, id: route.model, name: 'Astra' }]) }
+      override stream(): never { throw new Error('no remote call in the fixture') }
+    }()
+    const starts: string[] = []
+    ctx.llm.registerAdapter([route.provider], adapter)
+    ctx.subagents.registerProvider({
+      name: 'live-route', inheritsParentContext: false,
+      capabilities: { agentOptions: true, agentPreset: false, outputSchema: true, depthLimit: true },
+      start: async ({ agentOptions }) => {
+        starts.push(agentOptions?.model ?? '')
+        return { id: SessionId(`live-route-child-${starts.length}`),
+          result: Promise.resolve({ output: [], stopReason: 'completed' as const }), dispose: async () => {} }
+      },
+    })
+    await ctx.plugin(tool, { provider: 'live-route', modelSelection: true, modelDiscovery: true })
+    const { agent } = await ctx.agents.create({ sessionId: SessionId('existing-route-session'),
+      agentOptions: { provider: 'parent-provider', model: 'parent-model' } })
+    const delegate = () => callSubagent(ctx, { description: 'select route', prompt: 'work', ...route }, { agent })
+    let calls = 0
+    const discover = () => executeToolFixture(ctx, {
+      name: 'list_subagent_models', callId: ToolCallId(`live-route-discovery-${++calls}`),
+      arguments: { provider: route.provider }, agent, signal: new AbortController().signal,
+    })
+
+    expect((await delegate()).isError).toBe(true)
+    expect((await discover()).isError).toBe(true)
+    await selectionConfigs.get(ctx)!.update({ enabled: true, allowedModels: [route] })
+    const discovered = await discover()
+    expect(discovered.isError, text(discovered)).toBe(false)
+    expect(text(discovered)).toContain(`${route.provider}/${route.model}`)
+    const started = await delegate()
+    expect(started.isError, text(started)).toBe(false)
+    expect(starts).toEqual([route.model])
+    await selectionConfigs.get(ctx)!.update({ enabled: false })
+    expect((await delegate()).isError).toBe(true)
+    expect((await discover()).isError).toBe(true)
+    expect(starts).toEqual([route.model])
   })
 
   it('rejects a forced route outside the Session policy before child creation', async () => {
