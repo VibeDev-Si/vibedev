@@ -267,8 +267,20 @@
   background: var(--dsw-alias-interactive-bg-hover);
 }
 
-.modelOption {
+.modelRow {
+  display: flex;
+  align-items: stretch;
+}
+
+.modelRow .modelOption {
+  flex: 1;
+  min-width: 0;
   max-width: 100%;
+}
+
+.modelOption:focus-visible {
+  outline: 2px solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary));
+  outline-offset: -2px;
 }
 
 @media (hover: hover) {
@@ -293,6 +305,15 @@
   flex: 1;
   flex-direction: column;
   min-width: 0;
+}
+
+.sourceName {
+  color: var(--dsw-alias-label-caption);
+  font-size: 11px;
+  line-height: 14px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .modelName {

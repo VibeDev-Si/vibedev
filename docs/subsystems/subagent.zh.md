@@ -434,6 +434,14 @@ Generated from source by `scripts/gen-cordis-catalog.ts` (verified fresh by `pnp
 
 Host settings owner that records Session authorization before the first model request.
 
+```ts cordis-catalog
+/**
+ * Read the current authorized routes for the next explicit tool call.
+ * @returns A detached route array, or undefined when the setting is off.
+ */
+allowedRoutes(): AllowedModelRoute[] | undefined
+```
+
 Source: [`packages/subagent/tool-subagent/src/model-selection-settings.ts`](../../packages/subagent/tool-subagent/src/model-selection-settings.ts)
 
 <a id="ctxsubagents--subagentruntime"></a>

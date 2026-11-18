@@ -750,6 +750,7 @@ export class LlmRuntime extends TypertRemoteService {
       seen.add(model.id)
       const inputModalities = this.detachedModalities(model.inputModalities)
       const badge = model.badge
+      const picker = model.picker
       return {
         provider: model.provider,
         id: model.id,
@@ -759,6 +760,10 @@ export class LlmRuntime extends TypertRemoteService {
         ...badge === undefined ? {} : {
           badge: { text: typeof badge.text === 'string' ? badge.text : { ...badge.text }, tone: badge.tone },
         },
+        ...picker === undefined ? {} : { picker: {
+          ...picker.family === undefined ? {} : { family: { id: picker.family.id, label: picker.family.label } },
+          ...picker.pinOrder === undefined ? {} : { pinOrder: picker.pinOrder },
+        } },
       }
     })
   }

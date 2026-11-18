@@ -79,10 +79,16 @@ export function hasDelegationModelRequest(request: DelegationModelRequest): bool
     || request.reasoning_effort !== undefined
 }
 
-/** Reject an empty model-facing route value at the tool JSON boundary. */
-function assertNonEmpty(value: string | undefined, field: keyof DelegationModelRequest): void {
-  if (value !== undefined && value.length === 0) {
-    throw new Error(`child LLM \`${field}\` must be non-empty`)
+/**
+ * Normalize empty placeholders from clients that send every optional string field.
+ * @param request - Parsed model-facing route request.
+ * @returns The route request with empty fields omitted.
+ */
+export function readDelegationModelRequest(request: DelegationModelRequest): DelegationModelRequest {
+  return {
+    ...request.provider ? { provider: request.provider } : {},
+    ...request.model ? { model: request.model } : {},
+    ...request.reasoning_effort ? { reasoning_effort: request.reasoning_effort } : {},
   }
 }
 
@@ -108,9 +114,6 @@ export function requestedAgentOptions(
   if (!enabled) {
     throw new Error('child model selection is disabled for this tool instance')
   }
-  assertNonEmpty(request.provider, 'provider')
-  assertNonEmpty(request.model, 'model')
-  assertNonEmpty(request.reasoning_effort, 'reasoning_effort')
   if (request.provider === undefined || request.model === undefined) {
     throw new Error(request.reasoning_effort === undefined
       ? 'child LLM `provider` and `model` must be supplied together'

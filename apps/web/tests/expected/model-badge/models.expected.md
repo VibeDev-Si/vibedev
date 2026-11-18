@@ -1,13 +1,19 @@
 - menu "模型":
   - group "DeepSeek 账号":
-    - text: DeepSeek 账号
+    - menuitem "DeepSeek 账号" [expanded]
     - menuitemradio "DeepSeek-V4.1-Flash 1017"
+    - menuitemcheckbox "常用模型：DeepSeek-V4.1-Flash"
   - group "DeepSeek":
-    - text: DeepSeek
+    - menuitem "DeepSeek" [expanded]
     - menuitemradio "DeepSeek-V4.1-Flash 新" [checked]
+    - menuitemcheckbox "常用模型：DeepSeek-V4.1-Flash"
     - menuitemradio "DeepSeek-V4-Pro"
+    - menuitemcheckbox "常用模型：DeepSeek-V4-Pro"
     - menuitemradio "DeepSeek model with a very long release and capability description that exceeds the selector width Preview"
+    - menuitemcheckbox "常用模型：DeepSeek model with a very long release and capability description that exceeds the selector width"
     - menuitemradio "Invalid badge model"
+    - menuitemcheckbox "常用模型：Invalid badge model"
   - group "External":
-    - text: External
+    - menuitem "External" [expanded]
     - menuitemradio "DeepSeek-V4.1-Flash"
+    - menuitemcheckbox "常用模型：DeepSeek-V4.1-Flash"

@@ -1,14 +1,19 @@
 - textbox "筛选选项":
   - /placeholder: 搜索模型…
-- listbox "/model 匹配项":
+- menu "/model 匹配项":
   - group "DeepSeek":
-    - text: DeepSeek
-    - option "DeepSeek-V4-Flash"
-    - option "DeepSeek-V4-Flash-Vision-Exp"
+    - menuitem "DeepSeek" [expanded]
+    - menuitemradio "DeepSeek-V4-Flash"
+    - menuitemcheckbox "常用模型：DeepSeek-V4-Flash"
+    - menuitemradio "DeepSeek-V4-Flash-Vision-Exp"
+    - menuitemcheckbox "常用模型：DeepSeek-V4-Flash-Vision-Exp"
   - group "Origin Gateway":
-    - text: Origin Gateway
-    - option "Origin Large"
+    - menuitem "Origin Gateway" [expanded]
+    - menuitemradio "Origin Large" [checked]
+    - menuitemcheckbox "常用模型：Origin Large"
   - group "Acme Gateway":
-    - text: Acme Gateway
-    - option "Acme Large" [selected]
-    - option "Acme Small"
+    - menuitem "Acme Gateway" [expanded]
+    - menuitemradio "Acme Large"
+    - menuitemcheckbox "常用模型：Acme Large"
+    - menuitemradio "Acme Small"
+    - menuitemcheckbox "常用模型：Acme Small"

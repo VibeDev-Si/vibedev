@@ -423,15 +423,15 @@ describe('dsh-tool-subagent model selection', () => {
     expect(starts).toBe(0)
   })
 
-  it.each([
-    { provider: '', model: 'fast-model', expected: '`provider` must be non-empty' },
-    { provider: 'alpha', model: '', expected: '`model` must be non-empty' },
-    { reasoning_effort: '', expected: '`reasoning_effort` must be non-empty' },
-  ])('rejects empty model-facing values', async ({ expected, ...selection }) => {
-    const ctx = await setup({ provider: 'mock', withModelSelection: true })
-    const result = await callSubagent(ctx, { description: 'empty route', prompt: 'do it', ...selection })
-    expect(result.isError).toBe(true)
-    expect(text(result)).toContain(expected)
+  it('treats empty optional strings as omitted without accepting a partial route', async () => {
+    let starts = 0
+    const ctx = await setup({ provider: 'mock', withModelSelection: true }, { onStart: () => { starts += 1 } })
+    const inherited = await callSubagent(ctx, { description: 'inherit', prompt: 'work', provider: '', model: '', reasoning_effort: '' })
+    expect(inherited.isError, text(inherited)).toBe(false)
+    const partial = await callSubagent(ctx, { description: 'partial', prompt: 'work', provider: '', model: 'fast-model' })
+    expect(partial.isError).toBe(true)
+    expect(text(partial)).toContain('`provider` and `model` must be supplied together')
+    expect(starts).toBe(1)
   })
 
   it('uses the LLM runtime for provider and reasoning-effort validation before child creation', async () => {

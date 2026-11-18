@@ -7,8 +7,8 @@ import { defineTool } from '@deepseek-ai/dsh-tools'
 import { parentAgentOptionsForDelegation } from '@deepseek-ai/dsh-subagent'
 import type { ToolRunContext } from '@deepseek-ai/dsh-tools'
 import type { ProjectionHandle } from '@deepseek-ai/dsh-session-projection'
-import type { AllowedModelRoute, ModelSelectionPolicy } from './model-selection.ts'
-import { subagentModelSelectionPolicy } from './model-selection-state.ts'
+import { readDelegationModelRequest, type AllowedModelRoute, type ModelSelectionPolicy } from './model-selection.ts'
+import { allowedChildRoutes } from './model-selection-state.ts'
 
 interface ListSubagentModelsRequest {
   readonly provider?: string
@@ -44,7 +44,7 @@ async function listSubagentModels(
   exec: ToolRunContext,
 ): Promise<string> {
   if (exec.agent === undefined) throw new Error('list_subagent_models requires a calling agent')
-  const routes = subagentModelSelectionPolicy(policyHandle, exec.agent.session)
+  const routes = allowedChildRoutes(ctx, policyHandle, exec.agent.session)
   let policy = routes === undefined ? undefined : { routes }
   const selectionEnabled = policy !== undefined
   if (policy === undefined) {
@@ -69,7 +69,6 @@ async function listSubagentModels(
       ? '(no LLM providers)'
       : providers.map(provider => `${provider.id} — ${provider.name}`).join('\n')
   }
-  if (request.provider.length === 0) throw new Error('`provider` must be non-empty')
   const allowedRoutes = policy.routes.filter(route => route.provider === request.provider)
   const [firstRoute] = allowedRoutes
   if (firstRoute === undefined) {
@@ -85,7 +84,6 @@ async function listSubagentModels(
       ? `(no advertised models for ${provider.id})`
       : models.map(model => modelLine(provider.id, model)).join('\n')
   }
-  if (request.model.length === 0) throw new Error('`model` must be non-empty')
   if (!allowedRoutes.some(route => route.model === request.model)) {
     throw new Error(`child LLM route "${provider.id}/${request.model}" is not allowed for this Session`)
   }
@@ -130,7 +128,7 @@ export function registerListSubagentModels(
     // Route and model metadata reads do not mutate parent-agent state.
     isConcurrencySafe: () => true,
     execute(args, exec) {
-      return listSubagentModels(ctx, policyHandle, args, exec)
+      return listSubagentModels(ctx, policyHandle, readDelegationModelRequest(args), exec)
     },
   }))
 }

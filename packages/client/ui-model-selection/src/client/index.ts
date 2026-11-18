@@ -21,14 +21,16 @@ import type {} from '@deepseek-ai/dsh-client-ui-conversation/client'
 import type {} from '@deepseek-ai/dsh-client-locale/client'
 import type {} from '@deepseek-ai/dsh-client-ui-renderer/client'
 import type {} from '@deepseek-ai/dsh-client-ui-session/client'
-import type { TranslateNS } from '@deepseek-ai/dsh-client-ui-slots'
+import type { PropsHooks, TranslateNS } from '@deepseek-ai/dsh-client-ui-slots'
+import { createElement, type ComponentProps } from 'react'
 import { IconDataOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { ModelDirectoryState } from './directory.ts'
 import { ModelDirectoryResolver } from './service.ts'
 import type { ModelSelectInjected } from './slots.ts'
 import { ModelSelect } from './ModelSelect.tsx'
 import { en, ja, es, fr, de, ru, pt, zh, type ModelKey } from './locales.ts'
-import { orderModelProviders } from './provider-order.ts'
+import { configuredPins, pickerGroups, routeKey } from './picker-groups.ts'
+import { createModelPins, type ModelPins } from './model-pins.ts'
 
 export { ModelDirectory } from './directory.ts'
 export type { ModelDirectoryState } from './directory.ts'
@@ -48,20 +50,44 @@ function rowId(providerId: string, modelId: string): string {
   return `${providerId}/${modelId}`
 }
 
-/** Flatten the directory into popup rows; failure rows are listed for visibility but never selectable. */
-function optionsOf(directory: ModelDirectoryState, t: TranslateNS<'model'>): SelectOption[] {
+/** Flatten the shared headings and row actions into the command shell's options. */
+function optionsOf(read: () => ModelDirectoryState, t: TranslateNS<'model'>, pins: ModelPins): SelectOption[] {
+  const directory = read()
+  const saved = pins.snapshot.getSnapshot()
+  const defaults = configuredPins(directory.groups)
+  const collapsed = pins.collapsed.getSnapshot()
+  const refresh = () => optionsOf(read, t, pins)
   const rows: SelectOption[] = []
-  for (const group of orderModelProviders(directory.groups)) {
-    const name = group.id === 'deepseek-account' ? t('provider.account') : group.name
-    for (const model of group.models) {
+  const display = pickerGroups(directory.groups, saved, {
+    account: t('provider.account'), pinned: t('group.pinned'), other: t('group.other'),
+  })
+  for (const group of display) {
+    const heading = { name: group.id, label: group.name, disclosure: {
+      expanded: !collapsed.includes(group.id),
+      toggle: () => {
+        pins.toggleGroup(group.id)
+        return refresh()
+      },
+    } }
+    for (const { provider, model, source } of group.rows) {
+      const key = routeKey(provider.id, model.id)
+      const pinned = (saved ?? defaults).includes(key)
       rows.push({
-        id: rowId(group.id, model.id),
+        id: rowId(provider.id, model.id),
         label: model.name,
-        group: { name: group.id, label: name },
-        ...(directory.current !== null
-          && directory.current.provider === group.id
-          && directory.current.model === model.id
-          ? { active: true } : {}),
+        searchKey: model.id,
+        group: heading,
+        ...source === undefined ? {} : { detail: source },
+        pin: {
+          pinned,
+          label: t('action.favorite', { model: source === undefined ? model.name : `${model.name} · ${source}` }),
+          title: t(pinned ? 'action.unpinModel' : 'action.pinModel'),
+          toggle: () => {
+            pins.toggle(key, defaults)
+            return refresh()
+          },
+        },
+        ...(directory.current?.provider === provider.id && directory.current.model === model.id ? { active: true } : {}),
       })
     }
   }
@@ -100,6 +126,14 @@ function selectionOf(state: ModelDirectoryState, id: string): ModelSelection | u
   return undefined
 }
 
+type PreferenceHooks = { modelPins: ModelPins['snapshot']; collapsedModelGroups: ModelPins['collapsed'] }
+
+function ModelSeat({ useModelPins, useCollapsedModelGroups, ...props }: ComponentProps<typeof ModelSelect> & PropsHooks<PreferenceHooks>) {
+  const pins = useModelPins(value => value)
+  const collapsed = useCollapsedModelGroups(value => value)
+  return createElement(ModelSelect, { ...props, pins, collapsed })
+}
+
 /** Dictionary namespace owned by this plugin. */
 const NS = 'model'
 
@@ -118,6 +152,7 @@ export function apply(ctx: ClientContext): void {
   // Non-slot faces (the command description, the popup option builder) read
   // through the bound translate; the seat component reads the standard seat.
   const t = ctx.locale.bind(NS)
+  const pins = createModelPins()
 
   ctx.plugin(ModelDirectoryResolver)
 
@@ -144,7 +179,9 @@ export function apply(ctx: ClientContext): void {
           if (sessions.subagentAddress(session.sessionId) !== undefined) {
             throw new Error('model selection is unavailable for addressed subagent sessions')
           }
-          return optionsOf(await models.directoryFor(session.sessionId).load(), t)
+          const directory = models.directoryFor(session.sessionId)
+          await directory.load()
+          return optionsOf(() => directory.store.getSnapshot(), t, pins)
         },
         onSelect: async (option, session) => {
           if (sessions.subagentAddress(session.sessionId) !== undefined) {
@@ -176,12 +213,20 @@ export function apply(ctx: ClientContext): void {
         'conversation.input.model.label': { kind: 'single', scope: 'session', inline: true },
         'conversation.input.model.options': { kind: 'list', scope: 'session' },
       },
-      inject: (sessionId): ModelSelectInjected => {
+      inject: (sessionId): ModelSelectInjected & { hooks: PreferenceHooks } => {
         const directory = models.directoryFor(sessionId)
         const available = sessions.subagentAddress(sessionId) === undefined
         return {
           available,
           directory: directory.store,
+          hooks: { modelPins: pins.snapshot, collapsedModelGroups: pins.collapsed },
+          toggleGroup: pins.toggleGroup,
+          togglePin: (provider, model) => {
+            const groups = directory.store.getSnapshot().groups
+            if (available && groups.some(group => group.id === provider && group.models.some(entry => entry.id === model))) {
+              pins.toggle(routeKey(provider, model), configuredPins(groups))
+            }
+          },
           load: () => {
             if (available) directory.load().catch(() => { /* surfaced on the store */ })
           },
@@ -191,6 +236,6 @@ export function apply(ctx: ClientContext): void {
             : Promise.resolve(undefined),
         }
       },
-    }, ModelSelect))
+    }, ModelSeat))
   })
 }

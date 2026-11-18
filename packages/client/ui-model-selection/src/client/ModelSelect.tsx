@@ -27,7 +27,7 @@
  * chevron, and each row whose value that selection carries shows one in place
  * of its check mark.
  */
-import { MenuGroup, MenuSurface, observeStickyMenuGroups } from '@deepseek-ai/dsh-client-ui-primitives'
+import { MenuGroup, MenuPinButton, MenuSurface, observeStickyMenuGroups } from '@deepseek-ai/dsh-client-ui-primitives'
 import {
   useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore,
   type CSSProperties, type KeyboardEvent, type FocusEvent,
@@ -37,12 +37,13 @@ import clsx from 'clsx'
 import type { ModelReasoningEffort, ModelSelection } from '@deepseek-ai/dsh-api-remotes/client'
 import {
   IconCheckOutlineRegular, IconChevronDownOutlineRegular, IconChevronRightOutlineRegular, IconCloseFillRegular,
-  IconDataOutlineRegular, IconWarningOutlineRegular, Input, isMobileDevice, rankByName, StateDot, Tag, Toast,
+  IconDataOutlineRegular, IconWarningOutlineRegular, Input, isMobileDevice, StateDot, Tag, Toast,
 } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { PropsLocale, PropsRenderSlots, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots'
 import type { ModelLabelOwner, ModelSelectInjected } from './slots.ts'
 import css from './ModelSelect.module.css'
 import { orderModelProviders } from './provider-order.ts'
+import { configuredPins, pickerGroups, routeKey, searchPickerGroups, type PickerRow } from './picker-groups.ts'
 
 /** Which pane the dropdown shows: the two-row root or one drilled-in list. */
 type Pane = 'root' | 'model' | 'effort'
@@ -61,9 +62,10 @@ interface EffortChoice {
  * @returns the trigger and, while open, the two-level menu.
  */
 export function ModelSelect(
-  { locked, available, directory, load, select, resolveText, t, renderSlot }:
+  { locked, available, directory, load, select, resolveText, t, renderSlot, pins, togglePin, collapsed, toggleGroup }:
   ModelSelectInjected & Pick<PropsRuntime<'conversation.input.model'>, 'locked'> & PropsLocale<'model'>
-    & Omit<PropsRenderSlots<'conversation.input.model.label' | 'conversation.input.model.options'>, 'SessionProvider'>,
+    & Omit<PropsRenderSlots<'conversation.input.model.label' | 'conversation.input.model.options'>, 'SessionProvider'>
+    & { pins?: readonly string[] | undefined; collapsed?: readonly string[] | undefined },
 ) {
   const state = useSyncExternalStore(
     fn => directory.subscribe(fn),
@@ -74,6 +76,7 @@ export function ModelSelect(
   const [query, setQuery] = useState('')
   const [highlightedIndex, setHighlightedIndex] = useState<number | null>(null)
   const [selectionFocus, setSelectionFocus] = useState(false)
+  const skipScroll = useRef(false)
   // The in-menu error strip serves catalog loads (its Retry re-runs the
   // load); a rejected SELECTION announces through the transient toast
   // instead, so the strip renders only while the latest failure-capable
@@ -113,12 +116,19 @@ export function ModelSelect(
       } satisfies ModelSelection,
     }))), [groups])
   const showSearch = choices.length > 4
-  const filteredGroups = useMemo(() => groups.map(group => ({
-    ...group, models: rankByName(group.models, showSearch ? query.trim() : ''),
-  })).filter(group => group.models.length > 0), [groups, query, showSearch])
-  const visibleModels = useMemo(() => filteredGroups.flatMap(group => group.models.map(model => ({
-    provider: group.id, model: model.id,
-  }))), [filteredGroups])
+  const pinnedLabel = t('group.pinned')
+  const otherLabel = t('group.other')
+  const displays = useMemo(() => pickerGroups(state.groups, pins, {
+    account: accountProviderName, pinned: pinnedLabel, other: otherLabel,
+  }), [state.groups, pins, accountProviderName, pinnedLabel, otherLabel])
+  const searchText = showSearch ? query.trim() : ''
+  const filteredGroups = useMemo(() => searchPickerGroups(displays, searchText), [displays, searchText])
+  const pinnedRoutes = useMemo(() => new Set(pins ?? configuredPins(state.groups)), [pins, state.groups])
+  const collapsedGroups = useMemo(() => new Set(collapsed), [collapsed])
+  const visibleModels = useMemo(() => filteredGroups.flatMap((group) => {
+    if (searchText === '' && collapsedGroups.has(group.id)) return []
+    return group.rows.map(row => ({ provider: row.provider.id, model: row.model.id }))
+  }), [filteredGroups, collapsedGroups, searchText])
   const currentVisibleIndex = visibleModels.findIndex(model =>
     model.provider === state.current?.provider && model.model === state.current.model)
   const activeModelIndex = Math.min(highlightedIndex ?? Math.max(0, currentVisibleIndex), visibleModels.length - 1)
@@ -209,6 +219,10 @@ export function ModelSelect(
   }, [available, open, pane, filteredGroups])
 
   useLayoutEffect(() => {
+    if (skipScroll.current) {
+      skipScroll.current = false
+      return
+    }
     if (open && pane === 'model' && activeModelIndex >= 0) {
       itemRefs.current[activeModelIndex]?.scrollIntoView({ block: 'nearest' })
     }
@@ -257,8 +271,9 @@ export function ModelSelect(
   }
 
   const moveFocus = (offset: number): void => {
-    const items = Array.from(menuRef.current?.querySelectorAll<HTMLButtonElement>(
-      'button[role="menuitem"]:not([disabled]), button[role="menuitemradio"]:not([disabled]), button[role="switch"]:not([disabled])',
+    const items = Array.from(menuRef.current?.querySelectorAll<HTMLButtonElement>(pane === 'model'
+      ? 'button[role="menuitemradio"]:not([disabled])'
+      : 'button[role="menuitem"]:not([disabled]), button[role="menuitemradio"]:not([disabled]), button[role="switch"]:not([disabled])',
     ) ?? [])
     if (items.length === 0) return
     const active = items.findIndex(item => item === document.activeElement)
@@ -281,6 +296,24 @@ export function ModelSelect(
       return
     }
     if (!open) return
+    if (pane === 'model' && (togglePin !== undefined || toggleGroup !== undefined)) {
+      const fromSearch = event.target === searchRef.current
+      const action = event.target instanceof HTMLButtonElement
+        && (event.target.hasAttribute('aria-expanded') || event.target.getAttribute('role') === 'menuitemcheckbox')
+      const arrow = event.key === 'ArrowDown' || event.key === 'ArrowUp'
+      const advance = event.key === 'Tab' && (!event.shiftKey || !fromSearch)
+      if ((action && arrow) || advance) {
+        const buttons = Array.from(groupsRef.current?.querySelectorAll<HTMLButtonElement>('button:not([disabled])') ?? [])
+        if (buttons.length > 0) {
+          const controls = searchRef.current === null ? buttons : [searchRef.current, ...buttons]
+          const at = controls.findIndex(control => control === document.activeElement)
+          const direction = event.shiftKey || event.key === 'ArrowUp' ? -1 : 1
+          event.preventDefault()
+          controls[(at + controls.length + direction) % controls.length]?.focus()
+          return
+        }
+      }
+    }
     if (pane === 'model' && showSearch && (event.key === 'ArrowDown' || event.key === 'ArrowUp')) {
       event.preventDefault()
       if (!busy && visibleModels.length > 0) {
@@ -429,6 +462,52 @@ export function ModelSelect(
     const at = itemIndex++
     return (node: HTMLButtonElement | null) => { itemRefs.current[at] = node }
   }
+  const renderPickerRow = ({ provider, model, source }: PickerRow) => {
+    const index = modelIndex++
+    const key = routeKey(provider.id, model.id)
+    const pinned = pinnedRoutes.has(key)
+    const selected = state.current?.provider === provider.id && state.current.model === model.id
+    return (
+      <div role="presentation" className={css.modelRow} key={key}>
+        <button
+          ref={itemRef()}
+          type="button"
+          role="menuitemradio"
+          aria-checked={selected}
+          id={`${id}-model-${index}`}
+          tabIndex={showSearch ? -1 : 0}
+          onFocus={() => { setHighlightedIndex(index) }}
+          data-highlighted={index === activeModelIndex ? '' : undefined}
+          className={clsx(css.option, css.modelOption, selected && css.selected, index === activeModelIndex && css.optionActive)}
+          onMouseMove={busy || index === activeModelIndex ? undefined : () => {
+            if (showSearch) setHighlightedIndex(index)
+            else itemRefs.current[index]?.focus()
+          }}
+          title={model.name}
+          disabled={busy}
+          onClick={() => { choose({ provider: provider.id, model: model.id }) }}
+        >
+          <span className={css.optionCopy}>
+            <span className={css.modelName}>{renderModelLabel(provider, model, 'option', selected)}</span>
+            {source !== undefined && <span className={css.sourceName}>{source}</span>}
+          </span>
+          <span className={css.check}>
+            {pending?.provider === provider.id && pending.model === model.id
+              ? <StateDot state="ongoing" />
+              : selected ? <IconCheckOutlineRegular /> : null}
+          </span>
+        </button>
+        {togglePin !== undefined && <MenuPinButton pinned={pinned} disabled={busy}
+          label={t('action.favorite', { model: source === undefined ? model.name : `${model.name} · ${source}` })}
+          title={t(pinned ? 'action.unpinModel' : 'action.pinModel')}
+          toggle={(button) => {
+            skipScroll.current = true
+            if (document.activeElement === button) (searchRef.current ?? triggerRef.current)?.focus({ preventScroll: true })
+            togglePin(provider.id, model.id)
+          }} />}
+      </div>
+    )
+  }
 
   return (
     <div
@@ -568,44 +647,17 @@ export function ModelSelect(
                 hidden={filteredGroups.length === 0}
               >
                 {filteredGroups.map((group) => {
+                  const expanded = searchText !== '' || !collapsedGroups.has(group.id)
+                  const disclosure = searchText !== '' || toggleGroup === undefined ? undefined : {
+                    expanded, disabled: busy, toggle: () => {
+                      skipScroll.current = true
+                      setHighlightedIndex(null)
+                      toggleGroup(group.id)
+                    },
+                  }
                   return (
-                    <MenuGroup key={group.id} label={group.provider.name}>
-                      {group.models.map((model) => {
-                        const index = modelIndex++
-                        const selected = state.current?.provider === group.id && state.current.model === model.id
-                        return (
-                          <button
-                            ref={itemRef()}
-                            type="button"
-                            role="menuitemradio"
-                            aria-checked={selected}
-                            id={`${id}-model-${index}`}
-                            tabIndex={showSearch ? -1 : 0}
-                            onFocus={() => { setHighlightedIndex(index) }}
-                            data-highlighted={index === activeModelIndex ? '' : undefined}
-                            className={clsx(
-                              css.option, css.modelOption, selected && css.selected, index === activeModelIndex && css.optionActive,
-                            )}
-                            onMouseMove={busy || index === activeModelIndex ? undefined : () => {
-                              if (showSearch) setHighlightedIndex(index)
-                              else itemRefs.current[index]?.focus()
-                            }}
-                            key={model.id}
-                            title={model.name}
-                            disabled={busy}
-                            onClick={() => { choose({ provider: group.id, model: model.id }) }}
-                          >
-                            <span className={css.optionCopy}>
-                              <span className={css.modelName}>{renderModelLabel(group.provider, model, 'option', selected)}</span>
-                            </span>
-                            <span className={css.check}>
-                              {pending?.provider === group.id && pending.model === model.id
-                                ? <StateDot state="ongoing" />
-                                : selected ? <IconCheckOutlineRegular /> : null}
-                            </span>
-                          </button>
-                        )
-                      })}
+                    <MenuGroup key={group.id} label={group.name} disclosure={disclosure}>
+                      {expanded && group.rows.map(renderPickerRow)}
                     </MenuGroup>
                   )
                 })}

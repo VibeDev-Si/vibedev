@@ -1,6 +1,8 @@
 /** Durable per-session state for the user-controlled model-selection opt-in. */
 
 import { z as zod } from 'zod'
+import type { Context } from '@deepseek-ai/cordis'
+import type {} from './model-selection-settings.ts'
 import type { Session } from '@deepseek-ai/dsh-session'
 import type { ProjectionHandle } from '@deepseek-ai/dsh-session-projection'
 import type { ProjectionDefinition } from '@deepseek-ai/dsh-session-projection'
@@ -57,4 +59,20 @@ export function subagentModelSelectionPolicy(
   session: Session,
 ): AllowedModelRoute[] | undefined {
   return subagentModelSelectionProjectionHandle.stateOf(session)?.map(route => ({ ...route }))
+}
+
+/**
+ * Read current route authorization, using recorded rules in hosts without the setting.
+ * @param ctx - Calling tool context with optional Host settings.
+ * @param policyHandle - Historical policy reader for hosts without that service.
+ * @param session - Calling Session.
+ * @returns Exact authorized routes, or undefined to permit only the parent route.
+ */
+export function allowedChildRoutes(
+  ctx: Context,
+  policyHandle: Pick<ProjectionHandle<AllowedModelRoute[] | null>, 'stateOf'>,
+  session: Session,
+): AllowedModelRoute[] | undefined {
+  const settings = ctx.get('subagentModelSelection')
+  return settings === undefined ? subagentModelSelectionPolicy(policyHandle, session) : settings.allowedRoutes()
 }

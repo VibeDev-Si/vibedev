@@ -365,6 +365,14 @@ export interface LlmModelBadge {
   tone: LlmModelBadgeTone
 }
 
+/** Presentation hints carried by catalog listings. */
+export interface LlmModelPickerInfo {
+  /** Family heading scoped to the advertising provider. */
+  readonly family?: { readonly id: string; readonly label: string }
+  /** Zero-based order used to seed a user's pinned models. */
+  readonly pinOrder?: number
+}
+
 /** One adapter-discovered model; catalog membership is advisory, not request validation. */
 export interface LlmModelInfo {
   /** Provider route that owns this model entry. */
@@ -382,6 +390,8 @@ export interface LlmModelInfo {
    * omits it, and no model request or Session event carries it.
    */
   badge?: LlmModelBadge
+  /** Optional display grouping and pin hints from the catalog. */
+  picker?: LlmModelPickerInfo
 }
 
 /** Provider-owned context capacity for one exact provider/model route. */

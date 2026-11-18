@@ -175,6 +175,22 @@ function currentSelection(ctx: Context, sessionId: SessionId) {
 }
 
 describe('Web session model selection', () => {
+  it('projects detached picker metadata on exact model entries', async () => {
+    const { ctx } = await harness()
+    const picker = { family: { id: 'claude', label: 'Claude' }, pinOrder: 0 }
+    const featured = { provider: 'vibedev-gateway', id: 'opus', name: 'Opus', picker }
+    ctx.llm.registerAdapter(['vibedev-gateway'], new CatalogAdapter('VibeDev', [featured,
+      { provider: 'vibedev-gateway', id: 'legacy', name: 'Legacy' },
+    ]))
+    const catalog = await buildModelCatalog(ctx, { provider: 'vibedev-gateway', model: 'opus' })
+    expect(catalog.groups.find(group => group.id === 'vibedev-gateway')?.models).toEqual([
+      { id: 'opus', name: 'Opus', picker },
+      { id: 'legacy', name: 'Legacy' },
+    ])
+    const listing = await ctx.llm.listModels('vibedev-gateway')
+    expect(listing[0]?.picker?.family).not.toBe(picker.family)
+    expect(catalog.default).toEqual({ provider: 'vibedev-gateway', model: 'opus' })
+  })
   it('validates an ordered image batch before persisting any member', async () => {
     const { ctx, agent, sessionId } = await harness()
     const validateImage = vi.fn((_input: { data: Uint8Array }) => Promise.resolve())

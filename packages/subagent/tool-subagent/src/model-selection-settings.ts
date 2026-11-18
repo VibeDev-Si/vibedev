@@ -76,6 +76,15 @@ export class SubagentModelSelectionConfig extends Service {
   }
 
   /**
+   * Read the current authorized routes for the next explicit tool call.
+   * @returns A detached route array, or undefined when the setting is off.
+   */
+  allowedRoutes(): AllowedModelRoute[] | undefined {
+    if (!this.config.enabled.get()) return undefined
+    return this.current().allowedModels
+  }
+
+  /**
    * Read a detached selection preference for the next fresh top-level Session.
    * @returns the enabled state and exact allowed routes.
    */

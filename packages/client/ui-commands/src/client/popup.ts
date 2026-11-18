@@ -108,7 +108,9 @@ export function filterOptions(
   if (query === '') return ordered
   if (mode === 'fuzzy-label') {
     return groups.flatMap(group => rankByName(
-      group.rows.map(option => ({ name: option.label, option })), query,
+      group.rows.map(option => ({
+        name: option.label, ...option.searchKey === undefined ? {} : { label: option.searchKey }, option,
+      })), query,
     ).map(row => row.option))
   }
   return ordered.filter(o => o.label.toLowerCase().includes(query) || (o.detail?.toLowerCase().includes(query) ?? false))
@@ -124,8 +126,21 @@ export function filterOptions(
  * @param mode - the command's search policy.
  * @returns index into the filtered rows.
  */
-function currentIndex(options: readonly SelectOption[], search: string, mode: PopupSearchMode): number {
-  const at = filterOptions(options, search, mode).findIndex(option => option.active === true)
+type OptionList = Pick<PopupState, 'options' | 'search' | 'searchMode'>
+
+/**
+ * List the rows a highlight or selection gesture can address.
+ * @param state - Current options, search text, and search mode.
+ * @returns Rows visible to keyboard and pointer selection.
+ */
+export function visibleOptions(state: OptionList): readonly SelectOption[] {
+  const { options, search, searchMode } = state
+  const matches = filterOptions(options, search, searchMode)
+  return search.trim() === '' ? matches.filter(option => option.group?.disclosure?.expanded !== false) : matches
+}
+
+function currentIndex(state: OptionList): number {
+  const at = visibleOptions(state).findIndex(option => option.active === true)
   return at === -1 ? 0 : at
 }
 
@@ -183,7 +198,8 @@ export class PopupSelectController<TCtx = unknown> {
       (options) => {
         if (this.binding !== binding) return
         const current = this.state.getSnapshot()
-        this.state.set({ ...current, status: 'ready', options, active: currentIndex(options, current.search, current.searchMode), error: null })
+        const next = { ...current, status: 'ready' as const, options, error: null }
+        this.state.set({ ...next, active: currentIndex(next) })
       },
       (error: unknown) => {
         if (this.binding !== binding) return
@@ -215,6 +231,19 @@ export class PopupSelectController<TCtx = unknown> {
   }
 
   /**
+   * Apply a local row action or disclosure while keeping the open token and query intact.
+   * @param update - Produce the replacement rows after the local action.
+   */
+  updateOptions(update: () => readonly SelectOption[]): void {
+    const current = this.state.getSnapshot()
+    if (!current.open || current.status !== 'ready' || current.submitting || current.confirming !== null) return
+    const highlighted = visibleOptions(current)[current.active]?.id
+    const next = { ...current, options: update() }
+    const active = visibleOptions(next).findIndex(option => option.id === highlighted)
+    this.state.set({ ...next, active: active >= 0 ? active : currentIndex(next) })
+  }
+
+  /**
    * Move the highlight across the filtered rows (wraps around; no-op unless
    * options are ready and no selection is in flight).
    * @param dir - +1 down, -1 up.
@@ -222,7 +251,7 @@ export class PopupSelectController<TCtx = unknown> {
   move(dir: 1 | -1): void {
     const s = this.state.getSnapshot()
     if (!s.open || s.status !== 'ready' || s.submitting || s.confirming !== null) return
-    const rows = filterOptions(s.options, s.search, s.searchMode)
+    const rows = visibleOptions(s)
     if (rows.length === 0) return
     const active = (s.active + dir + rows.length) % rows.length
     this.state.set({ ...s, active })
@@ -236,7 +265,7 @@ export class PopupSelectController<TCtx = unknown> {
   highlight(index: number): void {
     const s = this.state.getSnapshot()
     if (!s.open || s.status !== 'ready' || s.submitting || s.confirming !== null) return
-    if (index < 0 || index >= filterOptions(s.options, s.search, s.searchMode).length || index === s.active) return
+    if (index < 0 || index >= visibleOptions(s).length || index === s.active) return
     this.state.set({ ...s, active: index })
   }
 
@@ -254,7 +283,7 @@ export class PopupSelectController<TCtx = unknown> {
     const binding = this.binding
     const s = this.state.getSnapshot()
     if (binding === null || !s.open || s.status !== 'ready' || s.submitting || s.confirming !== null) return
-    const option = filterOptions(s.options, s.search, s.searchMode)[index]
+    const option = visibleOptions(s)[index]
     if (option === undefined) return
     if (option.confirmation !== undefined) {
       this.state.set({ ...s, confirming: option, acknowledged: false, error: null })

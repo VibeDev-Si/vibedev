@@ -10,6 +10,11 @@
 
 /** Simplified Chinese dictionary (the key-set source of truth). */
 export const zh = {
+  'group.pinned': '常用',
+  'group.other': '其他',
+  'action.pinModel': '加入常用',
+  'action.unpinModel': '从常用移除',
+  'action.favorite': '常用模型：{model}',
   'provider.account': 'DeepSeek 账号',
   'command.label': '模型',
   'command.description': '选择本会话使用的模型',
@@ -40,6 +45,11 @@ export type ModelKey = keyof typeof zh
 
 /** English dictionary, checked complete against the zh key set. */
 export const en = {
+  'group.pinned': 'Favorites',
+  'group.other': 'Other',
+  'action.pinModel': 'Add to favorites',
+  'action.unpinModel': 'Remove from favorites',
+  'action.favorite': 'Favorite {model}',
   'provider.account': 'DeepSeek Account',
   'command.label': 'Model',
   'command.description': 'Select the model for this conversation',
@@ -67,6 +77,11 @@ export const en = {
 
 /** Japanese copy, checked against the English keys. */
 export const ja = {
+  'group.pinned': 'お気に入り',
+  'group.other': 'その他',
+  'action.pinModel': 'お気に入りに追加',
+  'action.unpinModel': 'お気に入りから削除',
+  'action.favorite': 'お気に入り：{model}',
   'provider.account': 'DeepSeek アカウント',
   'command.label': 'モデル',
   'command.description': 'この会話で使用するモデルを選択',
@@ -94,6 +109,11 @@ export const ja = {
 
 /** Spanish dictionary, checked against the English keys. */
 export const es = {
+  'group.pinned': 'Favoritos',
+  'group.other': 'Otros',
+  'action.pinModel': 'Añadir a favoritos',
+  'action.unpinModel': 'Quitar de favoritos',
+  'action.favorite': 'Favorito: {model}',
   'provider.account': 'Cuenta DeepSeek',
   'command.label': 'modelo',
   'command.description': 'Selecciona el modelo para esta conversación',
@@ -121,6 +141,11 @@ export const es = {
 
 /** French dictionary, checked against the English keys. */
 export const fr = {
+  'group.pinned': 'Favoris',
+  'group.other': 'Autres',
+  'action.pinModel': 'Ajouter aux favoris',
+  'action.unpinModel': 'Retirer des favoris',
+  'action.favorite': 'Favori : {model}',
   'provider.account': 'Compte DeepSeek',
   'command.label': 'Modèle',
   'command.description': 'Sélectionnez le modèle pour cette conversation',
@@ -148,6 +173,11 @@ export const fr = {
 
 /** German dictionary, checked against the English keys. */
 export const de = {
+  'group.pinned': 'Favoriten',
+  'group.other': 'Sonstige',
+  'action.pinModel': 'Zu Favoriten hinzufügen',
+  'action.unpinModel': 'Aus Favoriten entfernen',
+  'action.favorite': 'Favorit: {model}',
   'provider.account': 'DeepSeek-Konto',
   'command.label': 'Modell',
   'command.description': 'Wählen Sie das Modell für dieses Gespräch aus',
@@ -175,6 +205,11 @@ export const de = {
 
 /** Russian dictionary, checked against the English keys. */
 export const ru = {
+  'group.pinned': 'Избранное',
+  'group.other': 'Другие',
+  'action.pinModel': 'Добавить в избранное',
+  'action.unpinModel': 'Удалить из избранного',
+  'action.favorite': 'Избранное: {model}',
   'provider.account': 'DeepSeek Аккаунт',
   'command.label': 'Модель',
   'command.description': 'Выберите модель для этого разговора',
@@ -202,6 +237,11 @@ export const ru = {
 
 /** Portuguese dictionary, checked against the English keys. */
 export const pt = {
+  'group.pinned': 'Favoritos',
+  'group.other': 'Outros',
+  'action.pinModel': 'Adicionar aos favoritos',
+  'action.unpinModel': 'Remover dos favoritos',
+  'action.favorite': 'Favorito: {model}',
   'provider.account': 'DeepSeek Conta',
   'command.label': 'Modelo',
   'command.description': 'Selecione o modelo para esta conversa',
