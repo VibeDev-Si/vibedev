@@ -279,6 +279,17 @@ describe('clearing data', () => {
     expect(f.host.clear).toHaveBeenCalledExactlyOnceWith(messagesPartition(deployment, '8451'))
   })
 
+  it('treats the plugin releasing a lease that clearing already closed as a quiet no-op', async () => {
+    const f = fixture(SIGNED_IN, [0])
+    const { lease } = await f.messages.acquire(f.owner)
+    f.attach(lease)
+    await expect(f.messages.clearData(f.owner)).resolves.toEqual({ cleared: true })
+    expect(f.guests.release).toHaveBeenCalledOnce()
+    await expect(f.messages.release(f.owner, lease)).resolves.toBeUndefined()
+    expect(f.guests.release).toHaveBeenCalledOnce()
+    expect(f.host.ask).toHaveBeenCalledOnce()
+  })
+
   it('keeps everything when the person cancels or no account is signed in', async () => {
     const cancelled = fixture(SIGNED_IN, [1])
     await cancelled.messages.acquire(cancelled.owner)

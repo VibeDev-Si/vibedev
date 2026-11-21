@@ -180,6 +180,8 @@ describe('media permissions', () => {
     const f = fixture({ answers: [0] })
     const { guest } = f.add(1)
     await expect(f.permission(guest, 'notifications', { isMainFrame: true, requestingUrl: `${CHAT}/` })).resolves.toBe(false)
+    // Electron 44 asks for this permission on navigator.clipboard.writeText, which Element's copy buttons use.
+    await expect(f.permission(guest, 'clipboard-sanitized-write', { isMainFrame: true, requestingUrl: `${CHAT}/` })).resolves.toBe(false)
     await expect(f.permission(guest, 'media', { ...media(['audio']), isMainFrame: false })).resolves.toBe(false)
     await expect(f.permission(guest, 'media', media(['audio'], 'https://account.example.org/login'))).resolves.toBe(false)
     await expect(f.permission(contents(2).guest, 'media', media(['audio']))).resolves.toBe(false)
