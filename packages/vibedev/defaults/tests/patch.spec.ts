@@ -70,7 +70,7 @@ describe('VibeDev defaults bundle', () => {
     ])
   })
 
-  it('keeps the DeepSeek account as DeepSeek Harness ships it and makes the VibeDev account plugin the main one', () => {
+  it('keeps the DeepSeek account as DeepSeek Harness ships it, makes the VibeDev account plugin the main one and builds in Messages', () => {
     const parsed = loadPatch(resolve(root, 'cordis.patch.yml'))
     // The DeepSeek account and its models are the second account: their rows are left alone.
     expect(targeted(parsed).map(row => row.id)).not.toContain('deepseek-account')
@@ -81,8 +81,11 @@ describe('VibeDev defaults bundle', () => {
     ])
     expect(inserted(parsed)).toEqual([
       { id: 'dsh-vibedev', name: '@vibedev-si/dsh-vibedev', config: { primary: true, gatewayOrigin: 'https://api.vibedev.studio', apiKeyEnv: '' } },
+      // Messages under its own row id (its settings namespace) without config: the desktop bridge or the plugin's
+      // production defaults supply the chat. A row without `disabled` mounts, so it is on until a person turns it off.
+      { id: 'vibedev-messages', name: '@vibedev-si/dsh-vibedev-messages' },
     ])
-    expect(Object.keys(manifest.dependencies ?? {})).toEqual(['@vibedev-si/dsh-vibedev'])
+    expect(Object.keys(manifest.dependencies ?? {})).toEqual(['@vibedev-si/dsh-vibedev', '@vibedev-si/dsh-vibedev-messages'])
   })
 
   it('activates America directly without an obsolete candidate overlay or a shared key', () => {
@@ -95,16 +98,19 @@ describe('VibeDev defaults bundle', () => {
     expect(production).not.toContain('us-candidate.patch')
   })
 
-  it('ships the plugin with the app at the same exact version, so it shows as built in and is never installed twice', () => {
-    const spec = manifest.dependencies?.['@vibedev-si/dsh-vibedev']
-    // The npm version: the plugin repository is private, so a Git or archive URL does not install anonymously, and
-    // a local machine path must not become a shipped component pin.
-    const exactVersion = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/
-    expect(spec).toMatch(exactVersion)
-    expect(exactVersion.test('file:C:/local/component.tgz')).toBe(false)
-    const cli = JSON.parse(readFileSync(resolve(root, '../../../apps/cli/package.json'), 'utf8')) as Manifest
-    expect(cli.dependencies?.['@vibedev-si/dsh-vibedev']).toBe(spec)
-  })
+  it.each(['@vibedev-si/dsh-vibedev', '@vibedev-si/dsh-vibedev-messages'])(
+    'ships %s with the app at the same exact version, so it shows as built in and is never installed twice',
+    (name) => {
+      const spec = manifest.dependencies?.[name]
+      // The npm version: a Git or archive URL does not install anonymously from a private repository, and a local
+      // machine path must not become a shipped component pin.
+      const exactVersion = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/
+      expect(spec).toMatch(exactVersion)
+      expect(exactVersion.test('file:C:/local/component.tgz')).toBe(false)
+      const cli = JSON.parse(readFileSync(resolve(root, '../../../apps/cli/package.json'), 'utf8')) as Manifest
+      expect(cli.dependencies?.[name]).toBe(spec)
+    },
+  )
 
   it('names as application-owned, and exempts from the release age, only plugins the installation ships', () => {
     // app-boot refuses to start when the Desktop Host names an application-owned plugin the installation lacks, and an
@@ -112,10 +118,11 @@ describe('VibeDev defaults bundle', () => {
     const repository = resolve(root, '../../..')
     const cli = JSON.parse(readFileSync(resolve(repository, 'apps/cli/package.json'), 'utf8')) as Manifest
     const shipped = Object.keys(cli.dependencies ?? {}).filter(name => name.startsWith('@vibedev-si/'))
-    expect(shipped).toEqual(['@vibedev-si/dsh-vibedev'])
+    expect(shipped).toEqual(['@vibedev-si/dsh-vibedev', '@vibedev-si/dsh-vibedev-messages'])
     const host = readFileSync(resolve(repository, 'apps/desktop-host/src/index.ts'), 'utf8')
-    const owned = /installationPlugins: \[([^\]]*)\]/.exec(host)?.[1]?.split(',').map(name => name.trim().replace(/^'|'$/g, ''))
-    expect(owned).toEqual(shipped)
+    const names = (list: string | undefined): string[] | undefined => list?.split(',').map(name => name.trim().replace(/^'|'$/g, ''))
+    // Every plugin the installation ships is a built-in one: the shipped copy is the floor and it is never switched off.
+    expect(names(/installationPlugins: \[([^\]]*)\]/.exec(host)?.[1])).toEqual(shipped)
     const scoped = (text: string): string[] => [...text.matchAll(/'(@vibedev-si\/[a-z0-9-]+)'/g)].map(match => match[1] as string)
     const runtimeProject = readFileSync(resolve(repository, 'apps/desktop/src/project-manager.ts'), 'utf8')
     expect(scoped(/RELEASE_AGE_EXCLUDE = (.*)/.exec(runtimeProject)?.[1] ?? '')).toEqual(shipped)

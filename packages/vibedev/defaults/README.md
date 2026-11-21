@@ -9,7 +9,7 @@ English | [中文](README.zh.md)
 
 ## Summary
 
-This bundle applies the product layer over `dsh-base`: VibeDev identity, disabled DeepSeek telemetry, the VibeDev account plugin and gateway model/search defaults. Official DeepSeek account rows remain available as the second account.
+This bundle applies the product layer over `dsh-base`: VibeDev identity, disabled DeepSeek telemetry, the VibeDev account plugin, VibeDev Messages and gateway model/search defaults. Official DeepSeek account rows remain available as the second account.
 
 ## Table of Contents
 
@@ -23,7 +23,7 @@ This bundle applies the product layer over `dsh-base`: VibeDev identity, disable
 <a id="configuration-and-ownership"></a>
 ## Configuration and ownership
 
-[cordis.patch.yml](cordis.patch.yml) owns the row configuration. Profile and home patches can override it; the account plugin is an npm dependency pinned to an exact version. In Web and Desktop, its VibeDev entry shows the account pages. The application ships no VibeDev Ecosystem, so the entry has no Plugins section.
+[cordis.patch.yml](cordis.patch.yml) owns the row configuration. Profile and home patches can override it; the account plugin and VibeDev Messages are npm dependencies pinned to exact versions. In Web and Desktop, the account plugin's VibeDev entry shows the account pages. The application ships no VibeDev Ecosystem, so the entry has no Plugins section. The `vibedev-messages` row sets no config: Desktop hands the chat to the plugin through its bridge when the build names a Messages deployment, and every other composition uses the plugin's defaults, the production chat site.
 
 Production uses `https://api.vibedev.studio` and disables development-key fallback (`apiKeyEnv: ''`): users sign in, then select a model. Media URLs remain the complete server-returned signed URLs (expected storage host `https://media.vibedev.studio`). Every origin has separate credentials and media state; historical unmarked login and task records stay intact but are not restored, so upgrades require a new login. The candidate overlay is no longer shipped. Local verification does not remove the server's 503 gate or issue real model or paid media requests; see the [upgrade guide](../../../docs/upgrade-guide/v0.2.1-alpha.1/vibedev-gateway/guide.md).
 

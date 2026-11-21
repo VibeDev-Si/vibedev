@@ -31,7 +31,11 @@ async function main(): Promise<void> {
   const application = runProfile({
     environment: loadLayeredEnv('dsh'),
     profile: 'desktop',
-    resolvedProfile: { profile, installAnchor, installationPlugins: ['@vibedev-si/dsh-vibedev'] },
+    // VibeDev: the account plugin and Messages ship with the app as built-in plugins: the shipped copy is the floor, and
+    // the Plugins page offers updating and restoring them but never switches them off (FORK-DELTA.md).
+    resolvedProfile: {
+      profile, installAnchor, installationPlugins: ['@vibedev-si/dsh-vibedev', '@vibedev-si/dsh-vibedev-messages'],
+    },
     patchFiles: [],
     args: ['--no-open', '--host', '127.0.0.1', '--port', '0'],
     ...(process.argv[5] === undefined ? {} : {

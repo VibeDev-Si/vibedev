@@ -28,14 +28,22 @@ import { tarballFiles } from '../../../scripts/release/tarball.ts'
 import { desktopTargetPlatform, resolveDesktopBuildTarget, resolveDesktopTargetBuildPaths } from './desktop-build-paths.mjs'
 
 const DSH_PACKAGE = '@deepseek-ai/dsh'
-const ACCOUNT_PACKAGE = '@vibedev-si/dsh-vibedev'
 const ROOT_PACKAGES = [DSH_PACKAGE, DESKTOP_HOST_PACKAGE] as const
 const APP_ROOT = resolve(import.meta.dirname, '..')
 const REPOSITORY_ROOT = resolve(APP_ROOT, '..', '..')
 
+/**
+ * The independently versioned VibeDev plugins the installer carries (the Desktop Host's `installationPlugins`): each is
+ * the npm tarball of the exact version the CLI anchor pins, checked in under `resources/<directory>`.
+ */
+export const BUNDLED_PLUGIN_ARCHIVES = [
+  { name: '@vibedev-si/dsh-vibedev', directory: 'bundled-account' },
+  { name: '@vibedev-si/dsh-vibedev-messages', directory: 'bundled-messages' },
+] as const
+
 const REQUIRED_DEPENDENCY_SECTIONS = ['dependencies', 'peerDependencies'] as const
 const OPTIONAL_DEPENDENCY_SECTION = 'optionalDependencies'
-/** An exact npm version: no range, tag, URL or path can name the built-in account plugin. */
+/** An exact npm version: no range, tag, URL or path can name a built-in plugin. */
 const EXACT_VERSION = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/
 
 /** Packed package information needed to form the local Desktop closure. */
@@ -78,8 +86,8 @@ export function selectDesktopPackageClosure(
   const workspace = yaml.load(readFileSync(join(REPOSITORY_ROOT, 'pnpm-workspace.yaml'), 'utf8')) as { packages: string[] }
   const workspaceNames = new Set(globSync(workspace.packages.map(pattern => `${pattern}/package.json`), { cwd: REPOSITORY_ROOT })
     .map(path => (JSON.parse(readFileSync(join(REPOSITORY_ROOT, path), 'utf8')) as { name: string }).name))
-  // The built-in account is independently versioned, but must ship from a verified local archive too.
-  workspaceNames.add(ACCOUNT_PACKAGE)
+  // The built-in plugins are independently versioned, but must ship from verified local archives too.
+  for (const archive of BUNDLED_PLUGIN_ARCHIVES) workspaceNames.add(archive.name)
   const selected = new Map<string, PackedDesktopPackage>()
   const visit = (name: string): void => {
     if (selected.has(name)) return
@@ -136,31 +144,43 @@ function record(value: unknown): Record<string, unknown> | undefined {
   return typeof value === 'object' && value !== null && !Array.isArray(value) ? value as Record<string, unknown> : undefined
 }
 
+/** The pins production Desktop packaging verifies the built-in plugin archives against. */
+export interface DesktopPluginPins {
+  /** The CLI anchor's `dependencies`, where each built-in plugin's exact npm version is read. */
+  readonly dependencies: Readonly<Record<string, unknown>>
+  /** Repository lockfile text containing the registry SHA-512 integrity of each pinned version. */
+  readonly lockfile: string
+}
+
 /**
- * Verify the checked-in account archive against the CLI anchor's exact npm version and the lockfile's registry
- * integrity for that version before adding it to the local runtime.
+ * Verify each checked-in built-in plugin archive against the CLI anchor's exact npm version and the lockfile's
+ * registry integrity for that version before adding it to the local runtime.
  * @param available - Prepared archives indexed by package name.
- * @param specifier - The account dependency declared by the CLI anchor; it must be an exact npm version.
- * @param lockfile - Repository lockfile text containing the registry SHA-512 integrity of that version.
+ * @param pins - The CLI anchor's dependencies and the repository lockfile.
+ * @param plugins - Built-in plugin package names; defaults to every {@link BUNDLED_PLUGIN_ARCHIVES} entry.
  */
-export function assertPinnedDesktopAccountPackage(
+export function assertPinnedDesktopPluginPackages(
   available: ReadonlyMap<string, PackedDesktopPackage>,
-  specifier: string,
-  lockfile: string,
+  pins: DesktopPluginPins,
+  plugins: readonly string[] = BUNDLED_PLUGIN_ARCHIVES.map(archive => archive.name),
 ): void {
-  if (!EXACT_VERSION.test(specifier)) throw new Error('desktop package set: account pin must be an exact npm version')
-  const packed = available.get(ACCOUNT_PACKAGE)
-  if (packed === undefined) throw new Error('desktop package set: missing built-in account archive')
-  const entry = record(record(record(yaml.load(lockfile))?.packages)?.[`${ACCOUNT_PACKAGE}@${specifier}`])
-  const resolution = record(entry?.resolution)
-  if (typeof resolution?.integrity !== 'string') {
-    throw new Error('desktop package set: account lockfile pin is missing or mismatched')
+  const locked = record(record(yaml.load(pins.lockfile))?.packages)
+  for (const name of plugins) {
+    const specifier = pins.dependencies[name]
+    if (typeof specifier !== 'string') throw new Error(`desktop package set: the CLI anchor omits the built-in ${name} pin`)
+    if (!EXACT_VERSION.test(specifier)) throw new Error(`desktop package set: the ${name} pin must be an exact npm version`)
+    const packed = available.get(name)
+    if (packed === undefined) throw new Error(`desktop package set: missing built-in ${name} archive`)
+    const resolution = record(record(locked?.[`${name}@${specifier}`])?.resolution)
+    if (typeof resolution?.integrity !== 'string') {
+      throw new Error(`desktop package set: the ${name} lockfile pin is missing or mismatched`)
+    }
+    if (packed.manifest.name !== name || packed.manifest.version !== specifier) {
+      throw new Error(`desktop package set: the ${name} archive identity does not match its pin`)
+    }
+    const integrity = `sha512-${createHash('sha512').update(readFileSync(packed.tarball)).digest('base64')}`
+    if (resolution.integrity !== integrity) throw new Error(`desktop package set: ${name} archive integrity mismatch`)
   }
-  if (packed.manifest.name !== ACCOUNT_PACKAGE || packed.manifest.version !== specifier) {
-    throw new Error('desktop package set: account archive identity does not match its pin')
-  }
-  const integrity = `sha512-${createHash('sha512').update(readFileSync(packed.tarball)).digest('base64')}`
-  if (resolution.integrity !== integrity) throw new Error('desktop package set: account archive integrity mismatch')
 }
 
 /**
@@ -180,19 +200,20 @@ export function assertDesktopHostPackageFiles(files: readonly string[]): void {
 
 /**
  * Prepare a package set from release tarball directories.
- * @param inputs - Release tarball directories, including the checked-in account archive directory.
+ * @param inputs - Release tarball directories, including the checked-in built-in plugin archive directories.
  * @param output - Destination package-set directory.
  * @param target - Platform and architecture of the installer payload.
- * @param accountPin - Optional exact account version and lockfile used by production Desktop packaging.
+ * @param pins - Optional CLI anchor pins and lockfile that production Desktop packaging verifies the built-in plugin
+ * archives against.
  */
 export function prepareDesktopPackageSet(
   inputs: readonly string[],
   output: string,
   target: ReturnType<typeof desktopTargetPlatform>,
-  accountPin?: { readonly specifier: string; readonly lockfile: string },
+  pins?: DesktopPluginPins,
 ): void {
   const available = packedPackages(inputs)
-  if (accountPin !== undefined) assertPinnedDesktopAccountPackage(available, accountPin.specifier, accountPin.lockfile)
+  if (pins !== undefined) assertPinnedDesktopPluginPackages(available, pins)
   const selected = selectDesktopPackageClosure(available, target)
   const host = selected.find(packed => packed.manifest.name === DESKTOP_HOST_PACKAGE)
   if (host === undefined) throw new Error(`desktop package set: selected closure omits ${DESKTOP_HOST_PACKAGE}`)
@@ -228,7 +249,7 @@ function main(): void {
     buildPaths.packedDsh,
     buildPaths.packedVendor,
     buildPaths.packedLandlock,
-    join(APP_ROOT, 'resources', 'bundled-account'),
+    ...BUNDLED_PLUGIN_ARCHIVES.map(archive => join(APP_ROOT, 'resources', archive.directory)),
   ]
   const { values } = parseArgs({
     options: { from: { type: 'string', multiple: true }, out: { type: 'string' } },
@@ -237,10 +258,10 @@ function main(): void {
   const inputs = (values.from ?? defaultInputs).map(path => resolve(REPOSITORY_ROOT, path))
   const output = values.out === undefined ? buildPaths.packageSet : resolve(REPOSITORY_ROOT, values.out)
   const cli = record(JSON.parse(readFileSync(join(REPOSITORY_ROOT, 'apps/cli/package.json'), 'utf8')))
-  const specifier = record(cli?.dependencies)?.[ACCOUNT_PACKAGE]
-  if (typeof specifier !== 'string') throw new Error('desktop package set: CLI omits the built-in account pin')
+  const dependencies = record(cli?.dependencies)
+  if (dependencies === undefined) throw new Error('desktop package set: the CLI anchor declares no dependencies')
   prepareDesktopPackageSet(inputs, output, desktopTargetPlatform(resolveDesktopBuildTarget()), {
-    specifier, lockfile: readFileSync(join(REPOSITORY_ROOT, 'pnpm-lock.yaml'), 'utf8'),
+    dependencies, lockfile: readFileSync(join(REPOSITORY_ROOT, 'pnpm-lock.yaml'), 'utf8'),
   })
   console.log(`desktop package set: prepared ${output}`)
 }
