@@ -76,7 +76,7 @@ describe('feature-owned guests', () => {
     expect(attached.preferences).toEqual(expect.objectContaining({ partition: 'persist:vdm-test', nodeIntegration: false, sandbox: true,
       contextIsolation: true, webviewTag: false, disableDialogs: true, disablePopups: false }))
     expect(attached.preferences).not.toHaveProperty('preload')
-    // Electron's first load of the guest carries no referrer and no user agent the element chose.
+    // Electron's first load of a feature guest carries no referrer and no user agent the element chose.
     expect(attached.params).toEqual(expect.objectContaining({ httpreferrer: '', useragent: '' }))
     expect(attach(f.owner.fake, lease, 'persist:vdm-test').event.preventDefault).toHaveBeenCalled()
     expect(f.guests.attachedGuest(f.owner.fake, lease)).toBe(attached.guest.fake)
@@ -122,7 +122,9 @@ describe('feature-owned guests', () => {
   it('leave Sidebar browser guests to the browser rules', () => {
     const f = fixture()
     const { lease, partition } = f.guests.acquire(f.owner.fake, 'workspace')
-    const { guest } = attach(f.owner.fake, lease, partition)
+    const { guest, params } = attach(f.owner.fake, lease, partition)
+    // Upstream clears only the referrer of a Sidebar browser guest's first load.
+    expect(params).toEqual(expect.objectContaining({ httpreferrer: '', useragent: 'Other/1.0' }))
     const allowed = { preventDefault: vi.fn() }
     guest.fake.emit('will-redirect', allowed, 'https://example.net/', false, true)
     const host = { preventDefault: vi.fn() }
