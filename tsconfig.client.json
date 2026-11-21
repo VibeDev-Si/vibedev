@@ -19,6 +19,8 @@
     "apps/desktop/src/keyboard.ts",
     "apps/desktop/src/keybindings.ts",
     "apps/desktop/src/browser-guests.ts",
+    // VibeDev: keyboard.ts sends Edit keys to a guarded Messages guest through its original method.
+    "apps/desktop/src/guest-guard.ts",
     "apps/desktop/src/ipc.ts",
     "apps/desktop/src/update-overlay.ts",
     "apps/desktop/src/windows-layout.ts",

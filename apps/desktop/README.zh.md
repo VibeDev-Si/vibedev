@@ -198,7 +198,9 @@ macOS 和 Linux 从图形界面启动的程序只继承会话管理器提供的�
 
 网关把 guest 重定向到授权页时，壳先询问 Host，VibeDev 账号插件是否提供 `vibedevChatConsent` 服务。没有该服务时，授权页作为普通网页加载，该请求只放行一次。有该服务时，原生确认框列出 VibeDev 账号、Matrix 用户 ID 和聊天站点；插件以应用账号作答，返回的 homeserver 回调与部署完全一致时 guest 才加载它。取消会发出拒绝并回到 Element 登录页。失败、请求过期或被拒、账号未登录或账号不一致时，可以改用网页授权继续。服务不存在时 Host 回答 `unavailable`，插件回答不合服务约定时回答 `failed`，因此格式错误的回答只让一次授权失败，不会停止 Host。
 
-当前 guest 的 Element 文档请求麦克风和摄像头时，每个 guest 的每种设备组合只询问一次；拒绝后下次再问，macOS 还需要系统授权。Electron 44 把 `getDisplayMedia()` 和旧式 `getUserMedia()` 的 desktop、tab 来源都上报为不带设备类型的 `media`。只有继续进入 display-media 处理器的请求才会获准，该处理器要求用户手势和原生的屏幕或窗口选择，且不共享系统声音；绕过它的授权会在媒体流送达之前结束该 guest 的渲染进程。当前 guest 的 Element 文档还可以写入剪贴板，Element 的复制按钮依赖于此；剪贴板读取、通知、全屏和设备 API 一律拒绝，下载会打开保存对话框。所有消息对话框都是普通壳对话框，强制更新会取消它们。
+当前 guest 的 Element 文档请求麦克风和摄像头时，每个 guest 的每种设备组合只询问一次；拒绝后下次再问，macOS 还需要系统授权。Electron 44 把 `getDisplayMedia()` 和旧式 `getUserMedia()` 的 desktop、tab 来源都上报为不带设备类型的 `media`。只有继续进入 display-media 处理器的请求才会获准，该处理器要求用户手势和原生的屏幕或窗口选择，且不共享系统声音；绕过它的授权会在媒体流送达之前结束该 guest 的渲染进程。选择分两步：第一步列出各个屏幕（「整个屏幕」，有多个时带编号）和「选择窗口…」，第二步在一行提示下按每页六个列出窗口，用「更多窗口…」翻页，因此按钮总能放进对话框，最矮的产品窗口中也一样。窗口名缩短为一行。读取来源列表后以及每一步之后，壳都会重新检查 guest；任一步取消都不共享任何内容。当前 guest 的 Element 文档还可以写入剪贴板，Element 的复制按钮依赖于此；剪贴板读取、通知、全屏和设备 API 一律拒绝，下载会打开保存对话框。所有消息对话框都是普通壳对话框，强制更新会取消它们。带消息的 macOS 构建使用 `scripts/macos-entitlements-messages.plist` 签名，即普通 entitlements 加上 `com.apple.security.device.camera`，hardened runtime 要求它才允许打开摄像头；构建同时声明 `NSCameraUsageDescription`，只有 Element 请求视频时 macOS 才会询问自己的摄像头权限。entitlement 属于代码签名的一部分，因此这项改动只需照常签名和公证，不需要其他证书或 provisioning profile。
+
+应用文档中的任何客户端插件都能拿到消息 guest 的 `<webview>` 元素，因此 guest 会防范这个元素（[guest-guard.ts](src/guest-guard.ts)、[messages-guest.ts](src/messages-guest.ts)）。Electron 44 的 guest-view IPC 在调用到达时才在 guest 对象上查找元素调用的方法，所以 Electron 在消息分区中创建 guest 后、应用文档得知 guest id 之前，壳就在这个对象上定义自己的方法。guest 拒绝 `executeJavaScript`、`insertCSS`、`removeInsertedCSS`、`insertText`、`send`、`sendToFrame`、`sendInputEvent`、`capturePage`、`print`、`printToPDF`、`downloadURL`、`findInPage`、`openDevTools`、`inspectElement`、`inspectSharedWorker` 和 `inspectServiceWorker`，并预先拒绝 `executeJavaScriptInIsolatedWorld` 和 `savePage`，以防以后的 Electron 开放它们；编辑命令（`copy`、`cut`、`paste`、`selectAll`、`undo` 等）不执行任何操作，因为 Electron 在 Linux 上的编辑菜单角色会对获得焦点的 guest 调用它们，而页面自身的键盘操作照常有效。`loadURL` 只接受租约起始的空白页和 Element 文档。guest 通过 `getURL()`、事件和标题报告的内容不含 `loginToken` 和 `access_token` 参数的值，因此 Synapse 放在 Element 地址中的单点登录 login token 不会到达应用文档；guest 也不报告 `context-menu`、`console-message` 和 `found-in-page` 事件。导航、缩放、音频、焦点和状态类方法仍然可用。壳自己的调用（客服房间、清除数据前的注销、授权页和 Windows 编辑菜单）使用它保留的原始方法。
 
 `contactSupport(lease)` 用 Element 的会话请求客服接口，主进程限时 20 秒，并打开返回的房间。它回答 `pending`；聊天没有 Matrix 会话时为 `sign-in`；部署没有客服接口或账号被拒绝时为 `unavailable`；租约已释放、guest 未挂载、请求失败或超时、房间 ID 不属于该部署时为 `failed`。
 
@@ -406,10 +408,10 @@ node apps/desktop/node_modules/pnpm/bin/pnpm.mjs --dir apps/desktop run test:upd
 - 依赖的生命周期脚本遵循 pnpm 的构建权限；Desktop 不提供单独的审批对话框。
 - 桌面壳与 CLI dsh 共享 `$DSH_HOME` 下的会话、设置、凭据、工作区和存储，但可执行包、插件激活和锁文件彼此隔离。
 - 在 Electron win32-arm64 宿主上，未打包启动现在可以成功，但载荷仍为 x64：`packages/skill/tool-workspace-dependencies/src/index.ts` 的架构校验会把载荷记录的架构与宿主 `process.arch` 比较，因此 `load_workspace_dependencies` 工具仍可能拒绝 primary runtime。
-- VibeDev 消息：消息插件在应用文档中创建 `<webview>`，因此同一文档中的任何客户端插件都可以对 guest 执行脚本并读取 Element 的 Matrix 会话。像 Platform 视图那样改用主进程持有的 `WebContentsView` 可以消除这一点，但会改变插件持有 `<webview>` 的桥接约定和右栏的布局归属。Host 中的每个插件都能看到 `vibedevChatConsent`。
-- VibeDev 消息：打包的 macOS 构建声明了摄像头用途文字，但没有 `com.apple.security.device.camera` entitlement，因此视频通话无法在该平台打开摄像头；语音通话和共享屏幕可用。
+- VibeDev 消息：消息插件在应用文档中创建 `<webview>`，所有客户端插件共享这个文档。受防护的 guest 拒绝这些插件执行脚本、截图、输入、搜索、打开 DevTools 和读取聊天的登录令牌，但它们仍可以通过 `dshDesktop.messages` 申请租约并显示聊天，也能看到聊天不含令牌的地址、标题和加载事件。像 Platform 视图那样改用主进程持有的 `WebContentsView` 也能消除这些，但会改变插件持有 `<webview>` 的桥接约定和右栏的布局归属。Host 中的每个插件都能看到 `vibedevChatConsent`。
 - VibeDev 消息：聊天中的通知、剪贴板读取和全屏被拒绝，Element Call、小组件和 WebSocket 连接不在请求策略允许范围内。
-- VibeDev 消息：屏幕选择框是普通的壳对话框，每个屏幕或窗口一个按钮；来源达到十几个时，按钮列表会盖住提示的第二行，滚动仍能看到所有来源。
+- VibeDev 消息：摄像头 entitlement 和 macOS 自己的摄像头权限已声明并会请求，但未在 macOS 上验证。
+- VibeDev 消息：在 Linux 上，聊天获得焦点时应用菜单的编辑命令不起作用，因为 Electron 的编辑角色调用的是聊天会忽略的 guest 方法；页面本身的键盘快捷键照常有效。这一点未在 Linux 上验证。
 - VibeDev 消息：屏幕采集规则依赖 Electron 在权限授予过程中同步调用 display-media 处理器（Electron 44 如此）；若某个 Electron 版本改为稍后调用，每次共享屏幕都会结束 guest，而不是共享。
 
 仅向应用提供的 `dshOnboarding.hasApiKey()` preload 方法返回欢迎后端当前的 API Key 存在状态布尔值；原生登录与引导共用凭证发现逻辑，且只有受管理的应用主 frame 可以调用。

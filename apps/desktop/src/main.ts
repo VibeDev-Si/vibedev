@@ -605,6 +605,7 @@ async function main(): Promise<void> {
           contentsById: id => electronWebContents.fromId(id),
         })
       },
+      sameSession: (contents, partition) => contents.session === session.fromPartition(partition),
       clear: partition => clearMessagesPartition(session.fromPartition(partition)),
       openExternal: url => shell.openExternal(url),
       accountChanged: () => {
@@ -614,6 +615,8 @@ async function main(): Promise<void> {
   })()
   if (messagesController !== undefined) {
     installDesktopMessagesIpc(ipcMain, messagesController, (event) => { assertProductSender(event); return event.sender })
+    // A chat guest is guarded when Electron creates it, before its <webview> element learns its id (messages-guest.ts).
+    app.on('web-contents-created', (_event, contents) => { messagesController.adopt(contents) })
   }
   let navigation: { window: BrowserWindow; url: string; promise: Promise<void> } | undefined
   const navigateMain = (url: string): Promise<void> => {

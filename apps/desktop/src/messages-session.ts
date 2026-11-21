@@ -59,17 +59,36 @@ export interface MessagesPartitionSession extends Pick<Session, 'setPermissionRe
   on(event: 'will-download', listener: (event: Electron.Event, item: Electron.DownloadItem, webContents: WebContents) => void): unknown
 }
 
-/** The longest source list the picker shows; screens come first. */
-const PICKER_SOURCES = 24
+/** Screens the picker's first step offers. */
+const PICKER_SCREENS = 6
+/**
+ * Windows on one page of the picker's second step. With "More windows…" and "Cancel" that is eight buttons, which fit an
+ * ordinary shell dialog in the shortest product window (600 px) under its prompt, also with a few two-line labels.
+ */
+const PICKER_PAGE = 6
+/** Windows the second step offers at most. */
+const PICKER_WINDOWS = 60
+/** Width of a window button's label in Latin characters; a wide character counts twice. One line holds about 42. */
+const LABEL_WIDTH = 40
+const WIDE = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}\p{Extended_Pictographic}\u3000-\u303f\uff00-\uffef]/u
 const BEARER = /^Bearer [\x21-\x7e]{1,2048}$/iu
 
 function header(headers: Readonly<Record<string, string>>, name: string): string | undefined {
   return Object.entries(headers).find(([key]) => key.toLowerCase() === name)?.[1]
 }
 
-function sourceLabel(source: Electron.Video): string {
-  const name = source.name.replaceAll(/[\u0000-\u001f\u007f-\u009f]/gu, ' ').trim().slice(0, 100)
-  return name === '' ? source.id : name
+/** A window's name on one line of its button, shortened with an ellipsis. */
+function windowLabel(source: Electron.Video): string {
+  const name = source.name.replaceAll(/[\u0000-\u001f\u007f-\u009f]/gu, ' ').replaceAll(/\s+/gu, ' ').trim()
+  if (name === '') return source.id
+  let width = 0
+  let label = ''
+  for (const character of name) {
+    width += WIDE.test(character) ? 2 : 1
+    if (width > LABEL_WIDTH) return `${label.trimEnd()}…`
+    label += character
+  }
+  return label
 }
 
 /**
@@ -171,6 +190,41 @@ export function configureMessagesSession(
   // without the picker, and its renderer is ended before it receives the stream.
   let picking = false
   let screenGrant: { readonly contents: WebContents; reached: boolean } | undefined
+  // Step one offers the screens and "Choose a window…"; step two offers the windows a page at a time under a one-line
+  // prompt, so no list of buttons outgrows the dialog. Every answer is checked against the guest again, and cancelling
+  // either step shares nothing.
+  const pickSource = async (current: () => boolean): Promise<Electron.Video | undefined> => {
+    const sources = await host.sources()
+    if (!current()) return undefined
+    const screens = sources.filter(source => source.id.startsWith('screen:')).slice(0, PICKER_SCREENS)
+    const windows = sources.filter(source => !source.id.startsWith('screen:')).slice(0, PICKER_WINDOWS)
+    const messages = host.locale().messages
+    const choose = async (message: string, labels: readonly string[]): Promise<number | undefined> => {
+      const index = await host.ask({ title: messages.messagesTitle, message, detail: '',
+        buttons: [...labels, messages.messagesCancel], cancelId: labels.length })
+      return current() && Number.isInteger(index) && index >= 0 && index < labels.length ? index : undefined
+    }
+    if (screens.length > 0) {
+      const names = screens.map((_screen, index) => screens.length === 1 ? messages.messagesShareScreen
+        : formatDesktopMessage(messages.messagesShareScreenNumbered, { number: String(index + 1) }))
+      const index = await choose(formatDesktopMessage(messages.messagesShareMessage, { site }),
+        windows.length === 0 ? names : [...names, messages.messagesShareWindows])
+      if (index === undefined) return undefined
+      if (index < screens.length) return screens[index]
+    }
+    const pages = Math.ceil(windows.length / PICKER_PAGE)
+    // "More windows…" turns the pages; after the last one it returns to the first.
+    for (let page = 0; page < pages; page = (page + 1) % pages) {
+      const shown = windows.slice(page * PICKER_PAGE, (page + 1) * PICKER_PAGE)
+      const message = pages === 1 ? messages.messagesShareWindowMessage
+        : formatDesktopMessage(messages.messagesShareWindowPage, { page: String(page + 1), pages: String(pages) })
+      const labels = shown.map(windowLabel)
+      const index = await choose(message, pages === 1 ? labels : [...labels, messages.messagesShareMoreWindows])
+      if (index === undefined) return undefined
+      if (index < shown.length) return shown[index]
+    }
+    return undefined
+  }
   const deviceGrants = new WeakMap<WebContents, Map<string, Promise<boolean>>>()
   partition.setPermissionRequestHandler((contents, permission, respond, details) => {
     // Element's copy buttons write through navigator.clipboard.writeText, which asks for this permission; the Element
@@ -242,20 +296,7 @@ export function configureMessagesSession(
       && chatFrame(contents, contents.getURL(), true) && isMessagesChatDocument(deployment, request.securityOrigin)
     if (!request.videoRequested || !request.userGesture || picking || !current()) { respond({}); return }
     picking = true
-    const choose = async (): Promise<Electron.Video | undefined> => {
-      const sources = (await host.sources()).slice(0, PICKER_SOURCES)
-      if (sources.length === 0 || !current()) return undefined
-      const messages = host.locale().messages
-      const index = await host.ask({
-        title: messages.messagesTitle,
-        message: formatDesktopMessage(messages.messagesShareMessage, { site }),
-        detail: '',
-        buttons: [...sources.map(sourceLabel), messages.messagesCancel],
-        cancelId: sources.length,
-      })
-      return current() ? sources[index] : undefined
-    }
-    void choose().then((source) => {
+    void pickSource(current).then((source) => {
       respond(source === undefined ? {} : { video: { id: source.id, name: source.name } })
     }, (error: unknown) => {
       console.error('desktop messages: screen picker failed', error)

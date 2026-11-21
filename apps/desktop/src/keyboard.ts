@@ -3,6 +3,7 @@ import { ipcMain, type BrowserWindow, type IpcMainInvokeEvent, type Input, type 
 import { bindingKey, effectiveShortcuts, presentBinding, parseShortcutDefinitions, parseShortcutEdit } from '@deepseek-ai/dsh-client-shortcuts/protocol'
 import type { NormalizedBinding, ShortcutConfigSnapshot, ShortcutDefinition, ShortcutPlatform, ShortcutRevision } from '@deepseek-ai/dsh-client-shortcuts/protocol'
 import type { DesktopBrowserLeaseId } from '@deepseek-ai/dsh-client-ui-sidebar-browser/types'
+import { shellGuestMethods } from './guest-guard.ts'
 import { desktopKeybindings } from './keybindings.ts'
 import { DESKTOP_IPC, assertDesktopSender } from './ipc.ts'
 
@@ -231,9 +232,11 @@ export function installDesktopShortcuts(
       const previous = editingInput
       editingInput = contents
       try {
-        // Electron emits before-input-event synchronously for these editor-owned keys.
-        contents.sendInputEvent({ type: 'keyDown', keyCode, modifiers })
-        contents.sendInputEvent({ type: 'keyUp', keyCode, modifiers })
+        // Electron emits before-input-event synchronously for these editor-owned keys. VibeDev: a guarded guest
+        // (Messages) refuses sendInputEvent to its <webview> element; the shell's Edit menu uses the original method.
+        const input = shellGuestMethods(contents)
+        input.sendInputEvent({ type: 'keyDown', keyCode, modifiers })
+        input.sendInputEvent({ type: 'keyUp', keyCode, modifiers })
       } finally {
         editingInput = previous
         if (!contents.isDestroyed()) contents.setIgnoreMenuShortcuts(recording)

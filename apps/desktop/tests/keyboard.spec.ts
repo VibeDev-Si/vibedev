@@ -11,6 +11,7 @@ import { ShortcutRegistry } from '@deepseek-ai/dsh-client-shortcuts/src/client/r
 import { installKeyboard } from '@deepseek-ai/dsh-client-shortcuts/src/client/dom.ts'
 import { installNativeKeyboard } from '@deepseek-ai/dsh-client-shortcuts/src/client/native.ts'
 import type { DesktopBrowserLeaseId, DesktopBrowserReservation } from '@deepseek-ai/dsh-client-ui-sidebar-browser/types'
+import { guardGuest } from '../src/guest-guard.ts'
 import { DESKTOP_IPC } from '../src/ipc.ts'
 
 const ipc = vi.hoisted(() => ({ handle: vi.fn(), removeHandler: vi.fn() }))
@@ -827,4 +828,25 @@ it('delivers Windows Edit actions to the focused browser guest without invoking 
   dispose()
   f.keyboard.sendEditingKey('C', ['control'])
   expect(f.contents.sendInputEvent).toHaveBeenCalledTimes(2)
+})
+
+it('delivers Windows Edit actions to a guarded guest through the shell\'s own sendInputEvent', async () => {
+  const f = await fixture('windows')
+  const frame: FrameFixture = { url: 'https://chat.example.test/', name: '', parent: null }
+  const sendInputEvent = vi.fn()
+  const guest = Object.assign(new EventEmitter(), { mainFrame: frame, focusedFrame: frame,
+    isDestroyed: () => false, isFocused: () => true, setIgnoreMenuShortcuts: vi.fn(),
+    send: vi.fn(), focus: vi.fn(), sendInputEvent, getURL: () => frame.url,
+    executeJavaScript: vi.fn(async () => undefined), loadURL: vi.fn(async () => {}) })
+  // A Messages guest refuses sendInputEvent to its <webview> element (messages-guest.ts).
+  guardGuest(guest, { refused: ['sendInputEvent'], inert: [], withheld: [], loadable: () => false, redact: text => text,
+    refusal: method => new Error(`refused ${method}`) })
+  expect(() => { guest.sendInputEvent({ type: 'keyDown', keyCode: 'C' }) }).toThrow('refused sendInputEvent')
+  const dispose = f.keyboard.attachGuest(f.window, guest, 'guest' as DesktopBrowserLeaseId)
+  onTestFinished(dispose)
+  f.keyboard.sendEditingKey('C', ['control'])
+  expect(guest.focus).toHaveBeenCalledOnce()
+  expect(sendInputEvent.mock.calls).toEqual([[{ type: 'keyDown', keyCode: 'C', modifiers: ['control'] }],
+    [{ type: 'keyUp', keyCode: 'C', modifiers: ['control'] }]])
+  expect(f.contents.sendInputEvent).not.toHaveBeenCalled()
 })

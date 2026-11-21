@@ -6,6 +6,7 @@
 import type { IpcMain, IpcMainInvokeEvent, WebContents } from 'electron'
 import type { DesktopBrowserLeaseId } from '@deepseek-ai/dsh-client-ui-sidebar-browser/types'
 import type { DesktopBrowserGuests, DesktopGuestPolicy } from './browser-guests.ts'
+import { shellGuestMethods } from './guest-guard.ts'
 import {
   DESKTOP_IPC,
   type DesktopMessagesAccountState,
@@ -16,6 +17,7 @@ import {
 import { formatDesktopMessage, type DesktopLocale } from './locale.ts'
 import { MessagesConsent, type MessagesConsentRequest, type MessagesConsentResult, type MessagesDialog } from './messages-consent.ts'
 import type { MessagesDeployment } from './messages-deployment.ts'
+import { guardMessagesGuest } from './messages-guest.ts'
 import { isMessagesChatDocument, messagesExternalUrl, messagesNavigationAllowed, messagesPartition } from './messages-policy.ts'
 import type { MessagesSessionGuests } from './messages-session.ts'
 import { messagesLogoutScript, messagesSupportOutcome, messagesSupportScript } from './messages-support.ts'
@@ -51,6 +53,12 @@ export interface DesktopMessagesHost {
    * @param guests - the partition's current guests.
    */
   configure(partition: string, subject: string, guests: MessagesSessionGuests): void
+  /**
+   * @param contents - a WebContents Electron just created.
+   * @param partition - a configured Electron partition name.
+   * @returns whether the contents uses that partition's session.
+   */
+  sameSession(contents: WebContents, partition: string): boolean
   /** @param partition - Electron partition name. @returns after the partition's chat data is removed; rejects on failure. */
   clear(partition: string): Promise<void>
   /** @param url - HTTP(S) URL the person chose to open. */
@@ -178,6 +186,20 @@ export class DesktopMessagesController {
   }
 
   /**
+   * Guard a new guest of a Messages partition before its `<webview>` element can reach it: Electron creates the guest
+   * and announces it before it tells the application document the guest's id. Other WebContents are left alone.
+   * @param contents - a WebContents Electron just created.
+   */
+  adopt(contents: WebContents): void {
+    if (contents.getType() !== 'webview') return
+    for (const partition of this.configured) {
+      if (!this.host.sameSession(contents, partition)) continue
+      guardMessagesGuest(contents, this.host.deployment)
+      return
+    }
+  }
+
+  /**
    * @param owner - the primary application document.
    * @param id - a Messages lease from the bridge; another lease or a released one is ignored.
    * @returns after the guest is destroyed.
@@ -211,7 +233,8 @@ export class DesktopMessagesController {
     if (!isMessagesChatDocument(deployment, guest.getURL())) return { status: 'sign-in' }
     let value: unknown
     try {
-      value = await within<unknown>(guest.executeJavaScript(messagesSupportScript(deployment, deployment.supportPath)), SUPPORT_TIMEOUT_MS)
+      value = await within<unknown>(shellGuestMethods(guest).executeJavaScript(messagesSupportScript(deployment, deployment.supportPath)),
+        SUPPORT_TIMEOUT_MS)
     } catch (error) {
       console.warn('desktop messages: the support request did not finish', error instanceof Error ? error.message : 'unknown error')
       return { status: 'failed' }
@@ -220,7 +243,7 @@ export class DesktopMessagesController {
     const outcome = messagesSupportOutcome(deployment, value)
     if (outcome.status !== 'ready') return { status: outcome.status }
     try {
-      await guest.loadURL(`${deployment.chatUrl}#/room/${encodeURIComponent(outcome.roomId)}`)
+      await shellGuestMethods(guest).loadURL(`${deployment.chatUrl}#/room/${encodeURIComponent(outcome.roomId)}`)
     } catch (error) {
       navigationFailed(error)
       return { status: 'failed' }
@@ -252,7 +275,8 @@ export class DesktopMessagesController {
       const guest = entry.subject === subject ? guests.attachedGuest(entry.owner, lease) : undefined
       if (guest === undefined || !isMessagesChatDocument(deployment, guest.getURL())) continue
       // The homeserver forgets this device when Element signs out; removal goes on if it cannot.
-      await within<unknown>(guest.executeJavaScript(messagesLogoutScript()), LOGOUT_TIMEOUT_MS).catch((error: unknown) => {
+      const logout = shellGuestMethods(guest).executeJavaScript(messagesLogoutScript())
+      await within<unknown>(logout, LOGOUT_TIMEOUT_MS).catch((error: unknown) => {
         console.warn('desktop messages: the chat sign-out did not finish', error instanceof Error ? error.message : 'unknown error')
       })
     }
@@ -316,7 +340,7 @@ export class DesktopMessagesController {
     const target = messagesExternalUrl(url)
     if (target === undefined || !live()) return
     if (isMessagesChatDocument(this.host.deployment, target)) {
-      void guest.loadURL(target).catch(navigationFailed)
+      void shellGuestMethods(guest).loadURL(target).catch(navigationFailed)
       return
     }
     // One question per guest at a time: a page cannot queue prompts by opening windows in a loop.

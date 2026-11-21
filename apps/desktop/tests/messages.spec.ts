@@ -3,6 +3,7 @@ import type { DesktopBrowserLeaseId } from '@deepseek-ai/dsh-client-ui-sidebar-b
 import type { IpcMainInvokeEvent, WebContents } from 'electron'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { DesktopGuestPolicy } from '../src/browser-guests.ts'
+import { isGuardedGuest } from '../src/guest-guard.ts'
 import { DESKTOP_IPC } from '../src/ipc.ts'
 import { resolveDesktopLocale } from '../src/locale.ts'
 import { parseMessagesDeployment } from '../src/messages-deployment.ts'
@@ -30,11 +31,15 @@ afterEach(() => { vi.useRealTimers() })
 
 function webContents(id: number, url = `${CHAT}/#/home`) {
   return {
-    id, isDestroyed: () => false, getURL: vi.fn(() => url), send: vi.fn(),
+    id, isDestroyed: () => false, getURL: vi.fn(() => url), send: vi.fn(), getType: (): ReturnType<WebContents['getType']> => 'webview',
     executeJavaScript: vi.fn(async (_code: string): Promise<unknown> => ({ status: 'pending' })),
     loadURL: vi.fn(async (_url: string) => {}),
+    sendInputEvent: vi.fn(),
+    emit: vi.fn((_name: string | symbol, ..._args: unknown[]) => false),
   }
 }
+
+const asContents = (fake: ReturnType<typeof webContents>): WebContents => fake as Partial<WebContents> as WebContents
 
 function fixture(initial: VibeDevIdentity = SIGNED_IN, answers: number[] = []) {
   let identity = initial
@@ -58,6 +63,7 @@ function fixture(initial: VibeDevIdentity = SIGNED_IN, answers: number[] = []) {
     holds: vi.fn((lease: DesktopBrowserLeaseId) => leases.has(lease)),
   }
   const queued = [...answers]
+  const sessions = new Map<object, string>()
   const host = {
     deployment,
     guests,
@@ -68,6 +74,7 @@ function fixture(initial: VibeDevIdentity = SIGNED_IN, answers: number[] = []) {
     consentAvailable: vi.fn(async () => false),
     resolveConsent: vi.fn(async () => ({ status: 'failed' as const })),
     configure: vi.fn((_partition: string, _subject: string, _guests: MessagesSessionGuests) => {}),
+    sameSession: vi.fn((contents: WebContents, partition: string) => sessions.get(contents) === partition),
     clear: vi.fn(async () => {}),
     openExternal: vi.fn(async () => {}),
     accountChanged: vi.fn(),
@@ -81,7 +88,7 @@ function fixture(initial: VibeDevIdentity = SIGNED_IN, answers: number[] = []) {
     return guest
   }
   return {
-    host, guests, leases, owner, ownerFake, attach, messages: new DesktopMessagesController(host),
+    host, guests, leases, owner, ownerFake, attach, sessions, messages: new DesktopMessagesController(host),
     setIdentity: (value: VibeDevIdentity) => { identity = value },
   }
 }
@@ -307,6 +314,41 @@ describe('clearing data', () => {
     await expect(f.messages.clearData(f.owner)).resolves.toEqual({ cleared: false })
     expect(f.host.ask).toHaveBeenLastCalledWith(expect.objectContaining({
       message: 'Messages data could not be fully cleared. Try again.' }))
+  })
+})
+
+describe('guest guard', () => {
+  it('guards a new guest of a configured Messages partition before its element can reach it', async () => {
+    const f = fixture()
+    const early = webContents(7)
+    f.messages.adopt(asContents(early))
+    expect(isGuardedGuest(early)).toBe(false)
+    const { partition } = await f.messages.acquire(f.owner)
+    const chat = webContents(8)
+    const browser = webContents(9)
+    const window = { ...webContents(10), getType: (): ReturnType<WebContents['getType']> => 'window' }
+    f.sessions.set(chat, partition)
+    f.sessions.set(browser, 'persist:workspace')
+    f.sessions.set(window, partition)
+    for (const contents of [early, chat, browser, window]) f.messages.adopt(asContents(contents))
+    expect([early, chat, browser, window].map(contents => isGuardedGuest(contents))).toEqual([false, true, false, false])
+    expect(() => chat.executeJavaScript('document.cookie')).toThrow('desktop messages: executeJavaScript is not available for the chat')
+  })
+
+  it('keeps its own support and sign-out calls on a guarded guest', async () => {
+    const f = fixture(SIGNED_IN, [0])
+    const { lease, partition } = await f.messages.acquire(f.owner)
+    const guest = f.attach(lease)
+    const { executeJavaScript, loadURL } = guest
+    f.sessions.set(guest, partition)
+    f.messages.adopt(asContents(guest))
+    expect(isGuardedGuest(guest)).toBe(true)
+    executeJavaScript.mockResolvedValueOnce({ status: 'ready', roomId: '!support:example.org' })
+    await expect(f.messages.contactSupport(f.owner, lease)).resolves.toEqual({ status: 'ready' })
+    expect(loadURL).toHaveBeenCalledWith('https://chat.example.org/#/room/!support%3Aexample.org')
+    await expect(f.messages.clearData(f.owner)).resolves.toEqual({ cleared: true })
+    expect(executeJavaScript).toHaveBeenCalledTimes(2)
+    expect(executeJavaScript.mock.calls[1]![0]).toContain('client.logout(true)')
   })
 })
 

@@ -235,8 +235,13 @@ describe('screen sharing', () => {
   const screen = (frame: WebFrameMain, userGesture = true): DisplayRequest =>
     ({ frame, securityOrigin: CHAT, videoRequested: true, audioRequested: true, userGesture })
 
+  const pick = (f: ReturnType<typeof fixture>, request: DisplayRequest) =>
+    new Promise<unknown>((resolve) => { f.display(request, resolve) })
+  const asked = (f: ReturnType<typeof fixture>) => f.host.ask.mock.calls.map(([options]) => ({ message: options.message,
+    buttons: options.buttons, cancelId: options.cancelId }))
+
   it('grants a display capture that continues into the picker inside the grant', async () => {
-    const f = fixture({ answers: [1] })
+    const f = fixture({ answers: [1, 0] })
     const { guest, frame, crash } = f.add(1)
     const picked = Promise.withResolvers<Parameters<Parameters<typeof f.display>[1]>[0]>()
     const respond = vi.fn((granted: boolean) => { if (granted) f.display(screen(frame), picked.resolve) })
@@ -244,8 +249,71 @@ describe('screen sharing', () => {
     expect(respond).toHaveBeenCalledExactlyOnceWith(true)
     expect(crash).not.toHaveBeenCalled()
     await expect(picked.promise).resolves.toEqual({ video: { id: 'window:7:0', name: 'Editor\nwindow' } })
-    expect(f.host.ask.mock.calls[0]![0]).toEqual(expect.objectContaining({
-      message: 'Choose a screen or window to share with chat.example.org', buttons: ['Entire screen', 'Editor window', 'Cancel'], cancelId: 2 }))
+    expect(asked(f)).toEqual([
+      { message: 'Choose a screen or window to share with chat.example.org', buttons: ['Entire screen', 'Choose a window…', 'Cancel'], cancelId: 2 },
+      { message: 'Choose a window to share', buttons: ['Editor window', 'Cancel'], cancelId: 1 },
+    ])
+  })
+
+  it('shares a screen chosen in the first step', async () => {
+    const f = fixture({ answers: [0] })
+    const { frame } = f.add(1)
+    await expect(pick(f, screen(frame))).resolves.toEqual({ video: { id: 'screen:0:0', name: 'Entire screen' } })
+    expect(f.host.ask).toHaveBeenCalledOnce()
+  })
+
+  it('numbers several screens and pages through many windows under a one-line prompt', async () => {
+    // Step one: "Choose a window…"; page 1 → 2 → 3 → back to 1 through "More windows…"; then the fourth window.
+    const f = fixture({ answers: [2, 6, 6, 2, 3] })
+    const { frame } = f.add(1)
+    const windows = Array.from({ length: 14 }, (_value, index) => ({ id: `window:${String(index + 1)}:0`, name: `Window ${String(index + 1)}` }))
+    windows[0] = { id: 'window:1:0', name: '一个非常非常长的中文窗口标题，用来检查按钮上的文字会不会被截断成一行' }
+    windows[1] = { id: 'window:2:0', name: `${'Quarterly planning spreadsheet '.repeat(3)}- Excel` }
+    f.host.sources.mockResolvedValueOnce([{ id: 'screen:0:0', name: 'Screen 1' }, { id: 'screen:1:0', name: 'Screen 2' }, ...windows])
+    await expect(pick(f, screen(frame))).resolves.toEqual({ video: windows[3] })
+    const steps = asked(f)
+    expect(steps[0]).toEqual({ message: 'Choose a screen or window to share with chat.example.org',
+      buttons: ['Entire screen 1', 'Entire screen 2', 'Choose a window…', 'Cancel'], cancelId: 3 })
+    expect(steps.slice(1).map(step => step.message)).toEqual(['Choose a window to share (1/3)', 'Choose a window to share (2/3)',
+      'Choose a window to share (3/3)', 'Choose a window to share (1/3)'])
+    expect(steps[1]!.buttons).toEqual(['一个非常非常长的中文窗口标题，用来检查按…', 'Quarterly planning spreadsheet Quarterly…',
+      'Window 3', 'Window 4', 'Window 5', 'Window 6', 'More windows…', 'Cancel'])
+    expect(steps[3]).toEqual({ message: 'Choose a window to share (3/3)', buttons: ['Window 13', 'Window 14', 'More windows…', 'Cancel'], cancelId: 3 })
+  })
+
+  it('shares nothing when either step is cancelled', async () => {
+    const first = fixture({ answers: [2] })
+    await expect(pick(first, screen(first.add(1).frame))).resolves.toEqual({})
+    const second = fixture({ answers: [1, 1] })
+    await expect(pick(second, screen(second.add(1).frame))).resolves.toEqual({})
+    expect(second.host.ask).toHaveBeenCalledTimes(2)
+  })
+
+  it('asks the guest again after the source list and after every step', async () => {
+    const gone = fixture({ answers: [0] })
+    const sources = Promise.withResolvers<Electron.Video[]>()
+    gone.host.sources.mockReturnValueOnce(sources.promise)
+    const leaving = pick(gone, screen(gone.add(1).frame))
+    gone.approved.delete(1)
+    sources.resolve([{ id: 'screen:0:0', name: 'Entire screen' }])
+    await expect(leaving).resolves.toEqual({})
+    expect(gone.host.ask).not.toHaveBeenCalled()
+    const released = fixture()
+    const { frame } = released.add(1)
+    released.host.ask.mockResolvedValueOnce(1).mockImplementationOnce(async () => { released.approved.delete(1); return 0 })
+    await expect(pick(released, screen(frame))).resolves.toEqual({})
+  })
+
+  it('goes straight to the windows without screens and offers no window step without windows', async () => {
+    const windowsOnly = fixture({ answers: [0] })
+    windowsOnly.host.sources.mockResolvedValueOnce([{ id: 'window:7:0', name: 'Editor' }])
+    await expect(pick(windowsOnly, screen(windowsOnly.add(1).frame))).resolves.toEqual({ video: { id: 'window:7:0', name: 'Editor' } })
+    expect(asked(windowsOnly)).toEqual([{ message: 'Choose a window to share', buttons: ['Editor', 'Cancel'], cancelId: 1 }])
+    const screensOnly = fixture({ answers: [1] })
+    screensOnly.host.sources.mockResolvedValueOnce([{ id: 'screen:0:0', name: 'Entire screen' }])
+    await expect(pick(screensOnly, screen(screensOnly.add(1).frame))).resolves.toEqual({})
+    expect(asked(screensOnly)).toEqual([{ message: 'Choose a screen or window to share with chat.example.org',
+      buttons: ['Entire screen', 'Cancel'], cancelId: 1 }])
   })
 
   it.each(['media', 'display-capture'] as const)('ends a guest whose %s grant bypassed the picker', (name) => {

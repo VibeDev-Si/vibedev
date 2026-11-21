@@ -5,6 +5,7 @@
  * continue there.
  */
 import type { WebContents } from 'electron'
+import { shellGuestMethods } from './guest-guard.ts'
 import { formatDesktopMessage, type DesktopLocale } from './locale.ts'
 import type { MessagesDeployment } from './messages-deployment.ts'
 import { messagesConsentCallback, messagesConsentHandle, messagesMatrixUserId } from './messages-policy.ts'
@@ -113,7 +114,8 @@ export class MessagesConsent {
 
   private async authorize(guest: WebContents, subject: string, handle: string, url: string, live: () => boolean): Promise<void> {
     const { deployment } = this.host
-    const load = (target: string): void => { void guest.loadURL(target).catch(navigationFailed) }
+    // The guest refuses its element everything but Element; the authorization pages load through the shell's own method.
+    const load = (target: string): void => { void shellGuestMethods(guest).loadURL(target).catch(navigationFailed) }
     const web = (): void => {
       this.webAuthorization.set(guest, handle)
       load(url)

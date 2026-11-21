@@ -1,4 +1,5 @@
 /** VibeDev: packaging takes the Messages deployment only from the release file and writes it into the manifest. */
+import { readFileSync } from 'node:fs'
 import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -37,5 +38,20 @@ describe('Messages packaging setting', () => {
     expect(on.extraMetadata.dshMessagesDeployment).toEqual(resolveDesktopMessagesDeployment({ DSH_DESKTOP_MESSAGES: 'test' }))
     expect(on.mac.extendInfo.NSCameraUsageDescription).toContain('camera')
     expect(on.mac.extendInfo.NSMicrophoneUsageDescription).toContain('calls in Messages')
+  })
+
+  it('signs a macOS build with Messages with the camera entitlement and one without it as before', async () => {
+    const { createElectronBuilderConfig } = await import('../scripts/electron-builder-config.mjs')
+    const camera = '    <key>com.apple.security.device.camera</key>\n    <true/>\n'
+    const off = createElectronBuilderConfig(MAC_LOCAL, 'darwin', 'arm64')
+    const on = createElectronBuilderConfig({ ...MAC_LOCAL, DSH_DESKTOP_MESSAGES: 'test' }, 'darwin', 'arm64')
+    expect(on.mac.entitlementsInherit).toBe(on.mac.entitlements)
+    expect(off.mac.entitlementsInherit).toBe(off.mac.entitlements)
+    const base = readFileSync(off.mac.entitlements, 'utf8')
+    const withCamera = readFileSync(on.mac.entitlements, 'utf8')
+    expect(base).not.toContain('com.apple.security.device.camera')
+    expect(withCamera).toContain(camera)
+    // The Messages file is the ordinary one plus the camera, so the two cannot drift apart.
+    expect(withCamera.replace(camera, '')).toBe(base)
   })
 })
