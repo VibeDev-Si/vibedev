@@ -5,7 +5,7 @@ export type { DesktopChannelState, DesktopChannelChangeResult } from '@deepseek-
 import type { DesktopChannelBridge, DesktopChannelState } from '@deepseek-ai/dsh-client-ui-settings-general/types'
 import type { DesktopKeyboardApi, DesktopShortcutsApi } from '@deepseek-ai/dsh-client-shortcuts/protocol'
 import type { IpcMainInvokeEvent } from 'electron'
-import type { DesktopBrowserBridge } from '@deepseek-ai/dsh-client-ui-sidebar-browser/types'
+import type { DesktopBrowserBridge, DesktopBrowserLeaseId } from '@deepseek-ai/dsh-client-ui-sidebar-browser/types'
 import type { DesktopFileDrag } from '@deepseek-ai/dsh-util-file-drag'
 
 /** IPC channel names kept private to the desktop application bundle. */
@@ -26,6 +26,14 @@ export const DESKTOP_IPC = {
   browserAcquire: 'dsh-desktop:browser-acquire',
   browserRelease: 'dsh-desktop:browser-release',
   browserOpenRequested: 'dsh-desktop:browser-open-requested',
+  messagesConfig: 'dsh-desktop:messages-config',
+  messagesAccountState: 'dsh-desktop:messages-account-state',
+  messagesAcquire: 'dsh-desktop:messages-acquire',
+  messagesRelease: 'dsh-desktop:messages-release',
+  messagesContactSupport: 'dsh-desktop:messages-contact-support',
+  messagesClearData: 'dsh-desktop:messages-clear-data',
+  messagesAccountChanged: 'dsh-desktop:messages-account-changed',
+  messagesIdentityMismatch: 'dsh-desktop:messages-identity-mismatch',
   directoryPick: 'dsh-desktop:directory-pick',
   fileDragPrepare: 'dsh-desktop:file-drag-prepare',
   fileDragCancel: 'dsh-desktop:file-drag-cancel',
@@ -89,11 +97,70 @@ export interface DesktopUpdatePresentation {
   readonly configurationError?: DesktopChannelState['error']
 }
 
+/** VibeDev: preload argument of a primary window whose build configures a Messages deployment. */
+export const DESKTOP_MESSAGES_ARGUMENT = '--dsh-desktop-messages'
+
+/** VibeDev: the chat site the Messages plugin opens, from the build's deployment. */
+export interface DesktopMessagesConfig {
+  readonly chatUrl: string
+  readonly communityRoomAlias?: string
+  /**
+   * Whether the deployment configures a support endpoint, so that `contactSupport()` can open a support room. This
+   * desktop always reports it; it is optional because desktops before it omit it, which plugins treat as available.
+   */
+  readonly supportAvailable?: boolean
+}
+
+/** VibeDev: `signedIn` is absent while the account state is unknown; an open chat stays open then. */
+export interface DesktopMessagesAccountState {
+  readonly signedIn?: boolean
+}
+
+/** VibeDev: one Element guest reservation for the signed-in VibeDev account. */
+export interface DesktopMessagesReservation {
+  /** Main-issued lease; the guest's first document is `about:blank#<lease>`. */
+  readonly lease: DesktopBrowserLeaseId
+  /** Persistent partition of this VibeDev account. */
+  readonly partition: string
+  readonly chatUrl: string
+}
+
+/** VibeDev: outcome of opening the account's support room. */
+export interface DesktopMessagesSupportResult {
+  readonly status: 'ready' | 'pending' | 'sign-in' | 'unavailable' | 'failed'
+}
+
+/**
+ * VibeDev: native Messages operations (bridge version 2), present only when the build configures a Messages
+ * deployment. Every operation is answered by the main process for the primary application frame only.
+ */
+export interface DesktopMessagesBridge {
+  readonly version: 2
+  /** @returns the chat site of this build's deployment, and whether it offers a support room. */
+  getConfig(): Promise<DesktopMessagesConfig>
+  /** @returns the VibeDev account state after a fresh read. */
+  getAccountState(): Promise<DesktopMessagesAccountState>
+  /** @returns a guest reservation; rejects with localized text while no VibeDev account is known to be signed in. */
+  acquire(): Promise<DesktopMessagesReservation>
+  /** @param lease - the caller's reservation. @returns after its guest has been destroyed. */
+  release(lease: DesktopBrowserLeaseId): Promise<void>
+  /** @param lease - the reservation whose chat opens the support room. @returns the outcome. */
+  contactSupport(lease: DesktopBrowserLeaseId): Promise<DesktopMessagesSupportResult>
+  /** @returns whether the person confirmed and the chat session and partition of the current account were cleared. */
+  clearData(): Promise<{ readonly cleared: boolean }>
+  /** @param listener - called when the known VibeDev account changes. @returns unsubscribe callback. */
+  onAccountChanged(listener: () => void): () => void
+  /** @param listener - receives a lease whose chat signed in as another Matrix user. @returns unsubscribe callback. */
+  onIdentityMismatch(listener: (lease: DesktopBrowserLeaseId) => void): () => void
+}
+
 /** Product documents cannot supply update versions, package URLs, or installation authorization. */
 export interface DshDesktopProductApi {
   readonly fileActions: DesktopFileActions
   readonly protocolVersion: 1
   readonly browser: DesktopBrowserBridge
+  /** VibeDev fork: present only when the build configures a Messages deployment. */
+  readonly messages?: DesktopMessagesBridge
   readonly fileDrag: DesktopFileDrag
   readonly keyboard: DesktopKeyboardApi
   readonly shortcuts: DesktopShortcutsApi

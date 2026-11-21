@@ -13,11 +13,14 @@ import { DESKTOP_IPC, assertDesktopSender } from './ipc.ts'
  * @param platform - local device platform.
  * @param updateMenu - rebuild the application menu when the close accelerator or availability changes.
  * @param overlayInput - Current shell-owned input blocking state for the product window.
+ * @param editTarget - VibeDev: what receives Edit keys for a contents; a guest that refuses `sendInputEvent` to its
+ * `<webview>` element (Messages) answers the method the shell kept. Defaults to the contents itself.
  * @returns menu construction, editor key delivery, window attachment, and teardown operations.
  */
 export function installDesktopShortcuts(
   getWindow: () => BrowserWindow | undefined, userData: string, platform: ShortcutPlatform, updateMenu: () => void,
   overlayInput: (window: BrowserWindow) => { readonly revision: number; readonly blocked: boolean },
+  editTarget: (contents: WebContents) => Pick<WebContents, 'sendInputEvent'> = contents => contents,
 ): {
   fileMenu(labels: { fileMenu: string; closePage: string }): MenuItemConstructorOptions
   /**
@@ -232,8 +235,9 @@ export function installDesktopShortcuts(
       editingInput = contents
       try {
         // Electron emits before-input-event synchronously for these editor-owned keys.
-        contents.sendInputEvent({ type: 'keyDown', keyCode, modifiers })
-        contents.sendInputEvent({ type: 'keyUp', keyCode, modifiers })
+        const input = editTarget(contents)
+        input.sendInputEvent({ type: 'keyDown', keyCode, modifiers })
+        input.sendInputEvent({ type: 'keyUp', keyCode, modifiers })
       } finally {
         editingInput = previous
         if (!contents.isDestroyed()) contents.setIgnoreMenuShortcuts(recording)

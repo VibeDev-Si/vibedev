@@ -4,12 +4,46 @@ import { app, session, type BrowserWindow, type Session, type WebContents } from
 import type { DesktopBrowserLeaseId, DesktopBrowserOpenRequest, DesktopBrowserReservation } from '@deepseek-ai/dsh-client-ui-sidebar-browser/types'
 import { DESKTOP_IPC } from './ipc.ts'
 
+/** VibeDev: where a guest's main-frame navigation comes from, a server redirect or one of its documents. */
+export type DesktopGuestNavigationSource = { readonly kind: 'redirect' } | { readonly kind: 'document'; readonly url: string }
+
+/**
+ * VibeDev: navigation and window decisions for a guest another shell feature reserves (Messages). The lease keeps the
+ * attachment checks and locked web preferences of Sidebar browser guests.
+ */
+export interface DesktopGuestPolicy {
+  /**
+   * @param guest - The attached guest.
+   * @param url - Requested main-frame URL.
+   * @param source - The redirect or the document that started the navigation.
+   * @returns Whether the navigation proceeds; false stops it, and the policy may continue the request itself.
+   */
+  navigate(guest: WebContents, url: string, source: DesktopGuestNavigationSource): boolean
+  /**
+   * The guest asked for a new window; the guest never opens one.
+   * @param guest - The attached guest.
+   * @param url - Requested URL.
+   */
+  open(guest: WebContents, url: string): void
+}
+
 interface GuestLease {
   readonly owner: WebContents
   readonly partition: string
+  /** VibeDev: present for a guest whose navigation another shell feature decides. */
+  readonly policy?: DesktopGuestPolicy
   attached: boolean
   guest?: WebContents
   releaseInput?: () => void
+}
+
+function initiatorUrl(initiator: Electron.WebFrameMain | null | undefined, guest: WebContents): string {
+  try {
+    return initiator?.url ?? guest.getURL()
+  } catch (_error) {
+    // A disposed initiator frame has no URL; the guest's committed document stands for it.
+    return guest.getURL()
+  }
 }
 
 /** Owns workspace storage partitions independently from individual tab guests. */
@@ -39,6 +73,39 @@ export class DesktopBrowserGuests {
     const lease = randomUUID() as DesktopBrowserLeaseId
     this.leases.set(lease, { owner, partition, attached: false })
     return { lease, partition }
+  }
+
+  /**
+   * VibeDev: reserve one guest in a partition its caller has configured; the policy decides its navigation.
+   * @param owner - authenticated primary application WebContents.
+   * @param partition - configured partition of the guest.
+   * @param policy - navigation and window decisions for the guest.
+   * @returns opaque lease, released like any other.
+   */
+  reserve(owner: WebContents, partition: string, policy: DesktopGuestPolicy): DesktopBrowserLeaseId {
+    const lease = randomUUID() as DesktopBrowserLeaseId
+    this.leases.set(lease, { owner, partition, policy, attached: false })
+    return lease
+  }
+
+  /**
+   * VibeDev: the guest attached to a current lease.
+   * @param owner - the lease's owner.
+   * @param id - lease to look up.
+   * @returns the live guest, or undefined when the lease is released, foreign, or not yet attached.
+   */
+  attachedGuest(owner: WebContents, id: DesktopBrowserLeaseId): WebContents | undefined {
+    const lease = this.leases.get(id)
+    return lease?.owner === owner && lease.guest !== undefined && !lease.guest.isDestroyed() ? lease.guest : undefined
+  }
+
+  /**
+   * VibeDev: whether a lease is still held.
+   * @param id - lease to look up.
+   * @returns false once the lease is released, its guest destroyed, or its owner navigated or closed.
+   */
+  holds(id: DesktopBrowserLeaseId): boolean {
+    return this.leases.has(id)
   }
 
   /**
@@ -90,9 +157,15 @@ export class DesktopBrowserGuests {
         devTools: !app.isPackaged,
       })
       params.httpreferrer = ''
+      // VibeDev fork: Electron also loads `src` with the element's `useragent` attribute, which sets the guest's user
+      // agent from then on; a feature-owned guest (Messages) loses it, Sidebar browser guests keep upstream behavior.
+      // The other request-shaping attributes become preferences, which are replaced above.
+      if (lease.policy !== undefined) params.useragent = ''
     })
     owner.on('did-attach-webview', (_event, guest) => {
       let attachedLease: DesktopBrowserLeaseId | undefined
+      // VibeDev: the policy of a feature-owned lease keeps deciding after that lease is released.
+      let attachedPolicy: DesktopGuestPolicy | undefined
       // The first document is an inert about:blank carrying the approved lease.
       // Bind on the main-process event before the renderer can navigate the ready guest.
       guest.once('dom-ready', () => {
@@ -105,11 +178,22 @@ export class DesktopBrowserGuests {
         }
         lease.guest = guest
         attachedLease = id
+        attachedPolicy = lease.policy
         lease.releaseInput = attachInput(guest, id)
         guest.once('destroyed', () => { lease.releaseInput?.(); this.leases.delete(id) })
       })
+      // VibeDev: a released feature-owned guest navigates nowhere while it closes.
+      const featureNavigation = (url: string, source: DesktopGuestNavigationSource): boolean | undefined => {
+        if (attachedPolicy === undefined) return undefined
+        const lease = attachedLease === undefined ? undefined : this.leases.get(attachedLease)
+        return lease?.guest === guest && attachedPolicy.navigate(guest, url, source)
+      }
       guest.setWindowOpenHandler(({ url, postBody }) => {
         const lease = attachedLease === undefined ? undefined : this.leases.get(attachedLease)
+        if (attachedPolicy !== undefined) {
+          if (lease?.guest === guest && postBody === undefined) attachedPolicy.open(guest, url)
+          return { action: 'deny' }
+        }
         if (attachedLease !== undefined && lease?.guest === guest && lease.owner === owner && !owner.isDestroyed()
           && postBody === undefined && this.allowedNavigation(url)) {
           const request: DesktopBrowserOpenRequest = { lease: attachedLease, url: new URL(url).href }
@@ -118,10 +202,13 @@ export class DesktopBrowserGuests {
         return { action: 'deny' }
       })
       guest.on('will-frame-navigate', (event) => {
-        if (event.isMainFrame && !this.allowedNavigation(event.url)) event.preventDefault()
+        if (!event.isMainFrame) return
+        const allowed = featureNavigation(event.url, { kind: 'document', url: initiatorUrl(event.initiator, guest) })
+        if (!(allowed ?? this.allowedNavigation(event.url))) event.preventDefault()
       })
       guest.on('will-redirect', (event, url, _inPlace, mainFrame) => {
-        if (mainFrame && !this.allowedNavigation(url)) event.preventDefault()
+        if (!mainFrame) return
+        if (!(featureNavigation(url, { kind: 'redirect' }) ?? this.allowedNavigation(url))) event.preventDefault()
       })
       guest.on('will-attach-webview', (event) => { event.preventDefault() })
       guest.on('login', (event, _details, _authInfo, callback) => { event.preventDefault(); callback() })

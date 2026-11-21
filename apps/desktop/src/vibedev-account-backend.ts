@@ -8,6 +8,7 @@
  */
 
 import type { AccountView, SignInAttemptId } from '@deepseek-ai/dsh-deepseek-account/types'
+import { isMessagesSubject } from './messages-policy.ts'
 import { nativeVibeDevAttempt, type DesktopAccountView, type DesktopSignInAttempt } from './vibedev-sign-in-diagnostics.ts'
 
 /** The plugin's account route. */
@@ -20,12 +21,32 @@ interface PluginAccountView {
   readonly links: { readonly topUp: string; readonly usage: string }
   readonly primary?: boolean
   readonly attempt?: DesktopSignInAttempt
+  /** The signed-in person, when the plugin knows who it is. */
+  readonly user?: { readonly id?: string; readonly email?: string; readonly nickname?: string }
+}
+
+/**
+ * Who the main VibeDev account is, as far as Messages needs it. `signed-out` is a confirmed answer (no account, or an
+ * API key instead of an app account); `unknown` covers a failed read and a signed-in account whose user id the plugin
+ * could not read, so nothing is closed on it.
+ */
+export type VibeDevIdentity =
+  | { readonly kind: 'signed-in'; readonly subject: string; readonly name?: string; readonly email?: string }
+  | { readonly kind: 'signed-out' }
+  | { readonly kind: 'unknown' }
+
+/** One identity read; `sequence` grows with every read issued, so a slow earlier read cannot replace a later one. */
+export interface VibeDevIdentityRead {
+  readonly identity: VibeDevIdentity
+  readonly sequence: number
 }
 
 /** The welcome flow's view of the VibeDev account: the DeepSeek account backend's interface, minus its extra streams. */
 export interface VibeDevAccountBackend {
   /** @returns current account snapshot. */
   state(): Promise<AccountView>
+  /** @returns a fresh identity read; a failed read reports `unknown`. */
+  identity(): Promise<VibeDevIdentityRead>
   /**
    * @param _client - the DeepSeek backend's client identity, unused here.
    * @returns state after starting a sign-in; the plugin opens the browser.
@@ -39,13 +60,47 @@ export interface VibeDevAccountBackend {
    * Poll the account: every `pendingMs` while a sign-in waits for the browser, every `idleMs` otherwise.
    * @param listener - state recipient; a sign-in that ends signed in is reported once as `succeeded`.
    * @param failed - read failure recipient (the poll goes on).
+   * @param identity - optional recipient of each successful poll's identity, called before `listener`; an exception
+   * it throws is logged and does not reach `listener` or `failed`.
    * @returns poll disposer.
    */
-  watch(listener: (state: AccountView) => void, failed: () => void): () => void
+  watch(listener: (state: AccountView) => void, failed: () => void, identity?: (read: VibeDevIdentityRead) => void): () => void
 }
 
 function record(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
+}
+
+/** A display string from the plugin: control characters become spaces so a dialog line cannot be split. */
+function label(value: unknown, limit: number): string | undefined {
+  if (typeof value !== 'string') return undefined
+  const text = value.replaceAll(/[\u0000-\u001f\u007f-\u009f]/gu, ' ').trim()
+  return text === '' || text.length > limit ? undefined : text
+}
+
+function pluginUser(value: unknown): PluginAccountView['user'] {
+  if (!record(value)) return undefined
+  const id = typeof value.id === 'number' && Number.isSafeInteger(value.id) ? String(value.id) : label(value.id, 64)
+  const email = label(value.email, 320)
+  const nickname = label(value.nickname, 200)
+  return { ...id === undefined ? {} : { id }, ...email === undefined ? {} : { email }, ...nickname === undefined ? {} : { nickname } }
+}
+
+/**
+ * The Messages identity of one plugin answer.
+ * @param view - the plugin's answer.
+ * @returns signed in with a VibeDev user id the consent service accepts, signed out, or unknown.
+ */
+export function vibedevIdentity(view: PluginAccountView): VibeDevIdentity {
+  if (view.primary !== true) return { kind: 'unknown' }
+  if (view.source === 'none' || view.source === 'key') return { kind: 'signed-out' }
+  const subject = view.user?.id
+  if (!isMessagesSubject(subject)) return { kind: 'unknown' }
+  return {
+    kind: 'signed-in', subject,
+    ...view.user?.nickname === undefined ? {} : { name: view.user.nickname },
+    ...view.user?.email === undefined ? {} : { email: view.user.email },
+  }
 }
 
 /**
@@ -61,12 +116,14 @@ export function pluginAccountView(value: unknown): PluginAccountView {
   const pending = record(value.pending) && typeof value.pending.url === 'string' && typeof value.pending.expiresAt === 'number'
     ? { url: value.pending.url, expiresAt: value.pending.expiresAt } : undefined
   const attempt = nativeVibeDevAttempt(value.attempt)
+  const user = pluginUser(value.user)
   return {
     source: value.source as PluginAccountView['source'],
     links: { topUp: value.links.topUp, usage: value.links.usage },
     ...pending === undefined ? {} : { pending },
     ...typeof value.primary === 'boolean' ? { primary: value.primary } : {},
     ...attempt === undefined ? {} : { attempt },
+    ...user === undefined ? {} : { user },
   }
 }
 
@@ -118,6 +175,8 @@ export async function connectVibeDevAccount(
 ): Promise<VibeDevAccountBackend | undefined> {
   const url = (path = ''): string => new URL(`${VIBEDEV_ACCOUNT_ROUTE}${path}`, origin).href
   let latestAttempt: SignInAttemptId | undefined
+  // Every read takes its number when it is issued; identity readers keep only the newest answer.
+  let issued = 0
   const read = async (fresh = false): Promise<PluginAccountView> => {
     const response = await send(url(fresh ? '?fresh=1' : ''), { redirect: 'error', headers: { cookie } })
     if (!response.ok) throw new Error(`vibedev account: HTTP ${response.status}`)
@@ -153,6 +212,15 @@ export async function connectVibeDevAccount(
   let kick: (() => void) | undefined
   return {
     state: async () => accountViewOf(await read()),
+    async identity() {
+      const sequence = ++issued
+      try {
+        return { identity: vibedevIdentity(await read()), sequence }
+      } catch (_error) {
+        // An unreadable account is unknown, never signed out: an open chat stays open.
+        return { identity: { kind: 'unknown' }, sequence }
+      }
+    },
     async start() {
       // The plugin opens the system browser itself, as it does from its Settings section.
       cancelled = undefined
@@ -180,7 +248,7 @@ export async function connectVibeDevAccount(
       await post('/sign-out')
       return accountViewOf(await read())
     },
-    watch(listener, failed) {
+    watch(listener, failed, identity) {
       let closed = false
       let timer: ReturnType<typeof setTimeout> | undefined
       // One read at a time: a wake during a read asks for another one right after it.
@@ -190,8 +258,15 @@ export async function connectVibeDevAccount(
         if (reading) { again = true; return }
         reading = true
         try {
+          const sequence = ++issued
           const view = await read()
           if (closed) return
+          try {
+            identity?.({ identity: vibedevIdentity(view), sequence })
+          } catch (error) {
+            // The welcome state below must not depend on another consumer of the same read.
+            console.error('vibedev account: the identity listener failed', error)
+          }
           let attempt: AccountView['attempt'] | undefined
           if (view.attempt !== undefined) waiting = ['initializing', 'waiting-browser', 'exchanging', 'committing'].includes(view.attempt.phase)
             ? { id: view.attempt.id, expiresAt: view.attempt.expiresAt ?? now() } : undefined

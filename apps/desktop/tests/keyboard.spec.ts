@@ -60,6 +60,7 @@ const installFixture = installDesktopShortcuts as (
   getWindow: () => WindowFixture | undefined, userData: string,
   platform: Parameters<typeof installDesktopShortcuts>[2], updateMenu: () => void,
   overlayInput: (window: WindowFixture) => { readonly revision: number; readonly blocked: boolean },
+  editTarget?: (contents: ContentsFixture) => Pick<WebContents, 'sendInputEvent'>,
 ) => KeyboardFixture
 type GuestsFixture = {
   acquire(owner: ContentsFixture, workspace: unknown): DesktopBrowserReservation
@@ -81,7 +82,8 @@ function browserGuest(reservation: DesktopBrowserReservation) {
   return { frame, guest }
 }
 
-async function fixture(platform: 'macos' | 'windows' | 'linux' = 'macos') {
+async function fixture(platform: 'macos' | 'windows' | 'linux' = 'macos',
+  editTarget?: (contents: ContentsFixture) => Pick<WebContents, 'sendInputEvent'>) {
   const root = await mkdtemp(join(tmpdir(), 'dsh-keyboard-'))
   onTestFinished(async () => { await rm(root, { recursive: true, force: true }) })
   const frame: FrameFixture = { url: 'dsh-app://app/', name: '', parent: null }
@@ -93,7 +95,7 @@ async function fixture(platform: 'macos' | 'windows' | 'linux' = 'macos') {
   let current: WindowFixture | undefined = window
   const updateMenu = vi.fn()
   const updateOverlays = new DesktopUpdateOverlays()
-  const keyboard = installFixture(() => current, root, platform, updateMenu, window => updateOverlays.input(window))
+  const keyboard = installFixture(() => current, root, platform, updateMenu, window => updateOverlays.input(window), editTarget)
   keyboard.attach(current)
   onTestFinished(() => { keyboard.dispose() })
   const handlers = new Map<string, (event: InvokeFixture, ...args: unknown[]) => unknown>(
@@ -827,4 +829,22 @@ it('delivers Windows Edit actions to the focused browser guest without invoking 
   dispose()
   f.keyboard.sendEditingKey('C', ['control'])
   expect(f.contents.sendInputEvent).toHaveBeenCalledTimes(2)
+})
+
+it('delivers Windows Edit actions to a guest through the input its owner names', async () => {
+  const frame: FrameFixture = { url: 'https://chat.example.test/', name: '', parent: null }
+  // A Messages guest refuses sendInputEvent to its <webview> element (messages-guest.ts); the shell keeps the original.
+  const shellInput = vi.fn()
+  const guest = Object.assign(new EventEmitter(), { mainFrame: frame, focusedFrame: frame,
+    isDestroyed: () => false, isFocused: () => true, setIgnoreMenuShortcuts: vi.fn(), send: vi.fn(), focus: vi.fn(),
+    sendInputEvent: vi.fn(() => { throw new Error('refused sendInputEvent') }) })
+  const f = await fixture('windows', contents => contents === guest ? { sendInputEvent: shellInput } : contents)
+  const dispose = f.keyboard.attachGuest(f.window, guest, 'guest' as DesktopBrowserLeaseId)
+  onTestFinished(dispose)
+  f.keyboard.sendEditingKey('C', ['control'])
+  expect(guest.focus).toHaveBeenCalledOnce()
+  expect(shellInput.mock.calls).toEqual([[{ type: 'keyDown', keyCode: 'C', modifiers: ['control'] }],
+    [{ type: 'keyUp', keyCode: 'C', modifiers: ['control'] }]])
+  expect(guest.sendInputEvent).not.toHaveBeenCalled()
+  expect(f.contents.sendInputEvent).not.toHaveBeenCalled()
 })

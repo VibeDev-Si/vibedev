@@ -1,0 +1,278 @@
+/**
+ * Navigation, request and authorization rules of the Messages guest. Every origin, path and identity comes from the
+ * validated {@link MessagesDeployment}; the Synapse page paths below are Synapse's own fixed endpoints.
+ */
+import { createHash } from 'node:crypto'
+import type { DesktopGuestNavigationSource } from './browser-guests.ts'
+import type { MessagesDeployment } from './messages-deployment.ts'
+
+// The consent fields of the cross-repository contract (section 3); the account plugin and the Host check the same.
+const SUBJECT = /^[1-9]\d{0,18}$/u
+const HANDLE = /^[A-Za-z0-9_-]{43}$/u
+const STATE = /^[A-Za-z0-9_-]{16,256}$/u
+const CODE = /^[A-Za-z0-9_-]{43}$/u
+const MAX_CALLBACK_LENGTH = 1024
+const ROOM_ID = /^![A-Za-z0-9_+=/-]{1,256}$/u
+/** The first document of a guest is `about:blank#<lease>`, where the lease is a UUID. */
+const LEASE_DOCUMENT = /^about:blank#[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/u
+/**
+ * Element routes a chat link or a plugin may open in the guest: a room (by id, or by alias, raw `#…` or `%23…`, as
+ * Element's own address bar shows it), a user, or home.
+ */
+const CHAT_ROUTE = /^#\/(?:home|room\/\S+|user\/\S+)$/u
+/** Synapse's OIDC redirect endpoint. */
+const OIDC_CALLBACK_PATH = '/_synapse/client/oidc/callback'
+/** Synapse pages of an SSO sign-in after the identity provider answers. */
+const SYNAPSE_SSO_PAGES = new Set([OIDC_CALLBACK_PATH, '/_synapse/client/pick_idp', '/_synapse/client/pick_username/account_details',
+  '/_synapse/client/pick_username/check', '/_synapse/client/new_user_consent', '/_synapse/client/sso_register'])
+/** Read-only media requests that Element's service worker sends with the access token. */
+const WORKER_PATHS = ['/_matrix/client/v1/media/download/', '/_matrix/client/v1/media/thumbnail/',
+  '/_matrix/media/v3/download/', '/_matrix/media/v3/thumbnail/']
+const LOGOUT = /^\/_matrix\/client\/(?:v3|r0)\/logout(?:\/all)?$/u
+
+/** What a request carrying an `Authorization` header needs before it is sent. */
+export type MessagesCredentialUse = 'verify' | 'logout' | 'none'
+
+function parsed(value: string): URL | undefined {
+  if (!URL.canParse(value)) return undefined
+  const url = new URL(value)
+  return url.username === '' && url.password === '' ? url : undefined
+}
+
+function chatOrigin(deployment: MessagesDeployment): string { return new URL(deployment.chatUrl).origin }
+
+/**
+ * @param value - Candidate VibeDev user id.
+ * @returns Whether it is a VibeDev user id the consent service accepts.
+ */
+export function isMessagesSubject(value: unknown): value is string {
+  return typeof value === 'string' && SUBJECT.test(value)
+}
+
+/**
+ * @param deployment - Validated deployment.
+ * @param subject - VibeDev user id.
+ * @returns The Matrix user id the deployment maps that user to.
+ */
+export function messagesMatrixUserId(deployment: MessagesDeployment, subject: string): string {
+  return deployment.matrixUserIdTemplate.replace('{sub}', subject)
+}
+
+/**
+ * Persistent partition of one VibeDev user on one homeserver; another deployment never shares its storage.
+ * @param deployment - Validated deployment.
+ * @param subject - VibeDev user id.
+ * @returns Electron partition name.
+ */
+export function messagesPartition(deployment: MessagesDeployment, subject: string): string {
+  const key = createHash('sha256').update(JSON.stringify([deployment.homeserverUrl, subject])).digest('hex')
+  return `persist:vdm-${key.slice(0, 32)}`
+}
+
+/**
+ * @param directory - an entry of Electron's `Partitions` directory, which keeps `persist:<name>` under `<name>`.
+ * @returns the Messages partition stored there, of any account and deployment, or undefined.
+ */
+export function messagesPartitionOfDirectory(directory: string): string | undefined {
+  return /^vdm-[0-9a-f]{32}$/u.test(directory) ? `persist:${directory}` : undefined
+}
+
+/**
+ * @param deployment - Validated deployment.
+ * @param value - URL of a guest document or request.
+ * @returns Whether it is the Element application document.
+ */
+export function isMessagesChatDocument(deployment: MessagesDeployment, value: string): boolean {
+  const url = parsed(value)
+  return url !== undefined && url.origin === chatOrigin(deployment) && (url.pathname === '/' || url.pathname === '/index.html')
+}
+
+/**
+ * @param value - URL of a guest document.
+ * @returns Whether it is the blank page a lease starts with, `about:blank#<lease>`.
+ */
+export function isMessagesLeaseDocument(value: string): boolean {
+  return LEASE_DOCUMENT.test(value)
+}
+
+/**
+ * Element documents a link in the chat or a plugin may open in the guest: no query, which the server would see, and
+ * no fragment except a room, a user or home, so nothing can start a sign-in or registration this way.
+ * @param deployment - Validated deployment.
+ * @param value - Requested URL.
+ * @returns Whether it is such an Element document.
+ */
+export function isMessagesChatRoute(deployment: MessagesDeployment, value: string): boolean {
+  const fragment = value.indexOf('#')
+  if ((fragment < 0 ? value : value.slice(0, fragment)).includes('?') || !isMessagesChatDocument(deployment, value)) return false
+  const { hash } = new URL(value)
+  return hash === '' || CHAT_ROUTE.test(hash)
+}
+
+/**
+ * A query on the Element document reaches the server, and `loginToken` there signs Element in, so only the sign-in's
+ * own redirect or the homeserver's confirmation page may add one; a document of the chat or the account site may not.
+ */
+function chatDocumentReachable(deployment: MessagesDeployment, target: string, source: DesktopGuestNavigationSource): boolean {
+  const fragment = target.indexOf('#')
+  if (!(fragment < 0 ? target : target.slice(0, fragment)).includes('?') || source.kind === 'redirect') return true
+  return parsed(source.url)?.origin === deployment.homeserverUrl
+}
+
+function ssoPage(deployment: MessagesDeployment, url: URL): boolean {
+  if (url.origin !== deployment.homeserverUrl) return false
+  return SYNAPSE_SSO_PAGES.has(url.pathname) || url.pathname === `/_matrix/client/v3/login/sso/redirect/${deployment.idpId}`
+    || url.pathname === `/_matrix/client/r0/login/sso/redirect/${deployment.idpId}`
+}
+
+/**
+ * Main-frame destinations of the guest. Element and the SSO pages are always reachable. The VibeDev account pages are
+ * reachable through redirects of the sign-in and from account documents; a homeserver document reaches only the
+ * authorization endpoint, and the Element document none of them, so chat content cannot open the authorization pages.
+ * @param deployment - Validated deployment.
+ * @param target - Requested main-frame URL.
+ * @param source - The redirect or the document that started the navigation.
+ * @returns Whether the navigation may proceed.
+ */
+export function messagesNavigationAllowed(deployment: MessagesDeployment, target: string, source: DesktopGuestNavigationSource): boolean {
+  const url = parsed(target)
+  if (url?.protocol !== 'https:') return false
+  if (isMessagesChatDocument(deployment, target)) return chatDocumentReachable(deployment, target, source)
+  if (ssoPage(deployment, url)) return true
+  if (!deployment.accountOrigins.includes(url.origin)) return false
+  if (source.kind === 'redirect') return true
+  const from = parsed(source.url)
+  if (from === undefined) return false
+  return deployment.accountOrigins.includes(from.origin)
+    || (from.origin === deployment.homeserverUrl && url.pathname === deployment.authorizePath)
+}
+
+/** What a request loads: the guest's document, a frame's document, or anything else. */
+export type MessagesRequestKind = 'mainFrame' | 'subFrame' | 'other'
+
+/**
+ * Requests of the Messages partition: documents follow the navigation rules (a redirect may land on any of them);
+ * frames show only chat and homeserver documents, so a page inside the chat never shows an account page; other
+ * requests stay on the chat, homeserver and account origins.
+ * @param deployment - Validated deployment.
+ * @param value - Request URL.
+ * @param kind - What the request loads.
+ * @returns Whether the request may be sent.
+ */
+export function messagesRequestAllowed(deployment: MessagesDeployment, value: string, kind: MessagesRequestKind): boolean {
+  const url = parsed(value)
+  if (url === undefined) return false
+  if (kind === 'mainFrame') {
+    return LEASE_DOCUMENT.test(value) || messagesNavigationAllowed(deployment, value, { kind: 'redirect' })
+      || (url.protocol === 'blob:' && url.origin === chatOrigin(deployment))
+  }
+  if (url.protocol === 'https:' || url.protocol === 'blob:') {
+    if (url.origin === chatOrigin(deployment) || url.origin === deployment.homeserverUrl) return true
+    return kind === 'other' && deployment.accountOrigins.includes(url.origin)
+  }
+  return url.protocol === 'data:' || value === 'about:blank'
+}
+
+/**
+ * Recognize the gateway's redirect to the authorization page.
+ * @param deployment - Validated deployment.
+ * @param value - Redirect or navigation target.
+ * @returns The request handle when the URL is exactly the authorization page with one valid `request` parameter.
+ */
+export function messagesConsentHandle(deployment: MessagesDeployment, value: string): string | undefined {
+  if (value.length > 1024) return undefined
+  const url = parsed(value)
+  const page = new URL(deployment.consentPageUrl)
+  if (url === undefined || url.origin !== page.origin || url.pathname !== page.pathname || url.hash !== '') return undefined
+  const [first, ...rest] = url.searchParams
+  if (first === undefined || rest.length > 0 || first[0] !== 'request' || !HANDLE.test(first[1])) return undefined
+  return first[1]
+}
+
+/**
+ * The Matrix callback a consent answer must lead to. The account plugin checks the same callback against its own
+ * `chatConsent.callbackUrl`, which `@vibedev/dsh-defaults` sets (or leaves at the plugin default); the two must match.
+ * @param deployment - Validated deployment.
+ * @returns The homeserver's Synapse OIDC callback URL (origin and path).
+ */
+export function messagesOidcCallbackUrl(deployment: MessagesDeployment): string {
+  return `${deployment.homeserverUrl}${OIDC_CALLBACK_PATH}`
+}
+
+/**
+ * Check the Matrix callback returned for one authorization request, by the account plugin's rules
+ * (`readChatConsentCallback`): at most 1024 characters, in canonical form (`new URL(value).href === value`), https,
+ * without credentials or any `#`, on the homeserver's OIDC callback path, with exactly two raw query parameters —
+ * `state` and `code` for an approval, `state` and `error=access_denied` for a refusal — compared as sent, never decoded.
+ * @param deployment - Validated deployment; the callback is the homeserver's OIDC redirect endpoint.
+ * @param value - URL returned by the consent service.
+ * @param approve - Whether the request was approved.
+ * @returns The callback URL unchanged, or undefined when it is not exactly the expected callback.
+ */
+export function messagesConsentCallback(deployment: MessagesDeployment, value: string, approve: boolean): string | undefined {
+  if (value.length === 0 || value.length > MAX_CALLBACK_LENGTH || value.includes('#') || !URL.canParse(value)) return undefined
+  const url = new URL(value)
+  if (url.href !== value || url.protocol !== 'https:' || url.username !== '' || url.password !== ''
+    || `${url.origin}${url.pathname}` !== messagesOidcCallbackUrl(deployment)) return undefined
+  const pairs = url.search.slice(1).split('&')
+  if (pairs.length !== 2) return undefined
+  const query = new Map<string, string>()
+  for (const pair of pairs) {
+    const separator = pair.indexOf('=')
+    if (separator <= 0 || query.has(pair.slice(0, separator))) return undefined
+    query.set(pair.slice(0, separator), pair.slice(separator + 1))
+  }
+  if (!STATE.test(query.get('state') ?? '')) return undefined
+  const valid = approve ? CODE.test(query.get('code') ?? '') : query.get('error') === 'access_denied'
+  return valid ? value : undefined
+}
+
+/**
+ * Requests that carry the Matrix access token: the homeserver API and the support endpoint are verified against the
+ * expected Matrix user; logout always passes so a mismatched session can still end.
+ * @param deployment - Validated deployment.
+ * @param value - Request URL.
+ * @returns How a request with an `Authorization` header is treated.
+ */
+export function messagesCredentialUse(deployment: MessagesDeployment, value: string): MessagesCredentialUse {
+  const url = parsed(value)
+  if (url === undefined) return 'none'
+  if (url.origin === deployment.homeserverUrl) return LOGOUT.test(url.pathname) ? 'logout' : 'verify'
+  return deployment.supportPath !== undefined && url.origin === chatOrigin(deployment) && url.pathname === deployment.supportPath
+    ? 'verify' : 'none'
+}
+
+/**
+ * Requests without a guest document: Element's service worker fetches authenticated media and the version list.
+ * @param deployment - Validated deployment.
+ * @param value - Request URL.
+ * @param method - HTTP method.
+ * @returns Whether a request from no guest document may carry the access token.
+ */
+export function messagesWorkerRequest(deployment: MessagesDeployment, value: string, method: string): boolean {
+  const url = parsed(value)
+  return method === 'GET' && url !== undefined && url.origin === deployment.homeserverUrl
+    && (url.pathname === '/_matrix/client/versions' || WORKER_PATHS.some(path => url.pathname.startsWith(path)))
+}
+
+/**
+ * @param value - A link the guest asked to open in a new window.
+ * @returns The HTTP(S) URL without credentials to hand to the system browser, or undefined.
+ */
+export function messagesExternalUrl(value: string): string | undefined {
+  const url = parsed(value)
+  return url !== undefined && (url.protocol === 'https:' || url.protocol === 'http:') ? url.href : undefined
+}
+
+/**
+ * @param deployment - Validated deployment.
+ * @param value - Room id from the support endpoint.
+ * @returns Whether it is an opaque room id, optionally on the deployment's server name.
+ */
+export function isMessagesSupportRoom(deployment: MessagesDeployment, value: unknown): value is string {
+  if (typeof value !== 'string') return false
+  const separator = value.indexOf(':')
+  if (separator < 0) return ROOM_ID.test(value)
+  const serverName = deployment.matrixUserIdTemplate.slice(deployment.matrixUserIdTemplate.indexOf(':') + 1)
+  return ROOM_ID.test(value.slice(0, separator)) && value.slice(separator + 1) === serverName
+}

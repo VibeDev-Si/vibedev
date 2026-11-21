@@ -1,0 +1,11 @@
+{
+  "chatUrl": "https://chat-test.vibedev.studio/",
+  "homeserverUrl": "https://matrix-test.vibedev.studio",
+  "idpId": "oidc-vibedev-test",
+  "accountOrigins": ["https://vibedev.studio", "https://api.vibedev.studio"],
+  "consentPageUrl": "https://vibedev.studio/vibedev-chat-consent",
+  "authorizePath": "/api/v1/vibedev/chat-oidc/authorize",
+  "matrixUserIdTemplate": "@vibedev_{sub}:matrix-test.vibedev.studio",
+  "communityRoomAlias": "#vibedev-community-test:matrix-test.vibedev.studio",
+  "supportPath": "/api/support/room"
+}

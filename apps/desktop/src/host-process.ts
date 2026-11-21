@@ -4,6 +4,7 @@ import { spawn, type ChildProcess } from 'node:child_process'
 import { join } from 'node:path'
 import { z } from 'zod'
 import type { PlatformSession } from '@deepseek-ai/dsh-deepseek-account'
+import { parseMessagesConsentResult, type MessagesConsentRequest, type MessagesConsentResult } from './messages-consent.ts'
 import { desktopNodeEnvironment } from './node-environment.ts'
 import { parsePluginOperationRecord, type PluginOperationRecord, type PluginOperationRunId } from '@deepseek-ai/dsh-plugin-manager/diagnostic'
 
@@ -43,6 +44,18 @@ type DesktopHostEvent = ReadyEvent | FatalEvent | PlatformSessionEvent | {
   readonly requestId: number
   readonly activeTasks: boolean
   readonly scheduledTasks: boolean
+  readonly error?: string
+} | {
+  // VibeDev: the account plugin's answer crosses unchecked here and is parsed by the caller, so a malformed
+  // answer fails one authorization instead of the Host.
+  readonly type: 'messages-consent'
+  readonly requestId: number
+  readonly result?: unknown
+  readonly error?: string
+} | {
+  readonly type: 'messages-consent-status'
+  readonly requestId: number
+  readonly available?: unknown
   readonly error?: string
 }
 
@@ -105,6 +118,9 @@ function isDesktopHostEvent(message: unknown): message is DesktopHostEvent {
     case 'quit-inspection':
       return Number.isSafeInteger(candidate.requestId) && typeof candidate.activeTasks === 'boolean'
         && typeof candidate.scheduledTasks === 'boolean' && (candidate.error === undefined || typeof candidate.error === 'string')
+    case 'messages-consent':
+    case 'messages-consent-status':
+      return Number.isSafeInteger(candidate.requestId) && (candidate.error === undefined || typeof candidate.error === 'string')
     default:
       return false
   }
@@ -305,9 +321,43 @@ export class DesktopHostProcess {
     return response.resource
   }
 
+  /**
+   * VibeDev: ask the Host's VibeDev account plugin to answer one chat authorization request.
+   * @param request - subject, request handle and the person's answer.
+   * @returns the plugin's answer, `unavailable` when the Host offers no consent service, and `failed` for a malformed
+   * answer, an unavailable Host or a missed deadline; never rejects.
+   */
+  async resolveMessagesConsent(request: MessagesConsentRequest): Promise<MessagesConsentResult> {
+    let response: DesktopHostControlResponse
+    try {
+      response = await this.control({ type: 'messages-consent', ...request }, 15_000, 'desktop messages: authorization timed out', 'desktop messages')
+    } catch (error) {
+      console.warn('desktop messages: the Host did not answer the authorization', error instanceof Error ? error.message : 'unknown error')
+      return { status: 'failed' }
+    }
+    return response.type === 'messages-consent' ? parseMessagesConsentResult(response.result) : { status: 'failed' }
+  }
+
+  /**
+   * VibeDev: whether the Host's VibeDev account plugin offers the chat consent service now.
+   * @returns the Host's answer, false for an answer outside the protocol, and undefined when the Host is unavailable
+   * or did not answer within 3 s, which a caller may ask again.
+   */
+  async messagesConsentAvailable(): Promise<boolean | undefined> {
+    let response: DesktopHostControlResponse
+    try {
+      response = await this.control({ type: 'messages-consent-status' }, 3_000, 'desktop messages: service check timed out', 'desktop messages')
+    } catch (error) {
+      console.warn('desktop messages: the Host did not report the consent service', error instanceof Error ? error.message : 'unknown error')
+      return undefined
+    }
+    return response.type === 'messages-consent-status' && response.available === true
+  }
+
   private async control(
     request: { readonly type: 'update-tasks'; readonly action: 'inspect' | 'lock' | 'unlock' } | { readonly type: 'quit-inspection' }
-      | { readonly type: 'file-drag-resource'; readonly address: string },
+      | { readonly type: 'file-drag-resource'; readonly address: string }
+      | ({ readonly type: 'messages-consent' } & MessagesConsentRequest) | { readonly type: 'messages-consent-status' },
     deadlineMs: number, deadlineMessage: string, operation: string, signal?: AbortSignal,
   ): Promise<DesktopHostControlResponse> {
     const child = this.child

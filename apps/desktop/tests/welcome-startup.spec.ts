@@ -330,6 +330,7 @@ it('continues into the workspace only for a VibeDev account re-read as stored', 
   state.vibedevState = { status: 'signed-out', attempt: null, links }
   state.vibedevAccount = {
     state: async () => state.vibedevState,
+    identity: async () => ({ identity: { kind: 'unknown' }, sequence: 0 }),
     watch: (listener) => { state.vibedevListener = listener; return () => {} },
     start: async () => state.vibedevState,
     cancel: async () => state.vibedevState,
