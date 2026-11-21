@@ -128,13 +128,18 @@ export async function messagesWhoami(fetcher: Session['fetch'], homeserver: stri
 }
 
 /**
- * Remove the partition's chat session and stored data; its request handlers stay installed.
+ * Remove the partition's chat session and stored data, including the code Element's scripts compiled to; its request
+ * handlers stay installed. Chromium's per-site zoom levels stay: Electron offers no way to remove them, and they are
+ * only a display setting the Messages plugin sets again for every chat page.
  * @param partition - the Messages partition.
  * @throws AggregateError when a storage area could not be cleared.
  */
-export async function clearMessagesPartition(partition: Pick<Session, 'closeAllConnections' | 'clearStorageData' | 'clearCache' | 'clearAuthCache'>): Promise<void> {
+export async function clearMessagesPartition(
+  partition: Pick<Session, 'closeAllConnections' | 'clearStorageData' | 'clearCache' | 'clearAuthCache' | 'clearCodeCaches'>,
+): Promise<void> {
   await partition.closeAllConnections()
-  const results = await Promise.allSettled([partition.clearStorageData(), partition.clearCache(), partition.clearAuthCache()])
+  const results = await Promise.allSettled([partition.clearStorageData(), partition.clearCache(), partition.clearAuthCache(),
+    partition.clearCodeCaches({ urls: [] })])
   const failures = results.filter(result => result.status === 'rejected')
   if (failures.length > 0) throw new AggregateError(failures.map((result): unknown => result.reason), 'Messages storage cleanup failed')
 }
@@ -254,8 +259,12 @@ export function configureMessagesSession(
       try { respond(true) } finally { screenGrant = undefined }
       if (!grant.reached) {
         console.error('desktop messages: ended a guest whose screen capture bypassed the picker')
+        // Windows and macOS terminate the renderer here; Linux only sends it a crash message, and a guest without a
+        // widget view is not touched at all. Electron reports the crash later, so the guest is closed as well, at once:
+        // Electron 44.7.0 destroys a guest synchronously in close(), inside this handler, and the permission manager
+        // and WebContentsPermissionHelper frames below it return without touching the guest again. Closing on a later
+        // turn would leave Linux a window in which the stream could still arrive. Part of the Electron upgrade audit.
         contents.forcefullyCrashRenderer()
-        // Linux ends the process later, or not at all without a widget view; a guest that is not gone yet is closed.
         if (!contents.isDestroyed() && !contents.isCrashed()) contents.close({ waitForBeforeUnload: false })
       }
       return

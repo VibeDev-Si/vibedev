@@ -33,8 +33,8 @@ type DisplayRequest = Parameters<NonNullable<Parameters<Session['setDisplayMedia
 
 function contents(id: number, url = `${CHAT}/#/home`) {
   const frame = { detached: false, parent: null } as Partial<WebFrameMain> as WebFrameMain
-  // Ending the renderer is synchronous on Windows and macOS; `crashed` stands for what isCrashed() reports afterwards.
-  const state = { crashed: true }
+  // `crashed` stands for what isCrashed() reports; Electron updates it only after the renderer's end is noticed.
+  const state = { crashed: false }
   const crash = vi.fn()
   const close = vi.fn()
   const guest = { id, isDestroyed: () => false, getURL: () => url, forcefullyCrashRenderer: crash,
@@ -339,29 +339,31 @@ describe('screen sharing', () => {
       buttons: ['Entire screen', 'Cancel'], cancelId: 1 }])
   })
 
-  it.each(['media', 'display-capture'] as const)('ends a guest whose %s grant bypassed the picker', (name) => {
+  it.each(['media', 'display-capture'] as const)('ends and closes, within the handler, a guest whose %s grant bypassed the picker', (name) => {
     const error = vi.spyOn(console, 'error').mockImplementation(() => {})
     try {
       const f = fixture()
       const { guest, crash, close } = f.add(1)
       const respond = vi.fn()
+      // Electron reports the crash later on every platform, so isCrashed() is still false when the handler checks it.
       f.partition.setPermissionRequestHandler.mock.calls[0]![0]!(guest, name, respond,
         { isMainFrame: true, requestingUrl: `${CHAT}/`, ...name === 'media' ? { mediaTypes: [] } : {} })
       expect(respond).toHaveBeenCalledExactlyOnceWith(true)
       expect(crash).toHaveBeenCalledOnce()
-      expect(close).not.toHaveBeenCalled()
+      expect(close).toHaveBeenCalledExactlyOnceWith({ waitForBeforeUnload: false })
+      expect(crash.mock.invocationCallOrder[0]).toBeLessThan(close.mock.invocationCallOrder[0]!)
     } finally { error.mockRestore() }
   })
 
-  it('closes a guest whose renderer did not end at once, as on Linux', () => {
+  it('leaves a guest whose crash Electron already reported', () => {
     const error = vi.spyOn(console, 'error').mockImplementation(() => {})
     try {
       const f = fixture({ platform: 'linux' })
       const { guest, crash, close, state } = f.add(1)
-      state.crashed = false
+      crash.mockImplementationOnce(() => { state.crashed = true })
       f.partition.setPermissionRequestHandler.mock.calls[0]![0]!(guest, 'media', vi.fn(), { isMainFrame: true, requestingUrl: `${CHAT}/`, mediaTypes: [] })
       expect(crash).toHaveBeenCalledOnce()
-      expect(close).toHaveBeenCalledExactlyOnceWith({ waitForBeforeUnload: false })
+      expect(close).not.toHaveBeenCalled()
     } finally { error.mockRestore() }
   })
 
@@ -423,13 +425,15 @@ describe('downloads and partition data', () => {
     await expect(messagesWhoami(fetcher, MATRIX, TOKEN)).resolves.toEqual({ kind: 'unauthorized' })
   })
 
-  it('clears every storage area and reports any that failed', async () => {
+  it('clears every storage area, compiled code included, and reports any that failed', async () => {
     const partition = {
       closeAllConnections: vi.fn(async () => {}), clearStorageData: vi.fn(async () => {}),
       clearCache: vi.fn(async () => {}), clearAuthCache: vi.fn(async () => {}),
+      clearCodeCaches: vi.fn(async (_options: Electron.ClearCodeCachesOptions) => {}),
     }
     await clearMessagesPartition(partition)
     expect(partition.clearStorageData).toHaveBeenCalledWith()
+    expect(partition.clearCodeCaches).toHaveBeenCalledExactlyOnceWith({ urls: [] })
     partition.clearCache.mockRejectedValueOnce(new Error('cache busy'))
     await expect(clearMessagesPartition(partition)).rejects.toThrow(AggregateError)
   })

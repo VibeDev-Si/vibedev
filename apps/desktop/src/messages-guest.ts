@@ -50,13 +50,15 @@ export const ELECTRON_WEBVIEW_PROPERTIES = ['audioMuted', 'userAgent', 'zoomLeve
  * The element methods a chat guest keeps, ignores or rewrites; every other method of {@link ELECTRON_WEBVIEW_METHODS},
  * including one nobody classified, is refused. Edit commands do nothing instead of throwing because Electron's
  * edit-menu roles call them on the focused guest on Linux; the keyboard keeps working in the page itself.
+ * `stopFindInPage` does nothing either: `findInPage` is refused, so there is no search to stop, and the page's own
+ * search stays untouched.
  */
 const PERMITTED: Partial<Record<(typeof ELECTRON_WEBVIEW_METHODS)[number], Exclude<GuestMethodRule, 'refuse'>>> = {
   getURL: 'redact', getTitle: 'redact', loadURL: 'load',
   isLoading: 'allow', isLoadingMainFrame: 'allow', isWaitingForResponse: 'allow', stop: 'allow', reload: 'allow',
   reloadIgnoringCache: 'allow', isCrashed: 'allow', getUserAgent: 'allow', closeDevTools: 'allow', isDevToolsOpened: 'allow',
   isDevToolsFocused: 'allow', setAudioMuted: 'allow', isAudioMuted: 'allow', isCurrentlyAudible: 'allow',
-  scrollToTop: 'allow', scrollToBottom: 'allow', stopFindInPage: 'allow',
+  scrollToTop: 'allow', scrollToBottom: 'allow', stopFindInPage: 'inert',
   getZoomFactor: 'allow', getZoomLevel: 'allow', getZoomMode: 'allow', setZoomFactor: 'allow', setZoomLevel: 'allow',
   setZoomMode: 'allow', setLayoutZoomLevelLimits: 'allow', setVisualZoomLevelLimits: 'allow',
   undo: 'inert', redo: 'inert', cut: 'inert', copy: 'inert', centerSelection: 'inert', paste: 'inert',

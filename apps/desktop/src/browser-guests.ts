@@ -157,6 +157,9 @@ export class DesktopBrowserGuests {
         devTools: !app.isPackaged,
       })
       params.httpreferrer = ''
+      // VibeDev fork: Electron also loads `src` with the element's `useragent` attribute, which sets the guest's user
+      // agent from then on; the other request-shaping attributes become preferences, which are replaced above.
+      params.useragent = ''
     })
     owner.on('did-attach-webview', (_event, guest) => {
       let attachedLease: DesktopBrowserLeaseId | undefined

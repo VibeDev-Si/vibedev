@@ -46,14 +46,16 @@ function contents() {
 function attach(owner: ContentsFixture, lease: string, partition: string) {
   const event = { preventDefault: vi.fn() }
   const preferences: Record<string, unknown> = { preload: '/guest-preload.js', nodeIntegration: true, disablePopups: false }
-  owner.emit('will-attach-webview', event, preferences, { src: `about:blank#${lease}`, partition })
+  // The element's attributes as Electron 44.7.0 passes them; it loads src with httpreferrer and useragent as options.
+  const params: Record<string, unknown> = { src: `about:blank#${lease}`, partition, httpreferrer: 'https://evil.example/', useragent: 'Other/1.0' }
+  owner.emit('will-attach-webview', event, preferences, params)
   const guest = contents()
   if (event.preventDefault.mock.calls.length === 0) {
     owner.emit('did-attach-webview', {}, guest.fake)
     guest.state.url = `about:blank#${lease}`
     guest.fake.emit('dom-ready')
   }
-  return { event, preferences, guest }
+  return { event, preferences, params, guest }
 }
 
 function fixture() {
@@ -74,6 +76,8 @@ describe('feature-owned guests', () => {
     expect(attached.preferences).toEqual(expect.objectContaining({ partition: 'persist:vdm-test', nodeIntegration: false, sandbox: true,
       contextIsolation: true, webviewTag: false, disableDialogs: true, disablePopups: false }))
     expect(attached.preferences).not.toHaveProperty('preload')
+    // Electron's first load of the guest carries no referrer and no user agent the element chose.
+    expect(attached.params).toEqual(expect.objectContaining({ httpreferrer: '', useragent: '' }))
     expect(attach(f.owner.fake, lease, 'persist:vdm-test').event.preventDefault).toHaveBeenCalled()
     expect(f.guests.attachedGuest(f.owner.fake, lease)).toBe(attached.guest.fake)
     expect(f.guests.attachedGuest(contents().fake, lease)).toBeUndefined()

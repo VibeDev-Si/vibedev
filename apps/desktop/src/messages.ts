@@ -14,7 +14,7 @@ import {
   type DesktopMessagesReservation,
   type DesktopMessagesSupportResult,
 } from './ipc.ts'
-import { formatDesktopMessage, type DesktopLocale, type DesktopMessages } from './locale.ts'
+import { formatDesktopMessage, type DesktopLocale } from './locale.ts'
 import {
   guestNavigationFailed,
   MessagesConsent,
@@ -33,6 +33,15 @@ import type { VibeDevIdentity, VibeDevIdentityRead } from './vibedev-account-bac
 const SUPPORT_TIMEOUT_MS = 20_000
 /** Deadline of the Matrix sign-out before data removal goes on without it. */
 const LOGOUT_TIMEOUT_MS = 8_000
+/**
+ * Deadlines of the account work queue, so that no read or release holds it for long: an account read (the Host's
+ * account route, normally answered in milliseconds; past the deadline the account counts as unknown), one guest
+ * release, and the removal of one partition (past the deadline it counts as failed). An acquire stays well inside the
+ * Messages plugin's 15 s bridge deadline.
+ */
+const IDENTITY_TIMEOUT_MS = 5_000
+const RELEASE_TIMEOUT_MS = 5_000
+const CLEAR_TIMEOUT_MS = 30_000
 
 /** An identity read and the Host start it came from; reads of a later start replace those of an earlier one. */
 export interface DesktopMessagesIdentityRead {
@@ -291,37 +300,42 @@ export class DesktopMessagesController {
   /**
    * Remove chat data after a native confirmation. Signed in: sign the account's chat out, close its guests and clear
    * its partition. Signed out: close every chat guest and clear every Messages partition this computer stores, of
-   * accounts that signed out and of earlier deployments. Unknown: ask nothing and remove nothing.
+   * accounts that signed out and of earlier deployments. Unknown: ask nothing and remove nothing. The question holds
+   * no account work: reservations and account changes go on while it is open, and the answer counts only for the
+   * account state it was asked for, read again once the removal's turn in the queue comes.
    * @param _owner - the primary application document that asked.
    * @returns whether the data was removed; false when the person cancelled, the account is unknown or changed while
    * the question was open, or removal failed (the shell then reports the failure itself).
    */
-  clearData(_owner: WebContents): Promise<{ readonly cleared: boolean }> {
-    return this.exclusive(async () => {
-      const identity = await this.refresh()
-      if (identity.kind === 'unknown') {
-        this.answeredUnknown = true
-        return { cleared: false }
-      }
-      const messages = this.host.locale().messages
-      if (identity.kind === 'signed-out') {
-        const choice = await this.host.ask({ title: messages.messagesTitle, message: messages.messagesClearAllMessage,
-          detail: messages.messagesClearAllDetail, buttons: [messages.messagesClearAllConfirm, messages.messagesCancel], cancelId: 1 })
-        // An account that signed in while the question was open keeps its chat.
-        if (choice !== 0 || this.known?.kind !== 'signed-out') return { cleared: false }
-        await this.releaseWhere(() => true)
-        return await this.clearPartitions(messages, async () => [...new Set([...this.configured, ...await this.host.partitions()])])
-      }
-      const { subject } = identity
-      const { deployment, guests } = this.host
-      const choice = await this.host.ask({
+  async clearData(_owner: WebContents): Promise<{ readonly cleared: boolean }> {
+    const identity = await this.refresh()
+    if (identity.kind === 'unknown') {
+      this.answeredUnknown = true
+      return { cleared: false }
+    }
+    const messages = this.host.locale().messages
+    const choice = identity.kind === 'signed-out'
+      ? await this.host.ask({ title: messages.messagesTitle, message: messages.messagesClearAllMessage,
+        detail: messages.messagesClearAllDetail, buttons: [messages.messagesClearAllConfirm, messages.messagesCancel], cancelId: 1 })
+      : await this.host.ask({
         title: messages.messagesTitle,
         message: messages.messagesClearMessage,
-        detail: formatDesktopMessage(messages.messagesClearDetail, { account: this.account(subject) }),
+        detail: formatDesktopMessage(messages.messagesClearDetail, { account: this.account(identity.subject) }),
         buttons: [messages.messagesClearConfirm, messages.messagesCancel],
         cancelId: 1,
       })
-      if (choice !== 0 || !this.isKnownAccount(subject)) return { cleared: false }
+    if (choice !== 0) return { cleared: false }
+    const outcome = await this.exclusive(async (): Promise<'cleared' | 'changed' | 'failed'> => {
+      const now = await this.refresh()
+      if (identity.kind === 'signed-out') {
+        // An account that signed in while the question was open keeps its chat.
+        if (now.kind !== 'signed-out') return 'changed'
+        await this.releaseWhere(() => true)
+        return await this.clearPartitions(async () => [...new Set([...this.configured, ...await this.host.partitions()])])
+      }
+      const { subject } = identity
+      if (now.kind !== 'signed-in' || now.subject !== subject) return 'changed'
+      const { deployment, guests } = this.host
       for (const [lease, entry] of this.held()) {
         const guest = entry.subject === subject ? guests.attachedGuest(entry.owner, lease) : undefined
         if (guest === undefined || !isMessagesChatDocument(deployment, guest.getURL())) continue
@@ -332,24 +346,26 @@ export class DesktopMessagesController {
           })
       }
       await this.releaseWhere(entry => entry.subject === subject)
-      return await this.clearPartitions(messages, () => Promise.resolve([messagesPartition(deployment, subject)]))
+      return await this.clearPartitions(() => Promise.resolve([messagesPartition(deployment, subject)]))
     })
+    // The failure notice is asked outside the queue, like the question.
+    if (outcome === 'failed') {
+      await this.host.ask({ title: messages.messagesTitle, message: messages.messagesClearFailed, detail: '',
+        buttons: [messages.updateAcknowledge], cancelId: 0 })
+    }
+    return { cleared: outcome === 'cleared' }
   }
 
-  private async clearPartitions(
-    messages: DesktopMessages, partitions: () => Promise<readonly string[]>,
-  ): Promise<{ readonly cleared: boolean }> {
+  private async clearPartitions(partitions: () => Promise<readonly string[]>): Promise<'cleared' | 'failed'> {
     try {
-      const failures = (await Promise.allSettled((await partitions()).map(partition => this.host.clear(partition))))
-        .filter(result => result.status === 'rejected')
+      const removals = (await partitions()).map(partition => within(this.host.clear(partition), CLEAR_TIMEOUT_MS))
+      const failures = (await Promise.allSettled(removals)).filter(result => result.status === 'rejected')
       if (failures.length > 0) throw new AggregateError(failures.map((result): unknown => result.reason), 'Messages partitions were not cleared')
     } catch (error) {
       console.error('desktop messages: clearing Messages data failed', error)
-      await this.host.ask({ title: messages.messagesTitle, message: messages.messagesClearFailed, detail: '',
-        buttons: [messages.updateAcknowledge], cancelId: 0 })
-      return { cleared: false }
+      return 'failed'
     }
-    return { cleared: true }
+    return 'cleared'
   }
 
   /** Run account work after the work queued before it, whatever that work's outcome. */
@@ -359,8 +375,16 @@ export class DesktopMessagesController {
     return run
   }
 
+  /** @returns a fresh account read; a read that fails or runs past IDENTITY_TIMEOUT_MS counts as unknown. */
   private async refresh(): Promise<VibeDevIdentity> {
-    const read = await this.host.readIdentity()
+    let read: DesktopMessagesIdentityRead | undefined
+    try {
+      read = await within(this.host.readIdentity(), IDENTITY_TIMEOUT_MS)
+    } catch (error) {
+      console.warn('desktop messages: the VibeDev account could not be read; treating it as unknown',
+        error instanceof Error ? error.message : 'unknown error')
+      return { kind: 'unknown' }
+    }
     if (read !== undefined) this.observe(read)
     return read === undefined ? { kind: 'unknown' } : this.current
   }
@@ -398,10 +422,14 @@ export class DesktopMessagesController {
     }
   }
 
+  /**
+   * Release the selected leases. The browser guests forget a lease before its guest closes, so a guest that does not
+   * report its end within RELEASE_TIMEOUT_MS no longer holds anything and the queue goes on without it.
+   */
   private async releaseWhere(selected: (lease: MessagesLease) => boolean): Promise<void> {
     await Promise.all([...this.held()].filter(([, entry]) => selected(entry)).map(async ([lease, entry]) => {
       this.leases.delete(lease)
-      await this.host.guests.release(entry.owner, lease).catch((error: unknown) => {
+      await within(this.host.guests.release(entry.owner, lease), RELEASE_TIMEOUT_MS).catch((error: unknown) => {
         console.error('desktop messages: releasing a chat guest failed', error)
       })
     }))

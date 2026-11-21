@@ -121,7 +121,8 @@ describe('Electron release the guard was audited against', () => {
     expect(refused).toEqual(['capturePage', 'downloadURL', 'executeJavaScript', 'findInPage', 'insertCSS', 'insertText', 'inspectElement',
       'inspectServiceWorker', 'inspectSharedWorker', 'openDevTools', 'print', 'printToPDF', 'removeInsertedCSS', 'send', 'sendInputEvent',
       'sendToFrame', 'setUserAgent'])
-    expect(rules.methods).toMatchObject({ getURL: 'redact', getTitle: 'redact', loadURL: 'load', setZoomFactor: 'allow', copy: 'inert' })
+    expect(rules.methods).toMatchObject({ getURL: 'redact', getTitle: 'redact', loadURL: 'load', setZoomFactor: 'allow', copy: 'inert',
+      stopFindInPage: 'inert' })
     expect(rules.history).toEqual({ canGoBack: 'allow', canGoForward: 'allow', canGoToOffset: 'allow', clear: 'allow',
       goBack: 'refuse', goForward: 'refuse', goToIndex: 'refuse', goToOffset: 'refuse' })
     // Each property is an accessor of the guest that calls one of these methods (frameRate calls none of them).
@@ -203,6 +204,15 @@ describe('guarded Messages guest', () => {
     }
     await expect(call(guest, 'loadURL', 42)).rejects.toThrow('loadURL is not available')
     expect(methods.loadURL).toHaveBeenCalledTimes(6)
+  })
+
+  it('loads an allowed address as a plain GET, whatever options the element passes', async () => {
+    const { guest, methods } = guarded()
+    // A plugin's own options, and the ones Electron builds from the element's useragent and httpreferrer attributes.
+    await call(guest, 'loadURL', 'https://chat.example.org/', { userAgent: 'Other/1.0', extraHeaders: 'X-Evil: 1\n',
+      httpReferrer: 'https://evil.example/', postData: [{ type: 'rawData', bytes: Buffer.from('evil=1') }] })
+    await call(guest, 'loadURL', LEASE, { userAgent: 'Attribute/1.0' })
+    expect(methods.loadURL.mock.calls).toEqual([['https://chat.example.org/'], [LEASE]])
   })
 
   it('reports events without the sign-in token, and withholds selections, the console, hovers and icons', () => {

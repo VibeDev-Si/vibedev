@@ -252,22 +252,71 @@ describe('account work runs one task at a time', () => {
     await vi.waitFor(() => { expect(f.host.accountChanged).toHaveBeenCalledOnce() })
   })
 
-  it('keeps a reservation out until clearing has finished, and keeps going when a guest does not close', async () => {
-    const f = fixture(SIGNED_IN, [0])
+  it('lets a reservation through while the clearing question is open, and then clears it too', async () => {
+    const f = fixture(SIGNED_IN)
     await f.messages.acquire(f.owner)
     const confirmation = Promise.withResolvers<number | undefined>()
     f.host.ask.mockReturnValueOnce(confirmation.promise)
     f.guests.release.mockRejectedValueOnce(new Error('guest busy'))
     const clearing = f.messages.clearData(f.owner)
-    const acquiring = f.messages.acquire(f.owner)
     await vi.waitFor(() => { expect(f.host.ask).toHaveBeenCalledOnce() })
-    expect(f.guests.reserve).toHaveBeenCalledOnce()
+    const { lease } = await f.messages.acquire(f.owner)
+    expect(f.guests.reserve).toHaveBeenCalledTimes(2)
     confirmation.resolve(0)
     await expect(clearing).resolves.toEqual({ cleared: true })
-    const { lease } = await acquiring
-    expect(f.guests.reserve).toHaveBeenCalledTimes(2)
-    expect(f.leases.has(lease)).toBe(true)
+    expect(f.leases.has(lease)).toBe(false)
     expect(f.host.clear).toHaveBeenCalledOnce()
+  })
+
+  it('releases and announces an account change while the clearing question is open, and then keeps the data', async () => {
+    const f = fixture(SIGNED_IN)
+    const { lease } = await f.messages.acquire(f.owner)
+    const confirmation = Promise.withResolvers<number | undefined>()
+    f.host.ask.mockReturnValueOnce(confirmation.promise)
+    const clearing = f.messages.clearData(f.owner)
+    await vi.waitFor(() => { expect(f.host.ask).toHaveBeenCalledOnce() })
+    f.setIdentity({ kind: 'signed-out' })
+    f.messages.observe({ generation: 3, read: { identity: { kind: 'signed-out' }, sequence: 1 } })
+    await vi.waitFor(() => { expect(f.host.accountChanged).toHaveBeenCalledOnce() })
+    expect(f.leases.has(lease)).toBe(false)
+    confirmation.resolve(0)
+    await expect(clearing).resolves.toEqual({ cleared: false })
+    expect(f.host.clear).not.toHaveBeenCalled()
+  })
+
+  it('counts an account read that does not answer within 5 seconds as unknown', async () => {
+    vi.useFakeTimers()
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    try {
+      const f = fixture()
+      f.host.readIdentity.mockReturnValueOnce(new Promise(() => {}))
+      const acquiring = f.messages.acquire(f.owner)
+      const rejected = expect(acquiring).rejects.toThrow(/account status is not available/u)
+      await vi.advanceTimersByTimeAsync(5_000)
+      await rejected
+      expect(warn).toHaveBeenCalledWith('desktop messages: the VibeDev account could not be read; treating it as unknown',
+        'desktop messages: no answer within 5000 ms')
+      // The queue is free again.
+      await expect(f.messages.acquire(f.owner)).resolves.toEqual(expect.objectContaining({ partition: messagesPartition(deployment, '8451') }))
+    } finally { warn.mockRestore() }
+  })
+
+  it('goes on after 5 seconds when a guest does not report its end', async () => {
+    vi.useFakeTimers()
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {})
+    try {
+      const f = fixture()
+      const first = await f.messages.acquire(f.owner)
+      f.guests.release.mockImplementationOnce(async (_owner, lease) => {
+        f.leases.delete(lease as DesktopBrowserLeaseId)
+        await new Promise(() => {})
+      })
+      const second = f.messages.acquire(f.owner)
+      await vi.advanceTimersByTimeAsync(5_000)
+      const { lease } = await second
+      expect(lease).not.toBe(first.lease)
+      expect(error).toHaveBeenCalledWith('desktop messages: releasing a chat guest failed', expect.any(Error))
+    } finally { error.mockRestore() }
   })
 })
 
@@ -452,12 +501,33 @@ describe('clearing data', () => {
     expect(f.host.clear).toHaveBeenCalledOnce()
   })
 
-  it('reports a partition that could not be cleared', async () => {
-    const f = fixture(SIGNED_IN, [0, 0])
-    f.host.clear.mockRejectedValueOnce(new AggregateError([new Error('busy')]))
-    await expect(f.messages.clearData(f.owner)).resolves.toEqual({ cleared: false })
-    expect(f.host.ask).toHaveBeenLastCalledWith(expect.objectContaining({
-      message: 'Messages data could not be fully cleared. Try again.' }))
+  it('reports a partition that could not be cleared, without holding account work meanwhile', async () => {
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {})
+    try {
+      const f = fixture(SIGNED_IN, [0])
+      f.host.clear.mockRejectedValueOnce(new AggregateError([new Error('busy')]))
+      const notice = Promise.withResolvers<number | undefined>()
+      f.host.ask.mockImplementationOnce(async () => 0).mockReturnValueOnce(notice.promise)
+      const clearing = f.messages.clearData(f.owner)
+      await vi.waitFor(() => { expect(f.host.ask).toHaveBeenCalledTimes(2) })
+      expect(f.host.ask).toHaveBeenLastCalledWith(expect.objectContaining({ message: 'Messages data could not be fully cleared. Try again.' }))
+      await expect(f.messages.acquire(f.owner)).resolves.toEqual(expect.objectContaining({ chatUrl: `${CHAT}/` }))
+      notice.resolve(0)
+      await expect(clearing).resolves.toEqual({ cleared: false })
+    } finally { error.mockRestore() }
+  })
+
+  it('counts a partition removal that does not finish within 30 seconds as failed', async () => {
+    vi.useFakeTimers()
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {})
+    try {
+      const f = fixture(SIGNED_IN, [0, 0])
+      f.host.clear.mockReturnValueOnce(new Promise(() => {}))
+      const clearing = f.messages.clearData(f.owner)
+      await vi.advanceTimersByTimeAsync(30_000)
+      await expect(clearing).resolves.toEqual({ cleared: false })
+      expect(f.host.ask).toHaveBeenLastCalledWith(expect.objectContaining({ message: 'Messages data could not be fully cleared. Try again.' }))
+    } finally { error.mockRestore() }
   })
 })
 

@@ -20,7 +20,8 @@ export type GuardableGuest = ShellGuestMethods & Pick<WebContents, 'getURL' | 'e
 /**
  * What a guarded guest does when its element calls one method: `allow` keeps the guest's method, `refuse` throws,
  * `inert` does nothing, `redact` returns the method's text through {@link GuestGuardRules.redact}, and `load` loads only
- * what {@link GuestGuardRules.loadable} accepts.
+ * what {@link GuestGuardRules.loadable} accepts, as a plain GET: the caller's options are dropped, since a user agent,
+ * extra headers, a referrer or a POST body would change the request (and a user agent the guest's from then on).
  */
 export type GuestMethodRule = 'allow' | 'refuse' | 'inert' | 'redact' | 'load'
 
@@ -104,9 +105,10 @@ export class GuestGuards {
           return typeof value === 'string' ? rules.redact(value) : value
         })
       } else {
-        own(contents, name, async (url: unknown, options?: Electron.LoadURLOptions): Promise<void> => {
+        // Electron passes the element's `httpreferrer` and `useragent` attributes as options of every load it starts.
+        own(contents, name, async (url: unknown): Promise<void> => {
           if (typeof url !== 'string' || !rules.loadable(url)) throw rules.refusal(name)
-          await shell.loadURL(url, options)
+          await shell.loadURL(url)
         })
       }
     }
