@@ -14,7 +14,8 @@ export interface DesktopElectronBuilderConfig {
     { readonly from: string, readonly to: 'dsh', readonly filter: readonly ['**/*'] },
     { readonly from: string, readonly to: 'dsh/node_modules', readonly filter: readonly ['**/*'] },
   ]
-  readonly extraMetadata: { readonly dshDesktopAppId: string }
+  /** VibeDev fork: `dshMessagesDeployment` is the Messages deployment DSH_DESKTOP_MESSAGES selects, absent when off. */
+  readonly extraMetadata: { readonly dshDesktopAppId: string; readonly dshMessagesDeployment?: unknown }
   readonly asarUnpack: readonly string[]
   readonly extraResources: readonly [
     { readonly from: string, readonly to: 'runtime' },
@@ -25,6 +26,8 @@ export interface DesktopElectronBuilderConfig {
     readonly extendInfo: {
       readonly CFBundleLocalizations: readonly string[]
       readonly NSMicrophoneUsageDescription: string
+      /** VibeDev fork: present when the build configures Messages, whose calls can use the camera. */
+      readonly NSCameraUsageDescription?: string
     }
     readonly entitlements: string
     readonly entitlementsInherit: string

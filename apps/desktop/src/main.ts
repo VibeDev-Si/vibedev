@@ -15,6 +15,7 @@ import {
   app,
   BrowserWindow,
   clipboard,
+  desktopCapturer,
   dialog,
   ipcMain,
   Menu,
@@ -24,6 +25,8 @@ import {
   protocol,
   session,
   shell,
+  systemPreferences,
+  webContents as electronWebContents,
   type IpcMainInvokeEvent,
   type MenuItemConstructorOptions,
 } from 'electron'
@@ -36,7 +39,7 @@ import { installDesktopFileDrag } from './file-drag.ts'
 import { installDesktopDirectoryPicker } from './directory-picker.ts'
 import { installMicrophonePermissions } from './microphone-permissions.ts'
 import { DesktopBackendController } from './backend-controller.ts'
-import { DESKTOP_IPC, SCHEME, assertDesktopSender, type DesktopUpdateState } from './ipc.ts'
+import { DESKTOP_IPC, DESKTOP_MESSAGES_ARGUMENT, SCHEME, assertDesktopSender, type DesktopUpdateState } from './ipc.ts'
 import { readDeviceInfo } from './device-info.ts'
 import { desktopUpdateReadyConfirmation, formatDesktopMessage, resolveDesktopLocale, resolveDesktopStartupLocale } from './locale.ts'
 import type { DesktopMessages } from './locale.ts'
@@ -75,6 +78,10 @@ import { DesktopQuitConfirmation } from './quit-confirmation.ts'
 import { DesktopTray } from './tray.ts'
 import { DesktopBackgroundNotice } from './background-notice.ts'
 import { importDshSessions } from './vibedev-dsh-import.ts'
+import { MESSAGES_DEPLOYMENT_ENV, selectMessagesDeployment } from './messages-deployment.ts'
+import { DesktopMessagesController, installDesktopMessagesIpc } from './messages.ts'
+import type { MessagesDialogOptions } from './messages-consent.ts'
+import { clearMessagesPartition, configureMessagesSession, messagesWhoami } from './messages-session.ts'
 
 // VibeDev fork: the Harness home defaults to ~/.vibedev-app, so this app never
 // shares credentials, sessions, or the profile lock with an installed DeepSeek
@@ -292,7 +299,7 @@ function platformLoginUrl(authorizeUrl: string): string {
   return url.href
 }
 
-function createWindow(preload: string, show = false, primary = false): BrowserWindow {
+function createWindow(preload: string, show = false, primary = false, preloadArguments: readonly string[] = []): BrowserWindow {
   const window = new BrowserWindow({
     width: 1280,
     height: 820,
@@ -324,6 +331,8 @@ function createWindow(preload: string, show = false, primary = false): BrowserWi
       webSecurity: true,
       webviewTag: primary,
       devTools: true,
+      // VibeDev fork: tells the application preload which optional bridges this build offers.
+      ...preloadArguments.length === 0 ? {} : { additionalArguments: [...preloadArguments] },
     },
   })
   window.webContents.setWindowOpenHandler(({ url }) => {
@@ -411,6 +420,9 @@ function createWindow(preload: string, show = false, primary = false): BrowserWi
 
 async function main(): Promise<void> {
   const desktopSettings = await readDesktopSettings(app.getPath('userData'))
+  const manifest: unknown = JSON.parse(await readFile(join(app.getAppPath(), 'package.json'), 'utf8'))
+  // VibeDev fork: native Messages only in a build (or development launch) that names a deployment; an invalid one stops startup.
+  const messagesDeployment = selectMessagesDeployment(app.isPackaged, manifest, process.env[MESSAGES_DEPLOYMENT_ENV])
   void pruneCrashReports(app.getPath('logs'))
   const journalDirectory = process.env.DSH_DESKTOP_UPDATE_JOURNAL_DIR
   const updateJournal = journalDirectory === undefined ? undefined : new DesktopUpdateJournal(journalDirectory, app.getVersion())
@@ -555,6 +567,54 @@ async function main(): Promise<void> {
     }
     return mainWindow
   }
+  // VibeDev fork: native Messages (messages.ts). Every VibeDev account read carries the Host start it came from.
+  let identityGeneration = 0
+  const messagesController = messagesDeployment === undefined ? undefined : (() => {
+    const deployment = messagesDeployment
+    const verification = session.fromPartition('dsh-messages-verification', { cache: false })
+    // Ordinary dialogs: a mandatory update cancels an open one and refuses new ones.
+    const ask = async (options: MessagesDialogOptions): Promise<number> => isMandatory() ? options.cancelId
+      : (await ordinaryMessageBox({ ...options, buttons: [...options.buttons] }, mainWindow)).response
+    return new DesktopMessagesController({
+      deployment,
+      guests: browserGuests,
+      locale: () => locale,
+      ask,
+      readIdentity: async () => {
+        const source = welcomeVibeDev
+        const generation = identityGeneration
+        return source === undefined ? undefined : { generation, read: await source.identity() }
+      },
+      consentAvailable: async () => await backend.host?.messagesConsentAvailable() ?? false,
+      resolveConsent: async request => await backend.host?.resolveMessagesConsent(request) ?? { status: 'failed' },
+      configure: (partition, subject, guests) => {
+        configureMessagesSession(session.fromPartition(partition), subject, guests, {
+          deployment,
+          platform: process.platform,
+          whoami: authorization => messagesWhoami((input, init) => verification.fetch(input, init),
+            deployment.homeserverUrl, authorization),
+          ask,
+          locale: () => locale,
+          sources: async () => {
+            const sources = await desktopCapturer.getSources({ types: ['screen', 'window'], thumbnailSize: { width: 0, height: 0 } })
+            return [...sources.filter(source => source.id.startsWith('screen:')), ...sources.filter(source => !source.id.startsWith('screen:'))]
+              .map(({ id, name }) => ({ id, name }))
+          },
+          systemAccess: media => systemPreferences.askForMediaAccess(media),
+          contentsOf: frame => electronWebContents.fromFrame(frame),
+          contentsById: id => electronWebContents.fromId(id),
+        })
+      },
+      clear: partition => clearMessagesPartition(session.fromPartition(partition)),
+      openExternal: url => shell.openExternal(url),
+      accountChanged: () => {
+        if (mainWindow !== undefined && !mainWindow.isDestroyed()) mainWindow.webContents.send(DESKTOP_IPC.messagesAccountChanged)
+      },
+    })
+  })()
+  if (messagesController !== undefined) {
+    installDesktopMessagesIpc(ipcMain, messagesController, (event) => { assertProductSender(event); return event.sender })
+  }
   let navigation: { window: BrowserWindow; url: string; promise: Promise<void> } | undefined
   const navigateMain = (url: string): Promise<void> => {
     const window = mainWindow
@@ -602,6 +662,7 @@ async function main(): Promise<void> {
         // VibeDev: when the plugin serves the main account, the welcome window follows that one instead (below); this
         // stream still opens the browser for a DeepSeek sign-in started in the app.
         welcomeVibeDev = await welcomeBackend.vibedevAccount?.()
+        const generation = ++identityGeneration
         const welcomeFollows = welcomeVibeDev === undefined
         stopAccount = accountBackend.watch((state) => {
           if (quitting) return
@@ -672,7 +733,7 @@ async function main(): Promise<void> {
           previousVibeDevStatus = state.status
         }, () => {
           // The next poll retries; a failed read does not change account state.
-        })
+        }, (read) => { messagesController?.observe({ generation, read }) })
       },
       stop: async () => {
         analyticsEnabled = false
@@ -688,6 +749,8 @@ async function main(): Promise<void> {
       updateTasks: (action: 'inspect' | 'lock' | 'unlock') => host.updateTasks(action),
       inspectQuit: () => host.inspectQuit(),
       resolveDragResource: (address: string, signal?: AbortSignal) => host.resolveDragResource(address, signal),
+      messagesConsentAvailable: () => host.messagesConsentAvailable(),
+      resolveMessagesConsent: (request: Parameters<DesktopHostProcess['resolveMessagesConsent']>[0]) => host.resolveMessagesConsent(request),
     }
   }, (state) => {
     if (state.phase === 'error') reportFatal(state.failure, 'host')
@@ -781,7 +844,6 @@ async function main(): Promise<void> {
     return startup
   }
 
-  const manifest: unknown = JSON.parse(await readFile(join(app.getAppPath(), 'package.json'), 'utf8'))
   const packagedChannel = desktopUpdateChannel(manifest)
   const channelSettings = new DesktopUpdateSettings(app.getPath('userData'), packagedChannel)
   const initialChannel = await channelSettings.load()
@@ -1407,7 +1469,7 @@ async function main(): Promise<void> {
     }
   }
   const createMainWindow = (): BrowserWindow => {
-    const window = createWindow(appPreload, false, true)
+    const window = createWindow(appPreload, false, true, messagesController === undefined ? [] : [DESKTOP_MESSAGES_ARGUMENT])
     mainWindow = window
     browserGuests.bind(window, (guest, name) => shortcuts.attachGuest(window, guest, name))
     shortcuts.attach(window)

@@ -16,6 +16,7 @@ import { installDesktopQuitInspection } from './quit-inspection.ts'
 import { installPlatformSessionPublisher } from './platform-session.ts'
 import { installOperationDiagnostics } from './operation-diagnostics.ts'
 import { removeEcosystemLeftover } from './ecosystem-leftover.ts'
+import { CHAT_CONSENT_SERVICE, chatConsentService, readMessagesConsentRequest, resolveMessagesConsent, type MessagesConsentReply } from './messages-consent.ts'
 
 async function main(): Promise<void> {
   const runId = randomUUID() as PluginOperationRunId
@@ -71,6 +72,38 @@ async function main(): Promise<void> {
   process.on('message', (message: unknown) => {
     if (typeof message !== 'object' || message === null || !('type' in message)) return
     if (message.type === 'shutdown') { void stop(); return }
+    // VibeDev: the account plugin's chat consent service; its absence is an answer, never a Host failure.
+    if (message.type === 'messages-consent-status') {
+      if (!('requestId' in message) || !Number.isSafeInteger(message.requestId)) return
+      const requestId = message.requestId
+      void (async () => {
+        const { ctx } = await application
+        const service: unknown = stopping === undefined ? ctx.get(CHAT_CONSENT_SERVICE) : undefined
+        await send({ type: 'messages-consent-status', requestId, available: chatConsentService(service) !== undefined })
+      })().catch(async (error: unknown) => {
+        console.error(error)
+        await send({ type: 'messages-consent-status', requestId, available: false })
+      }).catch((error: unknown) => { console.error(error) })
+      return
+    }
+    if (message.type === 'messages-consent') {
+      const consent = readMessagesConsentRequest(message)
+      if (consent === undefined) return
+      const { requestId, request } = consent
+      void (async () => {
+        let result: MessagesConsentReply = { status: 'failed' }
+        if (request !== undefined && stopping === undefined) {
+          const { ctx } = await application
+          const service: unknown = ctx.get(CHAT_CONSENT_SERVICE)
+          result = await resolveMessagesConsent(service, request)
+        }
+        await send({ type: 'messages-consent', requestId, result })
+      })().catch(async (error: unknown) => {
+        console.error(error)
+        await send({ type: 'messages-consent', requestId, result: { status: 'failed' } })
+      }).catch((error: unknown) => { console.error(error) })
+      return
+    }
     if (message.type === 'file-drag-cancel') {
       if ('requestId' in message && typeof message.requestId === 'number') dragReads.get(message.requestId)?.abort()
       return

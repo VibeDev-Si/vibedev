@@ -6,7 +6,9 @@ import { createRequire } from 'node:module'
 import { join, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
 import { DESKTOP_HOST_PROTOCOL_VERSION } from '../src/host-protocol.ts'
+import { MESSAGES_DEPLOYMENT_ENV, parseMessagesDeployment } from '../src/messages-deployment.ts'
 import type { DesktopRelease } from '../src/release.ts'
+import { resolveDesktopMessagesDeployment } from './desktop-messages-environment.mjs'
 import { developmentRuntimeDirectory, resolveDesktopBuildTarget } from './desktop-build-paths.mjs'
 import { prepareDevelopmentProject } from './development-project.ts'
 import { prepareDevelopmentApp } from './development-app.ts'
@@ -65,8 +67,12 @@ async function launchElectron(): Promise<void> {
   const hostPort = debugPort('DSH_DESKTOP_HOST_INSPECT_PORT', 9230)
   const home = resolve(process.env.DSH_HOME ?? join(DEVELOPMENT_ROOT, 'home'))
   const userData = resolve(process.env.DSH_DESKTOP_USER_DATA_DIR ?? join(DEVELOPMENT_ROOT, 'electron-user-data'))
+  // VibeDev fork: DSH_DESKTOP_MESSAGES selects the Messages deployment as packaging does; the main process reads the JSON.
+  const messages = resolveDesktopMessagesDeployment(process.env)
+  const { [MESSAGES_DEPLOYMENT_ENV]: _inherited, ...inherited } = process.env
   const environment: NodeJS.ProcessEnv = {
-    ...process.env,
+    ...inherited,
+    ...messages === undefined ? {} : { [MESSAGES_DEPLOYMENT_ENV]: JSON.stringify(parseMessagesDeployment(messages)) },
     DSH_HOME: home,
     DSH_DESKTOP_PRIMARY_RUNTIME_DIR: process.env.DSH_DESKTOP_PRIMARY_RUNTIME_DIR ?? developmentRuntimeDirectory(),
     DSH_DESKTOP_HOST_INSPECT_PORT: String(hostPort),
@@ -75,6 +81,7 @@ async function launchElectron(): Promise<void> {
   }
   console.log(`desktop development: DSH_HOME=${home}`)
   console.log(`desktop development: userData=${userData}`)
+  console.log(`desktop development: Messages ${messages === undefined ? 'off' : `on (${String(process.env.DSH_DESKTOP_MESSAGES)})`}`)
   console.log(`desktop development: inspectors main=${String(mainPort)}, renderer=${String(rendererPort)}, host=${String(hostPort)}`)
   if (process.platform === 'darwin') {
     const executable = prepareDevelopmentApp({ electron, appRoot: APP_ROOT, directory: DEVELOPMENT_ROOT, home, userData,

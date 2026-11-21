@@ -1,0 +1,19 @@
+# Bilingual-pair consistency record for 2026-11-21-vibedev-desktop-messages.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/implemented/feature/2026-11-21-vibedev-desktop-messages.md
+/agent-note-native-vibedev-messages-in-the-desktop-shell:
+  en: 01a8b50821b46a42
+  zh: 5e72c605cb4e9000
+/agent-note-native-vibedev-messages-in-the-desktop-shell/problem:
+  en: 6521fcc8e43f988f
+  zh: 5aa3620cab89ad33
+/agent-note-native-vibedev-messages-in-the-desktop-shell/decision:
+  en: 613a14da8cc70b32
+  zh: 823fd530c4f7d37d
+/agent-note-native-vibedev-messages-in-the-desktop-shell/alternatives-considered:
+  en: 50cb9027997af7b2
+  zh: a13fbfde604c4d71
+/agent-note-native-vibedev-messages-in-the-desktop-shell/consequences:
+  en: 89a323a3e1e125b1
+  zh: b1136dc2a0ded551

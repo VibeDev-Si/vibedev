@@ -18,6 +18,7 @@ Desktop 在原生应用中运行 Harness 工作区。本参考文档说明应用
 - [关键技术决策](#key-technical-decisions)
 - [内置命令运行时](#bundled-command-runtime)
 - [安装归属](#installation-ownership)
+- [VibeDev 消息](#vibedev-messages)
 - [故障恢复与诊断](docs/diagnostics/README.zh.md)
 - [开发](#develop)
 - [打包](#package)
@@ -145,11 +146,11 @@ Welcome 加载共享 Toast 的配色和阴影变量，挂载在 body 下的通�
 
 Electron 拥有 `$DSH_HOME/profiles/desktop`。其 `dependencies` 包含 pnpm 安装的包；`dsh.profile.bundles` 包含内置 bundle，后接已启用插件。签名应用从 `resources/app.asar/dsh` 提供 dsh、私有 Desktop Host 及其生产依赖。打包应用选择 runtime profile 解析，不创建包链接；开发 profile 使用文件系统链接。宿主与插件在同一个 Electron Node 模式进程中执行；Desktop 不启用 `--preserve-symlinks`。CLI 不能启动此 profile。Desktop 内置命令可在应用退出后管理其插件；npm 安装的 dsh 不能修改它。
 
-应用 preload 只向 `dsh-app://app` 文档暴露启动就绪、致命启动失败上报、原生目录选择、用于 composer 路径引用的 `__DSH_HOST_PATHS__` 桥接和租约范围内的 Browser 桥接。同一个 preload 通过 `dshDesktop.deviceInfo()` 转发主进程采集的机器描述，按 `name=value` 字段以 `; ` 分隔：`platform`、`os`、`app_arch`（应用二进制实际运行的架构，模拟运行时与硬件架构不同）、`cpu` 和 `memory_gib`（物理内存总量，GiB，保留一位小数）。取值不可用时省略对应字段。该描述不包含主机名、用户名或序列号。产品页面还获得 Desktop 标记、更新展示数据和打开原生确认的操作，不能选择安装产物或授权安装。插件管理使用 Web 应用经过认证的 HTTP API；Electron 在 `dsh-app://shell/` 本地提供更新弹窗文档和资源，不依赖 Host 就绪。Electron 不提供插件管理 IPC 或独立管理页面。任何渲染进程都不会获得文件系统访问、原始 Electron IPC、shell 或任意 pnpm 参数。
+应用 preload 只向 `dsh-app://app` 文档暴露启动就绪、致命启动失败上报、原生目录选择、用于 composer 路径引用的 `__DSH_HOST_PATHS__` 桥接、租约范围内的 Browser 桥接，以及（配置了消息部署的构建中）[消息桥接](#vibedev-messages)。同一个 preload 通过 `dshDesktop.deviceInfo()` 转发主进程采集的机器描述，按 `name=value` 字段以 `; ` 分隔：`platform`、`os`、`app_arch`（应用二进制实际运行的架构，模拟运行时与硬件架构不同）、`cpu` 和 `memory_gib`（物理内存总量，GiB，保留一位小数）。取值不可用时省略对应字段。该描述不包含主机名、用户名或序列号。产品页面还获得 Desktop 标记、更新展示数据和打开原生确认的操作，不能选择安装产物或授权安装。插件管理使用 Web 应用经过认证的 HTTP API；Electron 在 `dsh-app://shell/` 本地提供更新弹窗文档和资源，不依赖 Host 就绪。Electron 不提供插件管理 IPC 或独立管理页面。任何渲染进程都不会获得文件系统访问、原始 Electron IPC、shell 或任意 pnpm 参数。
 
 文件拖放桥接接受所属主应用主框架传入的任意文件字节或 Session 资源地址。Host 通过组合的文件系统授权读取、确认本地映射并返回私有内容摘要；主进程检查内容与统一解析的导出名后借用源文件。原生起拖核对准备时的设备、inode、大小、修改时间和变更时间，不再读取整份字节。借用文件不会被删除。改名、转换、远程或 Blob 内容使用私有临时副本。MIME 数据补全名称，不限制文件类型；`.jpeg` 等兼容后缀保持不变。临时准备、部分写入及保留的导出共享 64 MiB；指针移开释放未使用文件，已交给系统的副本在 60 秒后过期。空间耗尽时显示通用重试提示，容量回收后可重试。调用方取消及退出会中止 Host 读取和主进程验证、打断图标等待并释放未使用文件。退出等待写入和释放，重试失败的删除，但不等待图标服务。更新准备在停止 Host 前尝试清理；清理失败只记录日志，不阻断安装或退出。安装失败后恢复桥接。异步系统文件图标避免主进程解码原图。
 
-只有主应用窗口启用 `<webview>`。guest 挂载必须匹配主进程签发的租约和分区；guest 保持 sandbox、context isolation 和 Web security，不启用 Node integration 或 guest preload。Browser IPC 监听只为应用文档创建。[Sidebar Browser](../../packages/client/ui-sidebar-browser/README.zh.md) 说明存储分组和 guest 限制；Host 鉴权仍独立于 URL 过滤而必需。
+只有主应用窗口启用 `<webview>`。guest 挂载必须匹配主进程签发的租约和分区；guest 保持 sandbox、context isolation 和 Web security，不启用 Node integration 或 guest preload。消息租约遵循相同的挂载规则，并使用自己的[导航与请求策略](#vibedev-messages)。Browser IPC 监听只为应用文档创建。[Sidebar Browser](../../packages/client/ui-sidebar-browser/README.zh.md) 说明存储分组和 guest 限制；Host 鉴权仍独立于 URL 过滤而必需。
 
 `dsh-app://shell/` 无需联系 Host 即可提供打包的更新文档、脚本和样式。静态请求保留 GET/HEAD、路径范围和 MIME 处理；每个更新文档继续使用隔离 preload 和所属窗口的 IPC 校验。
 
@@ -182,6 +183,26 @@ Desktop 的致命故障通过原生恢复对话框提供退出、重启、禁用
 ### Host 环境
 
 macOS 和 Linux 从图形界面启动的程序只继承会话管理器提供的环境，不包含 shell 启动文件导出的变量。第一个 Host 启动之前，Desktop 以 `<shell> -ilc` 运行一次账户的登录 shell（取自用户数据库，不看 `$SHELL`），读取定界符之间的 `env -0` 输出，使 `~/.zprofile` 和 `~/.zshrc`（或该 shell 的对应文件）对 Host、agent shell、终端和 profile 配置生效。读取与 profile 准备并行进行。读取进程没有终端输入，并设置 `DISABLE_AUTO_UPDATE=true`、`ZSH_TMUX_AUTOSTARTED=true` 和 `ZSH_TMUX_AUTOSTART=false`，避免 oh-my-zsh 和 tmux 插件阻塞。shell 的值覆盖继承的值，但 `PWD`、`OLDPWD`、`SHLVL`、`_`、上述读取变量以及启动方自有的 `DSH_*` 和 `ELECTRON_*` 除外；Desktop 在读取之前已按 `DSH_HOME` 等变量解析路径，因此 Host 保持相同的值。读取在结束定界符出现时完成，因此启动文件启动的后台进程可以继续运行，其输出被丢弃。候选 shell 无法启动、以非零状态退出、没有输出定界内容或超过 `DSH_DESKTOP_LOGIN_SHELL_TIMEOUT_MS`（1000 到 2147483647 的整数毫秒，默认 `10000`；超时会结束其进程组）时，Desktop 记录一条警告，并依次尝试 `/bin/zsh`、`/bin/bash` 和 `/bin/sh`；全部失败时 Host 使用继承的环境。读取命令使用 POSIX 语法，因此 csh、tcsh 或 nushell 等账户 shell 会失败，Host 改为获得第一个系统 shell 的启动文件所设置的环境。读取期间退出 Desktop 会结束正在运行的读取进程组。每个应用进程只读取一次，因此修改 shell 启动文件后需要退出并重新打开 Desktop。Windows 从图形界面启动的程序已经从注册表继承用户和系统环境变量，因此 Windows 跳过这一步。
+
+<a id="vibedev-messages"></a>
+
+## VibeDev 消息
+
+指定了消息部署的 VibeDev 构建会为 `@vibedev-si/dsh-vibedev-messages` 插件嵌入该部署的 Element 聊天。没有部署时，壳不注册消息 IPC，preload 不暴露 `dshDesktop.messages`，也不存在消息分区。
+
+`DSH_DESKTOP_MESSAGES` 指定仓库内受检的部署 `config/messages/<name>.json`，或取 `off`；未设置和空值都表示 `off`。打包时它是文件持有的发布设置，从 `.env.windows`、`.env.macos` 或所选预设读取，忽略环境中继承的值，并把部署文档以 `dshMessagesDeployment` 写入打包后的清单，因此不读取发布文件的本地未签名 macOS 包不含消息；`dev:desktop` 和 `start:desktop` 从自身环境读取，例如 `DSH_DESKTOP_MESSAGES=test pnpm run dev:desktop`。壳在启动时校验每个字段，无效文档会以致命错误对话框终止启动。`test` 选择 Element `https://chat-test.vibedev.studio/`、homeserver `https://matrix-test.vibedev.studio`、身份提供方 `oidc-vibedev-test`、Matrix 用户 `@vibedev_{sub}:matrix-test.vibedev.studio`、社区房间 `#vibedev-community-test:matrix-test.vibedev.studio` 和客服接口 `/api/support/room`。
+
+主应用文档获得 `version: 2` 的 `dshDesktop.messages`：`getConfig()`、`getAccountState()`、`acquire()`、`release(lease)`、`contactSupport(lease)`、`clearData()`、`onAccountChanged(listener)` 和 `onIdentityMismatch(listener)`。主进程只应答 `dsh-app://app` 的主框架，租约操作只接受该窗口持有的消息租约。`getAccountState()` 读取 VibeDev 账号插件的账号路由：带 VibeDev 用户 ID 的应用账号为 `signedIn: true`，没有账号或使用 API Key 时为 `false`，状态无法读取时不含 `signedIn`。`acquire()` 只在确知账号已登录时成功，否则以本地化文本拒绝；它先释放此前的消息 guest，再返回该账号持久分区 `persist:vdm-<hash>`（由 homeserver 与用户 ID 导出）中的一个租约。身份读取在发出时编号，只有更新的回答生效。已知账号变化时，释放其他账号的 guest 并触发 `onAccountChanged`；未知回答不改变任何状态，因此读取失败不会中断通话。账号每 15 秒轮询一次，应用其他位置的退出或切换会在一次轮询内或下一次桥接调用时到达消息。
+
+消息 guest 沿用 Sidebar 浏览器 guest 的挂载检查和锁定的 web preferences。主框架导航可到达 Element 文档、homeserver 上该部署的 SSO 页面和 VibeDev 账号页面；账号页面只能经由登录重定向或从账号文档打开，homeserver 文档只能到达该部署的授权端点，Element 文档则一个也不能打开。请求只发往聊天、homeserver 和账号源，以及 `data:` 和同源 `blob:` URL。带 Matrix 访问令牌发往 homeserver 或客服接口的请求，要等 homeserver 的 `whoami`（经壳自己的网络会话发出，使用系统代理和证书库）确认是该分区的 Matrix 用户后才发送。homeserver 拒绝的令牌照常发出，使 Element 收到 401；其他用户的令牌被拒绝并经 `onIdentityMismatch` 报告；查询串中的令牌被拒绝。没有文档的请求（Element 的 Service Worker）只能为媒体下载、缩略图和 `/_matrix/client/versions` 携带令牌。Element 以新窗口打开的链接在原生确认后交给系统浏览器；指向 Element 文档的链接在 guest 内加载。
+
+网关把 guest 重定向到授权页时，壳先询问 Host，VibeDev 账号插件是否提供 `vibedevChatConsent` 服务。没有该服务时，授权页作为普通网页加载，该请求只放行一次。有该服务时，原生确认框列出 VibeDev 账号、Matrix 用户 ID 和聊天站点；插件以应用账号作答，返回的 homeserver 回调与部署完全一致时 guest 才加载它。取消会发出拒绝并回到 Element 登录页。失败、请求过期或被拒、账号未登录或账号不一致时，可以改用网页授权继续。服务不存在时 Host 回答 `unavailable`，插件回答不合服务约定时回答 `failed`，因此格式错误的回答只让一次授权失败，不会停止 Host。
+
+当前 guest 的 Element 文档请求麦克风和摄像头时，每个 guest 的每种设备组合只询问一次；拒绝后下次再问，macOS 还需要系统授权。Electron 44 把 `getDisplayMedia()` 和旧式 `getUserMedia()` 的 desktop、tab 来源都上报为不带设备类型的 `media`。只有继续进入 display-media 处理器的请求才会获准，该处理器要求用户手势和原生的屏幕或窗口选择，且不共享系统声音；绕过它的授权会在媒体流送达之前结束该 guest 的渲染进程。通知、剪贴板读取、全屏和设备 API 一律拒绝，下载会打开保存对话框。所有消息对话框都是普通壳对话框，强制更新会取消它们。
+
+`contactSupport(lease)` 用 Element 的会话请求客服接口，主进程限时 20 秒，并打开返回的房间。它回答 `pending`；聊天没有 Matrix 会话时为 `sign-in`；部署没有客服接口或账号被拒绝时为 `unavailable`；租约已释放、guest 未挂载、请求失败或超时、房间 ID 不属于该部署时为 `failed`。
+
+`clearData()` 先请求确认；有打开的 guest 时让 Element 从 homeserver 退出，关闭当前账号的 guest，并删除该分区的 cookie、local storage、IndexedDB（含加密密钥）、Service Worker、缓存和 HTTP 认证。用户取消、没有已登录账号或删除失败时回答 `cleared: false`，删除失败由壳自己的对话框报告。除此之外，分区一直保存在 Electron 用户数据的 `Partitions/vdm-*` 中，退出登录、切换账号和更新都不会删除它；卸载也保留它，除非卸载程序删除应用数据。
 
 <a id="develop"></a>
 
@@ -385,6 +406,10 @@ node apps/desktop/node_modules/pnpm/bin/pnpm.mjs --dir apps/desktop run test:upd
 - 依赖的生命周期脚本遵循 pnpm 的构建权限；Desktop 不提供单独的审批对话框。
 - 桌面壳与 CLI dsh 共享 `$DSH_HOME` 下的会话、设置、凭据、工作区和存储，但可执行包、插件激活和锁文件彼此隔离。
 - 在 Electron win32-arm64 宿主上，未打包启动现在可以成功，但载荷仍为 x64：`packages/skill/tool-workspace-dependencies/src/index.ts` 的架构校验会把载荷记录的架构与宿主 `process.arch` 比较，因此 `load_workspace_dependencies` 工具仍可能拒绝 primary runtime。
+- VibeDev 消息：消息插件在应用文档中创建 `<webview>`，因此同一文档中的任何客户端插件都可以对 guest 执行脚本并读取 Element 的 Matrix 会话。像 Platform 视图那样改用主进程持有的 `WebContentsView` 可以消除这一点，但会改变插件持有 `<webview>` 的桥接约定和右栏的布局归属。Host 中的每个插件都能看到 `vibedevChatConsent`。
+- VibeDev 消息：打包的 macOS 构建声明了摄像头用途文字，但没有 `com.apple.security.device.camera` entitlement，因此视频通话无法在该平台打开摄像头；语音通话和共享屏幕可用。
+- VibeDev 消息：聊天中的通知、剪贴板读取和全屏被拒绝，Element Call、小组件和 WebSocket 连接不在请求策略允许范围内。
+- VibeDev 消息：屏幕采集规则依赖 Electron 在权限授予过程中同步调用 display-media 处理器（Electron 44 如此）；若某个 Electron 版本改为稍后调用，每次共享屏幕都会结束 guest，而不是共享。
 
 仅向应用提供的 `dshOnboarding.hasApiKey()` preload 方法返回欢迎后端当前的 API Key 存在状态布尔值；原生登录与引导共用凭证发现逻辑，且只有受管理的应用主 frame 可以调用。
 
