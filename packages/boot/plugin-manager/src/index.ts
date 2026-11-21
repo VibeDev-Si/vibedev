@@ -497,8 +497,9 @@ export class PluginManager extends TypertRemoteService {
       if (PROTECTED_PLUGINS.has(entry.moduleName) || entry.entryId === this.ownerEntryId) {
         return { ...entry, readOnlyReason: 'management-required' as const }
       }
-      // An application-owned entry keeps its patch target; setPluginEnabled never switches it off.
-      const owned = this.applicationOwned(entry.moduleName)
+      // An application-owned entry keeps its patch target; setPluginEnabled never switches it off. VibeDev fork: one the
+      // launcher declares switchable reads as an ordinary row, so a person can switch it off and on again.
+      const owned = this.applicationOwned(entry.moduleName) && !this.switchableApplicationPlugin(entry.moduleName)
       const lock = owned ? { applicationOwned: true as const } : {}
       if (candidate === undefined || candidates.length > 1 || candidate.name !== entry.moduleName
         || actual?.parent.tree.ctx.fiber.entry?.id !== 'include') {
@@ -537,10 +538,10 @@ export class PluginManager extends TypertRemoteService {
     for (const name of names) {
       const installed = dependencies.includes(name)
       const optional = OPTIONAL_BUNDLES.includes(name)
-      // VibeDev fork: an optional bundle whose rows the application already runs reads as switched on and built in.
-      const provided = optional && this.providedByOtherBundles(name, layers)
-      const enabled = selected.includes(name) || provided
       const shipped = Object.hasOwn(installation.dependencies ?? {}, name)
+      // VibeDev fork: an optional or shipped bundle whose rows the application already runs reads as switched on and built in.
+      const provided = (optional || shipped) && this.providedByOtherBundles(name, layers, shipped)
+      const enabled = selected.includes(name) || provided
       const offered = catalog.get(name)
       const official = optional || offered !== undefined
       let target: Pick<BundleInfo, 'installTarget'> = {}
@@ -1279,6 +1280,21 @@ export class PluginManager extends TypertRemoteService {
     return (this.profile.installationPlugins ?? []).includes(name)
   }
 
+  /** VibeDev fork: whether the launcher lets a person switch the application-owned plugin off through its rows. */
+  private switchableApplicationPlugin(name: string): boolean {
+    return (this.profile.switchableInstallationPlugins ?? []).includes(name)
+  }
+
+  /** VibeDev fork: whether the installation anchor declares the package as a dependency; an unreadable anchor declares none. */
+  private installationShips(name: string): boolean {
+    try {
+      const installation = JSON.parse(readFileSync(this.profile.installAnchor, 'utf8')) as InstallationManifest
+      return Object.hasOwn(installation.dependencies ?? {}, name)
+    } catch (_error) {
+      return false
+    }
+  }
+
   /**
    * Whether switching the bundle off would stop an application-owned plugin: it is one, or its patch inserts a row
    * running one. An unreadable patch inserts no row.
@@ -1448,13 +1464,15 @@ export class PluginManager extends TypertRemoteService {
   }
 
   /**
-   * VibeDev fork: whether an official optional bundle only inserts rows the bundles selected before it already insert
-   * with equal values (all selected bundles when it is not selected). app-boot then skips its layer, so its rows run
-   * whichever way it is set, and the plugin manager shows it switched on and built in. An unreadable patch provides
-   * nothing.
+   * VibeDev fork: whether an official optional bundle, or a bundle the installation ships (a dependency of the
+   * installation anchor, such as VibeDev Messages, whose row `@vibedev/dsh-defaults` inserts), only inserts rows the
+   * bundles selected before it already insert with equal values (all selected bundles when it is not selected).
+   * app-boot then skips its layer, so its rows run whichever way it is set, and the plugin manager shows it switched on
+   * and built in; each row keeps its own switch unless it runs an application-owned plugin. An unreadable patch
+   * provides nothing.
    */
-  private providedByOtherBundles(name: string, layers: readonly ProfileLayer[]): boolean {
-    if (!OPTIONAL_BUNDLES.includes(name)) return false
+  private providedByOtherBundles(name: string, layers: readonly ProfileLayer[], shipped = this.installationShips(name)): boolean {
+    if (!OPTIONAL_BUNDLES.includes(name) && !shipped) return false
     const index = layers.findIndex(layer => layer.packageName === name)
     const earlier = (index < 0 ? layers : layers.slice(0, index)).flatMap(layer => layer.patches)
     try {

@@ -25,7 +25,8 @@ const built = ['apps/cli/lib/profile-boot.js', 'packages/boot/app-boot/lib/index
   .every(path => existsSync(join(repository, path)))
 const MARKET_BUNDLE = '@deepseek-ai/dsh-experimental-plugin-market-bundle'
 const TEST_BUNDLE = 'vibedev-discover-test-index'
-const INSTALLATION_PLUGINS = ['@vibedev-si/dsh-vibedev']
+const INSTALLATION_PLUGINS = ['@vibedev-si/dsh-vibedev', '@vibedev-si/dsh-vibedev-messages']
+const SWITCHABLE_INSTALLATION_PLUGINS = ['@vibedev-si/dsh-vibedev-messages']
 
 /** A format-1 index with two plugins. */
 const INDEX = {
@@ -104,7 +105,8 @@ describe.skipIf(!built)('Discover in the Desktop profile', { retry: 0, timeout: 
   function marketRows(dir: string): unknown[] {
     const context: ProfileContext = {
       name: 'desktop', dir, patchPath: join(dir, 'cordis.patch.yml'), installAnchor, cwd: temporary, home: home(),
-      startedBundles: [], installationPlugins: INSTALLATION_PLUGINS, overlays: [], telemetryDisabledEnv: '1',
+      startedBundles: [], installationPlugins: INSTALLATION_PLUGINS, switchableInstallationPlugins: SWITCHABLE_INSTALLATION_PLUGINS,
+      overlays: [], telemetryDisabledEnv: '1',
     }
     return composeEntries([readProfilePatches('dsh', context)]).filter(row => row.id === 'plugin-market')
   }

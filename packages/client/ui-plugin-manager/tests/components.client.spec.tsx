@@ -2575,6 +2575,28 @@ describe('PluginManagerPage', () => {
     expect(actions.setEnabled).not.toHaveBeenCalled()
   })
 
+  it('says a built-in plugin with switchable components cannot be removed, and leaves its row switch open', () => {
+    // VibeDev fork: the Desktop Host declares VibeDev Messages switchable, so the Host reports its row as an ordinary one.
+    const title = 'VibeDev Messages'
+    renderTab({
+      packages: [pkg({
+        name: '@vibedev-si/dsh-vibedev-messages', meta: { title }, availability: 'installation', installed: false, removable: false,
+        readOnlyReason: 'management-required', applicationOwned: true, application: { shipped: '0.2.0', selected: 'installation' },
+        rows: [row({ moduleName: '@vibedev-si/dsh-vibedev-messages' })],
+      })],
+    })
+    const card = document.querySelector('[data-plugin-package="@vibedev-si/dsh-vibedev-messages"]') as HTMLElement
+    expect(within(card).getByText(en.statusBuiltIn)).toBeTruthy()
+    expect(within(card).queryByRole('switch')).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: en.openDetail.replace('{name}', title) }))
+    const detail = document.querySelector('[data-plugin-detail]') as HTMLElement
+    expect(within(detail).getByText(en.reasonApplicationOwnedSwitchable)).toBeTruthy()
+    expect(within(detail).queryByText(en.reasonApplicationOwned)).toBeNull()
+    expect(within(detail).queryByRole('button', { name: en.uninstallLabel.replace('{name}', title) })).toBeNull()
+    const open = within(detail).getByRole('switch', { name: en.partToggle.replace('{name}', '@vibedev-si/dsh-vibedev-messages') })
+    expect(open).toHaveProperty('disabled', false)
+  })
+
   it('offers restoring the built-in version instead of uninstall while the profile holds a newer copy', () => {
     const title = 'VibeDev account'
     const { actions } = renderTab({

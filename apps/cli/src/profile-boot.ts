@@ -244,6 +244,8 @@ export interface ResolvedProfileRuntime {
   installAnchor: string
   /** Application-managed plugin versions, independent of historical profile package copies. */
   installationPlugins?: readonly string[]
+  /** VibeDev fork: the `installationPlugins` a person may switch off on the Plugins page; the others stay on. */
+  switchableInstallationPlugins?: readonly string[]
 }
 
 /** Options for {@link runProfile}. */
@@ -334,6 +336,7 @@ export async function runProfile(options: RunProfileOptions): Promise<{ ctx: Con
       installAnchor: options.resolvedProfile?.installAnchor ?? INSTALL_ANCHOR,
       startedBundles: composed.profile.layers.map(layer => layer.packageName),
       installationPlugins: options.resolvedProfile?.installationPlugins ?? [],
+      switchableInstallationPlugins: options.resolvedProfile?.switchableInstallationPlugins ?? [],
       cwd: process.cwd(), home: resolveDshHome(),
       overlays: composed.overlays, telemetryDisabledEnv: process.env.DSH_TELEMETRY_DISABLED,
     }

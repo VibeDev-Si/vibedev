@@ -27,6 +27,11 @@ export interface ProfileContext {
   readonly startedBundles: readonly string[]
   /** Launcher-owned plugins already configured by an application bundle; their standalone patches are redundant. */
   readonly installationPlugins?: readonly string[]
+  /**
+   * VibeDev fork: the `installationPlugins` a person may switch off through their rows; the plugin manager never
+   * switches the others off.
+   */
+  readonly switchableInstallationPlugins?: readonly string[]
   /** Parsed command-line overlays, applied above profile and home patches. */
   readonly overlays: readonly PatchOptions[]
   /** Launch-time DSH_TELEMETRY_DISABLED value; any non-empty value opts out. */

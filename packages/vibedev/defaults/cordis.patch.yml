@@ -67,3 +67,12 @@
         primary: true
         gatewayOrigin: https://api.vibedev.studio
         apiKeyEnv: ''
+    # VibeDev Messages, built in and on by default (user decision,
+    # 2026-11-22): the floating 「消息」 button opens the VibeDev chat and the
+    # official community; the Plugins page can switch it off. The id is the
+    # plugin's own row id and settings namespace. The row sets no config: a
+    # Desktop build that names a Messages deployment hands the chat to the
+    # plugin through the desktop bridge (native mode), and any other build
+    # uses the plugin's defaults, the production chat site.
+    - id: vibedev-messages
+      name: '@vibedev-si/dsh-vibedev-messages'

@@ -436,6 +436,11 @@ function builtIn(pkg: PackageView): boolean {
   return pkg.applicationOwned === true
 }
 
+/** VibeDev fork: whether a person may switch the row off: the Host addresses it and neither protects it nor builds it in. */
+function switchableRow(row: PackageRow): boolean {
+  return row.entryId !== undefined && row.applicationOwned !== true && row.readOnlyReason === undefined
+}
+
 /** A built-in package that does not run, which can only be switched back on. */
 function EnableBuiltInButton({ pkg, title, t, busy, onEnable }: {
   readonly pkg: PackageView
@@ -800,7 +805,9 @@ function PackageDetail({
   const { title, description, beta } = packageText(pkg, resolveText)
   const newer = versionUpdate(versions)
   const status = packageStatus(pkg)
-  const readOnly = readOnlyText(pkg, t)
+  // VibeDev fork: a built-in package whose components a person may switch off (VibeDev Messages) does not claim it
+  // cannot be disabled.
+  const readOnly = builtIn(pkg) && pkg.rows.some(switchableRow) ? t('reasonApplicationOwnedSwitchable') : readOnlyText(pkg, t)
   const subject: PluginsSubject = { kind: 'bundle', pkg: packageRef(pkg) }
   return (
     <div className={css.detail} data-plugin-detail={pkg.name}>

@@ -31,7 +31,7 @@ function writeOwned(dir: string, version: string): void {
  * puts a profile copy of it beside the shipped one, `bundles` replaces the profile's selection, and `patch` is the
  * profile patch an earlier version left behind.
  */
-async function fixture(options: { owned: boolean; local?: string; bundles?: string[]; patch?: unknown[] }) {
+async function fixture(options: { owned: boolean; switchable?: boolean; local?: string; bundles?: string[]; patch?: unknown[] }) {
   const home = await realpath(mkdtempSync(join(tmpdir(), 'plugin-manager-locked-')))
   let owner: Context | undefined
   onTestFinished(async () => { await owner?.fiber.dispose(); rmSync(home, { recursive: true, force: true }) })
@@ -61,6 +61,7 @@ async function fixture(options: { owned: boolean; local?: string; bundles?: stri
     name: 'test', startedBundles: loadProfileDirectory('test', dir, anchor).layers.map(layer => layer.packageName),
     dir, patchPath: join(dir, 'cordis.patch.yml'), installAnchor: anchor, cwd: home, home,
     ...options.owned ? { installationPlugins: [OWNED] } : {}, overlays: [], telemetryDisabledEnv: undefined,
+    ...options.switchable === true ? { switchableInstallationPlugins: [OWNED] } : {},
   }
   const ctx = await boot('test', join(dir, 'cordis.yml'), readProfilePatches('test', profile), (ctx) => {
     owner = ctx
@@ -218,13 +219,33 @@ it('locks no bundle whose patch it cannot read and keeps the read diagnostic', a
   expect(bundle?.applicationOwned).toBeUndefined()
 })
 
+it('lets a person switch off and on again an application-owned plugin the launcher declares switchable', async () => {
+  // VibeDev fork: as the Desktop Host declares VibeDev Messages; the bundles stay built in and cannot be removed.
+  const { manager, dir } = await fixture({ owned: true, switchable: true })
+  const bundles = await manager.listBundles()
+  expect(bundles.find(row => row.name === OWNED)).toMatchObject({ readOnlyReason: 'management-required', applicationOwned: true, removable: false })
+  expect(bundles.find(row => row.name === DEFAULTS)).toMatchObject({ readOnlyReason: 'management-required', applicationOwned: true })
+  const owned = (await manager.listPlugins()).find(row => row.moduleName === OWNED)!
+  expect(owned).toMatchObject({ patchId: 'owned', enabled: true })
+  expect(owned.readOnlyReason).toBeUndefined()
+  expect(owned.applicationOwned).toBeUndefined()
+  expect(await manager.setPluginEnabled(owned.entryId, false)).toMatchObject({ changed: true, application: 'applied' })
+  expect(readFileSync(join(dir, 'cordis.patch.yml'), 'utf8')).toContain('disabled: true')
+  const off = (await manager.listPlugins()).find(row => row.moduleName === OWNED)!
+  expect(off.enabled).toBe(false)
+  expect(await manager.setPluginEnabled(off.entryId, true)).toMatchObject({ changed: true, application: 'applied' })
+  expect((await manager.listPlugins()).find(row => row.moduleName === OWNED)?.enabled).toBe(true)
+  expect(await manager.setBundleEnabled(DEFAULTS, false)).toMatchObject({ application: 'failed', error: { code: 'management-required' } })
+})
+
 it('locks nothing when the launcher declares no application-owned plugin', async () => {
   const { manager } = await fixture({ owned: false })
   const bundles = await manager.listBundles()
-  for (const name of [OWNED, DEFAULTS]) {
-    expect(bundles.find(row => row.name === name)?.readOnlyReason).toBeUndefined()
-    expect(bundles.find(row => row.name === name)?.applicationOwned).toBeUndefined()
-  }
+  expect(bundles.find(row => row.name === DEFAULTS)?.readOnlyReason).toBeUndefined()
+  expect(bundles.find(row => row.name === DEFAULTS)?.applicationOwned).toBeUndefined()
+  // VibeDev fork: the shipped plugin's own bundle only repeats the row the defaults run, so it reads as switched on and
+  // built in (see provided-optional-bundle.spec.ts); its row below stays switchable.
+  expect(bundles.find(row => row.name === OWNED)).toMatchObject({ enabled: true, readOnlyReason: 'management-required', applicationOwned: true })
   const owned = (await manager.listPlugins()).find(row => row.moduleName === OWNED)!
   expect(owned.readOnlyReason).toBeUndefined()
   expect(owned.applicationOwned).toBeUndefined()

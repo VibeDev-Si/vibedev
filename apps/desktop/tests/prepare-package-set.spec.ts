@@ -4,10 +4,12 @@ import { createHash } from 'node:crypto'
 import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { DESKTOP_HOST_RUNTIME_FILES, DESKTOP_PACKAGES_DIR } from '../src/core-package-set.ts'
 import {
+  BUNDLED_PLUGIN_ARCHIVES,
   assertDesktopHostPackageFiles,
-  assertPinnedDesktopAccountPackage,
+  assertPinnedDesktopPluginPackages,
   prepareDesktopPackageSet,
   selectDesktopPackageClosure,
   type PackedDesktopPackage,
@@ -100,45 +102,95 @@ describe('desktop package-set selection', () => {
     expect(() => { assertDesktopHostPackageFiles(files.slice(0, 1)) }).toThrow(/lib\/cli\.js/u)
   })
 
-  it('requires the built-in account archive in the local production closure', () => {
+  it.each(BUNDLED_PLUGIN_ARCHIVES.map(archive => archive.name))('requires the built-in %s archive in the local production closure', (name) => {
     const available = new Map([
-      ['@deepseek-ai/dsh', packed('@deepseek-ai/dsh', { dependencies: { '@vibedev-si/dsh-vibedev': '1.0.0' } })],
+      ['@deepseek-ai/dsh', packed('@deepseek-ai/dsh', { dependencies: { [name]: '1.0.0' } })],
       ['@deepseek-ai/dsh-desktop-host', packed('@deepseek-ai/dsh-desktop-host')],
     ])
     expect(() => selectDesktopPackageClosure(available, { platform: 'win32', arch: 'x64' })).toThrow(/unpacked package/u)
-    available.set('@vibedev-si/dsh-vibedev', packed('@vibedev-si/dsh-vibedev'))
+    available.set(name, packed(name))
     expect(selectDesktopPackageClosure(available, { platform: 'win32', arch: 'x64' })
-      .some(entry => entry.manifest.name === '@vibedev-si/dsh-vibedev')).toBe(true)
+      .some(entry => entry.manifest.name === name)).toBe(true)
   })
 })
 
-describe('locked built-in account archive', () => {
-  it('verifies the exact npm version, identity and complete archive bytes against the lockfile before packaging', () => {
-    const dir = mkdtempSync(join(tmpdir(), 'desktop-account-archive-'))
+describe('locked built-in plugin archives', () => {
+  it('ships the account plugin and Messages, each from its own resources directory', () => {
+    expect(BUNDLED_PLUGIN_ARCHIVES).toEqual([
+      { name: '@vibedev-si/dsh-vibedev', directory: 'bundled-account' },
+      { name: '@vibedev-si/dsh-vibedev-messages', directory: 'bundled-messages' },
+    ])
+  })
+
+  it.each(BUNDLED_PLUGIN_ARCHIVES.map(archive => archive.name))(
+    'verifies the exact npm version, identity and complete archive bytes of %s against the lockfile before packaging',
+    (name) => {
+      const dir = mkdtempSync(join(tmpdir(), 'desktop-plugin-archive-'))
+      try {
+        const version = '0.2.8-us.3'
+        const tarball = join(dir, 'plugin.tgz')
+        const bytes = Buffer.from('fixture archive bytes')
+        writeFileSync(tarball, bytes)
+        const available = new Map([[name, { tarball, manifest: { name, version } }]])
+        const integrity = `sha512-${createHash('sha512').update(bytes).digest('base64')}`
+        const lock = JSON.stringify({ packages: { [`${name}@${version}`]: { resolution: { integrity } } } })
+        const pins = (specifier: unknown, lockfile = lock) => ({ dependencies: { [name]: specifier }, lockfile })
+        const check = (map: ReadonlyMap<string, PackedDesktopPackage>, specifier: unknown, lockfile = lock): void => {
+          assertPinnedDesktopPluginPackages(map, pins(specifier, lockfile), [name])
+        }
+        expect(() => { check(available, version) }).not.toThrow()
+        expect(() => { check(new Map(), version) }).toThrow(/missing/u)
+        expect(() => { check(available, undefined) }).toThrow(/omits the built-in/u)
+        for (const pin of [
+          `^${version}`, 'latest', 'file:C:/local/plugin.tgz',
+          `https://raw.githubusercontent.com/VibeDev-Si/dsh-vibedev/${'a'.repeat(40)}/bundled/vibedev-si-dsh-vibedev-${version}.tgz`,
+        ]) {
+          expect(() => { check(available, pin) }, pin).toThrow(/exact npm version/u)
+        }
+        expect(() => { check(available, version, lock.replace(version, '0.2.0')) }).toThrow(/lockfile/u)
+        available.get(name)!.manifest.version = '0.2.0'
+        expect(() => { check(available, version) }).toThrow(/identity/u)
+        available.get(name)!.manifest.version = version
+        writeFileSync(tarball, 'tampered fixture archive')
+        expect(() => { check(available, version) }).toThrow(/integrity/u)
+      } finally { rmSync(dir, { recursive: true, force: true }) }
+    },
+  )
+
+  it('checks every built-in plugin by default, so a missing Messages archive stops packaging', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'desktop-plugin-archives-'))
     try {
-      const name = '@vibedev-si/dsh-vibedev'
-      const version = '0.2.8-us.3'
-      const tarball = join(dir, 'plugin.tgz')
-      const bytes = Buffer.from('fixture archive bytes')
-      writeFileSync(tarball, bytes)
-      const available = new Map([[name, { tarball, manifest: { name, version } }]])
-      const integrity = `sha512-${createHash('sha512').update(bytes).digest('base64')}`
-      const lock = JSON.stringify({ packages: { [`${name}@${version}`]: { resolution: { integrity } } } })
-      expect(() => { assertPinnedDesktopAccountPackage(available, version, lock) }).not.toThrow()
-      expect(() => { assertPinnedDesktopAccountPackage(new Map(), version, lock) }).toThrow(/missing/u)
-      for (const pin of [
-        `^${version}`, 'latest', 'file:C:/local/plugin.tgz',
-        `https://raw.githubusercontent.com/VibeDev-Si/dsh-vibedev/${'a'.repeat(40)}/bundled/vibedev-si-dsh-vibedev-${version}.tgz`,
-      ]) {
-        expect(() => { assertPinnedDesktopAccountPackage(available, pin, lock) }, pin).toThrow(/exact npm version/u)
+      const available = new Map<string, PackedDesktopPackage>()
+      const dependencies: Record<string, string> = {}
+      const packages: Record<string, unknown> = {}
+      for (const [index, { name }] of BUNDLED_PLUGIN_ARCHIVES.entries()) {
+        const tarball = join(dir, `${String(index)}.tgz`)
+        const bytes = Buffer.from(`fixture archive ${name}`)
+        writeFileSync(tarball, bytes)
+        available.set(name, { tarball, manifest: { name, version: '1.0.0' } })
+        dependencies[name] = '1.0.0'
+        packages[`${name}@1.0.0`] = { resolution: { integrity: `sha512-${createHash('sha512').update(bytes).digest('base64')}` } }
       }
-      expect(() => { assertPinnedDesktopAccountPackage(available, version, lock.replace(version, '0.2.0')) }).toThrow(/lockfile/u)
-      available.get(name)!.manifest.version = '0.2.0'
-      expect(() => { assertPinnedDesktopAccountPackage(available, version, lock) }).toThrow(/identity/u)
-      available.get(name)!.manifest.version = version
-      writeFileSync(tarball, 'tampered fixture archive')
-      expect(() => { assertPinnedDesktopAccountPackage(available, version, lock) }).toThrow(/integrity/u)
+      const lockfile = JSON.stringify({ packages })
+      expect(() => { assertPinnedDesktopPluginPackages(available, { dependencies, lockfile }) }).not.toThrow()
+      available.delete('@vibedev-si/dsh-vibedev-messages')
+      expect(() => { assertPinnedDesktopPluginPackages(available, { dependencies, lockfile }) })
+        .toThrow(/missing built-in @vibedev-si\/dsh-vibedev-messages archive/u)
     } finally { rmSync(dir, { recursive: true, force: true }) }
+  })
+
+  it('keeps exactly the pinned npm tarball of each built-in plugin in its resources directory', () => {
+    const cli = JSON.parse(readFileSync(new URL('../../cli/package.json', import.meta.url), 'utf8')) as { dependencies: Record<string, string> }
+    const lockfile = readFileSync(new URL('../../../pnpm-lock.yaml', import.meta.url), 'utf8')
+    const available = new Map<string, PackedDesktopPackage>()
+    for (const { name, directory } of BUNDLED_PLUGIN_ARCHIVES) {
+      const folder = new URL(`../resources/${directory}/`, import.meta.url)
+      const version = cli.dependencies[name]!
+      const file = `${name.slice(1).replace('/', '-')}-${version}.tgz`
+      expect(readdirSync(folder), directory).toEqual([file])
+      available.set(name, { tarball: fileURLToPath(new URL(file, folder)), manifest: { name, version } })
+    }
+    expect(() => { assertPinnedDesktopPluginPackages(available, { dependencies: cli.dependencies, lockfile }) }).not.toThrow()
   })
 })
 

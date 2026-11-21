@@ -31,7 +31,12 @@ async function main(): Promise<void> {
   const application = runProfile({
     environment: loadLayeredEnv('dsh'),
     profile: 'desktop',
-    resolvedProfile: { profile, installAnchor, installationPlugins: ['@vibedev-si/dsh-vibedev'] },
+    // VibeDev: the account plugin and Messages ship with the app (the shipped copy is the floor); a person may switch
+    // Messages off on the Plugins page, never the account plugin.
+    resolvedProfile: {
+      profile, installAnchor, installationPlugins: ['@vibedev-si/dsh-vibedev', '@vibedev-si/dsh-vibedev-messages'],
+      switchableInstallationPlugins: ['@vibedev-si/dsh-vibedev-messages'],
+    },
     patchFiles: [],
     args: ['--no-open', '--host', '127.0.0.1', '--port', '0'],
     ...(process.argv[5] === undefined ? {} : {
