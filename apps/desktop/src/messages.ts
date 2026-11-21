@@ -26,11 +26,14 @@ import type { MessagesDeployment } from './messages-deployment.ts'
 import { guardMessagesGuest } from './messages-guest.ts'
 import { isMessagesChatDocument, isMessagesChatRoute, messagesExternalUrl, messagesNavigationAllowed, messagesPartition } from './messages-policy.ts'
 import type { MessagesSessionGuests } from './messages-session.ts'
-import { messagesLogoutScript, messagesSupportOutcome, messagesSupportScript } from './messages-support.ts'
+import { MESSAGES_SUPPORT_BUDGET_MS, messagesLogoutScript, messagesSupportOutcome, messagesSupportScript } from './messages-support.ts'
 import type { VibeDevIdentity, VibeDevIdentityRead } from './vibedev-account-backend.ts'
 
-/** Main-process deadline of the support script, above its own 14 s request timeout. */
-const SUPPORT_TIMEOUT_MS = 20_000
+/**
+ * Main-process deadline of the support script (20 s), above the script's own budget: its 14 s request, then the wait
+ * for Element to learn of the support room and the join, which end with that budget.
+ */
+const SUPPORT_TIMEOUT_MS = MESSAGES_SUPPORT_BUDGET_MS + 2_000
 /** Deadline of the Matrix sign-out before data removal goes on without it. */
 const LOGOUT_TIMEOUT_MS = 8_000
 /**
