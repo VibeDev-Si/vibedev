@@ -1,4 +1,4 @@
-/** A Messages partition: request filtering, Matrix identity checks, media and screen permissions, and downloads. */
+/** A Messages partition: request filtering, Matrix identity checks, media, clipboard and screen permissions, and downloads. */
 import type { Session, WebContents, WebFrameMain } from 'electron'
 import { describe, expect, it, vi } from 'vitest'
 import { resolveDesktopLocale } from '../src/locale.ts'
@@ -180,8 +180,6 @@ describe('media permissions', () => {
     const f = fixture({ answers: [0] })
     const { guest } = f.add(1)
     await expect(f.permission(guest, 'notifications', { isMainFrame: true, requestingUrl: `${CHAT}/` })).resolves.toBe(false)
-    // Electron 44 asks for this permission on navigator.clipboard.writeText, which Element's copy buttons use.
-    await expect(f.permission(guest, 'clipboard-sanitized-write', { isMainFrame: true, requestingUrl: `${CHAT}/` })).resolves.toBe(false)
     await expect(f.permission(guest, 'media', { ...media(['audio']), isMainFrame: false })).resolves.toBe(false)
     await expect(f.permission(guest, 'media', media(['audio'], 'https://account.example.org/login'))).resolves.toBe(false)
     await expect(f.permission(contents(2).guest, 'media', media(['audio']))).resolves.toBe(false)
@@ -195,6 +193,32 @@ describe('media permissions', () => {
     f.host.systemAccess.mockResolvedValueOnce(true).mockResolvedValueOnce(false)
     await expect(f.permission(guest, 'media', media(['audio', 'video']))).resolves.toBe(false)
     expect(f.host.systemAccess.mock.calls).toEqual([['microphone'], ['camera']])
+  })
+
+  it('lets only the Element document of a current guest write the clipboard and never read it', async () => {
+    const f = fixture()
+    const { guest } = f.add(1)
+    const chat = { isMainFrame: true, requestingUrl: `${CHAT}/#/room/x` }
+    // Electron 44 asks for this permission on navigator.clipboard.writeText, which Element's copy buttons use.
+    await expect(f.permission(guest, 'clipboard-sanitized-write', chat)).resolves.toBe(true)
+    await expect(f.permission(guest, 'clipboard-read', chat)).resolves.toBe(false)
+    await expect(f.permission(guest, 'clipboard-sanitized-write', { ...chat, isMainFrame: false })).resolves.toBe(false)
+    await expect(f.permission(guest, 'clipboard-sanitized-write', { isMainFrame: true, requestingUrl: 'https://account.example.org/chat-consent' }))
+      .resolves.toBe(false)
+    await expect(f.permission(guest, 'clipboard-sanitized-write', { isMainFrame: true, requestingUrl: `${MATRIX}/_matrix/client/v3/login` }))
+      .resolves.toBe(false)
+    // The guest's committed document decides too: an account page in a current guest writes nothing.
+    await expect(f.permission(f.add(2, 'https://account.example.org/chat-consent').guest, 'clipboard-sanitized-write', chat)).resolves.toBe(false)
+    await expect(f.permission(contents(3).guest, 'clipboard-sanitized-write', chat)).resolves.toBe(false)
+    expect(f.check(guest, 'clipboard-sanitized-write', CHAT, { isMainFrame: true })).toBe(true)
+    expect(f.check(guest, 'clipboard-read', CHAT, { isMainFrame: true })).toBe(false)
+    expect(f.check(guest, 'clipboard-sanitized-write', CHAT, { isMainFrame: false })).toBe(false)
+    expect(f.check(guest, 'clipboard-sanitized-write', 'https://account.example.org', { isMainFrame: true })).toBe(false)
+    // A released lease takes the permission with it.
+    f.approved.delete(guest.id)
+    await expect(f.permission(guest, 'clipboard-sanitized-write', chat)).resolves.toBe(false)
+    expect(f.check(guest, 'clipboard-sanitized-write', CHAT, { isMainFrame: true })).toBe(false)
+    expect(f.host.ask).not.toHaveBeenCalled()
   })
 
   it('answers media checks only for the Element document of a current guest', () => {

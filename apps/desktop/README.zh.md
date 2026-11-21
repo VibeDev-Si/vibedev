@@ -198,7 +198,7 @@ macOS 和 Linux 从图形界面启动的程序只继承会话管理器提供的�
 
 网关把 guest 重定向到授权页时，壳先询问 Host，VibeDev 账号插件是否提供 `vibedevChatConsent` 服务。没有该服务时，授权页作为普通网页加载，该请求只放行一次。有该服务时，原生确认框列出 VibeDev 账号、Matrix 用户 ID 和聊天站点；插件以应用账号作答，返回的 homeserver 回调与部署完全一致时 guest 才加载它。取消会发出拒绝并回到 Element 登录页。失败、请求过期或被拒、账号未登录或账号不一致时，可以改用网页授权继续。服务不存在时 Host 回答 `unavailable`，插件回答不合服务约定时回答 `failed`，因此格式错误的回答只让一次授权失败，不会停止 Host。
 
-当前 guest 的 Element 文档请求麦克风和摄像头时，每个 guest 的每种设备组合只询问一次；拒绝后下次再问，macOS 还需要系统授权。Electron 44 把 `getDisplayMedia()` 和旧式 `getUserMedia()` 的 desktop、tab 来源都上报为不带设备类型的 `media`。只有继续进入 display-media 处理器的请求才会获准，该处理器要求用户手势和原生的屏幕或窗口选择，且不共享系统声音；绕过它的授权会在媒体流送达之前结束该 guest 的渲染进程。通知、用于读写的剪贴板 API、全屏和设备 API 一律拒绝，下载会打开保存对话框。所有消息对话框都是普通壳对话框，强制更新会取消它们。
+当前 guest 的 Element 文档请求麦克风和摄像头时，每个 guest 的每种设备组合只询问一次；拒绝后下次再问，macOS 还需要系统授权。Electron 44 把 `getDisplayMedia()` 和旧式 `getUserMedia()` 的 desktop、tab 来源都上报为不带设备类型的 `media`。只有继续进入 display-media 处理器的请求才会获准，该处理器要求用户手势和原生的屏幕或窗口选择，且不共享系统声音；绕过它的授权会在媒体流送达之前结束该 guest 的渲染进程。当前 guest 的 Element 文档还可以写入剪贴板，Element 的复制按钮依赖于此；剪贴板读取、通知、全屏和设备 API 一律拒绝，下载会打开保存对话框。所有消息对话框都是普通壳对话框，强制更新会取消它们。
 
 `contactSupport(lease)` 用 Element 的会话请求客服接口，主进程限时 20 秒，并打开返回的房间。它回答 `pending`；聊天没有 Matrix 会话时为 `sign-in`；部署没有客服接口或账号被拒绝时为 `unavailable`；租约已释放、guest 未挂载、请求失败或超时、房间 ID 不属于该部署时为 `failed`。
 
@@ -408,7 +408,7 @@ node apps/desktop/node_modules/pnpm/bin/pnpm.mjs --dir apps/desktop run test:upd
 - 在 Electron win32-arm64 宿主上，未打包启动现在可以成功，但载荷仍为 x64：`packages/skill/tool-workspace-dependencies/src/index.ts` 的架构校验会把载荷记录的架构与宿主 `process.arch` 比较，因此 `load_workspace_dependencies` 工具仍可能拒绝 primary runtime。
 - VibeDev 消息：消息插件在应用文档中创建 `<webview>`，因此同一文档中的任何客户端插件都可以对 guest 执行脚本并读取 Element 的 Matrix 会话。像 Platform 视图那样改用主进程持有的 `WebContentsView` 可以消除这一点，但会改变插件持有 `<webview>` 的桥接约定和右栏的布局归属。Host 中的每个插件都能看到 `vibedevChatConsent`。
 - VibeDev 消息：打包的 macOS 构建声明了摄像头用途文字，但没有 `com.apple.security.device.camera` entitlement，因此视频通话无法在该平台打开摄像头；语音通话和共享屏幕可用。
-- VibeDev 消息：聊天中的通知、剪贴板 API 和全屏被拒绝，因此 Element 的复制按钮无效，选中文字后按 Ctrl+C 仍可复制；Element Call、小组件和 WebSocket 连接不在请求策略允许范围内。
+- VibeDev 消息：聊天中的通知、剪贴板读取和全屏被拒绝，Element Call、小组件和 WebSocket 连接不在请求策略允许范围内。
 - VibeDev 消息：屏幕选择框是普通的壳对话框，每个屏幕或窗口一个按钮；来源达到十几个时，按钮列表会盖住提示的第二行，滚动仍能看到所有来源。
 - VibeDev 消息：屏幕采集规则依赖 Electron 在权限授予过程中同步调用 display-media 处理器（Electron 44 如此）；若某个 Electron 版本改为稍后调用，每次共享屏幕都会结束 guest，而不是共享。
 

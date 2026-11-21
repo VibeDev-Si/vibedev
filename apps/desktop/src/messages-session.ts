@@ -1,6 +1,6 @@
 /**
- * Request filtering, Matrix identity checks, media permissions, screen sharing and downloads of one Messages
- * partition. The partition belongs to one VibeDev user; the Matrix user it may use is that user's mapped id.
+ * Request filtering, Matrix identity checks, media and clipboard-write permissions, screen sharing and downloads of one
+ * Messages partition. The partition belongs to one VibeDev user; the Matrix user it may use is that user's mapped id.
  */
 import { createHash } from 'node:crypto'
 import { basename } from 'node:path'
@@ -173,6 +173,12 @@ export function configureMessagesSession(
   let screenGrant: { readonly contents: WebContents; reached: boolean } | undefined
   const deviceGrants = new WeakMap<WebContents, Map<string, Promise<boolean>>>()
   partition.setPermissionRequestHandler((contents, permission, respond, details) => {
+    // Element's copy buttons write through navigator.clipboard.writeText, which asks for this permission; the Element
+    // document of a current guest may write the clipboard, and reading it stays refused like every other permission.
+    if (permission === 'clipboard-sanitized-write') {
+      respond(chatFrame(contents, details.requestingUrl, details.isMainFrame))
+      return
+    }
     if ((permission !== 'media' && permission !== 'display-capture') || !chatFrame(contents, details.requestingUrl, details.isMainFrame)) {
       respond(false)
       return
@@ -223,8 +229,9 @@ export function configureMessagesSession(
         respond(false)
       })
   })
-  partition.setPermissionCheckHandler((contents, permission, requestingOrigin, details) => permission === 'media'
-    && chatFrame(contents, requestingOrigin, details.isMainFrame))
+  // A check answers what a request would be granted, so a permission query agrees with the request handler above.
+  partition.setPermissionCheckHandler((contents, permission, requestingOrigin, details) =>
+    (permission === 'media' || permission === 'clipboard-sanitized-write') && chatFrame(contents, requestingOrigin, details.isMainFrame))
   partition.setDevicePermissionHandler(() => false)
 
   partition.setDisplayMediaRequestHandler((request, respond) => {
