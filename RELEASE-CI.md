@@ -109,6 +109,14 @@ git push origin desktop-v0.2.1-alpha.2.20261013.3
 - 账号插件：写 npm 精确版本（如 `0.3.5`），同时改 `apps/cli/package.json` 和 `packages/vibedev/defaults/package.json`。插件仓库是私有的，不要再用 `raw.githubusercontent.com` 或 GitHub 归档地址：CI 匿名安装会 404，`check:bundled-plugins` 也会拒绝。再把 `apps/desktop/resources/bundled-account/` 里的旧 tgz 换成 npm 上这个版本的 tarball，文件名为 `vibedev-si-dsh-vibedev-<版本>.tgz`，它的 sha512 必须等于 npm 的 `dist.integrity`。打包时会对照 pin 和 lockfile 校验它。
 - 最后跑 `pnpm install --lockfile-only`，确认 `pnpm-lock.yaml` 只改了这个插件的条目，再跑 `pnpm install --frozen-lockfile`。
 
+### 内置消息（正式聊天站）
+
+发布构建内置「消息」：三个打包 job 写的 `.env.windows`、`.env.macos` 里都有 `DSH_DESKTOP_MESSAGES=production`，打包时把 `apps/desktop/config/messages/production.json`（`https://chat.vibedev.studio/`、`https://matrix.vibedev.studio`）写进安装包。带消息的 macOS 构建改用含摄像头权限的 `scripts/macos-entitlements-messages.plist` 签名，证书和公证照常，不需要新的 secrets。
+
+- 打 tag 前确认正式聊天站和网关的正式聊天客户端都已上线（`design/messages-port/production.md`），否则新版本里的「消息」只能打开错误页。
+- 原生一次授权要求内置的账号插件提供 `vibedevDesktopChatConsent`，且其默认回调是正式回调 `https://matrix.vibedev.studio/_synapse/client/oidc/callback`（账号插件切到正式环境的版本）。内置的还是 0.10.0 时，「消息」改走网页授权，其他功能不受影响。
+- 要临时发不带消息的版本，把三处 `DSH_DESKTOP_MESSAGES` 改成 `off`，并同步修改 `apps/desktop/tests/messages-deployment.spec.ts` 里对发布目标的检查。
+
 ## 推下载服务器
 
 CI 只负责打包和建 Release。你在页面上点了 **Publish release** 之后，用 `publish-release.ts`

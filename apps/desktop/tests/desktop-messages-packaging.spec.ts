@@ -38,6 +38,10 @@ describe('Messages packaging setting', () => {
     expect(on.extraMetadata.dshMessagesDeployment).toEqual(resolveDesktopMessagesDeployment({ DSH_DESKTOP_MESSAGES: 'test' }))
     expect(on.mac.extendInfo.NSCameraUsageDescription).toContain('camera')
     expect(on.mac.extendInfo.NSMicrophoneUsageDescription).toContain('calls in Messages')
+    // Release builds select production (vibedev-release.yml); it takes the same path as any deployment.
+    const production = createElectronBuilderConfig({ ...MAC_LOCAL, DSH_DESKTOP_MESSAGES: 'production' }, 'darwin', 'arm64')
+    expect(production.extraMetadata.dshMessagesDeployment).toEqual(resolveDesktopMessagesDeployment({ DSH_DESKTOP_MESSAGES: 'production' }))
+    expect(production.mac.entitlements).toBe(on.mac.entitlements)
   })
 
   it('signs a macOS build with Messages with the camera entitlement and one without it as before', async () => {
