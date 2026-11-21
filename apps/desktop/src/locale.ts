@@ -228,9 +228,12 @@ export const en = {
   messagesLinkMessage: 'Open this link in your browser?',
   messagesLinkOpen: 'Open in browser',
   messagesClearMessage: 'Sign out of Messages and clear its data on this computer?',
-  messagesClearDetail: 'Messages signs out {account} and removes its chat sign-in, cached messages, and the encryption keys stored on this computer. Encrypted messages without a key backup can no longer be read on this computer.',
+  messagesClearDetail: 'This signs {account} out of the chat and removes its chat sign-in, cached messages, and the encryption keys stored on this computer; the app stays signed in to VibeDev. Encrypted messages without a key backup can no longer be read on this computer.',
   messagesClearConfirm: 'Sign out and clear',
   messagesClearFailed: 'Messages data could not be fully cleared. Try again.',
+  messagesClearAllMessage: 'Clear chat data on this computer?',
+  messagesClearAllDetail: 'Removes the chat sign-ins, cached messages, and encryption keys that Messages stored on this computer for any VibeDev account. Encrypted messages without a key backup can no longer be read on this computer.',
+  messagesClearAllConfirm: 'Clear',
 } as const
 
 /** Every Desktop locale supplies the complete English key set. */
@@ -464,9 +467,12 @@ export const zh = {
   messagesLinkMessage: '在浏览器中打开此链接？',
   messagesLinkOpen: '在浏览器中打开',
   messagesClearMessage: '退出「消息」并清除本机数据？',
-  messagesClearDetail: '将退出 {account} 的「消息」，并删除本机保存的聊天登录、缓存消息和加密密钥。未备份密钥的加密消息将无法再在本机读取。',
+  messagesClearDetail: '将让 {account} 退出聊天，并删除本机保存的聊天登录、缓存消息和加密密钥；应用仍保持登录 VibeDev。未备份密钥的加密消息将无法再在本机读取。',
   messagesClearConfirm: '退出并清除',
   messagesClearFailed: '未能完全清除「消息」数据，请重试。',
+  messagesClearAllMessage: '清除这台电脑上的聊天数据？',
+  messagesClearAllDetail: '将删除「消息」在这台电脑上为所有 VibeDev 账号保存的聊天登录、缓存消息和加密密钥。未备份密钥的加密消息将无法再在本机读取。',
+  messagesClearAllConfirm: '清除',
 } as const satisfies DesktopMessages
 
 /** Japanese copy, checked against the English keys. */
@@ -698,9 +704,12 @@ export const ja = {
   messagesLinkMessage: 'このリンクをブラウザーで開きますか？',
   messagesLinkOpen: 'ブラウザーで開く',
   messagesClearMessage: 'メッセージからサインアウトして、このコンピューター上のデータを消去しますか？',
-  messagesClearDetail: '{account} のメッセージからサインアウトし、このコンピューターに保存されたチャットのサインイン情報、キャッシュされたメッセージ、暗号化キーを削除します。キーをバックアップしていない暗号化メッセージは、このコンピューターでは読めなくなります。',
+  messagesClearDetail: '{account} をチャットからサインアウトし、このコンピューターに保存されたチャットのサインイン情報、キャッシュされたメッセージ、暗号化キーを削除します。アプリの VibeDev へのサインインはそのままです。キーをバックアップしていない暗号化メッセージは、このコンピューターでは読めなくなります。',
   messagesClearConfirm: 'サインアウトして消去',
   messagesClearFailed: 'メッセージのデータを完全には消去できませんでした。もう一度お試しください。',
+  messagesClearAllMessage: 'このコンピューター上のチャットデータを消去しますか？',
+  messagesClearAllDetail: 'メッセージがこのコンピューターにすべての VibeDev アカウント分保存したチャットのサインイン情報、キャッシュされたメッセージ、暗号化キーを削除します。キーをバックアップしていない暗号化メッセージは、このコンピューターでは読めなくなります。',
+  messagesClearAllConfirm: '消去',
 } satisfies Record<keyof typeof en, string>
 
 /** Spanish dictionary, checked against the English keys. */
@@ -932,9 +941,12 @@ export const es = {
   messagesLinkMessage: '¿Abrir este enlace en su navegador?',
   messagesLinkOpen: 'Abrir en el navegador',
   messagesClearMessage: '¿Cerrar la sesión de Mensajes y borrar sus datos en este equipo?',
-  messagesClearDetail: 'Mensajes cerrará la sesión de {account} y eliminará el inicio de sesión del chat, los mensajes en caché y las claves de cifrado guardadas en este equipo. Los mensajes cifrados sin copia de seguridad de claves ya no podrán leerse en este equipo.',
+  messagesClearDetail: 'Se cerrará la sesión de {account} en el chat y se eliminarán el inicio de sesión del chat, los mensajes en caché y las claves de cifrado guardadas en este equipo; la aplicación seguirá con la sesión de VibeDev iniciada. Los mensajes cifrados sin copia de seguridad de claves ya no podrán leerse en este equipo.',
   messagesClearConfirm: 'Cerrar sesión y borrar',
   messagesClearFailed: 'No se pudieron borrar por completo los datos de Mensajes. Inténtelo de nuevo.',
+  messagesClearAllMessage: '¿Borrar los datos del chat en este equipo?',
+  messagesClearAllDetail: 'Elimina los inicios de sesión del chat, los mensajes en caché y las claves de cifrado que Mensajes guardó en este equipo para cualquier cuenta de VibeDev. Los mensajes cifrados sin copia de seguridad de claves ya no podrán leerse en este equipo.',
+  messagesClearAllConfirm: 'Borrar',
 } satisfies DesktopMessages
 
 /** French dictionary, checked against the English keys. */
@@ -1166,9 +1178,12 @@ export const fr = {
   messagesLinkMessage: 'Ouvrir ce lien dans votre navigateur ?',
   messagesLinkOpen: 'Ouvrir dans le navigateur',
   messagesClearMessage: 'Se déconnecter de Messages et effacer ses données sur cet ordinateur ?',
-  messagesClearDetail: 'Messages déconnecte {account} et supprime la connexion au chat, les messages en cache et les clés de chiffrement stockées sur cet ordinateur. Les messages chiffrés sans sauvegarde des clés ne pourront plus être lus sur cet ordinateur.',
+  messagesClearDetail: "Cela déconnecte {account} du chat et supprime la connexion au chat, les messages en cache et les clés de chiffrement stockées sur cet ordinateur ; l'application reste connectée à VibeDev. Les messages chiffrés sans sauvegarde des clés ne pourront plus être lus sur cet ordinateur.",
   messagesClearConfirm: 'Se déconnecter et effacer',
   messagesClearFailed: "Les données de Messages n'ont pas pu être entièrement effacées. Réessayez.",
+  messagesClearAllMessage: 'Effacer les données du chat sur cet ordinateur ?',
+  messagesClearAllDetail: 'Supprime les connexions au chat, les messages en cache et les clés de chiffrement que Messages a stockés sur cet ordinateur pour tout compte VibeDev. Les messages chiffrés sans sauvegarde des clés ne pourront plus être lus sur cet ordinateur.',
+  messagesClearAllConfirm: 'Effacer',
 } satisfies DesktopMessages
 
 /** German dictionary, checked against the English keys. */
@@ -1400,9 +1415,12 @@ export const de = {
   messagesLinkMessage: 'Diesen Link in Ihrem Browser öffnen?',
   messagesLinkOpen: 'Im Browser öffnen',
   messagesClearMessage: 'Von Nachrichten abmelden und die Daten auf diesem Computer löschen?',
-  messagesClearDetail: 'Nachrichten meldet {account} ab und entfernt die Chat-Anmeldung, zwischengespeicherte Nachrichten und die auf diesem Computer gespeicherten Verschlüsselungsschlüssel. Verschlüsselte Nachrichten ohne Schlüsselsicherung können auf diesem Computer nicht mehr gelesen werden.',
+  messagesClearDetail: 'Dadurch wird {account} vom Chat abgemeldet, und die Chat-Anmeldung, zwischengespeicherte Nachrichten und die auf diesem Computer gespeicherten Verschlüsselungsschlüssel werden entfernt; die App bleibt bei VibeDev angemeldet. Verschlüsselte Nachrichten ohne Schlüsselsicherung können auf diesem Computer nicht mehr gelesen werden.',
   messagesClearConfirm: 'Abmelden und löschen',
   messagesClearFailed: 'Die Daten von Nachrichten konnten nicht vollständig gelöscht werden. Versuchen Sie es erneut.',
+  messagesClearAllMessage: 'Chatdaten auf diesem Computer löschen?',
+  messagesClearAllDetail: 'Entfernt die Chat-Anmeldungen, zwischengespeicherten Nachrichten und Verschlüsselungsschlüssel, die Nachrichten auf diesem Computer für beliebige VibeDev-Konten gespeichert hat. Verschlüsselte Nachrichten ohne Schlüsselsicherung können auf diesem Computer nicht mehr gelesen werden.',
+  messagesClearAllConfirm: 'Löschen',
 } satisfies DesktopMessages
 
 /** Russian dictionary, checked against the English keys. */
@@ -1634,9 +1652,12 @@ export const ru = {
   messagesLinkMessage: 'Открыть эту ссылку в браузере?',
   messagesLinkOpen: 'Открыть в браузере',
   messagesClearMessage: 'Выйти из «Сообщений» и удалить их данные на этом компьютере?',
-  messagesClearDetail: '«Сообщения» выполнят выход для {account} и удалят вход в чат, кэшированные сообщения и ключи шифрования, хранящиеся на этом компьютере. Зашифрованные сообщения без резервной копии ключей больше нельзя будет прочитать на этом компьютере.',
+  messagesClearDetail: 'Будет выполнен выход {account} из чата и удалены вход в чат, кэшированные сообщения и ключи шифрования, хранящиеся на этом компьютере; приложение останется со входом в VibeDev. Зашифрованные сообщения без резервной копии ключей больше нельзя будет прочитать на этом компьютере.',
   messagesClearConfirm: 'Выйти и удалить',
   messagesClearFailed: 'Не удалось полностью удалить данные «Сообщений». Повторите попытку.',
+  messagesClearAllMessage: 'Удалить данные чата на этом компьютере?',
+  messagesClearAllDetail: 'Удаляет входы в чат, кэшированные сообщения и ключи шифрования, которые «Сообщения» сохранили на этом компьютере для любых учётных записей VibeDev. Зашифрованные сообщения без резервной копии ключей больше нельзя будет прочитать на этом компьютере.',
+  messagesClearAllConfirm: 'Удалить',
 } satisfies DesktopMessages
 
 /** Portuguese dictionary, checked against the English keys. */
@@ -1868,9 +1889,12 @@ export const pt = {
   messagesLinkMessage: 'Abrir este link no navegador?',
   messagesLinkOpen: 'Abrir no navegador',
   messagesClearMessage: 'Sair do Mensagens e apagar os dados dele neste computador?',
-  messagesClearDetail: 'O Mensagens encerrará a sessão de {account} e removerá a entrada no chat, as mensagens em cache e as chaves de criptografia armazenadas neste computador. Mensagens criptografadas sem backup de chaves não poderão mais ser lidas neste computador.',
+  messagesClearDetail: 'Isso encerra a sessão de {account} no chat e remove a entrada no chat, as mensagens em cache e as chaves de criptografia armazenadas neste computador; o app continua conectado ao VibeDev. Mensagens criptografadas sem backup de chaves não poderão mais ser lidas neste computador.',
   messagesClearConfirm: 'Sair e apagar',
   messagesClearFailed: 'Não foi possível apagar completamente os dados do Mensagens. Tente novamente.',
+  messagesClearAllMessage: 'Apagar os dados do chat neste computador?',
+  messagesClearAllDetail: 'Remove as entradas no chat, as mensagens em cache e as chaves de criptografia que o Mensagens armazenou neste computador para qualquer conta VibeDev. Mensagens criptografadas sem backup de chaves não poderão mais ser lidas neste computador.',
+  messagesClearAllConfirm: 'Apagar',
 } satisfies DesktopMessages
 
 const dictionaries = { en, zh, ja, es, fr, de, ru, pt }

@@ -3,7 +3,6 @@ import { ipcMain, type BrowserWindow, type IpcMainInvokeEvent, type Input, type 
 import { bindingKey, effectiveShortcuts, presentBinding, parseShortcutDefinitions, parseShortcutEdit } from '@deepseek-ai/dsh-client-shortcuts/protocol'
 import type { NormalizedBinding, ShortcutConfigSnapshot, ShortcutDefinition, ShortcutPlatform, ShortcutRevision } from '@deepseek-ai/dsh-client-shortcuts/protocol'
 import type { DesktopBrowserLeaseId } from '@deepseek-ai/dsh-client-ui-sidebar-browser/types'
-import { shellGuestMethods } from './guest-guard.ts'
 import { desktopKeybindings } from './keybindings.ts'
 import { DESKTOP_IPC, assertDesktopSender } from './ipc.ts'
 
@@ -14,11 +13,14 @@ import { DESKTOP_IPC, assertDesktopSender } from './ipc.ts'
  * @param platform - local device platform.
  * @param updateMenu - rebuild the application menu when the close accelerator or availability changes.
  * @param overlayInput - Current shell-owned input blocking state for the product window.
+ * @param editTarget - VibeDev: what receives Edit keys for a contents; a guest that refuses `sendInputEvent` to its
+ * `<webview>` element (Messages) answers the method the shell kept. Defaults to the contents itself.
  * @returns menu construction, editor key delivery, window attachment, and teardown operations.
  */
 export function installDesktopShortcuts(
   getWindow: () => BrowserWindow | undefined, userData: string, platform: ShortcutPlatform, updateMenu: () => void,
   overlayInput: (window: BrowserWindow) => { readonly revision: number; readonly blocked: boolean },
+  editTarget: (contents: WebContents) => Pick<WebContents, 'sendInputEvent'> = contents => contents,
 ): {
   fileMenu(labels: { fileMenu: string; closePage: string }): MenuItemConstructorOptions
   /**
@@ -232,9 +234,8 @@ export function installDesktopShortcuts(
       const previous = editingInput
       editingInput = contents
       try {
-        // Electron emits before-input-event synchronously for these editor-owned keys. VibeDev: a guarded guest
-        // (Messages) refuses sendInputEvent to its <webview> element; the shell's Edit menu uses the original method.
-        const input = shellGuestMethods(contents)
+        // Electron emits before-input-event synchronously for these editor-owned keys.
+        const input = editTarget(contents)
         input.sendInputEvent({ type: 'keyDown', keyCode, modifiers })
         input.sendInputEvent({ type: 'keyUp', keyCode, modifiers })
       } finally {

@@ -340,15 +340,16 @@ export class DesktopHostProcess {
 
   /**
    * VibeDev: whether the Host's VibeDev account plugin offers the chat consent service now.
-   * @returns false for any other answer, an unavailable Host, or no answer within 3 s.
+   * @returns the Host's answer, false for an answer outside the protocol, and undefined when the Host is unavailable
+   * or did not answer within 3 s, which a caller may ask again.
    */
-  async messagesConsentAvailable(): Promise<boolean> {
+  async messagesConsentAvailable(): Promise<boolean | undefined> {
     let response: DesktopHostControlResponse
     try {
       response = await this.control({ type: 'messages-consent-status' }, 3_000, 'desktop messages: service check timed out', 'desktop messages')
     } catch (error) {
       console.warn('desktop messages: the Host did not report the consent service', error instanceof Error ? error.message : 'unknown error')
-      return false
+      return undefined
     }
     return response.type === 'messages-consent-status' && response.available === true
   }

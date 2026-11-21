@@ -25,15 +25,17 @@ const CONSENT = `https://account.example.org/chat-consent?request=${HANDLE}`
 const CALLBACK = `https://matrix.example.org/_synapse/client/oidc/callback?state=${'s'.repeat(24)}&code=${'c'.repeat(43)}`
 const LOGIN = 'https://chat.example.org/#/login'
 
-function fixture(options: { available?: boolean; result?: MessagesConsentResult; answers?: number[] } = {}) {
+/** A dialog answer: a button index, or undefined when nobody answered (a mandatory update, no window). */
+function fixture(options: { available?: boolean; result?: MessagesConsentResult; answers?: Array<number | undefined> } = {}) {
   const answers = [...options.answers ?? [0]]
   const host = {
     deployment,
     locale: () => resolveDesktopLocale('zh-CN'),
-    available: vi.fn(async () => options.available ?? true),
+    available: vi.fn(async (): Promise<boolean | undefined> => options.available ?? true),
     resolve: vi.fn(async () => options.result ?? { status: 'redirect' as const, url: CALLBACK }),
     account: () => '测试用户 · user@example.org',
-    ask: vi.fn(async (_options: MessagesDialogOptions) => answers.shift() ?? 1),
+    ask: vi.fn(async (_options: MessagesDialogOptions): Promise<number | undefined> => answers.length > 0 ? answers.shift() : 1),
+    shellMethods: (guest: WebContents) => guest,
   } satisfies MessagesConsentHost
   const loads: string[] = []
   const settled = Promise.withResolvers<string>()
@@ -127,17 +129,48 @@ describe('native authorization', () => {
 
   it('stops when the guest leaves its lease during the confirmation, and runs one authorization per guest', async () => {
     const f = fixture()
-    let live = true
-    const answered = Promise.withResolvers<number>()
+    let alive = true
+    const live = vi.fn(() => alive)
+    const answered = Promise.withResolvers<number | undefined>()
     f.host.ask.mockImplementationOnce(() => answered.promise)
-    expect(f.consent.intercept(f.guest, '8451', CONSENT, () => live)).toBe(true)
-    expect(f.consent.intercept(f.guest, '8451', CONSENT, () => live)).toBe(true)
+    expect(f.consent.intercept(f.guest, '8451', CONSENT, live)).toBe(true)
+    expect(f.consent.intercept(f.guest, '8451', CONSENT, live)).toBe(true)
     await vi.waitFor(() => { expect(f.host.ask).toHaveBeenCalledTimes(1) })
-    live = false
+    const before = live.mock.calls.length
+    alive = false
     answered.resolve(0)
-    await vi.waitFor(() => { expect(f.host.available).toHaveBeenCalledTimes(1) })
-    await new Promise(resolve => setTimeout(resolve, 0))
+    // The authorization reads `live` once after the answer and stops right there when the lease is gone.
+    await vi.waitFor(() => { expect(live).toHaveBeenCalledTimes(before + 1) })
+    expect(f.host.available).toHaveBeenCalledOnce()
     expect(f.host.resolve).not.toHaveBeenCalled()
     expect(f.loads).toEqual([])
+  })
+
+  it('sends no answer for the person when nobody could answer the confirmation', async () => {
+    const f = fixture({ answers: [undefined] })
+    f.consent.intercept(f.guest, '8451', CONSENT, () => true)
+    await f.settled
+    expect(f.host.resolve).not.toHaveBeenCalled()
+    expect(f.loads).toEqual([LOGIN])
+  })
+
+  it('asks a Host that did not answer once more before it uses web authorization', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    try {
+      const recovered = fixture()
+      recovered.host.available.mockResolvedValueOnce(undefined)
+      recovered.consent.intercept(recovered.guest, '8451', CONSENT, () => true)
+      await recovered.settled
+      expect(recovered.host.available).toHaveBeenCalledTimes(2)
+      expect(recovered.loads).toEqual([CALLBACK])
+      const silent = fixture()
+      silent.host.available.mockResolvedValue(undefined)
+      silent.consent.intercept(silent.guest, '8451', CONSENT, () => true)
+      await silent.settled
+      expect(silent.host.available).toHaveBeenCalledTimes(2)
+      expect(silent.host.ask).not.toHaveBeenCalled()
+      expect(silent.loads).toEqual([CONSENT])
+      expect(warn).toHaveBeenCalledWith('desktop messages: the Host did not report the consent service; using web authorization')
+    } finally { warn.mockRestore() }
   })
 })

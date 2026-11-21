@@ -33,9 +33,13 @@ type DisplayRequest = Parameters<NonNullable<Parameters<Session['setDisplayMedia
 
 function contents(id: number, url = `${CHAT}/#/home`) {
   const frame = { detached: false, parent: null } as Partial<WebFrameMain> as WebFrameMain
+  // Ending the renderer is synchronous on Windows and macOS; `crashed` stands for what isCrashed() reports afterwards.
+  const state = { crashed: true }
   const crash = vi.fn()
-  const guest = { id, isDestroyed: () => false, getURL: () => url, forcefullyCrashRenderer: crash } as Partial<WebContents> as WebContents
-  return { id, frame, guest, crash }
+  const close = vi.fn()
+  const guest = { id, isDestroyed: () => false, getURL: () => url, forcefullyCrashRenderer: crash,
+    isCrashed: () => state.crashed, close } as Partial<WebContents> as WebContents
+  return { id, frame, guest, crash, close, state }
 }
 
 interface FixtureOptions {
@@ -103,7 +107,26 @@ describe('requests', () => {
       expect(cancel('https://tracker.example.net/x.js', 'script')).resolves.toBe(true),
       expect(cancel('https://account.example.org/login', 'mainFrame')).resolves.toBe(false),
       expect(cancel('https://tracker.example.net/', 'mainFrame')).resolves.toBe(true),
+      // A frame inside the chat never shows an account page, the authorization page included.
+      expect(cancel('https://account.example.org/chat-consent?request=x', 'subFrame')).resolves.toBe(true),
+      expect(cancel(`${CHAT}/usercontent/`, 'subFrame')).resolves.toBe(false),
     ])
+  })
+
+  it('refuses a request whose verification failed instead of leaving it waiting', async () => {
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {})
+    try {
+      const f = fixture()
+      const { guest } = f.add(1)
+      f.host.whoami.mockRejectedValueOnce(new Error('verification crashed'))
+      await expect(f.send({ url: `${MATRIX}/_matrix/client/v3/sync`, webContents: guest, requestHeaders: { Authorization: TOKEN } }))
+        .resolves.toEqual({ cancel: true })
+      expect(error).toHaveBeenCalledWith('desktop messages: verifying a chat token failed', expect.any(Error))
+      // The failed answer is forgotten, so the next request verifies the token again.
+      await expect(f.send({ url: `${MATRIX}/_matrix/client/v3/sync`, webContents: guest, requestHeaders: { Authorization: TOKEN } }))
+        .resolves.toEqual({ cancel: false })
+      expect(f.host.whoami).toHaveBeenCalledTimes(2)
+    } finally { error.mockRestore() }
   })
 
   it('verifies a guest token once, passes a match and reports a mismatch without sending it', async () => {
@@ -317,13 +340,29 @@ describe('screen sharing', () => {
   })
 
   it.each(['media', 'display-capture'] as const)('ends a guest whose %s grant bypassed the picker', (name) => {
-    const f = fixture()
-    const { guest, crash } = f.add(1)
-    const respond = vi.fn()
-    f.partition.setPermissionRequestHandler.mock.calls[0]![0]!(guest, name, respond,
-      { isMainFrame: true, requestingUrl: `${CHAT}/`, ...name === 'media' ? { mediaTypes: [] } : {} })
-    expect(respond).toHaveBeenCalledExactlyOnceWith(true)
-    expect(crash).toHaveBeenCalledOnce()
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {})
+    try {
+      const f = fixture()
+      const { guest, crash, close } = f.add(1)
+      const respond = vi.fn()
+      f.partition.setPermissionRequestHandler.mock.calls[0]![0]!(guest, name, respond,
+        { isMainFrame: true, requestingUrl: `${CHAT}/`, ...name === 'media' ? { mediaTypes: [] } : {} })
+      expect(respond).toHaveBeenCalledExactlyOnceWith(true)
+      expect(crash).toHaveBeenCalledOnce()
+      expect(close).not.toHaveBeenCalled()
+    } finally { error.mockRestore() }
+  })
+
+  it('closes a guest whose renderer did not end at once, as on Linux', () => {
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {})
+    try {
+      const f = fixture({ platform: 'linux' })
+      const { guest, crash, close, state } = f.add(1)
+      state.crashed = false
+      f.partition.setPermissionRequestHandler.mock.calls[0]![0]!(guest, 'media', vi.fn(), { isMainFrame: true, requestingUrl: `${CHAT}/`, mediaTypes: [] })
+      expect(crash).toHaveBeenCalledOnce()
+      expect(close).toHaveBeenCalledExactlyOnceWith({ waitForBeforeUnload: false })
+    } finally { error.mockRestore() }
   })
 
   it('refuses requests without a gesture or video, from other frames, and while a picker is open', async () => {
@@ -378,6 +417,10 @@ describe('downloads and partition data', () => {
     await expect(messagesWhoami(fetcher, MATRIX, TOKEN)).resolves.toEqual({ kind: 'unavailable' })
     fetcher.mockRejectedValueOnce(new TypeError('network'))
     await expect(messagesWhoami(fetcher, MATRIX, TOKEN)).resolves.toEqual({ kind: 'unavailable' })
+    // A body that cannot be discarded does not change an answer the status already gave.
+    const broken = new Response(new ReadableStream({ cancel() { throw new Error('stream gone') } }), { status: 401 })
+    fetcher.mockResolvedValueOnce(broken)
+    await expect(messagesWhoami(fetcher, MATRIX, TOKEN)).resolves.toEqual({ kind: 'unauthorized' })
   })
 
   it('clears every storage area and reports any that failed', async () => {

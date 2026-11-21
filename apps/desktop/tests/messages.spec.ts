@@ -3,7 +3,6 @@ import type { DesktopBrowserLeaseId } from '@deepseek-ai/dsh-client-ui-sidebar-b
 import type { IpcMainInvokeEvent, WebContents } from 'electron'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { DesktopGuestPolicy } from '../src/browser-guests.ts'
-import { isGuardedGuest } from '../src/guest-guard.ts'
 import { DESKTOP_IPC } from '../src/ipc.ts'
 import { resolveDesktopLocale } from '../src/locale.ts'
 import { parseMessagesDeployment } from '../src/messages-deployment.ts'
@@ -31,17 +30,23 @@ afterEach(() => { vi.useRealTimers() })
 
 function webContents(id: number, url = `${CHAT}/#/home`) {
   return {
-    id, isDestroyed: () => false, getURL: vi.fn(() => url), send: vi.fn(), getType: (): ReturnType<WebContents['getType']> => 'webview',
+    id, isDestroyed: () => false, getURL: vi.fn(() => url), getTitle: vi.fn(() => 'Element'), send: vi.fn(),
+    getType: (): ReturnType<WebContents['getType']> => 'webview',
     executeJavaScript: vi.fn(async (_code: string): Promise<unknown> => ({ status: 'pending' })),
     loadURL: vi.fn(async (_url: string) => {}),
     sendInputEvent: vi.fn(),
     emit: vi.fn((_name: string | symbol, ..._args: unknown[]) => false),
+    close: vi.fn(),
+    navigationHistory: {} as Partial<Electron.NavigationHistory>,
   }
 }
 
 const asContents = (fake: ReturnType<typeof webContents>): WebContents => fake as Partial<WebContents> as WebContents
 
-function fixture(initial: VibeDevIdentity = SIGNED_IN, answers: number[] = []) {
+/** A dialog answer: a button index, or `none` when nobody answered (a mandatory update, no window). */
+type Answer = number | 'none'
+
+function fixture(initial: VibeDevIdentity = SIGNED_IN, answers: Answer[] = []) {
   let identity = initial
   let sequence = 0
   const leases = new Map<DesktopBrowserLeaseId, {
@@ -68,14 +73,18 @@ function fixture(initial: VibeDevIdentity = SIGNED_IN, answers: number[] = []) {
     deployment,
     guests,
     locale: () => resolveDesktopLocale('en'),
-    ask: vi.fn(async (_options: MessagesDialogOptions) => queued.shift() ?? 1),
+    ask: vi.fn(async (_options: MessagesDialogOptions): Promise<number | undefined> => {
+      const answer = queued.shift() ?? 1
+      return answer === 'none' ? undefined : answer
+    }),
     readIdentity: vi.fn(async (): Promise<DesktopMessagesIdentityRead | undefined> =>
       ({ generation: 1, read: { identity, sequence: ++sequence } })),
     consentAvailable: vi.fn(async () => false),
     resolveConsent: vi.fn(async () => ({ status: 'failed' as const })),
     configure: vi.fn((_partition: string, _subject: string, _guests: MessagesSessionGuests) => {}),
     sameSession: vi.fn((contents: WebContents, partition: string) => sessions.get(contents) === partition),
-    clear: vi.fn(async () => {}),
+    partitions: vi.fn(async (): Promise<readonly string[]> => []),
+    clear: vi.fn(async (_partition: string) => {}),
     openExternal: vi.fn(async () => {}),
     accountChanged: vi.fn(),
   } satisfies DesktopMessagesHost
@@ -91,6 +100,19 @@ function fixture(initial: VibeDevIdentity = SIGNED_IN, answers: number[] = []) {
     host, guests, leases, owner, ownerFake, attach, sessions, messages: new DesktopMessagesController(host),
     setIdentity: (value: VibeDevIdentity) => { identity = value },
   }
+}
+
+/**
+ * Keep the next guest release waiting.
+ * @returns a function that lets it finish.
+ */
+function holdRelease(f: ReturnType<typeof fixture>): () => void {
+  const closing = Promise.withResolvers<undefined>()
+  f.guests.release.mockImplementationOnce(async (_owner, lease) => {
+    await closing.promise
+    f.leases.delete(lease as DesktopBrowserLeaseId)
+  })
+  return () => { closing.resolve(undefined) }
 }
 
 describe('account state', () => {
@@ -168,12 +190,84 @@ describe('identity changes', () => {
     const { lease } = await f.messages.acquire(f.owner)
     f.host.accountChanged.mockClear()
     f.messages.observe({ generation: 2, read: { identity: { kind: 'signed-in', subject: '8452' }, sequence: 1 } })
-    await vi.waitFor(() => { expect(f.leases.has(lease)).toBe(false) })
-    expect(f.host.accountChanged).toHaveBeenCalledOnce()
+    await vi.waitFor(() => { expect(f.host.accountChanged).toHaveBeenCalledOnce() })
+    expect(f.leases.has(lease)).toBe(false)
     f.messages.observe({ generation: 2, read: { identity: { kind: 'signed-in', subject: '8452', name: 'Renamed' }, sequence: 2 } })
-    expect(f.host.accountChanged).toHaveBeenCalledOnce()
     f.messages.observe({ generation: 2, read: { identity: { kind: 'signed-out' }, sequence: 3 } })
-    expect(f.host.accountChanged).toHaveBeenCalledTimes(2)
+    await vi.waitFor(() => { expect(f.host.accountChanged).toHaveBeenCalledTimes(2) })
+  })
+
+  it('notifies only after the other account\'s guests are closed', async () => {
+    const f = fixture()
+    await f.messages.acquire(f.owner)
+    const closing = holdRelease(f)
+    f.messages.observe({ generation: 2, read: { identity: { kind: 'signed-out' }, sequence: 1 } })
+    await vi.waitFor(() => { expect(f.guests.release).toHaveBeenCalledOnce() })
+    expect(f.host.accountChanged).not.toHaveBeenCalled()
+    closing()
+    await vi.waitFor(() => { expect(f.host.accountChanged).toHaveBeenCalledOnce() })
+  })
+
+  it('announces the first known account only after a bridge call answered while it was unknown', async () => {
+    const known = fixture()
+    await known.messages.accountState()
+    known.messages.observe({ generation: 1, read: { identity: SIGNED_IN, sequence: 99 } })
+    expect(known.host.accountChanged).not.toHaveBeenCalled()
+    const waiting = fixture({ kind: 'unknown' })
+    await expect(waiting.messages.accountState()).resolves.toEqual({})
+    waiting.setIdentity(SIGNED_IN)
+    waiting.messages.observe({ generation: 1, read: { identity: SIGNED_IN, sequence: 99 } })
+    await vi.waitFor(() => { expect(waiting.host.accountChanged).toHaveBeenCalledOnce() })
+    waiting.messages.observe({ generation: 1, read: { identity: SIGNED_IN, sequence: 100 } })
+    await expect(waiting.messages.accountState()).resolves.toEqual({ signedIn: true })
+    expect(waiting.host.accountChanged).toHaveBeenCalledOnce()
+  })
+})
+
+describe('account work runs one task at a time', () => {
+  it('reserves for one acquire at a time, each releasing the guest before it', async () => {
+    const f = fixture()
+    const first = await f.messages.acquire(f.owner)
+    const closing = holdRelease(f)
+    const second = f.messages.acquire(f.owner)
+    const third = f.messages.acquire(f.owner)
+    await vi.waitFor(() => { expect(f.guests.release).toHaveBeenCalledOnce() })
+    expect(f.guests.reserve).toHaveBeenCalledOnce()
+    closing()
+    const [{ lease: secondLease }, { lease: thirdLease }] = await Promise.all([second, third])
+    expect(f.guests.release.mock.calls.map(([, lease]) => lease)).toEqual([first.lease, secondLease])
+    expect([...f.leases.keys()]).toEqual([thirdLease])
+  })
+
+  it('reserves nothing for an account that changed while the earlier guest closed', async () => {
+    const f = fixture()
+    await f.messages.acquire(f.owner)
+    const closing = holdRelease(f)
+    const acquiring = f.messages.acquire(f.owner)
+    await vi.waitFor(() => { expect(f.guests.release).toHaveBeenCalledOnce() })
+    f.messages.observe({ generation: 5, read: { identity: { kind: 'signed-in', subject: '8452' }, sequence: 1 } })
+    closing()
+    await expect(acquiring).rejects.toThrow(/account status is not available/u)
+    expect(f.guests.reserve).toHaveBeenCalledOnce()
+    await vi.waitFor(() => { expect(f.host.accountChanged).toHaveBeenCalledOnce() })
+  })
+
+  it('keeps a reservation out until clearing has finished, and keeps going when a guest does not close', async () => {
+    const f = fixture(SIGNED_IN, [0])
+    await f.messages.acquire(f.owner)
+    const confirmation = Promise.withResolvers<number | undefined>()
+    f.host.ask.mockReturnValueOnce(confirmation.promise)
+    f.guests.release.mockRejectedValueOnce(new Error('guest busy'))
+    const clearing = f.messages.clearData(f.owner)
+    const acquiring = f.messages.acquire(f.owner)
+    await vi.waitFor(() => { expect(f.host.ask).toHaveBeenCalledOnce() })
+    expect(f.guests.reserve).toHaveBeenCalledOnce()
+    confirmation.resolve(0)
+    await expect(clearing).resolves.toEqual({ cleared: true })
+    const { lease } = await acquiring
+    expect(f.guests.reserve).toHaveBeenCalledTimes(2)
+    expect(f.leases.has(lease)).toBe(true)
+    expect(f.host.clear).toHaveBeenCalledOnce()
   })
 })
 
@@ -297,15 +391,65 @@ describe('clearing data', () => {
     expect(f.host.ask).toHaveBeenCalledOnce()
   })
 
-  it('keeps everything when the person cancels or no account is signed in', async () => {
+  it('keeps everything when the person cancels, and asks nothing while the account is unknown', async () => {
     const cancelled = fixture(SIGNED_IN, [1])
     await cancelled.messages.acquire(cancelled.owner)
     await expect(cancelled.messages.clearData(cancelled.owner)).resolves.toEqual({ cleared: false })
     expect(cancelled.leases.size).toBe(1)
     expect(cancelled.host.clear).not.toHaveBeenCalled()
-    const signedOut = fixture({ kind: 'signed-out' })
-    await expect(signedOut.messages.clearData(signedOut.owner)).resolves.toEqual({ cleared: false })
-    expect(signedOut.host.ask).not.toHaveBeenCalled()
+    const unknown = fixture({ kind: 'unknown' })
+    await expect(unknown.messages.clearData(unknown.owner)).resolves.toEqual({ cleared: false })
+    expect(unknown.host.ask).not.toHaveBeenCalled()
+  })
+
+  it('clears every Messages partition this computer stores once the account signed out', async () => {
+    const f = fixture(SIGNED_IN, [0])
+    const { partition } = await f.messages.acquire(f.owner)
+    f.setIdentity({ kind: 'signed-out' })
+    f.host.partitions.mockResolvedValueOnce(['persist:vdm-0123456789abcdef0123456789abcdef', partition])
+    await expect(f.messages.clearData(f.owner)).resolves.toEqual({ cleared: true })
+    expect(f.host.ask).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ message: 'Clear chat data on this computer?',
+      buttons: ['Clear', 'Cancel'], cancelId: 1 }))
+    expect(f.leases.size).toBe(0)
+    expect(f.host.clear.mock.calls.map(([name]) => name).sort()).toEqual([partition, 'persist:vdm-0123456789abcdef0123456789abcdef'].sort())
+  })
+
+  it('keeps the data of an account that signed in while the question was open', async () => {
+    const f = fixture({ kind: 'signed-out' })
+    const confirmation = Promise.withResolvers<number | undefined>()
+    f.host.ask.mockReturnValueOnce(confirmation.promise)
+    const clearing = f.messages.clearData(f.owner)
+    await vi.waitFor(() => { expect(f.host.ask).toHaveBeenCalledOnce() })
+    f.messages.observe({ generation: 3, read: { identity: SIGNED_IN, sequence: 1 } })
+    confirmation.resolve(0)
+    await expect(clearing).resolves.toEqual({ cleared: false })
+    expect(f.host.clear).not.toHaveBeenCalled()
+  })
+
+  it('keeps the data when the account changed while the question was open', async () => {
+    const f = fixture(SIGNED_IN)
+    await f.messages.acquire(f.owner)
+    const confirmation = Promise.withResolvers<number | undefined>()
+    f.host.ask.mockReturnValueOnce(confirmation.promise)
+    const clearing = f.messages.clearData(f.owner)
+    await vi.waitFor(() => { expect(f.host.ask).toHaveBeenCalledOnce() })
+    f.messages.observe({ generation: 3, read: { identity: { kind: 'signed-in', subject: '8452' }, sequence: 1 } })
+    confirmation.resolve(0)
+    await expect(clearing).resolves.toEqual({ cleared: false })
+    expect(f.host.clear).not.toHaveBeenCalled()
+  })
+
+  it('clears without the chat sign-out once that has run for 8 seconds', async () => {
+    vi.useFakeTimers()
+    const f = fixture(SIGNED_IN, [0])
+    const { lease } = await f.messages.acquire(f.owner)
+    f.attach(lease).executeJavaScript.mockReturnValueOnce(new Promise(() => {}))
+    const clearing = f.messages.clearData(f.owner)
+    await vi.advanceTimersByTimeAsync(7_999)
+    expect(f.host.clear).not.toHaveBeenCalled()
+    await vi.advanceTimersByTimeAsync(1)
+    await expect(clearing).resolves.toEqual({ cleared: true })
+    expect(f.host.clear).toHaveBeenCalledOnce()
   })
 
   it('reports a partition that could not be cleared', async () => {
@@ -322,7 +466,7 @@ describe('guest guard', () => {
     const f = fixture()
     const early = webContents(7)
     f.messages.adopt(asContents(early))
-    expect(isGuardedGuest(early)).toBe(false)
+    expect(f.messages.shellMethods(early)).toBe(early)
     const { partition } = await f.messages.acquire(f.owner)
     const chat = webContents(8)
     const browser = webContents(9)
@@ -331,8 +475,19 @@ describe('guest guard', () => {
     f.sessions.set(browser, 'persist:workspace')
     f.sessions.set(window, partition)
     for (const contents of [early, chat, browser, window]) f.messages.adopt(asContents(contents))
-    expect([early, chat, browser, window].map(contents => isGuardedGuest(contents))).toEqual([false, true, false, false])
+    const guarded = [early, chat, browser, window].map(contents => f.messages.shellMethods(contents) !== contents)
+    expect(guarded).toEqual([false, true, false, false])
     expect(() => chat.executeJavaScript('document.cookie')).toThrow('desktop messages: executeJavaScript is not available for the chat')
+  })
+
+  it('closes a chat guest it could not guard', async () => {
+    const f = fixture()
+    const { partition } = await f.messages.acquire(f.owner)
+    const broken = webContents(8)
+    Reflect.deleteProperty(broken, 'getTitle')
+    f.sessions.set(broken, partition)
+    f.messages.adopt(asContents(broken))
+    expect(broken.close).toHaveBeenCalledExactlyOnceWith({ waitForBeforeUnload: false })
   })
 
   it('keeps its own support and sign-out calls on a guarded guest', async () => {
@@ -342,7 +497,7 @@ describe('guest guard', () => {
     const { executeJavaScript, loadURL } = guest
     f.sessions.set(guest, partition)
     f.messages.adopt(asContents(guest))
-    expect(isGuardedGuest(guest)).toBe(true)
+    expect(f.messages.shellMethods(guest)).not.toBe(guest)
     executeJavaScript.mockResolvedValueOnce({ status: 'ready', roomId: '!support:example.org' })
     await expect(f.messages.contactSupport(f.owner, lease)).resolves.toEqual({ status: 'ready' })
     expect(loadURL).toHaveBeenCalledWith('https://chat.example.org/#/room/!support%3Aexample.org')
@@ -368,5 +523,21 @@ describe('bridge IPC', () => {
     sender.mockImplementation(() => { throw new Error('rejected IPC') })
     expect(() => handlers.get(DESKTOP_IPC.messagesConfig)!(event)).toThrow('rejected IPC')
     expect(() => handlers.get(DESKTOP_IPC.messagesAcquire)!(event)).toThrow('rejected IPC')
+    expect(() => handlers.get(DESKTOP_IPC.messagesAccountState)!(event)).toThrow('rejected IPC')
+    expect(() => handlers.get(DESKTOP_IPC.messagesContactSupport)!(event, lease)).toThrow('rejected IPC')
+    expect(() => handlers.get(DESKTOP_IPC.messagesClearData)!(event)).toThrow('rejected IPC')
+    expect(() => handlers.get(DESKTOP_IPC.messagesRelease)!(event, lease)).toThrow('rejected IPC')
+  })
+
+  it('answers the account state, support and data removal through the handlers', async () => {
+    const f = fixture(SIGNED_IN, [1])
+    const handlers = new Map<string, (event: IpcMainInvokeEvent, ...args: unknown[]) => unknown>()
+    installDesktopMessagesIpc({ handle: (channel, handler) => { handlers.set(channel, handler) } }, f.messages, event => event.sender)
+    const event = { sender: f.owner } as Partial<IpcMainInvokeEvent> as IpcMainInvokeEvent
+    await expect(handlers.get(DESKTOP_IPC.messagesAccountState)!(event)).resolves.toEqual({ signedIn: true })
+    const { lease } = await (handlers.get(DESKTOP_IPC.messagesAcquire)!(event) as Promise<{ lease: string }>)
+    await expect(handlers.get(DESKTOP_IPC.messagesContactSupport)!(event, lease)).resolves.toEqual({ status: 'failed' })
+    await expect(handlers.get(DESKTOP_IPC.messagesClearData)!(event)).resolves.toEqual({ cleared: false })
+    expect(f.host.ask).toHaveBeenCalledOnce()
   })
 })

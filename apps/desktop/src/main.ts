@@ -7,7 +7,7 @@ import { DesktopUpdateSettings } from './update-settings.ts'
 import { isDesktopUpdateChannel } from './settings-file.ts'
 import type { ProductEventMap, ProductEvent } from '@deepseek-ai/dsh-client-product-analytics/types'
 import { WINDOWS_TITLEBAR_HEIGHT } from './windows-layout.ts'
-import { access, readFile, writeFile } from 'node:fs/promises'
+import { access, readdir, readFile, writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -81,6 +81,7 @@ import { importDshSessions } from './vibedev-dsh-import.ts'
 import { MESSAGES_DEPLOYMENT_ENV, selectMessagesDeployment } from './messages-deployment.ts'
 import { DesktopMessagesController, installDesktopMessagesIpc } from './messages.ts'
 import type { MessagesDialogOptions } from './messages-consent.ts'
+import { messagesPartitionOfDirectory } from './messages-policy.ts'
 import { clearMessagesPartition, configureMessagesSession, messagesWhoami } from './messages-session.ts'
 
 // VibeDev fork: the Harness home defaults to ~/.vibedev-app, so this app never
@@ -572,9 +573,19 @@ async function main(): Promise<void> {
   const messagesController = messagesDeployment === undefined ? undefined : (() => {
     const deployment = messagesDeployment
     const verification = session.fromPartition('dsh-messages-verification', { cache: false })
-    // Ordinary dialogs: a mandatory update cancels an open one and refuses new ones.
-    const ask = async (options: MessagesDialogOptions): Promise<number> => isMandatory() ? options.cancelId
-      : (await ordinaryMessageBox({ ...options, buttons: [...options.buttons] }, mainWindow)).response
+    // Ordinary dialogs: a mandatory update closes an open one and refuses new ones. Nobody answered such a dialog, one
+    // the main window cannot show or lost, or one another shell prompt replaced (that prompt is then the open one), so
+    // the caller learns undefined rather than a cancel.
+    const ask = async (options: MessagesDialogOptions): Promise<number | undefined> => {
+      const window = mainWindow
+      if (isMandatory() || window === undefined || window.isDestroyed()) return undefined
+      const controller = new AbortController()
+      ordinaryDialogs.add(controller)
+      try {
+        const { response } = await updateDialog.show(window, { ...options, buttons: [...options.buttons], signal: controller.signal })
+        return controller.signal.aborted || window.isDestroyed() || updateDialog.isOpen ? undefined : response
+      } finally { ordinaryDialogs.delete(controller) }
+    }
     return new DesktopMessagesController({
       deployment,
       guests: browserGuests,
@@ -585,7 +596,7 @@ async function main(): Promise<void> {
         const generation = identityGeneration
         return source === undefined ? undefined : { generation, read: await source.identity() }
       },
-      consentAvailable: async () => await backend.host?.messagesConsentAvailable() ?? false,
+      consentAvailable: async () => backend.host === undefined ? undefined : await backend.host.messagesConsentAvailable(),
       resolveConsent: async request => await backend.host?.resolveMessagesConsent(request) ?? { status: 'failed' },
       configure: (partition, subject, guests) => {
         configureMessagesSession(session.fromPartition(partition), subject, guests, {
@@ -606,6 +617,14 @@ async function main(): Promise<void> {
         })
       },
       sameSession: (contents, partition) => contents.session === session.fromPartition(partition),
+      partitions: async () => {
+        // Electron keeps a persistent partition under userData/Partitions/<name>; none there yet means none stored.
+        const entries = await readdir(join(app.getPath('userData'), 'Partitions')).catch((error: unknown) => {
+          if (error instanceof Error && 'code' in error && error.code === 'ENOENT') return []
+          throw error
+        })
+        return entries.map(messagesPartitionOfDirectory).filter(partition => partition !== undefined)
+      },
       clear: partition => clearMessagesPartition(session.fromPartition(partition)),
       openExternal: url => shell.openExternal(url),
       accountChanged: () => {
@@ -967,7 +986,9 @@ async function main(): Promise<void> {
   installDesktopDirectoryPicker(() => mainWindow)
   installMicrophonePermissions(session.defaultSession, () => mainWindow?.webContents)
   const shortcuts = installDesktopShortcuts(() => mainWindow, app.getPath('userData'),
-    process.platform === 'darwin' ? 'macos' : process.platform === 'win32' ? 'windows' : 'linux', () => { refreshApplicationMenu() }, window => updateOverlays.input(window))
+    process.platform === 'darwin' ? 'macos' : process.platform === 'win32' ? 'windows' : 'linux', () => { refreshApplicationMenu() }, window => updateOverlays.input(window),
+    // VibeDev fork: a chat guest refuses sendInputEvent to its <webview>; the Edit menu uses the method the shell kept.
+    contents => messagesController?.shellMethods(contents) ?? contents)
   app.on('will-quit', () => { shortcuts.dispose() })
 
   ipcMain.handle(DESKTOP_IPC.boot, async (event) => {

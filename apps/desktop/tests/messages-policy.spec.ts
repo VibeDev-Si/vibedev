@@ -1,8 +1,11 @@
 /** Messages guest rules derived from the deployment: navigation, requests, authorization URLs and identities. */
+import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 import { parseMessagesDeployment } from '../src/messages-deployment.ts'
 import {
   isMessagesChatDocument,
+  isMessagesChatRoute,
+  isMessagesLeaseDocument,
   isMessagesSubject,
   isMessagesSupportRoom,
   messagesConsentCallback,
@@ -12,9 +15,16 @@ import {
   messagesMatrixUserId,
   messagesNavigationAllowed,
   messagesPartition,
+  messagesPartitionOfDirectory,
   messagesRequestAllowed,
   messagesWorkerRequest,
 } from '../src/messages-policy.ts'
+
+/** Callback cases the Host's tests read too (`apps/desktop-host/tests/messages-consent.spec.ts`). */
+interface ConsentCallbackCase { readonly url: string; readonly approve: boolean; readonly valid: boolean }
+const CALLBACK_CASES = (JSON.parse(readFileSync(new URL('fixtures/messages-consent-callbacks.json', import.meta.url), 'utf8')) as {
+  readonly cases: readonly ConsentCallbackCase[]
+}).cases
 
 const deployment = parseMessagesDeployment({
   chatUrl: 'https://chat.example.org/',
@@ -36,13 +46,23 @@ describe('navigation', () => {
   it('always reaches Element and the SSO pages of the configured identity provider', () => {
     for (const source of [{ kind: 'redirect' as const }, { kind: 'document' as const, url: `${CHAT}/#/home` }]) {
       expect(messagesNavigationAllowed(deployment, `${CHAT}/#/room/%21a`, source)).toBe(true)
-      expect(messagesNavigationAllowed(deployment, `${CHAT}/?loginToken=x`, source)).toBe(true)
+      expect(messagesNavigationAllowed(deployment, `${CHAT}/#/login`, source)).toBe(true)
       expect(messagesNavigationAllowed(deployment, `${MATRIX}/_matrix/client/v3/login/sso/redirect/oidc-example?redirectUrl=x`, source)).toBe(true)
       expect(messagesNavigationAllowed(deployment, `${MATRIX}/_synapse/client/oidc/callback?state=x`, source)).toBe(true)
       expect(messagesNavigationAllowed(deployment, `${MATRIX}/_matrix/client/v3/login/sso/redirect/another-idp`, source)).toBe(false)
       expect(messagesNavigationAllowed(deployment, `${MATRIX}/_matrix/client/v3/sync`, source)).toBe(false)
       expect(messagesNavigationAllowed(deployment, `${CHAT}/other.html`, source)).toBe(false)
     }
+  })
+
+  it('adds a query to Element only through the sign-in redirect or the homeserver confirmation page', () => {
+    const signedIn = `${CHAT}/?loginToken=x`
+    expect(messagesNavigationAllowed(deployment, signedIn, { kind: 'redirect' })).toBe(true)
+    expect(messagesNavigationAllowed(deployment, signedIn, { kind: 'document', url: `${MATRIX}/_synapse/client/oidc/callback?state=x` })).toBe(true)
+    for (const url of [`${CHAT}/#/home`, 'https://account.example.org/chat-consent?request=x', 'about:blank#lease', 'not a url']) {
+      expect(messagesNavigationAllowed(deployment, signedIn, { kind: 'document', url }), url).toBe(false)
+    }
+    expect(messagesNavigationAllowed(deployment, `${CHAT}/#/room/!a:example.org?via=example.org`, { kind: 'document', url: `${CHAT}/#/home` })).toBe(true)
   })
 
   it('reaches the account pages through sign-in redirects and account documents, never from Element', () => {
@@ -65,15 +85,24 @@ describe('navigation', () => {
 
 describe('requests', () => {
   it('admits the lease document, deployment origins, data and same-origin blobs', () => {
-    expect(messagesRequestAllowed(deployment, 'about:blank#6f1c3b0e-8d3e-4c35-9a4f-0e2d7f8f1a22', true)).toBe(true)
-    expect(messagesRequestAllowed(deployment, 'about:blank#other', true)).toBe(false)
-    expect(messagesRequestAllowed(deployment, `blob:${CHAT}/6f1c3b0e`, true)).toBe(true)
-    expect(messagesRequestAllowed(deployment, 'https://account.example.org/chat-consent?request=x', true)).toBe(true)
+    expect(messagesRequestAllowed(deployment, 'about:blank#6f1c3b0e-8d3e-4c35-9a4f-0e2d7f8f1a22', 'mainFrame')).toBe(true)
+    expect(messagesRequestAllowed(deployment, 'about:blank#other', 'mainFrame')).toBe(false)
+    expect(messagesRequestAllowed(deployment, `blob:${CHAT}/6f1c3b0e`, 'mainFrame')).toBe(true)
+    expect(messagesRequestAllowed(deployment, 'https://account.example.org/chat-consent?request=x', 'mainFrame')).toBe(true)
     for (const url of [`${CHAT}/bundle.js`, `${MATRIX}/_matrix/client/v3/sync`, 'https://api.example.org/v1', `blob:${MATRIX}/x`, 'data:image/png;base64,AA==', 'about:blank']) {
-      expect(messagesRequestAllowed(deployment, url, false)).toBe(true)
+      expect(messagesRequestAllowed(deployment, url, 'other')).toBe(true)
     }
     for (const url of ['https://cdn.example.net/x.js', 'wss://matrix.example.org/', 'http://chat.example.org/x', 'https://user:pw@chat.example.org/', 'chrome://gpu', 'blob:https://evil.test/x']) {
-      expect(messagesRequestAllowed(deployment, url, false)).toBe(false)
+      expect(messagesRequestAllowed(deployment, url, 'other')).toBe(false)
+    }
+  })
+
+  it('shows chat and homeserver documents in frames, never an account page', () => {
+    for (const url of [`${CHAT}/usercontent/`, `${MATRIX}/_matrix/client/v3/auth/m.login.terms/fallback/web`, `blob:${CHAT}/x`, 'about:blank', 'data:text/html,x']) {
+      expect(messagesRequestAllowed(deployment, url, 'subFrame')).toBe(true)
+    }
+    for (const url of ['https://account.example.org/chat-consent?request=x', 'https://api.example.org/api/chat-oidc/authorize', 'https://widgets.example.net/']) {
+      expect(messagesRequestAllowed(deployment, url, 'subFrame')).toBe(false)
     }
   })
 
@@ -108,17 +137,42 @@ describe('authorization URLs', () => {
     }
   })
 
-  it('accepts only the homeserver callback with the state and the answer that matches the choice', () => {
+  const callbackRows = CALLBACK_CASES.map(entry => [entry.url, entry.approve, entry] as const)
+  it.each(callbackRows)('decides the callback %j (approve %s) as the account plugin does', (_url, _approve, entry) => {
+    const url = entry.url.replaceAll('{homeserver}', MATRIX).replaceAll('{homeserver-upper}', 'https://MATRIX.example.org')
+      .replaceAll('{homeserver-user}', 'https://user@matrix.example.org').replaceAll('{homeserver-http}', 'http://matrix.example.org')
+      .replaceAll('{state}', STATE).replaceAll('{code}', CODE).replaceAll('{long}', 'x'.repeat(1024))
+    expect(messagesConsentCallback(deployment, url, entry.approve)).toBe(entry.valid ? url : undefined)
+  })
+
+  it('accepts a callback only on the deployment homeserver', () => {
     const approved = `${MATRIX}/_synapse/client/oidc/callback?state=${STATE}&code=${CODE}`
-    const refused = `${MATRIX}/_synapse/client/oidc/callback?error=access_denied&state=${STATE}`
     expect(messagesConsentCallback(deployment, approved, true)).toBe(approved)
-    expect(messagesConsentCallback(deployment, refused, false)).toBe(refused)
-    expect(messagesConsentCallback(deployment, approved, false)).toBeUndefined()
-    expect(messagesConsentCallback(deployment, refused, true)).toBeUndefined()
-    for (const url of [`${approved}&state=${STATE}`, `${approved}&extra=1`, `${approved}#x`, approved.replace(MATRIX, CHAT),
-      approved.replace('/oidc/callback', '/oidc/other'), approved.replace(STATE, 'short'), approved.replace(CODE, 'c'.repeat(42)),
-      approved.replace('https:', 'http:'), `${approved}${'&'.repeat(1024)}`]) {
-      expect(messagesConsentCallback(deployment, url, true)).toBeUndefined()
+    expect(messagesConsentCallback(deployment, approved.replace(MATRIX, CHAT), true)).toBeUndefined()
+    expect(messagesConsentCallback(deployment, approved.replace(MATRIX, 'https://matrix.example.net'), true)).toBeUndefined()
+  })
+})
+
+describe('guest documents', () => {
+  it('opens Element rooms, users and home without a query, and the blank lease page', () => {
+    // The Messages plugin opens the community room as `#/room/%23alias%3Aserver`; Element's address bar shows `#/room/#alias:server`.
+    for (const url of [`${CHAT}/`, `${CHAT}/#/home`, `${CHAT}/#/room/%23community%3Aexample.org`, `${CHAT}/#/room/#community:example.org`,
+      `${CHAT}/#/room/!a:example.org/$event?via=example.org`, `${CHAT}/#/user/@ada:example.org`, `${CHAT}/index.html#/home`]) {
+      expect(isMessagesChatRoute(deployment, url), url).toBe(true)
+    }
+    for (const url of [`${CHAT}/?loginToken=x`, `${CHAT}/?#/home`, `${CHAT}/#/login`, `${CHAT}/#/register`, `${CHAT}/#/start_sso`,
+      `${CHAT}/#/room/`, `${CHAT}/#/rooms/x`, `${CHAT}/config.json`, `${MATRIX}/#/home`, 'javascript:alert(1)']) {
+      expect(isMessagesChatRoute(deployment, url), url).toBe(false)
+    }
+    expect(isMessagesLeaseDocument('about:blank#6f1c3b0e-8d3e-4c35-9a4f-0e2d7f8f1a22')).toBe(true)
+    expect(isMessagesLeaseDocument('about:blank#lease')).toBe(false)
+  })
+
+  it('recognizes the Messages partitions Electron stores, of any account', () => {
+    const partition = messagesPartition(deployment, '8451')
+    expect(messagesPartitionOfDirectory(partition.slice('persist:'.length))).toBe(partition)
+    for (const directory of ['vdm-', 'vdm-XYZ', 'dsh-sidebar-browser-1', `vdm-${'a'.repeat(33)}`, 'persist:vdm-0']) {
+      expect(messagesPartitionOfDirectory(directory)).toBeUndefined()
     }
   })
 })

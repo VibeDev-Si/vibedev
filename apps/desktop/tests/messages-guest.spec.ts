@@ -1,17 +1,24 @@
 /**
- * VibeDev: a Messages guest refuses its `<webview>` element scripting, capture, input, search and DevTools, loads only
- * Element through it, and never reports a sign-in token; the shell keeps the original methods for its own calls.
+ * VibeDev: a Messages guest lets its `<webview>` element show, zoom, reload and stop the chat and read its loading
+ * state; it refuses everything else Electron 44.7.0's element can reach, loads only Element through it, and never
+ * reports a sign-in token. The shell keeps the original methods for its own calls.
  */
 import { EventEmitter } from 'node:events'
+import { readFileSync } from 'node:fs'
+import { createRequire } from 'node:module'
+import { dirname, join } from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
-import { guardGuest, isGuardedGuest, shellGuestMethods, type GuestGuard } from '../src/guest-guard.ts'
+import { GuestGuards, type GuestGuardRules } from '../src/guest-guard.ts'
 import { parseMessagesDeployment } from '../src/messages-deployment.ts'
 import {
+  ELECTRON_WEBVIEW_HISTORY_METHODS,
+  ELECTRON_WEBVIEW_METHODS,
+  ELECTRON_WEBVIEW_PROPERTIES,
   guardMessagesGuest,
-  MESSAGES_GUEST_INERT,
-  MESSAGES_GUEST_REFUSED,
+  MESSAGES_GUEST_ELECTRON,
   MESSAGES_GUEST_WITHHELD,
   messagesGuestLoadable,
+  messagesGuestRules,
   redactMessagesSecrets,
 } from '../src/messages-guest.ts'
 
@@ -24,19 +31,28 @@ const deployment = parseMessagesDeployment({
   authorizePath: '/api/chat-oidc/authorize',
   matrixUserIdTemplate: '@example_{sub}:example.org',
 })
+/** Synapse's single sign-on ends on Element's document with a one-time login token in the query. */
 const SIGNED_IN_URL = 'https://chat.example.org/?loginToken=syl_secret_value#/home'
+const LEASE = 'about:blank#00000000-0000-4000-8000-000000000001'
 
 type InputEvent = Electron.MouseInputEvent | Electron.MouseWheelInputEvent | Electron.KeyboardInputEvent
 
-/** Electron keeps a WebContents' methods on its prototype; the guard defines own properties, as on the real object. */
+/**
+ * Electron keeps a WebContents' methods on its prototype and defines its properties and `navigationHistory` on each
+ * instance (`lib/browser/api/web-contents.ts`); the guard defines own properties, as on the real object.
+ */
 function fakeGuest(url = SIGNED_IN_URL) {
-  const prototype = {
+  const methods = {
     getURL: vi.fn(() => url),
-    getTitle: vi.fn(() => 'VibeDev IM Test'),
+    // Before the document's <title> is parsed, Electron 44.7.0 answers the formatted URL, query included.
+    getTitle: vi.fn(() => url),
     executeJavaScript: vi.fn(async (_code: string, _userGesture?: boolean): Promise<unknown> => 'ran'),
     loadURL: vi.fn(async (_url: string, _options?: Electron.LoadURLOptions) => {}),
     sendInputEvent: vi.fn((_input: InputEvent) => {}),
     setZoomFactor: vi.fn((_factor: number) => {}),
+    getZoomFactor: vi.fn(() => 0.8),
+    getUserAgent: vi.fn(() => 'Element'),
+    setUserAgent: vi.fn((_agent: string) => {}),
     reload: vi.fn(),
     copy: vi.fn(),
     selectAll: vi.fn(),
@@ -47,9 +63,17 @@ function fakeGuest(url = SIGNED_IN_URL) {
     findInPage: vi.fn(() => 1),
     downloadURL: vi.fn(),
   }
-  class Guest extends EventEmitter {}
-  Object.assign(Guest.prototype, prototype)
-  return { guest: new Guest() as Guest & typeof prototype, prototype }
+  // The guard defines its own methods on the guest's navigationHistory object; `history` keeps the originals.
+  const history = { canGoBack: vi.fn(() => true), goBack: vi.fn(), goToIndex: vi.fn(), clear: vi.fn() }
+  class Guest extends EventEmitter {
+    readonly navigationHistory = { ...history }
+  }
+  Object.assign(Guest.prototype, methods)
+  const guest = new Guest() as Guest & typeof methods
+  // Electron's accessors call the guest's methods when they run, as these do.
+  Object.defineProperty(guest, 'userAgent', { get: () => guest.getUserAgent(), set: (agent: string) => { guest.setUserAgent(agent) } })
+  Object.defineProperty(guest, 'zoomFactor', { get: () => guest.getZoomFactor(), set: (factor: number) => { guest.setZoomFactor(factor) } })
+  return { guest, methods, history }
 }
 
 function call(target: object, method: string, ...args: unknown[]): unknown {
@@ -59,71 +83,132 @@ function call(target: object, method: string, ...args: unknown[]): unknown {
   return result
 }
 
+function guarded() {
+  const fake = fakeGuest()
+  const guards = new GuestGuards()
+  guardMessagesGuest(guards, fake.guest, deployment)
+  return { ...fake, guards }
+}
+
+describe('Electron release the guard was audited against', () => {
+  // A new Electron can add element methods, change how the guest-view IPC reaches the guest, or change when the
+  // display-media handler runs (messages-session.ts). Update MESSAGES_GUEST_ELECTRON only after auditing all three.
+  const electron = dirname(createRequire(import.meta.url).resolve('electron/package.json'))
+
+  it('is the installed Electron', () => {
+    const { version } = JSON.parse(readFileSync(join(electron, 'package.json'), 'utf8')) as { version: string }
+    expect(version, 'audit the Messages guest guard and the screen-capture grant again, then update MESSAGES_GUEST_ELECTRON')
+      .toBe(MESSAGES_GUEST_ELECTRON)
+  })
+
+  it('classifies every element method the installed typings declare', () => {
+    const typings = readFileSync(join(electron, 'electron.d.ts'), 'utf8')
+    const start = typings.indexOf('interface WebviewTag extends HTMLElement {')
+    const body = typings.slice(start, typings.indexOf('\n  }', start))
+    const declared = new Set([...body.matchAll(/^ {4}(\w+)\(/gmu)].map(match => match[1]!))
+    // Element-local methods that never reach the guest.
+    for (const local of ['addEventListener', 'removeEventListener', 'getWebContentsId']) declared.delete(local)
+    const classified = new Set<string>([...ELECTRON_WEBVIEW_METHODS, ...Object.keys(ELECTRON_WEBVIEW_HISTORY_METHODS)])
+    expect([...declared].filter(name => !classified.has(name)), 'an element method nobody classified').toEqual([])
+    // web-view-methods.ts also forwards three methods the typings leave out.
+    expect([...classified].filter(name => !declared.has(name)).sort()).toEqual(['getZoomMode', 'setLayoutZoomLevelLimits', 'setZoomMode'])
+  })
+
+  it('gives every method a rule and refuses what it does not permit', () => {
+    const rules = messagesGuestRules(deployment)
+    expect(Object.keys(rules.methods).sort()).toEqual([...ELECTRON_WEBVIEW_METHODS].sort())
+    const refused = Object.entries(rules.methods).filter(([, rule]) => rule === 'refuse').map(([name]) => name).sort()
+    expect(refused).toEqual(['capturePage', 'downloadURL', 'executeJavaScript', 'findInPage', 'insertCSS', 'insertText', 'inspectElement',
+      'inspectServiceWorker', 'inspectSharedWorker', 'openDevTools', 'print', 'printToPDF', 'removeInsertedCSS', 'send', 'sendInputEvent',
+      'sendToFrame', 'setUserAgent'])
+    expect(rules.methods).toMatchObject({ getURL: 'redact', getTitle: 'redact', loadURL: 'load', setZoomFactor: 'allow', copy: 'inert' })
+    expect(rules.history).toEqual({ canGoBack: 'allow', canGoForward: 'allow', canGoToOffset: 'allow', clear: 'allow',
+      goBack: 'refuse', goForward: 'refuse', goToIndex: 'refuse', goToOffset: 'refuse' })
+    // Each property is an accessor of the guest that calls one of these methods (frameRate calls none of them).
+    expect(ELECTRON_WEBVIEW_PROPERTIES).toEqual(['audioMuted', 'userAgent', 'zoomLevel', 'zoomFactor', 'zoomMode', 'frameRate'])
+  })
+})
+
 describe('guarded Messages guest', () => {
-  it('refuses the element scripting, capture, printing, downloads, search and DevTools, and keeps the shell its originals', async () => {
-    const { guest, prototype } = fakeGuest()
-    guardMessagesGuest(guest, deployment)
-    expect(isGuardedGuest(guest)).toBe(true)
-    for (const method of MESSAGES_GUEST_REFUSED) {
+  it('refuses the element scripting, capture, printing, downloads, search, input and DevTools', () => {
+    const { guest, methods } = guarded()
+    const refused = Object.entries(messagesGuestRules(deployment).methods).filter(([, rule]) => rule === 'refuse').map(([name]) => name)
+    for (const method of refused) {
       expect(() => call(guest, method), method).toThrow(`desktop messages: ${method} is not available for the chat`)
     }
-    expect(prototype.executeJavaScript).not.toHaveBeenCalled()
-    expect(prototype.capturePage).not.toHaveBeenCalled()
-    expect(prototype.openDevTools).not.toHaveBeenCalled()
-    const shell = shellGuestMethods(guest)
+    expect(methods.executeJavaScript).not.toHaveBeenCalled()
+    expect(methods.capturePage).not.toHaveBeenCalled()
+    expect(methods.openDevTools).not.toHaveBeenCalled()
+  })
+
+  it('keeps the original methods for the shell', async () => {
+    const { guest, methods, guards } = guarded()
+    const shell = guards.shellMethods(guest)
     await expect(shell.executeJavaScript('client.logout(true)')).resolves.toBe('ran')
     shell.sendInputEvent({ type: 'keyDown', keyCode: 'C', modifiers: ['control'] })
-    expect(prototype.executeJavaScript).toHaveBeenCalledExactlyOnceWith('client.logout(true)')
-    expect(prototype.sendInputEvent).toHaveBeenCalledOnce()
+    await shell.loadURL('https://account.example.org/chat-consent?request=h')
+    expect(methods.executeJavaScript).toHaveBeenCalledExactlyOnceWith('client.logout(true)')
+    expect(methods.sendInputEvent).toHaveBeenCalledOnce()
+    expect(methods.loadURL).toHaveBeenLastCalledWith('https://account.example.org/chat-consent?request=h')
+  })
+
+  it('reports its address and title without the sign-in token, also while the title is still the address', () => {
+    const { guest } = guarded()
+    expect(guest.getURL()).toBe('https://chat.example.org/?loginToken=#/home')
+    expect(guest.getTitle()).toBe('https://chat.example.org/?loginToken=#/home')
   })
 
   it('lets edit commands do nothing, for Electron edit roles call them on the focused guest', () => {
-    const { guest, prototype } = fakeGuest()
-    guardMessagesGuest(guest, deployment)
-    for (const method of MESSAGES_GUEST_INERT) expect(call(guest, method), method).toBeUndefined()
-    expect(prototype.copy).not.toHaveBeenCalled()
-    expect(prototype.selectAll).not.toHaveBeenCalled()
-    expect(prototype.paste).not.toHaveBeenCalled()
+    const { guest, methods } = guarded()
+    for (const [method, rule] of Object.entries(messagesGuestRules(deployment).methods)) {
+      if (rule === 'inert') expect(call(guest, method), method).toBeUndefined()
+    }
+    expect(methods.copy).not.toHaveBeenCalled()
+    expect(methods.selectAll).not.toHaveBeenCalled()
+    expect(methods.paste).not.toHaveBeenCalled()
   })
 
-  it('leaves zoom, reload and status queries to the element', () => {
-    const { guest, prototype } = fakeGuest()
-    guardMessagesGuest(guest, deployment)
+  it('leaves zoom, reload and status queries to the element, and refuses moving through the history', () => {
+    const { guest, methods, history } = guarded()
     call(guest, 'setZoomFactor', 0.8)
     call(guest, 'reload')
-    expect(call(guest, 'getTitle')).toBe('VibeDev IM Test')
-    expect(prototype.setZoomFactor).toHaveBeenCalledExactlyOnceWith(0.8)
-    expect(prototype.reload).toHaveBeenCalledOnce()
+    expect(call(guest, 'getZoomFactor')).toBe(0.8)
+    expect(methods.setZoomFactor).toHaveBeenCalledExactlyOnceWith(0.8)
+    expect(methods.reload).toHaveBeenCalledOnce()
+    expect(call(guest.navigationHistory, 'canGoBack')).toBe(true)
+    for (const name of ['goBack', 'goToIndex']) expect(() => call(guest.navigationHistory, name, 0), name).toThrow('is not available for the chat')
+    expect(history.goBack).not.toHaveBeenCalled()
   })
 
-  it('loads only the blank page a lease starts with and Element for the element; the shell loads any page', async () => {
-    const { guest, prototype } = fakeGuest()
-    guardMessagesGuest(guest, deployment)
-    await guest.loadURL('about:blank#00000000-0000-4000-8000-000000000001', { httpReferrer: '' })
-    await guest.loadURL('https://chat.example.org/')
-    await guest.loadURL('https://chat.example.org/#/room/%23community:example.org')
-    expect(prototype.loadURL.mock.calls).toEqual([
-      ['about:blank#00000000-0000-4000-8000-000000000001', { httpReferrer: '' }],
-      ['https://chat.example.org/', undefined],
-      ['https://chat.example.org/#/room/%23community:example.org', undefined],
-    ])
+  it('reads and writes element properties through the guarded methods', () => {
+    const { guest, methods } = guarded()
+    expect(Reflect.get(guest, 'userAgent')).toBe('Element')
+    expect(() => { Reflect.set(guest, 'userAgent', 'Other') }).toThrow('setUserAgent is not available for the chat')
+    expect(methods.setUserAgent).not.toHaveBeenCalled()
+    Reflect.set(guest, 'zoomFactor', 0.75)
+    expect(methods.setZoomFactor).toHaveBeenCalledExactlyOnceWith(0.75)
+  })
+
+  it('loads only the blank lease page and Element rooms, users and home for the element', async () => {
+    const { guest, methods } = guarded()
+    for (const url of [LEASE, 'about:blank', 'https://chat.example.org/', 'https://chat.example.org/#/room/%23community:example.org',
+      'https://chat.example.org/#/user/@ada:example.org', 'https://chat.example.org/#/home']) {
+      await guest.loadURL(url)
+    }
+    expect(methods.loadURL).toHaveBeenCalledTimes(6)
     for (const url of ['javascript:alert(document.cookie)', 'data:text/html,<p>x</p>', 'https://account.example.org/chat-consent',
-      'https://matrix.example.org/_matrix/client/v3/login', 'https://chat.example.org/config.json', 'file:///C:/Windows/win.ini']) {
+      'https://matrix.example.org/_matrix/client/v3/login', 'https://chat.example.org/config.json', 'file:///C:/Windows/win.ini',
+      'https://chat.example.org/?loginToken=attacker', 'https://chat.example.org/#/login', 'about:blank#lease']) {
       await expect(guest.loadURL(url), url).rejects.toThrow('desktop messages: loadURL is not available for the chat')
     }
     await expect(call(guest, 'loadURL', 42)).rejects.toThrow('loadURL is not available')
-    expect(prototype.loadURL).toHaveBeenCalledTimes(3)
-    await shellGuestMethods(guest).loadURL('https://account.example.org/chat-consent?handle=h')
-    expect(prototype.loadURL).toHaveBeenLastCalledWith('https://account.example.org/chat-consent?handle=h')
+    expect(methods.loadURL).toHaveBeenCalledTimes(6)
   })
 
-  it('reports its address and events without the sign-in token, and withholds selections and the console', () => {
-    const { guest } = fakeGuest()
-    guardMessagesGuest(guest, deployment)
-    expect(guest.getURL()).toBe('https://chat.example.org/?loginToken=#/home')
+  it('reports events without the sign-in token, and withholds selections, the console, hovers and icons', () => {
+    const { guest } = guarded()
     const received: unknown[][] = []
-    for (const name of ['did-redirect-navigation', 'will-redirect', 'did-navigate', 'page-title-updated', 'context-menu',
-      'console-message', '-ipc-message']) {
+    for (const name of ['did-redirect-navigation', 'will-redirect', 'did-navigate', 'page-title-updated', ...MESSAGES_GUEST_WITHHELD, '-ipc-message']) {
       guest.on(name, (...args: unknown[]) => { received.push([name, ...args]) })
     }
     const details = { url: 'https://chat.example.org/?loginToken=abc&x=1', isMainFrame: true, defaultPrevented: false,
@@ -131,38 +216,44 @@ describe('guarded Messages guest', () => {
     guest.emit('did-redirect-navigation', details, 'https://chat.example.org/?loginToken=abc&x=1', false, true, 4, 5)
     expect(received.at(-1)).toEqual(['did-redirect-navigation', expect.objectContaining({ url: 'https://chat.example.org/?loginToken=&x=1' }),
       'https://chat.example.org/?loginToken=&x=1', false, true, 4, 5])
+    guest.emit('page-title-updated', {}, SIGNED_IN_URL, false)
+    expect(received.at(-1)).toEqual(['page-title-updated', {}, 'https://chat.example.org/?loginToken=#/home', false])
     // Listeners still share the event object, so a policy that stops a redirect still stops it.
     guest.once('will-redirect', (event: { preventDefault(): void }) => { event.preventDefault() })
     const redirect = { url: 'https://chat.example.org/?access_token=syt_x', defaultPrevented: false, preventDefault() { this.defaultPrevented = true } }
     guest.emit('will-redirect', redirect, redirect.url, false, true)
     expect(redirect).toEqual(expect.objectContaining({ url: 'https://chat.example.org/?access_token=', defaultPrevented: true }))
-    guest.emit('did-navigate', {}, 'https://chat.example.org/#/room/!a:example.org', 200, 'OK')
-    expect(received.at(-1)).toEqual(['did-navigate', {}, 'https://chat.example.org/#/room/!a:example.org', 200, 'OK'])
     const count = received.length
-    expect(guest.emit('context-menu', {}, { selectionText: 'a private message', pageURL: SIGNED_IN_URL })).toBe(false)
-    expect(guest.emit('console-message', {}, 1, `Vector starting at ${SIGNED_IN_URL}`, 1, 'bundle.js')).toBe(false)
+    for (const name of MESSAGES_GUEST_WITHHELD) expect(guest.emit(name, {}, SIGNED_IN_URL), name).toBe(false)
     expect(received).toHaveLength(count)
-    const internal = { channel: 'x', url: SIGNED_IN_URL }
-    guest.emit('-ipc-message', internal)
+    guest.emit('-ipc-message', { channel: 'x', url: SIGNED_IN_URL })
     expect(received.at(-1)).toEqual(['-ipc-message', { channel: 'x', url: SIGNED_IN_URL }])
-    expect(MESSAGES_GUEST_WITHHELD).toContain('found-in-page')
   })
 
-  it('guards a guest once and leaves other contents their own methods', () => {
-    const { guest, prototype } = fakeGuest()
-    const guard: GuestGuard = { refused: ['capturePage'], inert: [], withheld: [], loadable: () => false, redact: text => text,
-      refusal: method => new Error(`no ${method}`) }
-    guardGuest(guest, guard)
-    const shell = shellGuestMethods(guest)
-    guardGuest(guest, { ...guard, refused: [] })
-    expect(shellGuestMethods(guest)).toBe(shell)
+  it('guards a guest once per instance, and its methods stay fixed', () => {
+    const { guest, methods } = fakeGuest()
+    const guards = new GuestGuards()
+    const rules: GuestGuardRules = { methods: { capturePage: 'refuse' }, history: {}, withheld: [], loadable: () => false,
+      redact: text => text, refusal: method => new Error(`no ${method}`) }
+    guards.guard(guest, rules)
+    const shell = guards.shellMethods(guest)
+    guards.guard(guest, { ...rules, methods: {} })
+    expect(guards.shellMethods(guest)).toBe(shell)
     expect(() => call(guest, 'capturePage')).toThrow('no capturePage')
-    // The guarded methods are fixed; a later definition does not replace them.
-    expect(Reflect.defineProperty(guest, 'capturePage', { value: prototype.capturePage })).toBe(false)
+    expect(Reflect.defineProperty(guest, 'capturePage', { value: methods.capturePage })).toBe(false)
     expect(() => call(guest, 'capturePage')).toThrow('no capturePage')
+    // Another owner knows nothing of this guard, and a guest nobody guarded keeps its own methods.
+    expect(new GuestGuards().shellMethods(guest)).toBe(guest)
     const other = fakeGuest().guest
-    expect(shellGuestMethods(other)).toBe(other)
-    expect(isGuardedGuest(other)).toBe(false)
+    expect(guards.shellMethods(other)).toBe(other)
+  })
+
+  it('refuses a rule for a method the guest does not have', () => {
+    const { guest } = fakeGuest()
+    expect(() => {
+      new GuestGuards().guard(guest, { methods: { notAMethod: 'redact' }, history: {}, withheld: [], loadable: () => false,
+        redact: text => text, refusal: method => new Error(method) })
+    }).toThrow('guest guard: notAMethod is not a method of the guest')
   })
 })
 
@@ -176,10 +267,11 @@ describe('Messages guest rules', () => {
     expect(redactMessagesSecrets('a loginToken without a query')).toBe('a loginToken without a query')
   })
 
-  it('loads the blank start page and the Element document only', () => {
+  it('loads the blank lease page and Element rooms, users and home without a query only', () => {
     expect(messagesGuestLoadable(deployment, 'about:blank')).toBe(true)
-    expect(messagesGuestLoadable(deployment, 'about:blank#lease')).toBe(true)
-    expect(messagesGuestLoadable(deployment, 'https://chat.example.org/?x#/room/a')).toBe(true)
+    expect(messagesGuestLoadable(deployment, LEASE)).toBe(true)
+    expect(messagesGuestLoadable(deployment, 'https://chat.example.org/#/room/a')).toBe(true)
+    expect(messagesGuestLoadable(deployment, 'https://chat.example.org/?x#/room/a')).toBe(false)
     expect(messagesGuestLoadable(deployment, 'about:srcdoc')).toBe(false)
     expect(messagesGuestLoadable(deployment, 'JAVASCRIPT:alert(1)')).toBe(false)
     expect(messagesGuestLoadable(deployment, 'https://chat.example.org.evil.example/')).toBe(false)

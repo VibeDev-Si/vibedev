@@ -5,7 +5,7 @@
  * continue there.
  */
 import type { WebContents } from 'electron'
-import { shellGuestMethods } from './guest-guard.ts'
+import type { ShellGuestMethods } from './guest-guard.ts'
 import { formatDesktopMessage, type DesktopLocale } from './locale.ts'
 import type { MessagesDeployment } from './messages-deployment.ts'
 import { messagesConsentCallback, messagesConsentHandle, messagesMatrixUserId } from './messages-policy.ts'
@@ -19,7 +19,7 @@ export interface MessagesConsentRequest {
   readonly approve: boolean
 }
 
-/** The account plugin's answer (`vibedevChatConsent`), or `unavailable` when the Host offers no such service. */
+/** The account plugin's answer (`vibedevDesktopChatConsent`), or `unavailable` when the Host offers no such service. */
 export type MessagesConsentResult =
   | { readonly status: 'redirect'; readonly url: string }
   | { readonly status: 'signed-out' | 'mismatch' | 'rejected' | 'failed' | 'unavailable' }
@@ -51,20 +51,25 @@ export interface MessagesDialogOptions {
   readonly cancelId: number
 }
 
-/** Shows one dialog; resolves to the chosen button, or `cancelId` when the dialog is dismissed or replaced. */
-export type MessagesDialog = (options: MessagesDialogOptions) => Promise<number>
+/**
+ * Shows one dialog. Resolves to the chosen button, `cancelId` when the person dismissed it, and undefined when nobody
+ * answered: the shell could not show it (a mandatory update, no application window) or closed it itself.
+ */
+export type MessagesDialog = (options: MessagesDialogOptions) => Promise<number | undefined>
 
 /** What the authorization needs from the shell. */
 export interface MessagesConsentHost {
   readonly deployment: MessagesDeployment
   locale(): DesktopLocale
-  /** @returns whether the Host currently offers the consent service; false on any failure. */
-  available(): Promise<boolean>
+  /** @returns whether the Host offers the consent service, or undefined when the Host did not answer. */
+  available(): Promise<boolean | undefined>
   /** @param request - the person's answer. @returns the plugin's answer; never rejects. */
   resolve(request: MessagesConsentRequest): Promise<MessagesConsentResult>
   /** @param subject - VibeDev user id. @returns how the confirmation names that account. */
   account(subject: string): string
   readonly ask: MessagesDialog
+  /** @param guest - a Messages guest. @returns the methods the shell keeps for its own calls on it. */
+  shellMethods(guest: WebContents): ShellGuestMethods
 }
 
 /** Detail of the dialog that offers web authorization, per answer; a redirect lands here only when it is not the callback. */
@@ -77,8 +82,12 @@ const FAILURE_DETAIL = {
   mismatch: 'messagesConsentMismatchDetail',
 } as const satisfies Record<MessagesConsentResult['status'], keyof DesktopLocale['messages']>
 
-/** A guest navigation the shell stopped; the URL may carry a one-time code, so only the error code is logged. */
-function navigationFailed(error: unknown): void {
+/**
+ * Log a guest navigation the shell started that did not finish; the URL may carry a one-time code, so only the error
+ * code is logged.
+ * @param error - the rejection of `loadURL`.
+ */
+export function guestNavigationFailed(error: unknown): void {
   const code = typeof error === 'object' && error !== null && 'code' in error ? String(error.code) : 'unknown'
   console.warn(`desktop messages: guest navigation did not finish (${code})`)
 }
@@ -115,19 +124,22 @@ export class MessagesConsent {
   private async authorize(guest: WebContents, subject: string, handle: string, url: string, live: () => boolean): Promise<void> {
     const { deployment } = this.host
     // The guest refuses its element everything but Element; the authorization pages load through the shell's own method.
-    const load = (target: string): void => { void shellGuestMethods(guest).loadURL(target).catch(navigationFailed) }
+    const load = (target: string): void => { void this.host.shellMethods(guest).loadURL(target).catch(guestNavigationFailed) }
     const web = (): void => {
       this.webAuthorization.set(guest, handle)
       load(url)
     }
     const signIn = (): void => { load(`${deployment.chatUrl}#/login`) }
-    if (!await this.host.available()) {
+    // A Host that does not answer is asked once more before the web page takes over, and the reason is logged.
+    const available = await this.host.available() ?? await this.host.available()
+    if (available !== true) {
+      if (available === undefined) console.warn('desktop messages: the Host did not report the consent service; using web authorization')
       if (live()) web()
       return
     }
     if (!live()) return
     const messages = this.host.locale().messages
-    const approve = await this.host.ask({
+    const answer = await this.host.ask({
       title: messages.messagesTitle,
       message: messages.messagesConsentMessage,
       detail: formatDesktopMessage(messages.messagesConsentDetail, {
@@ -137,8 +149,11 @@ export class MessagesConsent {
       }),
       buttons: [messages.messagesConsentAllow, messages.messagesCancel],
       cancelId: 1,
-    }) === 0
+    })
     if (!live()) return
+    // Nobody decided (a mandatory update, no window): no answer is sent for the person, and the chat asks again later.
+    if (answer === undefined) { signIn(); return }
+    const approve = answer === 0
     const result = await this.host.resolve({ subject, handle, approve })
     if (!live()) return
     // A refusal returns to Element's sign-in page instead of Synapse's error page, whatever the plugin answered.

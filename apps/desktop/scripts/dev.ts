@@ -6,7 +6,7 @@ import { createRequire } from 'node:module'
 import { join, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
 import { DESKTOP_HOST_PROTOCOL_VERSION } from '../src/host-protocol.ts'
-import { MESSAGES_DEPLOYMENT_ENV, parseMessagesDeployment } from '../src/messages-deployment.ts'
+import { MESSAGES_DEPLOYMENT_ENV, parseMessagesDeployment, type MessagesDeployment } from '../src/messages-deployment.ts'
 import type { DesktopRelease } from '../src/release.ts'
 import { resolveDesktopMessagesDeployment } from './desktop-messages-environment.mjs'
 import { developmentRuntimeDirectory, resolveDesktopBuildTarget } from './desktop-build-paths.mjs'
@@ -58,7 +58,7 @@ async function runPackageScript(script: string, cwd: string): Promise<void> {
   await run(process.execPath, [packageManager, 'run', script], cwd)
 }
 
-async function launchElectron(): Promise<void> {
+async function launchElectron(messages: MessagesDeployment | undefined): Promise<void> {
   const require = createRequire(import.meta.url)
   const electron: unknown = require('electron')
   if (typeof electron !== 'string') throw new Error('desktop development: electron executable is unavailable')
@@ -67,12 +67,11 @@ async function launchElectron(): Promise<void> {
   const hostPort = debugPort('DSH_DESKTOP_HOST_INSPECT_PORT', 9230)
   const home = resolve(process.env.DSH_HOME ?? join(DEVELOPMENT_ROOT, 'home'))
   const userData = resolve(process.env.DSH_DESKTOP_USER_DATA_DIR ?? join(DEVELOPMENT_ROOT, 'electron-user-data'))
-  // VibeDev fork: DSH_DESKTOP_MESSAGES selects the Messages deployment as packaging does; the main process reads the JSON.
-  const messages = resolveDesktopMessagesDeployment(process.env)
+  // VibeDev fork: the main process reads the deployment main() validated, as packaging hands it over in the manifest.
   const { [MESSAGES_DEPLOYMENT_ENV]: _inherited, ...inherited } = process.env
   const environment: NodeJS.ProcessEnv = {
     ...inherited,
-    ...messages === undefined ? {} : { [MESSAGES_DEPLOYMENT_ENV]: JSON.stringify(parseMessagesDeployment(messages)) },
+    ...messages === undefined ? {} : { [MESSAGES_DEPLOYMENT_ENV]: JSON.stringify(messages) },
     DSH_HOME: home,
     DSH_DESKTOP_PRIMARY_RUNTIME_DIR: process.env.DSH_DESKTOP_PRIMARY_RUNTIME_DIR ?? developmentRuntimeDirectory(),
     DSH_DESKTOP_HOST_INSPECT_PORT: String(hostPort),
@@ -99,6 +98,9 @@ async function launchElectron(): Promise<void> {
 
 async function main(): Promise<void> {
   const { values } = parseArgs({ options: { 'skip-build': { type: 'boolean', default: false } } })
+  // VibeDev fork: DSH_DESKTOP_MESSAGES selects the Messages deployment as packaging does; a bad one stops before the build.
+  const selected = resolveDesktopMessagesDeployment(process.env)
+  const messages = selected === undefined ? undefined : parseMessagesDeployment(selected)
   if (!values['skip-build']) {
     await runPackageScript('build:artifacts', REPOSITORY_ROOT)
     await runPackageScript('build', APP_ROOT)
@@ -128,7 +130,7 @@ async function main(): Promise<void> {
     target: resolveDesktopBuildTarget(),
   })
   await preparePrimaryRuntime()
-  await launchElectron()
+  await launchElectron(messages)
 }
 
 await main().catch((error: unknown) => {

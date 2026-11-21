@@ -6,7 +6,7 @@
 import type { IpcMain, IpcMainInvokeEvent, WebContents } from 'electron'
 import type { DesktopBrowserLeaseId } from '@deepseek-ai/dsh-client-ui-sidebar-browser/types'
 import type { DesktopBrowserGuests, DesktopGuestPolicy } from './browser-guests.ts'
-import { shellGuestMethods } from './guest-guard.ts'
+import { GuestGuards, type ShellGuestMethods } from './guest-guard.ts'
 import {
   DESKTOP_IPC,
   type DesktopMessagesAccountState,
@@ -14,11 +14,17 @@ import {
   type DesktopMessagesReservation,
   type DesktopMessagesSupportResult,
 } from './ipc.ts'
-import { formatDesktopMessage, type DesktopLocale } from './locale.ts'
-import { MessagesConsent, type MessagesConsentRequest, type MessagesConsentResult, type MessagesDialog } from './messages-consent.ts'
+import { formatDesktopMessage, type DesktopLocale, type DesktopMessages } from './locale.ts'
+import {
+  guestNavigationFailed,
+  MessagesConsent,
+  type MessagesConsentRequest,
+  type MessagesConsentResult,
+  type MessagesDialog,
+} from './messages-consent.ts'
 import type { MessagesDeployment } from './messages-deployment.ts'
 import { guardMessagesGuest } from './messages-guest.ts'
-import { isMessagesChatDocument, messagesExternalUrl, messagesNavigationAllowed, messagesPartition } from './messages-policy.ts'
+import { isMessagesChatDocument, isMessagesChatRoute, messagesExternalUrl, messagesNavigationAllowed, messagesPartition } from './messages-policy.ts'
 import type { MessagesSessionGuests } from './messages-session.ts'
 import { messagesLogoutScript, messagesSupportOutcome, messagesSupportScript } from './messages-support.ts'
 import type { VibeDevIdentity, VibeDevIdentityRead } from './vibedev-account-backend.ts'
@@ -42,8 +48,8 @@ export interface DesktopMessagesHost {
   readonly ask: MessagesDialog
   /** @returns a fresh identity read, or undefined while no Host serves the VibeDev account. */
   readIdentity(): Promise<DesktopMessagesIdentityRead | undefined>
-  /** @returns whether the Host offers the consent service now; false on any failure. */
-  consentAvailable(): Promise<boolean>
+  /** @returns whether the Host offers the consent service now, or undefined when the Host did not answer. */
+  consentAvailable(): Promise<boolean | undefined>
   /** @param request - the person's answer. @returns the plugin's answer; never rejects. */
   resolveConsent(request: MessagesConsentRequest): Promise<MessagesConsentResult>
   /**
@@ -59,6 +65,8 @@ export interface DesktopMessagesHost {
    * @returns whether the contents uses that partition's session.
    */
   sameSession(contents: WebContents, partition: string): boolean
+  /** @returns the `persist:vdm-…` partitions this computer stores, of any account and deployment. */
+  partitions(): Promise<readonly string[]>
   /** @param partition - Electron partition name. @returns after the partition's chat data is removed; rejects on failure. */
   clear(partition: string): Promise<void>
   /** @param url - HTTP(S) URL the person chose to open. */
@@ -71,11 +79,6 @@ interface MessagesLease {
   readonly owner: WebContents
   readonly subject: string
   mismatchReported: boolean
-}
-
-function navigationFailed(error: unknown): void {
-  const code = typeof error === 'object' && error !== null && 'code' in error ? String(error.code) : 'unknown'
-  console.warn(`desktop messages: guest navigation did not finish (${code})`)
 }
 
 function within<T>(promise: Promise<T>, milliseconds: number): Promise<T> {
@@ -96,12 +99,17 @@ export class DesktopMessagesController {
   private readonly leases = new Map<DesktopBrowserLeaseId, MessagesLease>()
   private readonly configured = new Set<string>()
   private readonly linkPrompts = new WeakSet<WebContents>()
+  private readonly guards = new GuestGuards()
   private readonly consent: MessagesConsent
+  /** Account work runs one task at a time: reservations, data removal, and the release after an account change. */
+  private queue: Promise<void> = Promise.resolve()
   private generation = -1
   private sequence = -1
   private current: VibeDevIdentity = { kind: 'unknown' }
   /** The last signed-in or signed-out answer; an unknown read keeps it. */
   private known: VibeDevIdentity | undefined
+  /** Whether a bridge call answered while the account was unknown; the next known account is then announced. */
+  private answeredUnknown = false
 
   /** @param host - shell services and the deployment. */
   constructor(private readonly host: DesktopMessagesHost) {
@@ -112,12 +120,15 @@ export class DesktopMessagesController {
       resolve: request => host.resolveConsent(request),
       account: subject => this.account(subject),
       ask: options => host.ask(options),
+      shellMethods: guest => this.guards.shellMethods(guest),
     })
   }
 
   /**
    * Apply an identity read. Only a newer read than the last applied one counts. A change of the known account
-   * releases the leases of other accounts and notifies the application; an unknown read changes nothing.
+   * releases the leases of other accounts and then notifies the application; an unknown read changes nothing. A known
+   * read also notifies after a bridge call answered while the account was unknown, so that the application asks
+   * again; the first known account notifies only then, since otherwise the call that read it already answered.
    * @param identity - a read from the account poll or a bridge call.
    */
   observe(identity: DesktopMessagesIdentityRead): void {
@@ -130,10 +141,13 @@ export class DesktopMessagesController {
     if (next.kind === 'unknown') return
     const before = this.known
     this.known = next
-    if (before !== undefined && sameAccount(before, next)) return
+    const changed = before !== undefined && !sameAccount(before, next)
+    if (!changed && !this.answeredUnknown) return
+    this.answeredUnknown = false
     const subject = next.kind === 'signed-in' ? next.subject : undefined
-    void this.releaseWhere(lease => lease.subject !== subject)
-    this.host.accountChanged()
+    void this.exclusive(() => this.releaseWhere(lease => lease.subject !== subject))
+      .then(() => { this.host.accountChanged() })
+      .catch((error: unknown) => { console.error('desktop messages: applying an account change failed', error) })
   }
 
   /** @returns the chat site of the deployment. */
@@ -145,44 +159,53 @@ export class DesktopMessagesController {
   /** @returns the account state after a fresh read; unknown leaves `signedIn` absent. */
   async accountState(): Promise<DesktopMessagesAccountState> {
     const identity = await this.refresh()
-    return identity.kind === 'unknown' ? {} : { signedIn: identity.kind === 'signed-in' }
+    if (identity.kind !== 'unknown') return { signedIn: identity.kind === 'signed-in' }
+    this.answeredUnknown = true
+    return {}
   }
 
   /**
    * Reserve the one Element guest of the signed-in account; an earlier Messages guest is released first.
    * @param owner - the primary application document.
    * @returns the reservation.
-   * @throws Error with localized text while the account is signed out or unknown.
+   * @throws Error with localized text while the account is signed out or unknown, or changed during the release.
    */
-  async acquire(owner: WebContents): Promise<DesktopMessagesReservation> {
-    const identity = await this.refresh()
-    const messages = this.host.locale().messages
-    if (identity.kind === 'signed-out') throw new Error(messages.messagesSignInRequired)
-    if (identity.kind === 'unknown') throw new Error(messages.messagesAccountUnavailable)
-    const { deployment, guests } = this.host
-    const { subject } = identity
-    const partition = messagesPartition(deployment, subject)
-    if (!this.configured.has(partition)) {
-      this.host.configure(partition, subject, {
-        approved: contents => this.approved(subject, contents),
-        mismatch: (contents) => { this.mismatch(contents) },
-      })
-      this.configured.add(partition)
-    }
-    await this.releaseWhere(() => true)
-    // The policy exists before the lease it decides for; it reads the lease once reserved.
-    const reserved: { lease?: DesktopBrowserLeaseId } = {}
-    const live = (guest: WebContents): boolean => reserved.lease !== undefined && this.held().has(reserved.lease)
-      && guests.attachedGuest(owner, reserved.lease) === guest
-    const policy: DesktopGuestPolicy = {
-      navigate: (guest, url, source) => messagesNavigationAllowed(deployment, url, source)
-        && !this.consent.intercept(guest, subject, url, () => live(guest)),
-      open: (guest, url) => { void this.openLink(guest, url, () => live(guest)) },
-    }
-    const lease = guests.reserve(owner, partition, policy)
-    reserved.lease = lease
-    this.leases.set(lease, { owner, subject, mismatchReported: false })
-    return { lease, partition, chatUrl: deployment.chatUrl }
+  acquire(owner: WebContents): Promise<DesktopMessagesReservation> {
+    return this.exclusive(async () => {
+      const identity = await this.refresh()
+      const messages = this.host.locale().messages
+      if (identity.kind === 'signed-out') throw new Error(messages.messagesSignInRequired)
+      if (identity.kind === 'unknown') {
+        this.answeredUnknown = true
+        throw new Error(messages.messagesAccountUnavailable)
+      }
+      const { deployment, guests } = this.host
+      const { subject } = identity
+      const partition = messagesPartition(deployment, subject)
+      if (!this.configured.has(partition)) {
+        this.host.configure(partition, subject, {
+          approved: contents => this.approved(subject, contents),
+          mismatch: (contents) => { this.mismatch(contents) },
+        })
+        this.configured.add(partition)
+      }
+      await this.releaseWhere(() => true)
+      // The account can change while the earlier guests close; a lease is reserved only for the account still known.
+      if (!this.isKnownAccount(subject)) throw new Error(messages.messagesAccountUnavailable)
+      // The policy exists before the lease it decides for; it reads the lease once reserved.
+      const reserved: { lease?: DesktopBrowserLeaseId } = {}
+      const live = (guest: WebContents): boolean => reserved.lease !== undefined && this.held().has(reserved.lease)
+        && guests.attachedGuest(owner, reserved.lease) === guest
+      const policy: DesktopGuestPolicy = {
+        navigate: (guest, url, source) => messagesNavigationAllowed(deployment, url, source)
+          && !this.consent.intercept(guest, subject, url, () => live(guest)),
+        open: (guest, url) => { void this.openLink(guest, url, () => live(guest)) },
+      }
+      const lease = guests.reserve(owner, partition, policy)
+      reserved.lease = lease
+      this.leases.set(lease, { owner, subject, mismatchReported: false })
+      return { lease, partition, chatUrl: deployment.chatUrl }
+    })
   }
 
   /**
@@ -194,9 +217,23 @@ export class DesktopMessagesController {
     if (contents.getType() !== 'webview') return
     for (const partition of this.configured) {
       if (!this.host.sameSession(contents, partition)) continue
-      guardMessagesGuest(contents, this.host.deployment)
+      try {
+        guardMessagesGuest(this.guards, contents, this.host.deployment)
+      } catch (error) {
+        // A chat guest that could not be guarded is never shown.
+        console.error('desktop messages: guarding a chat guest failed', error)
+        contents.close({ waitForBeforeUnload: false })
+      }
       return
     }
+  }
+
+  /**
+   * @param contents - any WebContents, such as the focused one the Edit menu sends keys to.
+   * @returns the original methods of a chat guest, which the shell keeps for its own calls, or the contents itself.
+   */
+  shellMethods(contents: ShellGuestMethods): ShellGuestMethods {
+    return this.guards.shellMethods(contents)
   }
 
   /**
@@ -231,10 +268,10 @@ export class DesktopMessagesController {
     const guest = guests.attachedGuest(owner, lease)
     if (guest === undefined) return { status: 'failed' }
     if (!isMessagesChatDocument(deployment, guest.getURL())) return { status: 'sign-in' }
+    const shell = this.guards.shellMethods(guest)
     let value: unknown
     try {
-      value = await within<unknown>(shellGuestMethods(guest).executeJavaScript(messagesSupportScript(deployment, deployment.supportPath)),
-        SUPPORT_TIMEOUT_MS)
+      value = await within<unknown>(shell.executeJavaScript(messagesSupportScript(deployment, deployment.supportPath)), SUPPORT_TIMEOUT_MS)
     } catch (error) {
       console.warn('desktop messages: the support request did not finish', error instanceof Error ? error.message : 'unknown error')
       return { status: 'failed' }
@@ -243,46 +280,69 @@ export class DesktopMessagesController {
     const outcome = messagesSupportOutcome(deployment, value)
     if (outcome.status !== 'ready') return { status: outcome.status }
     try {
-      await shellGuestMethods(guest).loadURL(`${deployment.chatUrl}#/room/${encodeURIComponent(outcome.roomId)}`)
+      await shell.loadURL(`${deployment.chatUrl}#/room/${encodeURIComponent(outcome.roomId)}`)
     } catch (error) {
-      navigationFailed(error)
+      guestNavigationFailed(error)
       return { status: 'failed' }
     }
     return { status: 'ready' }
   }
 
   /**
-   * After a native confirmation, sign the current account's chat out, close its guests and remove its partition data.
+   * Remove chat data after a native confirmation. Signed in: sign the account's chat out, close its guests and clear
+   * its partition. Signed out: close every chat guest and clear every Messages partition this computer stores, of
+   * accounts that signed out and of earlier deployments. Unknown: ask nothing and remove nothing.
    * @param _owner - the primary application document that asked.
-   * @returns whether the data was removed; false when the person cancelled, no account is signed in, or removal failed
-   * (the shell then reports the failure itself).
+   * @returns whether the data was removed; false when the person cancelled, the account is unknown or changed while
+   * the question was open, or removal failed (the shell then reports the failure itself).
    */
-  async clearData(_owner: WebContents): Promise<{ readonly cleared: boolean }> {
-    const identity = await this.refresh()
-    if (identity.kind !== 'signed-in') return { cleared: false }
-    const { subject } = identity
-    const { deployment, guests } = this.host
-    const messages = this.host.locale().messages
-    const choice = await this.host.ask({
-      title: messages.messagesTitle,
-      message: messages.messagesClearMessage,
-      detail: formatDesktopMessage(messages.messagesClearDetail, { account: this.account(subject) }),
-      buttons: [messages.messagesClearConfirm, messages.messagesCancel],
-      cancelId: 1,
-    })
-    if (choice !== 0) return { cleared: false }
-    for (const [lease, entry] of this.held()) {
-      const guest = entry.subject === subject ? guests.attachedGuest(entry.owner, lease) : undefined
-      if (guest === undefined || !isMessagesChatDocument(deployment, guest.getURL())) continue
-      // The homeserver forgets this device when Element signs out; removal goes on if it cannot.
-      const logout = shellGuestMethods(guest).executeJavaScript(messagesLogoutScript())
-      await within<unknown>(logout, LOGOUT_TIMEOUT_MS).catch((error: unknown) => {
-        console.warn('desktop messages: the chat sign-out did not finish', error instanceof Error ? error.message : 'unknown error')
+  clearData(_owner: WebContents): Promise<{ readonly cleared: boolean }> {
+    return this.exclusive(async () => {
+      const identity = await this.refresh()
+      if (identity.kind === 'unknown') {
+        this.answeredUnknown = true
+        return { cleared: false }
+      }
+      const messages = this.host.locale().messages
+      if (identity.kind === 'signed-out') {
+        const choice = await this.host.ask({ title: messages.messagesTitle, message: messages.messagesClearAllMessage,
+          detail: messages.messagesClearAllDetail, buttons: [messages.messagesClearAllConfirm, messages.messagesCancel], cancelId: 1 })
+        // An account that signed in while the question was open keeps its chat.
+        if (choice !== 0 || this.known?.kind !== 'signed-out') return { cleared: false }
+        await this.releaseWhere(() => true)
+        return await this.clearPartitions(messages, async () => [...new Set([...this.configured, ...await this.host.partitions()])])
+      }
+      const { subject } = identity
+      const { deployment, guests } = this.host
+      const choice = await this.host.ask({
+        title: messages.messagesTitle,
+        message: messages.messagesClearMessage,
+        detail: formatDesktopMessage(messages.messagesClearDetail, { account: this.account(subject) }),
+        buttons: [messages.messagesClearConfirm, messages.messagesCancel],
+        cancelId: 1,
       })
-    }
-    await this.releaseWhere(entry => entry.subject === subject)
+      if (choice !== 0 || !this.isKnownAccount(subject)) return { cleared: false }
+      for (const [lease, entry] of this.held()) {
+        const guest = entry.subject === subject ? guests.attachedGuest(entry.owner, lease) : undefined
+        if (guest === undefined || !isMessagesChatDocument(deployment, guest.getURL())) continue
+        // The homeserver forgets this device when Element signs out; removal goes on if it cannot.
+        await within<unknown>(this.guards.shellMethods(guest).executeJavaScript(messagesLogoutScript()), LOGOUT_TIMEOUT_MS)
+          .catch((error: unknown) => {
+            console.warn('desktop messages: the chat sign-out did not finish', error instanceof Error ? error.message : 'unknown error')
+          })
+      }
+      await this.releaseWhere(entry => entry.subject === subject)
+      return await this.clearPartitions(messages, () => Promise.resolve([messagesPartition(deployment, subject)]))
+    })
+  }
+
+  private async clearPartitions(
+    messages: DesktopMessages, partitions: () => Promise<readonly string[]>,
+  ): Promise<{ readonly cleared: boolean }> {
     try {
-      await this.host.clear(messagesPartition(deployment, subject))
+      const failures = (await Promise.allSettled((await partitions()).map(partition => this.host.clear(partition))))
+        .filter(result => result.status === 'rejected')
+      if (failures.length > 0) throw new AggregateError(failures.map((result): unknown => result.reason), 'Messages partitions were not cleared')
     } catch (error) {
       console.error('desktop messages: clearing Messages data failed', error)
       await this.host.ask({ title: messages.messagesTitle, message: messages.messagesClearFailed, detail: '',
@@ -292,10 +352,21 @@ export class DesktopMessagesController {
     return { cleared: true }
   }
 
+  /** Run account work after the work queued before it, whatever that work's outcome. */
+  private exclusive<T>(work: () => Promise<T>): Promise<T> {
+    const run = this.queue.then(work)
+    this.queue = run.then(() => undefined, () => undefined)
+    return run
+  }
+
   private async refresh(): Promise<VibeDevIdentity> {
     const read = await this.host.readIdentity()
     if (read !== undefined) this.observe(read)
     return read === undefined ? { kind: 'unknown' } : this.current
+  }
+
+  private isKnownAccount(subject: string): boolean {
+    return this.known?.kind === 'signed-in' && this.known.subject === subject
   }
 
   private account(subject: string): string {
@@ -339,8 +410,9 @@ export class DesktopMessagesController {
   private async openLink(guest: WebContents, url: string, live: () => boolean): Promise<void> {
     const target = messagesExternalUrl(url)
     if (target === undefined || !live()) return
-    if (isMessagesChatDocument(this.host.deployment, target)) {
-      void shellGuestMethods(guest).loadURL(target).catch(navigationFailed)
+    // A room, a user or home of this chat opens in the guest; any other address, of this site too, asks first.
+    if (isMessagesChatRoute(this.host.deployment, target)) {
+      void this.guards.shellMethods(guest).loadURL(target).catch(guestNavigationFailed)
       return
     }
     // One question per guest at a time: a page cannot queue prompts by opening windows in a loop.

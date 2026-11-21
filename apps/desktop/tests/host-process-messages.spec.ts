@@ -8,7 +8,8 @@ import { DesktopHostProcess } from '../src/host-process.ts'
 const HANDLE = 'h'.repeat(43)
 const CALLBACK = `https://matrix.example.org/_synapse/client/oidc/callback?state=${'s'.repeat(24)}&code=${'c'.repeat(43)}`
 
-// The answer depends on the subject, so each case selects what the Host sends back.
+// The answer depends on the subject, so each case selects what the Host sends back; service checks take their answers
+// in order, and 'silent' sends none.
 const HOST = `
 const answers = {
   '1': { status: 'redirect', url: ${JSON.stringify(CALLBACK)} },
@@ -17,10 +18,12 @@ const answers = {
   '4': { status: 'surprise' },
   '5': { status: 'unavailable' },
 }
+const available = [true, 'yes', false, 'silent']
 process.send({ type: 'ready', url: 'http://127.0.0.1:9/' })
 process.on('message', message => {
   if (message.type === 'messages-consent-status') {
-    process.send({ type: 'messages-consent-status', requestId: message.requestId, available: message.requestId % 2 === 1 ? true : 'yes' })
+    const answer = available.shift()
+    if (answer !== 'silent') process.send({ type: 'messages-consent-status', requestId: message.requestId, available: answer })
     return
   }
   if (message.type === 'messages-consent') {
@@ -65,22 +68,35 @@ it('passes a contract answer and reads every malformed one as failed while the H
   await expect(resolve('7')).resolves.toEqual({ status: 'failed' })
   await expect(host.messagesConsentAvailable()).resolves.toBe(true)
   await expect(host.messagesConsentAvailable()).resolves.toBe(false)
+  await expect(host.messagesConsentAvailable()).resolves.toBe(false)
   expect(failure).not.toHaveBeenCalled()
   await expect(resolve('1')).resolves.toEqual({ status: 'redirect', url: CALLBACK })
 })
 
-it('fails an unanswered authorization at its deadline', async () => {
+it('fails an unanswered authorization at its deadline, and reports an unanswered service check as no answer', async () => {
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+  const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
   try {
     const host = await start(vi.fn())
     const answer = host.resolveMessagesConsent({ subject: '6', handle: HANDLE, approve: false })
     await vi.advanceTimersByTimeAsync(15_000)
     await expect(answer).resolves.toEqual({ status: 'failed' })
-  } finally { vi.useRealTimers() }
+    for (const expected of [true, false, false]) await expect(host.messagesConsentAvailable()).resolves.toBe(expected)
+    const silent = host.messagesConsentAvailable()
+    await vi.advanceTimersByTimeAsync(3_000)
+    await expect(silent).resolves.toBeUndefined()
+    expect(warn).toHaveBeenCalledWith('desktop messages: the Host did not report the consent service', 'desktop messages: service check timed out')
+  } finally {
+    vi.useRealTimers()
+    warn.mockRestore()
+  }
 })
 
 it('fails without a running Host', async () => {
-  const host = new DesktopHostProcess(process.execPath, tmpdir(), tmpdir())
-  await expect(host.resolveMessagesConsent({ subject: '1', handle: HANDLE, approve: true })).resolves.toEqual({ status: 'failed' })
-  await expect(host.messagesConsentAvailable()).resolves.toBe(false)
+  const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+  try {
+    const host = new DesktopHostProcess(process.execPath, tmpdir(), tmpdir())
+    await expect(host.resolveMessagesConsent({ subject: '1', handle: HANDLE, approve: true })).resolves.toEqual({ status: 'failed' })
+    await expect(host.messagesConsentAvailable()).resolves.toBeUndefined()
+  } finally { warn.mockRestore() }
 })

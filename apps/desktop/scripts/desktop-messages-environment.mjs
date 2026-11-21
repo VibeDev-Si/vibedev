@@ -25,12 +25,15 @@ export function resolveDesktopMessagesDeployment(environment, directory = DEPLOY
   let text
   try {
     text = readFileSync(join(directory, `${selection}.json`), 'utf8')
-  } catch {
-    throw new Error(`desktop messages: ${DESKTOP_MESSAGES_ENV}=${selection} names no file config/messages/${selection}.json`)
+  } catch (error) {
+    const missing = error instanceof Error && 'code' in error && error.code === 'ENOENT'
+    throw new Error(missing
+      ? `desktop messages: ${DESKTOP_MESSAGES_ENV}=${selection} names no file config/messages/${selection}.json`
+      : `desktop messages: config/messages/${selection}.json could not be read`, { cause: error })
   }
   try {
     return JSON.parse(text)
-  } catch {
-    throw new Error(`desktop messages: config/messages/${selection}.json is not valid JSON`)
+  } catch (error) {
+    throw new Error(`desktop messages: config/messages/${selection}.json is not valid JSON`, { cause: error })
   }
 }

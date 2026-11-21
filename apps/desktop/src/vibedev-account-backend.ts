@@ -8,6 +8,7 @@
  */
 
 import type { AccountView, SignInAttemptId } from '@deepseek-ai/dsh-deepseek-account/types'
+import { isMessagesSubject } from './messages-policy.ts'
 import { nativeVibeDevAttempt, type DesktopAccountView, type DesktopSignInAttempt } from './vibedev-sign-in-diagnostics.ts'
 
 /** The plugin's account route. */
@@ -94,7 +95,7 @@ export function vibedevIdentity(view: PluginAccountView): VibeDevIdentity {
   if (view.primary !== true) return { kind: 'unknown' }
   if (view.source === 'none' || view.source === 'key') return { kind: 'signed-out' }
   const subject = view.user?.id
-  if (subject === undefined || !/^[1-9]\d{0,18}$/u.test(subject)) return { kind: 'unknown' }
+  if (!isMessagesSubject(subject)) return { kind: 'unknown' }
   return {
     kind: 'signed-in', subject,
     ...view.user?.nickname === undefined ? {} : { name: view.user.nickname },

@@ -8,7 +8,7 @@ import { join } from 'node:path'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import type { MenuItemConstructorOptions, MessageBoxOptions } from 'electron'
-import { DESKTOP_IPC, type DesktopUpdateState } from '../src/ipc.ts'
+import { DESKTOP_IPC, DESKTOP_MESSAGES_ARGUMENT, type DesktopUpdateState } from '../src/ipc.ts'
 import { MANDATORY_IPC } from '../src/mandatory-update-ipc.ts'
 import { DesktopHostFatalError, DesktopHostUncleanExitError } from '../src/host-process.ts'
 import { en, zh } from '../src/locale.ts'
@@ -59,6 +59,8 @@ const harness = await vi.hoisted(async () => {
   let quitCompleted = deferred()
   let policyBlocked = deferred()
   let embeddedPolicy: unknown
+  // VibeDev fork: the Messages deployment a packaged manifest carries (absent: Messages off).
+  let messagesDeployment: unknown
   let closeWindowsOnQuit = false
   let updateState: DesktopUpdateState = { phase: 'idle' }
   let platformDisposeDeferred: ReturnType<typeof deferred> | undefined
@@ -111,7 +113,11 @@ const harness = await vi.hoisted(async () => {
     readonly setTitleBarOverlay = vi.fn()
     readonly setVibrancy = vi.fn()
     readonly setBackgroundColor = vi.fn()
-    constructor(readonly options: { show: boolean; modal?: boolean }) {
+    constructor(readonly options: {
+      show: boolean
+      modal?: boolean
+      webPreferences?: { readonly additionalArguments?: readonly string[] }
+    }) {
       super(); if (windowFailure !== undefined) throw windowFailure; windows.push(this)
     }
     isDestroyed() { return this.destroyed }
@@ -261,6 +267,8 @@ const harness = await vi.hoisted(async () => {
     get policyBlocked() { return policyBlocked },
     get embeddedPolicy() { return embeddedPolicy },
     set embeddedPolicy(value: unknown) { embeddedPolicy = value },
+    get messagesDeployment() { return messagesDeployment },
+    set messagesDeployment(value: unknown) { messagesDeployment = value },
     nextNavigation() { navigated = deferred(); return navigated.promise },
     nextHostStart() { hostStarted = deferred(); return hostStarted.promise },
     deferPlatformDispose() { platformDisposeDeferred = deferred(); return platformDisposeDeferred },
@@ -293,6 +301,7 @@ const harness = await vi.hoisted(async () => {
       navigated = deferred(); dialogShown = deferred(); quitCompleted = deferred()
       policyBlocked = deferred()
       embeddedPolicy = undefined
+      messagesDeployment = undefined
       fileDrag.install.mockReset()
       fileDrag.dispose.mockReset().mockResolvedValue(undefined)
       platformDisposeDeferred = undefined
@@ -329,7 +338,7 @@ vi.mock('electron', () => ({
   session: { defaultSession: {
     on: vi.fn(), cookies: harness.hostCookies,
     setPermissionCheckHandler: vi.fn(), setPermissionRequestHandler: vi.fn(), webRequest: { onBeforeSendHeaders: harness.socketHeaders },
-  } },
+  }, fromPartition: vi.fn(() => ({})) },
   protocol: { registerSchemesAsPrivileged: vi.fn(), handle: harness.protocolHandle },
   powerMonitor: harness.powerMonitor,
   Tray: harness.FakeTray,
@@ -344,7 +353,8 @@ vi.mock('node:fs/promises', async (importOriginal) => {
   const original = await importOriginal<typeof import('node:fs/promises')>()
   return { ...original, readFile: vi.fn((path: Parameters<typeof original.readFile>[0], encoding?: 'utf8') => {
     if (path === join('desktop-test-app', 'package.json')) {
-      return Promise.resolve(JSON.stringify({ dshDesktopAppId: 'com.deepseek.dsh', dshMandatoryUpdatePolicy: harness.embeddedPolicy }))
+      return Promise.resolve(JSON.stringify({ dshDesktopAppId: 'com.deepseek.dsh', dshMandatoryUpdatePolicy: harness.embeddedPolicy,
+        ...harness.messagesDeployment === undefined ? {} : { dshMessagesDeployment: harness.messagesDeployment } }))
     }
     return encoding === undefined ? original.readFile(path) : original.readFile(path, encoding)
   }) }
@@ -3144,4 +3154,44 @@ it('disables native product events for a disabled Desktop launch', async () => {
   await harness.navigated.promise
   expect(harness.analytics).not.toHaveBeenCalled()
   harness.analyticsEnabled = true
+})
+
+// VibeDev fork: native Messages exists only in a build whose manifest names a valid deployment.
+describe('VibeDev Messages startup', () => {
+  const MESSAGES_HANDLERS = [DESKTOP_IPC.messagesConfig, DESKTOP_IPC.messagesAccountState, DESKTOP_IPC.messagesAcquire,
+    DESKTOP_IPC.messagesRelease, DESKTOP_IPC.messagesContactSupport, DESKTOP_IPC.messagesClearData]
+  const messagesHandlers = (): string[] => [...harness.handlers.keys()].filter(channel => channel.startsWith('dsh-desktop:messages-')).sort()
+
+  async function started(): Promise<void> {
+    await import('../src/main.ts')
+    await harness.preparing.promise
+    harness.prepared.resolve()
+    await harness.hostStarted.promise
+    harness.hosts[0]!.ready.resolve()
+    await harness.navigated.promise
+  }
+
+  it('registers no Messages handlers and passes no preload argument without a deployment', async () => {
+    await started()
+    expect(messagesHandlers()).toEqual([])
+    expect(harness.windows[0]!.options.webPreferences?.additionalArguments).toBeUndefined()
+  })
+
+  it('registers the six Messages handlers and tells the preload when the manifest names a deployment', async () => {
+    harness.messagesDeployment = JSON.parse(readFileSync(new URL('../config/messages/test.json', import.meta.url), 'utf8'))
+    await started()
+    expect(messagesHandlers()).toEqual([...MESSAGES_HANDLERS].sort())
+    expect(harness.windows[0]!.options.webPreferences?.additionalArguments).toEqual([DESKTOP_MESSAGES_ARGUMENT])
+  })
+
+  it('opens fatal recovery for an invalid deployment before any window or handler exists', async () => {
+    const shown = Promise.withResolvers<undefined>()
+    harness.dialog.showMessageBox.mockImplementation(() => { shown.resolve(undefined); return new Promise(() => {}) })
+    harness.messagesDeployment = { chatUrl: 'http://chat.example.org/' }
+    await import('../src/main.ts')
+    await shown.promise
+    expect(harness.windows).toHaveLength(0)
+    expect(messagesHandlers()).toEqual([])
+    expect((harness.dialog.showMessageBox.mock.calls[0]![0] as MessageBoxOptions).detail).toContain('desktop messages')
+  })
 })

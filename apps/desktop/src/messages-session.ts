@@ -109,7 +109,11 @@ export async function messagesWhoami(fetcher: Session['fetch'], homeserver: stri
     return { kind: 'unavailable' }
   }
   if (!response.ok) {
-    await response.body?.cancel()
+    try {
+      await response.body?.cancel()
+    } catch (_error) {
+      // The answer is already known from the status; a body that cannot be discarded changes nothing.
+    }
     return { kind: response.status === 401 ? 'unauthorized' : 'unavailable' }
   }
   let body: unknown
@@ -153,7 +157,8 @@ export function configureMessagesSession(
     && isMessagesChatDocument(deployment, contents.getURL())
 
   partition.webRequest.onBeforeRequest((details, proceed) => {
-    proceed({ cancel: !messagesRequestAllowed(deployment, details.url, details.resourceType === 'mainFrame') })
+    const kind = details.resourceType === 'mainFrame' || details.resourceType === 'subFrame' ? details.resourceType : 'other'
+    proceed({ cancel: !messagesRequestAllowed(deployment, details.url, kind) })
   })
 
   // Only the latest token is remembered, by digest; a match or mismatch is final for it, other answers are asked again.
@@ -171,15 +176,17 @@ export function configureMessagesSession(
     const digest = createHash('sha256').update(authorization).digest('hex')
     if (verification?.digest !== digest) verification = { digest, result: host.whoami(authorization) }
     const current = verification
-    void current.result.then((answer) => {
+    // Every path answers the request exactly once; a failure refuses it rather than leaving it waiting.
+    void current.result.then((answer): boolean => {
       if (answer.kind !== 'user' && verification === current) verification = undefined
       const live = contents === undefined || guests.approved(contents)
       // A token the homeserver rejects reaches it, so Element receives the 401 and signs in again.
-      if (answer.kind === 'unauthorized' || (answer.kind === 'user' && answer.userId === expected)) {
-        proceed({ cancel: !live })
-        return
-      }
+      if (answer.kind === 'unauthorized' || (answer.kind === 'user' && answer.userId === expected)) return !live
       if (answer.kind === 'user' && contents !== undefined && live) guests.mismatch(contents)
+      return true
+    }).then((cancel) => { proceed({ cancel }) }, (error: unknown) => {
+      console.error('desktop messages: verifying a chat token failed', error)
+      if (verification === current) verification = undefined
       proceed({ cancel: true })
     })
   })
@@ -187,7 +194,9 @@ export function configureMessagesSession(
   // Electron 44 reports getDisplayMedia() and the legacy getUserMedia() desktop and tab sources alike: permission
   // `media` with no device types (later releases: `display-capture`). Only getDisplayMedia() continues into the
   // display-media handler below, synchronously inside the grant; a grant that never reached it captured a screen
-  // without the picker, and its renderer is ended before it receives the stream.
+  // without the picker, and its renderer is ended before it receives the stream. This rests on how Electron 44.7.0
+  // orders the two callbacks: MESSAGES_GUEST_ELECTRON (messages-guest.ts) pins that release, and a test fails on any
+  // other one until this rule is audited again.
   let picking = false
   let screenGrant: { readonly contents: WebContents; reached: boolean } | undefined
   // Step one offers the screens and "Choose a window…"; step two offers the windows a page at a time under a one-line
@@ -202,7 +211,7 @@ export function configureMessagesSession(
     const choose = async (message: string, labels: readonly string[]): Promise<number | undefined> => {
       const index = await host.ask({ title: messages.messagesTitle, message, detail: '',
         buttons: [...labels, messages.messagesCancel], cancelId: labels.length })
-      return current() && Number.isInteger(index) && index >= 0 && index < labels.length ? index : undefined
+      return current() && index !== undefined && Number.isInteger(index) && index >= 0 && index < labels.length ? index : undefined
     }
     if (screens.length > 0) {
       const names = screens.map((_screen, index) => screens.length === 1 ? messages.messagesShareScreen
@@ -246,6 +255,8 @@ export function configureMessagesSession(
       if (!grant.reached) {
         console.error('desktop messages: ended a guest whose screen capture bypassed the picker')
         contents.forcefullyCrashRenderer()
+        // Linux ends the process later, or not at all without a widget view; a guest that is not gone yet is closed.
+        if (!contents.isDestroyed() && !contents.isCrashed()) contents.close({ waitForBeforeUnload: false })
       }
       return
     }
@@ -306,7 +317,7 @@ export function configureMessagesSession(
 
   partition.on('will-download', (event, item, contents) => {
     if (!guests.approved(contents) || !isMessagesChatDocument(deployment, contents.getURL())
-      || !messagesRequestAllowed(deployment, item.getURL(), false)) {
+      || !messagesRequestAllowed(deployment, item.getURL(), 'other')) {
       event.preventDefault()
       return
     }

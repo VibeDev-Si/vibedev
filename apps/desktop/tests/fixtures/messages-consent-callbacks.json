@@ -1,0 +1,30 @@
+{
+  "description": "Matrix callbacks a chat consent answer may carry, and whether the shell's and the Host's checks accept them. {homeserver}, {state} and {code} are replaced by each test; the account plugin's readChatConsentCallback decides the same way.",
+  "cases": [
+    { "url": "{homeserver}/_synapse/client/oidc/callback?state={state}&code={code}", "approve": true, "valid": true },
+    { "url": "{homeserver}/_synapse/client/oidc/callback?code={code}&state={state}", "approve": true, "valid": true },
+    { "url": "{homeserver}/_synapse/client/oidc/callback?error=access_denied&state={state}", "approve": false, "valid": true },
+    { "url": "{homeserver}/_synapse/client/oidc/callback?state={state}&code={code}", "approve": false, "valid": false },
+    { "url": "{homeserver}/_synapse/client/oidc/callback?error=access_denied&state={state}", "approve": true, "valid": false },
+    { "url": "{homeserver}/_synapse/client/oidc/callback?state={state}&code={code}#", "approve": true, "valid": false },
+    { "url": "{homeserver}/_synapse/client/oidc/callback?state={state}&code={code}#x", "approve": true, "valid": false },
+    { "url": "{homeserver}/_synapse/client/oidc/callback?state={state}&&code={code}", "approve": true, "valid": false },
+    { "url": "{homeserver}/_synapse/client/oidc/callback?state={state}&code={code}&", "approve": true, "valid": false },
+    { "url": "{homeserver}/_synapse/client/oidc/callback?state={state}&state={state}", "approve": true, "valid": false },
+    { "url": "{homeserver}/_synapse/client/oidc/callback?state={state}&code={code}&extra=1", "approve": true, "valid": false },
+    { "url": "{homeserver}/_synapse/client/oidc/callback?state=%73{state}&code={code}", "approve": true, "valid": false },
+    { "url": "{homeserver}/_synapse/client/oidc/callback?state={state}&code=+{code}", "approve": true, "valid": false },
+    { "url": "{homeserver}/_synapse/client/oidc/%63allback?state={state}&code={code}", "approve": true, "valid": false },
+    { "url": "{homeserver}/_synapse/client/other/../oidc/callback?state={state}&code={code}", "approve": true, "valid": false },
+    { "url": "{homeserver}/_synapse/client/oidc/call\tback?state={state}&code={code}", "approve": true, "valid": false },
+    { "url": "{homeserver}/_synapse/client/oidc/callback/?state={state}&code={code}", "approve": true, "valid": false },
+    { "url": "{homeserver}:443/_synapse/client/oidc/callback?state={state}&code={code}", "approve": true, "valid": false },
+    { "url": "{homeserver-upper}/_synapse/client/oidc/callback?state={state}&code={code}", "approve": true, "valid": false },
+    { "url": "{homeserver-user}/_synapse/client/oidc/callback?state={state}&code={code}", "approve": true, "valid": false },
+    { "url": "{homeserver-http}/_synapse/client/oidc/callback?state={state}&code={code}", "approve": true, "valid": false },
+    { "url": "{homeserver}/_synapse/client/oidc/callback?state=short&code={code}", "approve": true, "valid": false },
+    { "url": "{homeserver}/_synapse/client/oidc/callback?state={state}&code={code}x", "approve": true, "valid": false },
+    { "url": "{homeserver}/_synapse/client/oidc/callback?state={state}&code={code}&pad={long}", "approve": true, "valid": false },
+    { "url": "", "approve": true, "valid": false }
+  ]
+}
