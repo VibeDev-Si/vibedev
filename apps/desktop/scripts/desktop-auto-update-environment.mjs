@@ -26,7 +26,7 @@ const UPDATE_ENVIRONMENTS = {
   },
   production: {
     originEnvName: undefined,
-    // VibeDev fork: VibeDev's own download server (the US server's nginx, /data/vibedev-download/public).
+    // VibeDev fork: VibeDev's own download server (nginx serving /data/vibedev-download/public; RELEASE-CI.md).
     fixedOrigin: 'https://download.vibedev.studio',
     bucketEnvName: 'DOWNLOAD_PROD_COS_BUCKET',
     secretIdEnvName: 'DOWNLOAD_PROD_COS_SECRET_ID',

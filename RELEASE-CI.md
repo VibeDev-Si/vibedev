@@ -126,19 +126,33 @@ CI 只负责打包和建 Release。你在页面上点了 **Publish release** 之
 
 Mac 资产包含安装包、ZIP、blockmap、`nightly-mac.yml` 和记录 commit 与版本的 `mac-arm64-release.json`。
 
+在与这个 Release **同一产品版本**的检出里运行（先 `git checkout` 到这个 tag 或同版本的提交，并 `pnpm install`），脚本和清单格式才对得上。
+
 ```bash
-# 先看一眼要做什么（只读 GitHub，不碰服务器）
+# 先看一眼要做什么：只读 GitHub，不连服务器
 corepack pnpm --dir apps/desktop run upload:release:win:x64 \
   --tag desktop-v0.2.1-alpha.2.20261013.4 \
-  --ssh root@64.204.25.216 --identity <私钥> --known-hosts <known_hosts> \
+  --ssh root@216.106.177.177 --identity gthost_vm2api_ed25519 --known-hosts known_hosts_216_106_177_177 \
   --root /data/vibedev-download/public --latest --dry-run
 
 # 确认无误后去掉 --dry-run 真跑
 ```
 
-macOS 把 `upload:release:win:x64` 换成 `upload:release:mac:arm64`（Intel 是 `mac:x64`）。
+- macOS 把 `upload:release:win:x64` 换成 `upload:release:mac:arm64`（Intel 是 `mac:x64`）。
+- Node 25 起不再自带 corepack；没有 corepack 时把 `corepack pnpm` 换成 `npx pnpm@11.28.5`（仓库 `packageManager` 固定的版本）。
+- `--dry-run` 只读 GitHub、不连服务器，所以它通过不代表密钥和主机密钥没问题。想先确认连接，可以用同样的私钥和 known_hosts 跑一条只读 ssh：
 
-服务器：`download.vibedev.studio` 解析到 `64.204.25.216`、`64.204.24.138`、`64.204.24.195`，三个地址是同一台机器、同一把主机密钥，`--ssh` 用哪个都行；原来的 `64.204.25.8` 已在 2026-10-29 停用。`--identity` 用 `vmrack_us_ed25519`，`--known-hosts` 用 `vmrack_us_known_hosts`，里面记着这几个地址的主机密钥。
+  ```bash
+  ssh -i gthost_vm2api_ed25519 -o UserKnownHostsFile=known_hosts_216_106_177_177 -o StrictHostKeyChecking=yes \
+    -o BatchMode=yes root@216.106.177.177 'ls /data/vibedev-download/public'
+  ```
+
+服务器：下载站已迁到 GTHost `216.106.177.177`（与正式聊天站同一台机器），`download.vibedev.studio` 解析到这里，目录布局不变（`--root /data/vibedev-download/public`）。
+
+- `--ssh` 必须写 IP `root@216.106.177.177`：known_hosts 只登记了这个 IP，写域名会因主机密钥校验失败而拒绝连接。
+- `--identity` 用 `gthost_vm2api_ed25519`，`--known-hosts` 用 `known_hosts_216_106_177_177`，两个文件都在交接压缩包 `GTHost.zip` 里。
+- 下载站证书是 `*.vibedev.studio` 通配证书，2027-01-06 到期，**不会自动续期**，到期前要手动换。
+- 原来的 `64.204.x` 服务器（`vmrack_us_*` 密钥）不再用于下载站。
 
 它做的事：
 
