@@ -161,6 +161,7 @@ jobs:
           exit $LASTEXITCODE
 
       # 和本机的 apps/desktop/.env.windows 一致；该文件是 .gitignore 的，CI 每次现写。
+      # DSH_DESKTOP_MESSAGES=production：正式版内置「消息」，连正式聊天站（config/messages/production.json，见 RELEASE-CI.md）。
       - name: 写打包设置 .env.windows
         run: |
           @'
@@ -168,6 +169,7 @@ jobs:
           DSH_DESKTOP_AUTO_UPDATE_ENV=production
           DSH_DESKTOP_MANDATORY_UPDATE_PROD_ORIGIN=https://api.vibedev.studio
           DSH_DESKTOP_NPM_REGISTRY=https://registry.npmmirror.com
+          DSH_DESKTOP_MESSAGES=production
           DSH_DESKTOP_WINDOWS_SIGNING=off
           '@ | Set-Content -LiteralPath apps/desktop/.env.windows -Encoding utf8
 
@@ -289,6 +291,8 @@ jobs:
           echo "WORK=$work" >> "$GITHUB_ENV"
           echo "NOTARY_AUTH=$notary_auth" >> "$GITHUB_ENV"
 
+      # DSH_DESKTOP_MESSAGES: 'production' 打开内置「消息」；带消息的 macOS 构建改用含摄像头权限的
+      # macos-entitlements-messages.plist，签名与公证照常（见 RELEASE-CI.md）。
       - name: 写打包设置 .env.macos
         env:
           SIGNING_IDENTITY: ${{ secrets.MACOS_SIGNING_IDENTITY }}
@@ -321,6 +325,7 @@ jobs:
             DSH_DESKTOP_AUTO_UPDATE_ENV: 'production',
             DSH_DESKTOP_MANDATORY_UPDATE_PROD_ORIGIN: 'https://api.vibedev.studio',
             DSH_DESKTOP_NPM_REGISTRY: 'https://registry.npmmirror.com',
+            DSH_DESKTOP_MESSAGES: 'production',
             DSH_DESKTOP_MACOS_SIGNING_IDENTITY: env.SIGNING_IDENTITY,
             DSH_DESKTOP_MACOS_TEAM_ID: env.TEAM_ID,
             CSC_LINK: `${env.WORK}/certificate.p12`,
@@ -451,6 +456,8 @@ jobs:
           echo "WORK=$work" >> "$GITHUB_ENV"
           echo "NOTARY_AUTH=$notary_auth" >> "$GITHUB_ENV"
 
+      # DSH_DESKTOP_MESSAGES: 'production' 打开内置「消息」；带消息的 macOS 构建改用含摄像头权限的
+      # macos-entitlements-messages.plist，签名与公证照常（见 RELEASE-CI.md）。
       - name: 写打包设置 .env.macos
         env:
           SIGNING_IDENTITY: ${{ secrets.MACOS_SIGNING_IDENTITY }}
@@ -483,6 +490,7 @@ jobs:
             DSH_DESKTOP_AUTO_UPDATE_ENV: 'production',
             DSH_DESKTOP_MANDATORY_UPDATE_PROD_ORIGIN: 'https://api.vibedev.studio',
             DSH_DESKTOP_NPM_REGISTRY: 'https://registry.npmmirror.com',
+            DSH_DESKTOP_MESSAGES: 'production',
             DSH_DESKTOP_MACOS_SIGNING_IDENTITY: env.SIGNING_IDENTITY,
             DSH_DESKTOP_MACOS_TEAM_ID: env.TEAM_ID,
             CSC_LINK: `${env.WORK}/certificate.p12`,

@@ -12,15 +12,43 @@ import { messagesOidcCallbackUrl } from '../src/messages-policy.ts'
 const CHECKED_IN = readdirSync(new URL('../config/messages/', import.meta.url)).filter(name => name.endsWith('.json')).map(name => name.slice(0, -5))
 
 /**
- * The Matrix callback the VibeDev account plugin accepts in each build that ships a deployment: the `chatConsent.callbackUrl`
- * of the `dsh-vibedev` row in `@vibedev/dsh-defaults` (packages/vibedev/defaults/cordis.patch.yml), or, while that row sets
- * none, the plugin's default `DEFAULT_CHAT_CONSENT_CALLBACK_URL` (`@vibedev-si/dsh-vibedev` 0.11.0,
- * `src/chat-consent/contract.ts`). A new deployment needs its row here and the matching `chatConsent` in the defaults.
+ * The Matrix callback the VibeDev account plugin must accept in a build that ships each deployment. `production` is what
+ * release builds ship (`.github/workflows/vibedev-release.yml`), so its callback must be the account plugin's effective
+ * default: the `chatConsent.callbackUrl` of the `dsh-vibedev` row in `@vibedev/dsh-defaults`
+ * (packages/vibedev/defaults/cordis.patch.yml), or, while that row sets none, the plugin's own default. `test` is kept for
+ * internal builds until the test chat site is retired; such a build configures the account plugin's
+ * `chatConsent.callbackUrl` with the test callback for native one-time consent, so it is not checked against the defaults.
+ * A new deployment needs its row here.
  */
 const ACCOUNT_PLUGIN_CALLBACKS: Readonly<Record<string, string>> = {
+  production: 'https://matrix.vibedev.studio/_synapse/client/oidc/callback',
   test: 'https://matrix-test.vibedev.studio/_synapse/client/oidc/callback',
 }
-const PLUGIN_DEFAULT_CALLBACK = 'https://matrix-test.vibedev.studio/_synapse/client/oidc/callback'
+/**
+ * `DEFAULT_CHAT_CONSENT_CALLBACK_URL` of `@vibedev-si/dsh-vibedev` (`src/chat-consent/contract.ts`), which the account
+ * plugin's production switch sets to the production homeserver's callback (design/messages-port/production.md, 2026-11-22;
+ * 0.11.0 still defaults to the test callback). Update it with the account plugin version the desktop bundles.
+ */
+const PLUGIN_DEFAULT_CALLBACK = 'https://matrix.vibedev.studio/_synapse/client/oidc/callback'
+
+/** The deployment each release target selects in `.github/workflows/vibedev-release.yml`: Windows, macOS arm64 and x64. */
+function releaseDeployments(): string[] {
+  const workflow = readFileSync(new URL('../../../.github/workflows/vibedev-release.yml', import.meta.url), 'utf8')
+  // Setting lines only: the dotenv heredoc line and the settings object entries, not the comments that name them.
+  return [...workflow.matchAll(/^\s*DSH_DESKTOP_MESSAGES(?:=|: ')([a-z0-9-]+)/gmu)].map(match => match[1]!)
+}
+
+const PRODUCTION = {
+  chatUrl: 'https://chat.vibedev.studio/',
+  homeserverUrl: 'https://matrix.vibedev.studio',
+  idpId: 'oidc-vibedev',
+  accountOrigins: ['https://vibedev.studio', 'https://api.vibedev.studio'],
+  consentPageUrl: 'https://vibedev.studio/vibedev-chat-consent',
+  authorizePath: '/api/v1/vibedev/chat-oidc/authorize',
+  matrixUserIdTemplate: '@vibedev_{sub}:matrix.vibedev.studio',
+  communityRoomAlias: '#vibedev-community:matrix.vibedev.studio',
+  supportPath: '/api/support/room',
+}
 
 const TEST = {
   chatUrl: 'https://chat-test.vibedev.studio/',
@@ -43,6 +71,14 @@ describe('checked-in deployments', () => {
     expect(selected).toEqual(TEST)
     expect(parseMessagesDeployment(selected)).toEqual(TEST)
     expect(JSON.parse(await readFile(new URL('../config/messages/test.json', import.meta.url), 'utf8'))).toEqual(TEST)
+  })
+
+  it('selects the production deployment production.md describes, and it passes the shell parser', async () => {
+    const selected = resolveDesktopMessagesDeployment({ DSH_DESKTOP_MESSAGES: 'production' })
+    expect(selected).toEqual(PRODUCTION)
+    expect(parseMessagesDeployment(selected)).toEqual(PRODUCTION)
+    expect(JSON.parse(await readFile(new URL('../config/messages/production.json', import.meta.url), 'utf8'))).toEqual(PRODUCTION)
+    expect(messagesOidcCallbackUrl(parseMessagesDeployment(selected))).toBe('https://matrix.vibedev.studio/_synapse/client/oidc/callback')
   })
 
   it.each([undefined, '', 'off'])('selects nothing for %j', (value) => {
@@ -86,15 +122,20 @@ describe('checked-in deployments', () => {
     expect(messagesOidcCallbackUrl(deployment)).toBe(ACCOUNT_PLUGIN_CALLBACKS[name])
   })
 
-  it('keeps the account plugin on the callback the table names, as @vibedev/dsh-defaults configures it', () => {
+  it('ships the production deployment from every release target', () => {
+    // Windows `.env.windows` and both macOS `.env.macos` settings objects.
+    expect(releaseDeployments()).toEqual(['production', 'production', 'production'])
+  })
+
+  it('keeps the account plugin default on the callback of the deployment release builds ship', () => {
     type Row = { readonly id?: string; readonly config?: { readonly chatConsent?: { readonly callbackUrl?: string } } }
     const defaults = new URL('../../../packages/vibedev/defaults/cordis.patch.yml', import.meta.url)
     const patch = parse(readFileSync(defaults, 'utf8')) as ReadonlyArray<{ readonly insert?: readonly Row[] }>
     const row = patch.flatMap(operation => operation.insert ?? []).find(entry => entry.id === 'dsh-vibedev')
     expect(row, 'the dsh-vibedev row of @vibedev/dsh-defaults').toBeDefined()
     const effective = row?.config?.chatConsent?.callbackUrl ?? PLUGIN_DEFAULT_CALLBACK
-    // One defaults file serves every build, so every deployment a build can ship must lead to the same callback.
-    expect(new Set(Object.values(ACCOUNT_PLUGIN_CALLBACKS))).toEqual(new Set([effective]))
+    // One defaults file serves every build; release builds ship one deployment, which must lead to that callback.
+    for (const name of new Set(releaseDeployments())) expect(ACCOUNT_PLUGIN_CALLBACKS[name], name).toBe(effective)
   })
 })
 
