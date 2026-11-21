@@ -115,10 +115,11 @@ describe('desktop package-set selection', () => {
 })
 
 describe('locked built-in plugin archives', () => {
-  it('ships the account plugin and Messages, each from its own resources directory', () => {
+  it('ships the account plugin, Messages and the guide, each from its own resources directory', () => {
     expect(BUNDLED_PLUGIN_ARCHIVES).toEqual([
       { name: '@vibedev-si/dsh-vibedev', directory: 'bundled-account' },
       { name: '@vibedev-si/dsh-vibedev-messages', directory: 'bundled-messages' },
+      { name: '@vibedev-si/dsh-vibedev-super', directory: 'bundled-guide' },
     ])
   })
 

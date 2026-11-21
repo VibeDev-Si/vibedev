@@ -70,7 +70,7 @@ describe('VibeDev defaults bundle', () => {
     ])
   })
 
-  it('keeps the DeepSeek account as DeepSeek Harness ships it, makes the VibeDev account plugin the main one and builds in Messages', () => {
+  it('keeps the DeepSeek account as DeepSeek Harness ships it, makes the VibeDev account plugin the main one and builds in Messages and the guide', () => {
     const parsed = loadPatch(resolve(root, 'cordis.patch.yml'))
     // The DeepSeek account and its models are the second account: their rows are left alone.
     expect(targeted(parsed).map(row => row.id)).not.toContain('deepseek-account')
@@ -84,8 +84,10 @@ describe('VibeDev defaults bundle', () => {
       // Messages under its own row id (its settings namespace) without config: the desktop bridge or the plugin's
       // production defaults supply the chat. A row without `disabled` mounts, so it is on until a person turns it off.
       { id: 'vibedev-messages', name: '@vibedev-si/dsh-vibedev-messages' },
+      // The guide under the row id that keeps its progress, with the empty config its own patch sets.
+      { id: 'dsh-vibedev-super', name: '@vibedev-si/dsh-vibedev-super', config: {} },
     ])
-    expect(Object.keys(manifest.dependencies ?? {})).toEqual(['@vibedev-si/dsh-vibedev', '@vibedev-si/dsh-vibedev-messages'])
+    expect(Object.keys(manifest.dependencies ?? {})).toEqual(['@vibedev-si/dsh-vibedev', '@vibedev-si/dsh-vibedev-messages', '@vibedev-si/dsh-vibedev-super'])
   })
 
   it('activates America directly without an obsolete candidate overlay or a shared key', () => {
@@ -98,7 +100,7 @@ describe('VibeDev defaults bundle', () => {
     expect(production).not.toContain('us-candidate.patch')
   })
 
-  it.each(['@vibedev-si/dsh-vibedev', '@vibedev-si/dsh-vibedev-messages'])(
+  it.each(['@vibedev-si/dsh-vibedev', '@vibedev-si/dsh-vibedev-messages', '@vibedev-si/dsh-vibedev-super'])(
     'ships %s with the app at the same exact version, so it shows as built in and is never installed twice',
     (name) => {
       const spec = manifest.dependencies?.[name]
@@ -118,7 +120,7 @@ describe('VibeDev defaults bundle', () => {
     const repository = resolve(root, '../../..')
     const cli = JSON.parse(readFileSync(resolve(repository, 'apps/cli/package.json'), 'utf8')) as Manifest
     const shipped = Object.keys(cli.dependencies ?? {}).filter(name => name.startsWith('@vibedev-si/'))
-    expect(shipped).toEqual(['@vibedev-si/dsh-vibedev', '@vibedev-si/dsh-vibedev-messages'])
+    expect(shipped).toEqual(['@vibedev-si/dsh-vibedev', '@vibedev-si/dsh-vibedev-messages', '@vibedev-si/dsh-vibedev-super'])
     const host = readFileSync(resolve(repository, 'apps/desktop-host/src/index.ts'), 'utf8')
     const names = (list: string | undefined): string[] | undefined => list?.split(',').map(name => name.trim().replace(/^'|'$/g, ''))
     // Every plugin the installation ships is a built-in one: the shipped copy is the floor and it is never switched off.

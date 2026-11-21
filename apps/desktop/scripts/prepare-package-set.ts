@@ -39,6 +39,7 @@ const REPOSITORY_ROOT = resolve(APP_ROOT, '..', '..')
 export const BUNDLED_PLUGIN_ARCHIVES = [
   { name: '@vibedev-si/dsh-vibedev', directory: 'bundled-account' },
   { name: '@vibedev-si/dsh-vibedev-messages', directory: 'bundled-messages' },
+  { name: '@vibedev-si/dsh-vibedev-super', directory: 'bundled-guide' },
 ] as const
 
 const REQUIRED_DEPENDENCY_SECTIONS = ['dependencies', 'peerDependencies'] as const

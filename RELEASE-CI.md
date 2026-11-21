@@ -102,14 +102,14 @@ git push origin desktop-v0.2.1-alpha.2.20261013.3
 
 ### 内置插件必须是 npm 最新版
 
-`prepare` job 会拒绝发版（不建草稿 Release、不打包）：只要 tag 里内置的 VibeDev 插件（账号插件 `@vibedev-si/dsh-vibedev`、消息插件 `@vibedev-si/dsh-vibedev-messages`）有一个不是 npm latest，或在 `apps/cli/package.json`、`packages/vibedev/defaults/package.json`、`packages/vibedev/web-defaults/package.json` 里版本不一致，它就会失败。比 npm latest 新也算失败（npm 上还没有）。打 tag 前先在本地跑 `pnpm --dir apps/desktop run check:bundled-plugins`，每个包一行，全是 `OK` 才行。
+`prepare` job 会拒绝发版（不建草稿 Release、不打包）：只要 tag 里内置的 VibeDev 插件（账号插件 `@vibedev-si/dsh-vibedev`、消息插件 `@vibedev-si/dsh-vibedev-messages`、新手指南 `@vibedev-si/dsh-vibedev-super`）有一个不是 npm latest，或在 `apps/cli/package.json`、`packages/vibedev/defaults/package.json`、`packages/vibedev/web-defaults/package.json` 里版本不一致，它就会失败。比 npm latest 新也算失败（npm 上还没有）。打 tag 前先在本地跑 `pnpm --dir apps/desktop run check:bundled-plugins`，每个包一行，全是 `OK` 才行。
 
 升版本：先把插件发到 npm，再改 pin。
 
 - 写 npm 精确版本（如 `0.3.5`），同时改 `apps/cli/package.json` 和 `packages/vibedev/defaults/package.json`。不要用 `raw.githubusercontent.com` 或 GitHub 归档地址：私有仓库匿名安装会 404，`check:bundled-plugins` 也会拒绝。
-- 把内置目录里的旧 tgz 换成 npm 上这个版本的 tarball：账号插件放 `apps/desktop/resources/bundled-account/`，文件名 `vibedev-si-dsh-vibedev-<版本>.tgz`；消息插件放 `apps/desktop/resources/bundled-messages/`，文件名 `vibedev-si-dsh-vibedev-messages-<版本>.tgz`。每个目录只放一个包，它的 sha512 必须等于 npm 的 `dist.integrity`。三个打包 job 都会对照 pin 和 lockfile 校验它们，所以 Windows 和两个 macOS 安装包带的是同一批文件。
+- 把内置目录里的旧 tgz 换成 npm 上这个版本的 tarball：账号插件放 `apps/desktop/resources/bundled-account/`，文件名 `vibedev-si-dsh-vibedev-<版本>.tgz`；消息插件放 `apps/desktop/resources/bundled-messages/`，文件名 `vibedev-si-dsh-vibedev-messages-<版本>.tgz`；新手指南放 `apps/desktop/resources/bundled-guide/`，文件名 `vibedev-si-dsh-vibedev-super-<版本>.tgz`。每个目录只放一个包，它的 sha512 必须等于 npm 的 `dist.integrity`。三个打包 job 都会对照 pin 和 lockfile 校验它们，所以 Windows 和两个 macOS 安装包带的是同一批文件。
 - 最后跑 `pnpm install --lockfile-only`，确认 `pnpm-lock.yaml` 只改了这个插件的条目，再跑 `pnpm install --frozen-lockfile`。
-- 内置插件不能在插件页关闭或卸载（可以更新到 npm 上更新的版本，或恢复内置版本）。用户不想用「消息」时，在它自己的设置里隐藏悬浮按钮。
+- 内置插件不能在插件页关闭或卸载（可以更新到 npm 上更新的版本，或恢复内置版本）。用户不想用「消息」时，在它自己的设置里隐藏悬浮按钮；新手指南有自己的「首次使用时自动打开指南」开关。
 
 ### 内置消息（正式聊天站）
 

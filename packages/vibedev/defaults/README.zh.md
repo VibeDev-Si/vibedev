@@ -9,7 +9,7 @@ kind: "package-bundle"
 
 ## 概述
 
-本 bundle 在 `dsh-base` 上叠加 VibeDev 身份、停用 DeepSeek 遥测、VibeDev 账号插件、VibeDev 消息以及网关模型和搜索默认项。官方 DeepSeek 账号保留为副账号。
+本 bundle 在 `dsh-base` 上叠加 VibeDev 身份、停用 DeepSeek 遥测、VibeDev 账号插件、VibeDev 消息、VibeDev 新手指南以及网关模型和搜索默认项。官方 DeepSeek 账号保留为副账号。
 
 ## 目录
 
@@ -23,7 +23,7 @@ kind: "package-bundle"
 <a id="configuration-and-ownership"></a>
 ## 配置与职责
 
-行配置以 [cordis.patch.yml](cordis.patch.yml) 为准，可被 profile 和 home 层覆盖；账号插件和 VibeDev 消息使用 npm 精确版本依赖。在 Web 和 Desktop 中，账号插件的 VibeDev 入口显示账户页面。应用不随附 VibeDev 生态，所以入口没有「插件」分区。`vibedev-messages` 行不带配置：构建指定了消息部署时，Desktop 通过桥接把聊天交给插件，其余组合使用插件的默认值，即正式聊天站。
+行配置以 [cordis.patch.yml](cordis.patch.yml) 为准，可被 profile 和 home 层覆盖；账号插件、VibeDev 消息和 VibeDev 新手指南使用 npm 精确版本依赖。在 Web 和 Desktop 中，账号插件的 VibeDev 入口显示账户页面。应用不随附 VibeDev 生态，所以入口没有「插件」分区。`vibedev-messages` 行不带配置：构建指定了消息部署时，Desktop 通过桥接把聊天交给插件，其余组合使用插件的默认值，即正式聊天站。`dsh-vibedev-super` 行与指南包自身插入的行相同，并沿用指南保存进度所用的 id。
 
 正式配置使用 `https://api.vibedev.studio`，禁用开发密钥回退（`apiKeyEnv: ''`），用户登录后再选模型。媒体链接始终使用服务器返回的完整签名 URL，预期存储域为 `https://media.vibedev.studio`。每个 origin 都有独立凭据和媒体状态；历史未标注的登录和任务记录保留但不恢复，升级后需重新登录。候选 overlay 不再随包提供。本地验证不解除服务器503挡板，不发出真实模型或付费媒体请求；见[升级指南](../../../docs/upgrade-guide/v0.2.1-alpha.1/vibedev-gateway/guide.zh.md)。
 

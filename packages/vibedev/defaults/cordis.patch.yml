@@ -76,3 +76,11 @@
     # uses the plugin's defaults, the production chat site.
     - id: vibedev-messages
       name: '@vibedev-si/dsh-vibedev-messages'
+    # The VibeDev guide (新手指南), built in and on by default (user decision,
+    # 2026-11-22): it opens by itself only on a profile's first run and keeps
+    # its progress under its own row id, which predates the scoped package
+    # name, so progress saved by the earlier unscoped package carries over.
+    # The row equals the one the package's own patch inserts.
+    - id: dsh-vibedev-super
+      name: '@vibedev-si/dsh-vibedev-super'
+      config: {}
