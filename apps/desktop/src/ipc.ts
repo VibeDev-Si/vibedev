@@ -104,6 +104,11 @@ export const DESKTOP_MESSAGES_ARGUMENT = '--dsh-desktop-messages'
 export interface DesktopMessagesConfig {
   readonly chatUrl: string
   readonly communityRoomAlias?: string
+  /**
+   * Whether the deployment configures a support endpoint, so that `contactSupport()` can open a support room. This
+   * desktop always reports it; it is optional because desktops before it omit it, which plugins treat as available.
+   */
+  readonly supportAvailable?: boolean
 }
 
 /** VibeDev: `signedIn` is absent while the account state is unknown; an open chat stays open then. */
@@ -131,7 +136,7 @@ export interface DesktopMessagesSupportResult {
  */
 export interface DesktopMessagesBridge {
   readonly version: 2
-  /** @returns the chat site of this build's deployment. */
+  /** @returns the chat site of this build's deployment, and whether it offers a support room. */
   getConfig(): Promise<DesktopMessagesConfig>
   /** @returns the VibeDev account state after a fresh read. */
   getAccountState(): Promise<DesktopMessagesAccountState>

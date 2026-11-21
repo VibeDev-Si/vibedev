@@ -159,10 +159,10 @@ export class DesktopMessagesController {
       .catch((error: unknown) => { console.error('desktop messages: applying an account change failed', error) })
   }
 
-  /** @returns the chat site of the deployment. */
+  /** @returns the chat site of the deployment, and whether it configures the support endpoint `contactSupport()` uses. */
   config(): DesktopMessagesConfig {
-    const { chatUrl, communityRoomAlias } = this.host.deployment
-    return { chatUrl, ...communityRoomAlias === undefined ? {} : { communityRoomAlias } }
+    const { chatUrl, communityRoomAlias, supportPath } = this.host.deployment
+    return { chatUrl, ...communityRoomAlias === undefined ? {} : { communityRoomAlias }, supportAvailable: supportPath !== undefined }
   }
 
   /** @returns the account state after a fresh read; unknown leaves `signedIn` absent. */

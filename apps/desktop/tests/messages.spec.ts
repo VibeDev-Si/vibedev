@@ -127,8 +127,18 @@ describe('account state', () => {
     await expect(f.messages.accountState()).resolves.toEqual({})
   })
 
-  it('reports the deployment chat site', () => {
-    expect(fixture().messages.config()).toEqual({ chatUrl: 'https://chat.example.org/', communityRoomAlias: '#community:example.org' })
+  it('reports the deployment chat site and that it offers a support room', () => {
+    expect(fixture().messages.config())
+      .toEqual({ chatUrl: 'https://chat.example.org/', communityRoomAlias: '#community:example.org', supportAvailable: true })
+  })
+
+  it('reports a deployment without a support endpoint, whose support requests answer unavailable', async () => {
+    const { supportPath: _support, communityRoomAlias: _alias, ...plain } = deployment
+    const f = fixture()
+    const messages = new DesktopMessagesController({ ...f.host, deployment: plain })
+    expect(messages.config()).toEqual({ chatUrl: 'https://chat.example.org/', supportAvailable: false })
+    const { lease } = await messages.acquire(f.owner)
+    await expect(messages.contactSupport(f.owner, lease)).resolves.toEqual({ status: 'unavailable' })
   })
 })
 
