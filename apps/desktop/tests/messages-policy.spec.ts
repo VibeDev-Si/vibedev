@@ -106,6 +106,29 @@ describe('requests', () => {
     }
   })
 
+  it('opens the integrations site and trusted embeds to frames and resources only', () => {
+    const integrations = parseMessagesDeployment({ ...deployment, integrationsOrigin: 'https://integrations.example.org' })
+    const embeds = new Set(['https://player.example.com'])
+    for (const origin of ['https://integrations.example.org', 'https://player.example.com']) {
+      expect(messagesRequestAllowed(integrations, `${origin}/`, 'subFrame', embeds)).toBe(true)
+      expect(messagesRequestAllowed(integrations, `${origin}/api/rooms`, 'other', embeds)).toBe(true)
+      // Never the chat's own document, never a navigation of it, never a credential use.
+      expect(messagesRequestAllowed(integrations, `${origin}/`, 'mainFrame', embeds)).toBe(false)
+      expect(messagesNavigationAllowed(integrations, `${origin}/`, { kind: 'redirect' })).toBe(false)
+      expect(messagesCredentialUse(integrations, `${origin}/api/rooms`)).toBe('none')
+      // Plain HTTP and other ports of the same host stay out.
+      expect(messagesRequestAllowed(integrations, origin.replace('https:', 'http:'), 'subFrame', embeds)).toBe(false)
+      expect(messagesRequestAllowed(integrations, `${origin}:8443/`, 'subFrame', embeds)).toBe(false)
+    }
+    // Without the deployment field or the list entry, both stay out.
+    expect(messagesRequestAllowed(deployment, 'https://integrations.example.org/', 'subFrame')).toBe(false)
+    expect(messagesRequestAllowed(integrations, 'https://player.example.com/', 'subFrame')).toBe(false)
+    // The explanation page is a frame document only.
+    expect(messagesRequestAllowed(deployment, 'vibedev-embed://blocked/?url=x', 'subFrame')).toBe(true)
+    expect(messagesRequestAllowed(deployment, 'vibedev-embed://blocked/?url=x', 'mainFrame')).toBe(false)
+    expect(messagesRequestAllowed(deployment, 'vibedev-embed://blocked/?url=x', 'other')).toBe(false)
+  })
+
   it('verifies tokens sent to the homeserver and the support endpoint and always lets logout through', () => {
     expect(messagesCredentialUse(deployment, `${MATRIX}/_matrix/client/v3/sync`)).toBe('verify')
     expect(messagesCredentialUse(deployment, `${MATRIX}/_matrix/client/v3/logout`)).toBe('logout')

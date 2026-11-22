@@ -24,6 +24,7 @@ import {
 } from './messages-consent.ts'
 import type { MessagesDeployment } from './messages-deployment.ts'
 import { guardMessagesGuest } from './messages-guest.ts'
+import { MESSAGES_GESTURE_INPUT, MessagesGestures, messagesLinkConcern, type MessagesLinkConcern } from './messages-links.ts'
 import { isMessagesChatDocument, isMessagesChatRoute, messagesExternalUrl, messagesNavigationAllowed, messagesPartition } from './messages-policy.ts'
 import type { MessagesSessionGuests } from './messages-session.ts'
 import { MESSAGES_SUPPORT_BUDGET_MS, messagesLogoutScript, messagesSupportOutcome, messagesSupportScript } from './messages-support.ts'
@@ -111,6 +112,8 @@ export class DesktopMessagesController {
   private readonly leases = new Map<DesktopBrowserLeaseId, MessagesLease>()
   private readonly configured = new Set<string>()
   private readonly linkPrompts = new WeakSet<WebContents>()
+  /** The person's latest input in each chat guest; a window the page asks for right after it opens without a question. */
+  private readonly gestures = new MessagesGestures()
   private readonly guards = new GuestGuards()
   private readonly consent: MessagesConsent
   /** Account work runs one task at a time: reservations, data removal, and the release after an account change. */
@@ -231,6 +234,13 @@ export class DesktopMessagesController {
       if (!this.host.sameSession(contents, partition)) continue
       try {
         guardMessagesGuest(this.guards, contents, this.host.deployment)
+        // The person's clicks and keys in the guest: the first click into an unfocused guest reaches only
+        // `before-mouse-event`; keys arrive through `before-input-event`, touch and gestures through `input-event`.
+        const note = (type: string): void => { if (MESSAGES_GESTURE_INPUT.has(type)) this.gestures.note(contents) }
+        contents.on('before-mouse-event', (_event, mouse) => { note(mouse.type) })
+        contents.on('before-input-event', (_event, input) => { note(input.type) })
+        contents.on('input-event', (_event, input) => { note(input.type) })
+        contents.once('destroyed', () => { this.gestures.forget(contents) })
       } catch (error) {
         // A chat guest that could not be guarded is never shown.
         console.error('desktop messages: guarding a chat guest failed', error)
@@ -441,9 +451,17 @@ export class DesktopMessagesController {
   private async openLink(guest: WebContents, url: string, live: () => boolean): Promise<void> {
     const target = messagesExternalUrl(url)
     if (target === undefined || !live()) return
-    // A room, a user or home of this chat opens in the guest; any other address, of this site too, asks first.
+    // A room, a user or home of this chat opens in the guest; any other address, of this site too, opens in the browser.
     if (isMessagesChatRoute(this.host.deployment, target)) {
       void this.guards.shellMethods(guest).loadURL(target).catch(guestNavigationFailed)
+      return
+    }
+    // A link the person just clicked opens at once; a suspicious address, or a window the page asked for by itself,
+    // shows the address first (messages-links.ts).
+    const gesture = this.gestures.take(guest)
+    const concern: MessagesLinkConcern | undefined = messagesLinkConcern(target) ?? (gesture ? undefined : { kind: 'no-gesture' })
+    if (concern === undefined) {
+      await this.host.openExternal(target).catch((error: unknown) => { console.error('desktop messages: opening a link failed', error) })
       return
     }
     // One question per guest at a time: a page cannot queue prompts by opening windows in a loop.
@@ -451,8 +469,12 @@ export class DesktopMessagesController {
     this.linkPrompts.add(guest)
     try {
       const messages = this.host.locale().messages
+      const reason = concern.kind === 'ip-address' ? messages.messagesLinkConcernIpAddress
+        : concern.kind === 'punycode' ? formatDesktopMessage(messages.messagesLinkConcernPunycode, { name: concern.name })
+          : concern.kind === 'port' ? messages.messagesLinkConcernPort
+            : concern.kind === 'long' ? messages.messagesLinkConcernLong : messages.messagesLinkConcernNoGesture
       const choice = await this.host.ask({ title: messages.messagesTitle, message: messages.messagesLinkMessage,
-        detail: target.slice(0, 2048), buttons: [messages.messagesLinkOpen, messages.messagesCancel], cancelId: 1 })
+        detail: `${target.slice(0, 2048)}\n\n${reason}`, buttons: [messages.messagesLinkOpen, messages.messagesCancel], cancelId: 1 })
       if (choice === 0 && live()) await this.host.openExternal(target)
     } catch (error) {
       console.error('desktop messages: opening a link failed', error)

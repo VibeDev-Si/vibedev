@@ -22,6 +22,7 @@ const deployment = parseMessagesDeployment({
   authorizePath: '/api/chat-oidc/authorize',
   matrixUserIdTemplate: '@example_{sub}:example.org',
   supportPath: '/api/support/room',
+  integrationsOrigin: 'https://integrations.example.org',
 })
 const CHAT = 'https://chat.example.org'
 const MATRIX = 'https://matrix.example.org'
@@ -44,6 +45,7 @@ function contents(id: number, url = `${CHAT}/#/home`) {
 
 interface FixtureOptions {
   readonly whoami?: (authorization: string) => Promise<MessagesWhoami>
+  readonly embeds?: readonly string[]
   readonly answers?: number[]
   readonly platform?: NodeJS.Platform
 }
@@ -59,6 +61,7 @@ function fixture(options: FixtureOptions = {}) {
     setDevicePermissionHandler: vi.fn<Session['setDevicePermissionHandler']>(),
     setDisplayMediaRequestHandler: vi.fn<Session['setDisplayMediaRequestHandler']>(),
     on: vi.fn<MessagesPartitionSession['on']>(),
+    protocol: { handle: vi.fn<MessagesPartitionSession['protocol']['handle']>() },
   } satisfies MessagesPartitionSession
   const approved = new Set<number>()
   const guests = { approved: vi.fn((target: WebContents) => approved.has(target.id)), mismatch: vi.fn() }
@@ -74,6 +77,7 @@ function fixture(options: FixtureOptions = {}) {
     systemAccess: vi.fn(async () => true),
     contentsOf: (frame: WebFrameMain) => frames.get(frame),
     contentsById: vi.fn((): WebContents | undefined => undefined),
+    embeds: vi.fn(() => new Set(options.embeds ?? [])),
   } satisfies MessagesSessionHost
   configureMessagesSession(partition, '8451', guests, host)
   const beforeRequest = partition.webRequest.onBeforeRequest.mock.calls[0]![0]
@@ -82,6 +86,7 @@ function fixture(options: FixtureOptions = {}) {
   const check = partition.setPermissionCheckHandler.mock.calls[0]![0]!
   const display = partition.setDisplayMediaRequestHandler.mock.calls[0]![0]!
   const download = partition.on.mock.calls[0]![1]
+  const explanation = partition.protocol.handle.mock.calls[0]!
   const add = (id: number, url?: string) => {
     const created = contents(id, url)
     approved.add(id)
@@ -91,9 +96,12 @@ function fixture(options: FixtureOptions = {}) {
   const send = (details: Partial<SendDetails>) => new Promise<Electron.BeforeSendResponse>((resolve) => {
     beforeSend({ method: 'GET', requestHeaders: {}, ...details } as SendDetails, resolve)
   })
+  const answer = (url: string, resourceType: string) => new Promise<Electron.CallbackResponse>((resolve) => {
+    beforeRequest({ url, resourceType } as Electron.OnBeforeRequestListenerDetails, resolve)
+  })
   const permission = (target: WebContents, name: Parameters<PermissionRequest>[1], details: Parameters<PermissionRequest>[3]) =>
     new Promise<boolean>((resolve) => { request(target, name, resolve, details) })
-  return { partition, guests, host, add, send, permission, beforeRequest, check, display, download, approved }
+  return { partition, guests, host, add, send, answer, permission, beforeRequest, check, display, download, approved, explanation }
 }
 
 describe('requests', () => {
@@ -107,10 +115,35 @@ describe('requests', () => {
       expect(cancel('https://tracker.example.net/x.js', 'script')).resolves.toBe(true),
       expect(cancel('https://account.example.org/login', 'mainFrame')).resolves.toBe(false),
       expect(cancel('https://tracker.example.net/', 'mainFrame')).resolves.toBe(true),
-      // A frame inside the chat never shows an account page, the authorization page included.
-      expect(cancel('https://account.example.org/chat-consent?request=x', 'subFrame')).resolves.toBe(true),
       expect(cancel(`${CHAT}/usercontent/`, 'subFrame')).resolves.toBe(false),
     ])
+  })
+
+  it('shows the explanation page in a frame that asks for another site, an account page included', async () => {
+    const f = fixture()
+    // A frame inside the chat never shows an account page, the authorization page included.
+    expect(await f.answer('https://account.example.org/chat-consent?request=x', 'subFrame')).toEqual({
+      redirectURL: `vibedev-embed://blocked/?url=${encodeURIComponent('https://account.example.org/chat-consent?request=x')}` })
+    expect(await f.answer('https://widget.example.net/app?id=1', 'subFrame')).toEqual({
+      redirectURL: `vibedev-embed://blocked/?url=${encodeURIComponent('https://widget.example.net/app?id=1')}` })
+    expect(await f.answer('vibedev-embed://blocked/?url=x', 'subFrame')).toEqual({ cancel: false })
+    // Only frames get the explanation; anything else from another site is refused.
+    expect(await f.answer('https://widget.example.net/app.js', 'script')).toEqual({ cancel: true })
+    expect(await f.answer('ftp://files.example.net/', 'subFrame')).toEqual({ cancel: true })
+    expect(f.explanation[0]).toBe('vibedev-embed')
+    const page = await f.explanation[1](new Request(`vibedev-embed://blocked/?url=${encodeURIComponent('https://widget.example.net/app?id=1')}`))
+    expect(page.headers.get('content-security-policy')).toContain("default-src 'none'")
+    expect(await page.text()).toContain('href="https://widget.example.net/app?id=1" target="_blank" rel="noopener noreferrer"')
+  })
+
+  it('admits the integrations site and the trusted embed origins as frames and resources, never as the chat document', async () => {
+    const f = fixture({ embeds: ['https://player.example.com'] })
+    for (const origin of ['https://integrations.example.org', 'https://player.example.com']) {
+      expect(await f.answer(`${origin}/`, 'subFrame')).toEqual({ cancel: false })
+      expect(await f.answer(`${origin}/api/session`, 'xhr')).toEqual({ cancel: false })
+      expect(await f.answer(`${origin}/`, 'mainFrame')).toEqual({ cancel: true })
+    }
+    expect(await f.answer('https://other.example.com/', 'subFrame')).toHaveProperty('redirectURL')
   })
 
   it('refuses a request whose verification failed instead of leaving it waiting', async () => {
@@ -207,6 +240,17 @@ describe('media permissions', () => {
     await expect(f.permission(guest, 'media', media(['audio'], 'https://account.example.org/login'))).resolves.toBe(false)
     await expect(f.permission(contents(2).guest, 'media', media(['audio']))).resolves.toBe(false)
     await expect(f.permission(guest, 'media', { isMainFrame: true, requestingUrl: `${CHAT}/` })).resolves.toBe(false)
+    expect(f.host.ask).not.toHaveBeenCalled()
+  })
+
+  it('gives the integrations site and trusted embeds no device, clipboard or other permission', async () => {
+    const f = fixture({ answers: [0, 0, 0], embeds: ['https://player.example.com'] })
+    const { guest } = f.add(1)
+    for (const origin of ['https://integrations.example.org', 'https://player.example.com']) {
+      await expect(f.permission(guest, 'media', { ...media(['audio', 'video'], `${origin}/`), isMainFrame: false })).resolves.toBe(false)
+      await expect(f.permission(guest, 'clipboard-sanitized-write', { isMainFrame: false, requestingUrl: `${origin}/` })).resolves.toBe(false)
+      expect(f.check(guest, 'media', origin, { isMainFrame: false, requestingUrl: `${origin}/` })).toBe(false)
+    }
     expect(f.host.ask).not.toHaveBeenCalled()
   })
 

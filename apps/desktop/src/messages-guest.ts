@@ -74,12 +74,15 @@ const PERMITTED_HISTORY: Partial<Record<keyof typeof ELECTRON_WEBVIEW_HISTORY_ME
 /** Events that carry the person's selection, Element's log, its link hovers or its icons. */
 export const MESSAGES_GUEST_WITHHELD = ['context-menu', 'console-message', 'found-in-page', 'update-target-url', 'page-favicon-updated'] as const
 
-/** A parameter whose value signs in: Synapse's single sign-on login token, or a Matrix access token. */
-const SECRET_PARAMETER = /([?&#](?:loginToken|access_token)=)[^&#\s"'<>]*/giu
+/**
+ * A parameter whose value signs in: Synapse's single sign-on login token, a Matrix access token, or the token Element
+ * hands an integration manager.
+ */
+const SECRET_PARAMETER = /([?&#](?:loginToken|access_token|scalar_token)=)[^&#\s"'<>]*/giu
 
 /**
  * @param text - a URL, title or other string a chat guest reports.
- * @returns the text with the values of `loginToken` and `access_token` parameters removed.
+ * @returns the text with the values of `loginToken`, `access_token` and `scalar_token` parameters removed.
  */
 export function redactMessagesSecrets(text: string): string {
   return text.replace(SECRET_PARAMETER, '$1')

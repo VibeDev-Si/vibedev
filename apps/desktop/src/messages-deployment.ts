@@ -32,10 +32,16 @@ export interface MessagesDeployment {
   readonly communityRoomAlias?: string
   /** Support endpoint path on the chat origin; absent when the deployment offers no support room. */
   readonly supportPath?: string
+  /**
+   * VibeDev's own integrations site (the integration center), for example `https://integrations.vibedev.studio`. Its
+   * documents may load as frames inside the chat and its resources may be requested; it never becomes the chat's main
+   * document, receives no device permission and none of the chat's credentials. Absent: no such site.
+   */
+  readonly integrationsOrigin?: string
 }
 
 const FIELDS = new Set(['chatUrl', 'homeserverUrl', 'idpId', 'accountOrigins', 'consentPageUrl', 'authorizePath',
-  'matrixUserIdTemplate', 'communityRoomAlias', 'supportPath'])
+  'matrixUserIdTemplate', 'communityRoomAlias', 'supportPath', 'integrationsOrigin'])
 const PATH = /^(?:\/[A-Za-z0-9._~-]+)+$/u
 const IDP = /^[A-Za-z0-9._~-]{1,255}$/u
 const USER_ID_TEMPLATE = /^@([a-z0-9._=/+-]*)\{sub\}([a-z0-9._=/+-]*):([A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*(?::[0-9]{1,5})?)$/u
@@ -111,11 +117,18 @@ export function parseMessagesDeployment(value: unknown): MessagesDeployment {
   if (communityRoomAlias !== undefined && !ROOM_ALIAS.test(communityRoomAlias)) fail('communityRoomAlias', 'must be a Matrix room alias')
   const supportPath = optionalText(record, 'supportPath')
   if (supportPath !== undefined && !PATH.test(supportPath)) fail('supportPath', 'must be an absolute path without query or fragment')
+  const integrations = optionalText(record, 'integrationsOrigin')
+  const integrationsOrigin = integrations === undefined ? undefined : origin('integrationsOrigin', integrations)
+  if (integrationsOrigin !== undefined
+    && [chatOrigin, homeserverUrl, ...accountOrigins].includes(integrationsOrigin)) {
+    fail('integrationsOrigin', 'must not be the chat, homeserver or an account origin')
+  }
   return Object.freeze({
     chatUrl, homeserverUrl, idpId, accountOrigins: Object.freeze(accountOrigins), consentPageUrl, authorizePath,
     matrixUserIdTemplate,
     ...communityRoomAlias === undefined ? {} : { communityRoomAlias },
     ...supportPath === undefined ? {} : { supportPath },
+    ...integrationsOrigin === undefined ? {} : { integrationsOrigin },
   })
 }
 

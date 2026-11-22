@@ -81,7 +81,8 @@ import { importDshSessions } from './vibedev-dsh-import.ts'
 import { MESSAGES_DEPLOYMENT_ENV, selectMessagesDeployment } from './messages-deployment.ts'
 import { DesktopMessagesController, installDesktopMessagesIpc } from './messages.ts'
 import type { MessagesDialogOptions } from './messages-consent.ts'
-import { messagesPartitionOfDirectory } from './messages-policy.ts'
+import { MESSAGES_EMBED_SCHEME, messagesPartitionOfDirectory } from './messages-policy.ts'
+import { MessagesEmbedList } from './messages-embeds.ts'
 import { clearMessagesPartition, configureMessagesSession, messagesWhoami } from './messages-session.ts'
 
 // VibeDev fork: the Harness home defaults to ~/.vibedev-app, so this app never
@@ -235,6 +236,12 @@ protocol.registerSchemesAsPrivileged([{
     stream: true,
     codeCache: true,
   },
+}, {
+  // VibeDev: the page a blocked frame inside the chat shows (messages-embeds.ts); served in Messages partitions only.
+  // Element's `frame-src *` matches network schemes alone, so the page bypasses the chat's CSP to load in the frame; it
+  // keeps its own policy, which allows no script.
+  scheme: MESSAGES_EMBED_SCHEME,
+  privileges: { standard: true, secure: true, bypassCSP: true },
 }])
 
 interface RuntimeResources {
@@ -573,6 +580,18 @@ async function main(): Promise<void> {
   const messagesController = messagesDeployment === undefined ? undefined : (() => {
     const deployment = messagesDeployment
     const verification = session.fromPartition('dsh-messages-verification', { cache: false })
+    // The trusted embed origins the chat site lists, kept in userData for the next start (messages-embeds.ts).
+    const embedCache = join(app.getPath('userData'), 'messages-embed-origins.json')
+    const embedList = new MessagesEmbedList({
+      deployment,
+      fetch: (url, init) => verification.fetch(url, init),
+      readCache: async () => await readFile(embedCache, 'utf8').catch((error: unknown) => {
+        if (error instanceof Error && 'code' in error && error.code === 'ENOENT') return undefined
+        throw error
+      }),
+      writeCache: text => writeFile(embedCache, text, { mode: 0o600 }),
+    })
+    void embedList.start().catch((error: unknown) => { console.warn('desktop messages: the trusted embed list did not start', error) })
     // Ordinary dialogs: a mandatory update closes an open one and refuses new ones. Nobody answered such a dialog, one
     // the main window cannot show or lost, or one another shell prompt replaced (that prompt is then the open one), so
     // the caller learns undefined rather than a cancel.
@@ -614,6 +633,7 @@ async function main(): Promise<void> {
           systemAccess: media => systemPreferences.askForMediaAccess(media),
           contentsOf: frame => electronWebContents.fromFrame(frame),
           contentsById: id => electronWebContents.fromId(id),
+          embeds: () => embedList.origins(),
         })
       },
       sameSession: (contents, partition) => contents.session === session.fromPartition(partition),
