@@ -8,12 +8,15 @@ import type { Session, WebContents, WebFrameMain } from 'electron'
 import { formatDesktopMessage, type DesktopLocale } from './locale.ts'
 import type { MessagesDialog } from './messages-consent.ts'
 import type { MessagesDeployment } from './messages-deployment.ts'
+import { messagesEmbedExplanation, messagesEmbedExplanationUrl } from './messages-embeds.ts'
 import {
   isMessagesChatDocument,
+  MESSAGES_EMBED_SCHEME,
   messagesCredentialUse,
   messagesMatrixUserId,
   messagesRequestAllowed,
   messagesWorkerRequest,
+  type MessagesEmbedOrigins,
 } from './messages-policy.ts'
 
 /** Answer of the homeserver's `whoami` for one access token. */
@@ -43,6 +46,8 @@ export interface MessagesSessionHost {
   contentsOf(frame: WebFrameMain): WebContents | undefined
   /** @param id - a request's WebContents id. @returns that WebContents. */
   contentsById(id: number): WebContents | undefined
+  /** @returns the trusted embed origins now in force (messages-embeds.ts). */
+  embeds(): MessagesEmbedOrigins
 }
 
 /** The parts of a partition's session that this module configures. */
@@ -57,6 +62,8 @@ export interface MessagesPartitionSession extends Pick<Session, 'setPermissionRe
   }
   /** Downloads started by the partition's documents. */
   on(event: 'will-download', listener: (event: Electron.Event, item: Electron.DownloadItem, webContents: WebContents) => void): unknown
+  /** The partition's own schemes: the page a blocked frame shows. */
+  readonly protocol: Pick<Electron.Protocol, 'handle'>
 }
 
 /** Screens the picker's first step offers. */
@@ -163,7 +170,15 @@ export function configureMessagesSession(
 
   partition.webRequest.onBeforeRequest((details, proceed) => {
     const kind = details.resourceType === 'mainFrame' || details.resourceType === 'subFrame' ? details.resourceType : 'other'
-    proceed({ cancel: !messagesRequestAllowed(deployment, details.url, kind) })
+    if (messagesRequestAllowed(deployment, details.url, kind, host.embeds())) { proceed({ cancel: false }); return }
+    // A frame that asks for another site shows the shell's explanation, with a link to open the site in the browser.
+    const web = /^https?:/iu.test(details.url)
+    proceed(kind === 'subFrame' && web ? { redirectURL: messagesEmbedExplanationUrl(details.url) } : { cancel: true })
+  })
+  partition.protocol.handle(MESSAGES_EMBED_SCHEME, (request) => {
+    const messages = host.locale().messages
+    return messagesEmbedExplanation(request.url, { lang: host.locale().id, title: messages.messagesEmbedBlockedTitle,
+      detail: messages.messagesEmbedBlockedDetail, open: messages.messagesEmbedBlockedOpen })
   })
 
   // Only the latest token is remembered, by digest; a match or mismatch is final for it, other answers are asked again.
@@ -326,7 +341,7 @@ export function configureMessagesSession(
 
   partition.on('will-download', (event, item, contents) => {
     if (!guests.approved(contents) || !isMessagesChatDocument(deployment, contents.getURL())
-      || !messagesRequestAllowed(deployment, item.getURL(), 'other')) {
+      || !messagesRequestAllowed(deployment, item.getURL(), 'other', host.embeds())) {
       event.preventDefault()
       return
     }

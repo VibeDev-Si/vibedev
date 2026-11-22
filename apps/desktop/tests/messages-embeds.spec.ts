@@ -1,0 +1,163 @@
+/** Trusted embed origins read from the chat site, and the page a blocked frame shows. */
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { parseMessagesDeployment } from '../src/messages-deployment.ts'
+import {
+  MESSAGES_EMBED_LIST_MAX_BYTES,
+  MESSAGES_EMBED_LIST_MAX_ORIGINS,
+  MESSAGES_EMBED_LIST_PATH,
+  MessagesEmbedList,
+  messagesEmbedExplanation,
+  messagesEmbedExplanationUrl,
+  parseMessagesEmbedList,
+} from '../src/messages-embeds.ts'
+
+const deployment = parseMessagesDeployment({
+  chatUrl: 'https://chat.example.org/',
+  homeserverUrl: 'https://matrix.example.org',
+  idpId: 'oidc-example',
+  accountOrigins: ['https://account.example.org'],
+  consentPageUrl: 'https://account.example.org/chat-consent',
+  authorizePath: '/api/chat-oidc/authorize',
+  matrixUserIdTemplate: '@example_{sub}:example.org',
+  integrationsOrigin: 'https://integrations.example.org',
+})
+
+afterEach(() => { vi.restoreAllMocks() })
+
+describe('list validation', () => {
+  it('accepts HTTPS origins written exactly as origins, Punycode included', () => {
+    expect(parseMessagesEmbedList(deployment, { version: 1, origins: [] })).toEqual([])
+    expect(parseMessagesEmbedList(deployment, { version: 1, origins: ['https://player.example.com', 'https://xn--bcher-kva.example'] }))
+      .toEqual(['https://player.example.com', 'https://xn--bcher-kva.example'])
+  })
+
+  it.each([
+    ['a non-object', [], /JSON object/u],
+    ['an unknown field', { version: 1, origins: [], comment: 'x' }, /unknown field comment/u],
+    ['another version', { version: 2, origins: [] }, /version must be 1/u],
+    ['origins that are not an array', { version: 1, origins: 'https://player.example.com' }, /origins must be an array/u],
+    ['too many origins', { version: 1, origins: Array.from({ length: MESSAGES_EMBED_LIST_MAX_ORIGINS + 1 }, (_, i) => `https://e${String(i)}.example.com`) }, /at most/u],
+    ['a plain HTTP origin', { version: 1, origins: ['http://player.example.com'] }, /not an HTTPS origin/u],
+    ['a trailing slash', { version: 1, origins: ['https://player.example.com/'] }, /not an HTTPS origin/u],
+    ['a path', { version: 1, origins: ['https://player.example.com/embed'] }, /not an HTTPS origin/u],
+    ['upper case', { version: 1, origins: ['https://Player.example.com'] }, /not an HTTPS origin/u],
+    ['a port', { version: 1, origins: ['https://player.example.com:8443'] }, /not an HTTPS origin/u],
+    ['credentials', { version: 1, origins: ['https://user@player.example.com'] }, /not an HTTPS origin/u],
+    ['an IPv4 address', { version: 1, origins: ['https://203.0.113.7'] }, /not an HTTPS origin/u],
+    ['an IPv6 address', { version: 1, origins: ['https://[2001:db8::1]'] }, /not an HTTPS origin/u],
+    ['Unicode instead of Punycode', { version: 1, origins: ['https://bücher.example'] }, /not an HTTPS origin/u],
+    ['a non-string', { version: 1, origins: [42] }, /HTTPS origin/u],
+    ['the chat origin', { version: 1, origins: ['https://chat.example.org'] }, /chat, homeserver, integrations or an account origin/u],
+    ['the homeserver', { version: 1, origins: ['https://matrix.example.org'] }, /chat, homeserver, integrations or an account origin/u],
+    ['an account origin', { version: 1, origins: ['https://account.example.org'] }, /chat, homeserver, integrations or an account origin/u],
+    ['the integrations site', { version: 1, origins: ['https://integrations.example.org'] }, /chat, homeserver, integrations or an account origin/u],
+    ['a repeated origin', { version: 1, origins: ['https://player.example.com', 'https://player.example.com'] }, /listed twice/u],
+  ])('refuses the whole list for %s', (_name, value, message) => {
+    expect(() => parseMessagesEmbedList(deployment, value)).toThrow(message)
+  })
+})
+
+describe('reading the list', () => {
+  const json = (body: string, init: ResponseInit = {}) => new Response(body, { status: 200, headers: { 'content-type': 'application/json' }, ...init })
+
+  function fixture(cached?: string) {
+    const files: { cache: string | undefined } = { cache: cached }
+    const host = {
+      deployment,
+      fetch: vi.fn(async (_url: string, _init: RequestInit) => json('{"version":1,"origins":["https://player.example.com"]}')),
+      readCache: vi.fn(async () => files.cache),
+      writeCache: vi.fn(async (text: string) => { files.cache = text }),
+    }
+    vi.spyOn(console, 'warn').mockImplementation(() => undefined)
+    return { host, files, list: new MessagesEmbedList(host) }
+  }
+
+  it('reads the chat site\'s list without cookies, cache or redirects, and keeps it for the next start', async () => {
+    const f = fixture()
+    expect(await f.list.refresh()).toBe('updated')
+    expect([...f.list.origins()]).toEqual(['https://player.example.com'])
+    const [url, init] = f.host.fetch.mock.calls[0]!
+    expect(url).toBe(`https://chat.example.org${MESSAGES_EMBED_LIST_PATH}`)
+    expect(init).toEqual(expect.objectContaining({ redirect: 'error', credentials: 'omit', cache: 'no-store' }))
+    expect(await f.list.refresh()).toBe('kept')
+    const next = new MessagesEmbedList({ ...f.host, fetch: vi.fn(async () => { throw new Error('offline') }) })
+    await next.start()
+    next.stop()
+    expect([...next.origins()]).toEqual(['https://player.example.com'])
+  })
+
+  it('keeps the origins in force for invalid lists, unexpected answers and network failures', async () => {
+    const f = fixture()
+    await f.list.refresh()
+    for (const answer of [
+      json('{"version":1,"origins":["http://player.example.com"]}'),
+      json('not json'),
+      json('{"version":1,"origins":[]}', { headers: { 'content-type': 'text/plain' } }),
+      json('{"version":1,"origins":[]}', { status: 500 }),
+      json(`{"version":1,"origins":[],"x":"${'a'.repeat(MESSAGES_EMBED_LIST_MAX_BYTES)}"}`),
+    ]) {
+      f.host.fetch.mockResolvedValueOnce(answer)
+      expect(await f.list.refresh()).toBe('kept')
+    }
+    f.host.fetch.mockRejectedValueOnce(new Error('offline'))
+    expect(await f.list.refresh()).toBe('kept')
+    expect([...f.list.origins()]).toEqual(['https://player.example.com'])
+  })
+
+  it('empties the list when the chat site has none', async () => {
+    const f = fixture()
+    await f.list.refresh()
+    f.host.fetch.mockResolvedValueOnce(new Response('missing', { status: 404 }))
+    expect(await f.list.refresh()).toBe('emptied')
+    expect(f.list.origins().size).toBe(0)
+    expect(JSON.parse(f.files.cache!)).toEqual({ chatUrl: 'https://chat.example.org/', list: { version: 1, origins: [] } })
+  })
+
+  it('ignores a cached list of another chat site or one that no longer validates', async () => {
+    for (const cached of [
+      JSON.stringify({ chatUrl: 'https://chat-test.example.org/', list: { version: 1, origins: ['https://player.example.com'] } }),
+      JSON.stringify({ chatUrl: 'https://chat.example.org/', list: { version: 1, origins: ['https://account.example.org'] } }),
+      '{',
+    ]) {
+      const f = fixture(cached)
+      f.host.fetch.mockRejectedValue(new Error('offline'))
+      await f.list.start()
+      f.list.stop()
+      expect(f.list.origins().size).toBe(0)
+    }
+  })
+})
+
+describe('explanation page', () => {
+  const text = { lang: 'zh-CN', title: '此内容需要在浏览器中打开', detail: 'VibeDev 不在聊天中显示来自 {site} 的内容。', open: '在浏览器中打开' }
+
+  it('links to the blocked HTTP(S) address in a page without script', async () => {
+    const blocked = 'https://widget.example.net/app?a=1&b="2"'
+    const url = messagesEmbedExplanationUrl(blocked)
+    expect(url).toBe(`vibedev-embed://blocked/?url=${encodeURIComponent(blocked)}`)
+    const page = messagesEmbedExplanation(url, text)
+    expect(page.status).toBe(200)
+    expect(page.headers.get('content-security-policy')).toBe("default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'")
+    const html = await page.text()
+    expect(html).not.toMatch(/<script/iu)
+    expect(html).toContain('<h1>此内容需要在浏览器中打开</h1>')
+    expect(html).toContain('<span class="site">https://widget.example.net</span>')
+    expect(html).toContain('href="https://widget.example.net/app?a=1&amp;b=%222%22" target="_blank" rel="noopener noreferrer">在浏览器中打开</a>')
+  })
+
+  it('never carries a sign-in token to the browser', () => {
+    const blocked = 'https://manager.example.net/?scalar_token=s3cr3t&room_id=!r:example.org#access_token=t0k3n'
+    const link = new URL(decodeURIComponent(new URL(messagesEmbedExplanationUrl(blocked)).searchParams.get('url') ?? ''))
+    expect(link.searchParams.get('scalar_token')).toBe('')
+    expect(link.href).not.toMatch(/s3cr3t|t0k3n/u)
+    expect(link.searchParams.get('room_id')).toBe('!r:example.org')
+  })
+
+  it('offers no link for addresses that are not HTTP(S), and answers nothing for other pages', async () => {
+    for (const blocked of ['javascript:alert(1)', 'https://user:pass@widget.example.net/', `https://e.example.net/${'a'.repeat(3000)}`]) {
+      const html = await messagesEmbedExplanation(`vibedev-embed://blocked/?url=${encodeURIComponent(blocked)}`, text).text()
+      expect(html).not.toContain('<a ')
+    }
+    expect(messagesEmbedExplanation('vibedev-embed://other/', text).status).toBe(404)
+  })
+})

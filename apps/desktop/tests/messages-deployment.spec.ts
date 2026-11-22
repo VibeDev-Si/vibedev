@@ -58,6 +58,8 @@ const PRODUCTION = {
   matrixUserIdTemplate: '@vibedev_{sub}:matrix.vibedev.studio',
   communityRoomAlias: '#vibedev-community:matrix.vibedev.studio',
   supportPath: '/api/support/room',
+  // Release order: a desktop that admits this origin ships before Element's configuration points at it.
+  integrationsOrigin: 'https://integrations.vibedev.studio',
 }
 
 const TEST = {
@@ -155,6 +157,8 @@ describe('deployment validation', () => {
   it('keeps exactly the documented fields and allows the optional ones to be absent', () => {
     const { communityRoomAlias: _alias, supportPath: _support, ...required } = TEST
     expect(parseMessagesDeployment(required)).toEqual(required)
+    const integrations = { ...TEST, integrationsOrigin: 'https://integrations-test.vibedev.studio' }
+    expect(parseMessagesDeployment(integrations)).toEqual(integrations)
     expect(Object.isFrozen(parseMessagesDeployment(TEST))).toBe(true)
   })
 
@@ -182,6 +186,11 @@ describe('deployment validation', () => {
     ['a room id as the community alias', { ...TEST, communityRoomAlias: '!room:matrix-test.vibedev.studio' }, /communityRoomAlias must be a Matrix room alias/u],
     ['a support path with a query', { ...TEST, supportPath: '/api/support/room?x=1' }, /supportPath must be an absolute path/u],
     ['whitespace in a field', { ...TEST, authorizePath: '/api/v1/ authorize' }, /without whitespace/u],
+    ['an integrations site over HTTP', { ...TEST, integrationsOrigin: 'http://integrations.vibedev.studio' }, /integrationsOrigin must be an HTTPS URL/u],
+    ['an integrations site with a path', { ...TEST, integrationsOrigin: 'https://integrations.vibedev.studio/api' }, /integrationsOrigin must hold origins/u],
+    ['the chat site as the integrations site', { ...TEST, integrationsOrigin: 'https://chat-test.vibedev.studio' }, /integrationsOrigin must not be the chat/u],
+    ['the homeserver as the integrations site', { ...TEST, integrationsOrigin: 'https://matrix-test.vibedev.studio' }, /integrationsOrigin must not be the chat/u],
+    ['an account origin as the integrations site', { ...TEST, integrationsOrigin: 'https://api.vibedev.studio' }, /integrationsOrigin must not be the chat/u],
   ])('refuses %s', (_name, value, message) => {
     expect(() => parseMessagesDeployment(value)).toThrow(message)
   })

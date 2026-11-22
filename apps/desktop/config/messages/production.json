@@ -7,5 +7,6 @@
   "authorizePath": "/api/v1/vibedev/chat-oidc/authorize",
   "matrixUserIdTemplate": "@vibedev_{sub}:matrix.vibedev.studio",
   "communityRoomAlias": "#vibedev-community:matrix.vibedev.studio",
-  "supportPath": "/api/support/room"
+  "supportPath": "/api/support/room",
+  "integrationsOrigin": "https://integrations.vibedev.studio"
 }

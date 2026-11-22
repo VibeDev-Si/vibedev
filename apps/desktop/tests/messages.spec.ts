@@ -29,7 +29,16 @@ const SIGNED_IN: VibeDevIdentity = { kind: 'signed-in', subject: '8451', name: '
 afterEach(() => { vi.useRealTimers() })
 
 function webContents(id: number, url = `${CHAT}/#/home`) {
+  const listeners = new Map<string, Array<(...args: unknown[]) => void>>()
   return {
+    // Electron's on() and once() return the WebContents; unknown keeps the fake convertible to one.
+    on: vi.fn((name: string, listener: (...args: unknown[]) => void): unknown => {
+      listeners.set(name, [...listeners.get(name) ?? [], listener])
+      return undefined
+    }),
+    once: vi.fn((_name: string, _listener: (...args: unknown[]) => void): unknown => undefined),
+    /** @param event - an Electron input event of the guest. @param type - the input's type. */
+    input: (event: string, type: string) => { for (const listener of listeners.get(event) ?? []) listener({}, { type }) },
     id, isDestroyed: () => false, getURL: vi.fn(() => url), getTitle: vi.fn(() => 'Element'), send: vi.fn(),
     getType: (): ReturnType<WebContents['getType']> => 'webview',
     executeJavaScript: vi.fn(async (_code: string): Promise<unknown> => ({ status: 'pending' })),
@@ -332,9 +341,9 @@ describe('account work runs one task at a time', () => {
 
 describe('guest policy', () => {
   async function policy(f: ReturnType<typeof fixture>) {
-    const { lease } = await f.messages.acquire(f.owner)
+    const { lease, partition } = await f.messages.acquire(f.owner)
     const guest = f.attach(lease)
-    return { lease, guest, decide: f.guests.reserve.mock.calls[0]![2] }
+    return { lease, partition, guest, decide: f.guests.reserve.mock.calls[0]![2] }
   }
 
   it('follows the navigation rules and takes the authorization page over', async () => {
@@ -349,24 +358,35 @@ describe('guest policy', () => {
     expect(f.host.consentAvailable).toHaveBeenCalledOnce()
   })
 
-  it('opens outside links in the system browser after confirmation, one question at a time', async () => {
+  it('opens a link the person just clicked at once and asks first for other windows, one question at a time', async () => {
     const f = fixture(SIGNED_IN, [0, 1])
-    const { guest, decide } = await policy(f)
-    const target = guest as Partial<WebContents> as WebContents
+    const { guest, partition, decide } = await policy(f)
+    const { loadURL } = guest
+    f.sessions.set(guest, partition)
+    f.messages.adopt(asContents(guest))
+    const target = asContents(guest)
+    guest.input('before-mouse-event', 'mouseUp')
+    decide.open(target, 'https://docs.example.net/clicked')
+    await vi.waitFor(() => { expect(f.host.openExternal).toHaveBeenCalledExactlyOnceWith('https://docs.example.net/clicked') })
+    expect(f.host.ask).not.toHaveBeenCalled()
+    // The click is used up: windows the page asks for afterwards show their address first, one question at a time.
     decide.open(target, 'https://docs.example.net/guide')
     decide.open(target, 'https://docs.example.net/other')
-    await vi.waitFor(() => { expect(f.host.openExternal).toHaveBeenCalledExactlyOnceWith('https://docs.example.net/guide') })
+    await vi.waitFor(() => { expect(f.host.openExternal).toHaveBeenCalledTimes(2) })
+    expect(f.host.openExternal).toHaveBeenLastCalledWith('https://docs.example.net/guide')
     expect(f.host.ask).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ message: 'Open this link in your browser?',
-      detail: 'https://docs.example.net/guide', buttons: ['Open in browser', 'Cancel'] }))
-    decide.open(target, 'https://docs.example.net/declined')
+      detail: 'https://docs.example.net/guide\n\nThe chat opened this link without your click.', buttons: ['Open in browser', 'Cancel'] }))
+    // A suspicious address asks even right after a click.
+    guest.input('before-input-event', 'keyDown')
+    decide.open(target, 'https://203.0.113.7/login')
     await vi.waitFor(() => { expect(f.host.ask).toHaveBeenCalledTimes(2) })
-    expect(f.host.openExternal).toHaveBeenCalledOnce()
+    expect(f.host.ask.mock.calls[1]![0].detail).toBe('https://203.0.113.7/login\n\nThis link points to an IP address instead of a site name.')
+    expect(f.host.openExternal).toHaveBeenCalledTimes(2)
     decide.open(target, `${CHAT}/#/room/!a:example.org`)
     decide.open(target, 'javascript:alert(1)')
-    await vi.waitFor(() => { expect(guest.loadURL).toHaveBeenCalledExactlyOnceWith(`${CHAT}/#/room/!a:example.org`) })
+    await vi.waitFor(() => { expect(loadURL).toHaveBeenCalledExactlyOnceWith(`${CHAT}/#/room/!a:example.org`) })
     expect(f.host.ask).toHaveBeenCalledTimes(2)
-  })
-})
+  })})
 
 describe('support room', () => {
   it('opens the room the support endpoint names', async () => {

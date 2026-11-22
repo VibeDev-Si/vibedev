@@ -151,15 +151,30 @@ export function messagesNavigationAllowed(deployment: MessagesDeployment, target
 export type MessagesRequestKind = 'mainFrame' | 'subFrame' | 'other'
 
 /**
+ * VibeDev: scheme of the page a blocked frame shows instead of the site it asked for (messages-embeds.ts). The shell
+ * serves it in Messages partitions only; it runs no script and shows no content of the blocked site.
+ */
+export const MESSAGES_EMBED_SCHEME = 'vibedev-embed'
+
+/** Origins a frame inside the chat may show besides the chat, the homeserver and the integrations site. */
+export type MessagesEmbedOrigins = ReadonlySet<string>
+
+const NO_EMBEDS: MessagesEmbedOrigins = new Set()
+
+/**
  * Requests of the Messages partition: documents follow the navigation rules (a redirect may land on any of them);
- * frames show only chat and homeserver documents, so a page inside the chat never shows an account page; other
- * requests stay on the chat, homeserver and account origins.
+ * frames show only chat, homeserver and integrations documents, documents of the trusted embed origins the chat site
+ * lists (messages-embeds.ts) and the shell's page for a blocked frame, so a page inside the chat never shows an account
+ * page; other requests stay on the chat, homeserver, integrations, trusted embed and account origins. No frame or
+ * resource rule ever admits a main document: the chat's main frame stays on the chat site.
  * @param deployment - Validated deployment.
  * @param value - Request URL.
  * @param kind - What the request loads.
+ * @param embeds - Trusted embed origins, each an HTTPS origin; empty when the chat site lists none.
  * @returns Whether the request may be sent.
  */
-export function messagesRequestAllowed(deployment: MessagesDeployment, value: string, kind: MessagesRequestKind): boolean {
+export function messagesRequestAllowed(deployment: MessagesDeployment, value: string, kind: MessagesRequestKind,
+  embeds: MessagesEmbedOrigins = NO_EMBEDS): boolean {
   const url = parsed(value)
   if (url === undefined) return false
   if (kind === 'mainFrame') {
@@ -168,8 +183,10 @@ export function messagesRequestAllowed(deployment: MessagesDeployment, value: st
   }
   if (url.protocol === 'https:' || url.protocol === 'blob:') {
     if (url.origin === chatOrigin(deployment) || url.origin === deployment.homeserverUrl) return true
+    if (url.origin === deployment.integrationsOrigin || embeds.has(url.origin)) return true
     return kind === 'other' && deployment.accountOrigins.includes(url.origin)
   }
+  if (kind === 'subFrame' && url.protocol === `${MESSAGES_EMBED_SCHEME}:`) return true
   return url.protocol === 'data:' || value === 'about:blank'
 }
 
