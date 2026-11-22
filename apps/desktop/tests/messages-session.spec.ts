@@ -62,6 +62,9 @@ function fixture(options: FixtureOptions = {}) {
     setDisplayMediaRequestHandler: vi.fn<Session['setDisplayMediaRequestHandler']>(),
     on: vi.fn<MessagesPartitionSession['on']>(),
     protocol: { handle: vi.fn<MessagesPartitionSession['protocol']['handle']>() },
+    getUserAgent: vi.fn(() => 'Mozilla/5.0 app-desktop/0.2.3 Electron/44.7.0'),
+    setUserAgent: vi.fn<Session['setUserAgent']>(),
+    registerPreloadScript: vi.fn<Session['registerPreloadScript']>(() => 'preload-1'),
   } satisfies MessagesPartitionSession
   const approved = new Set<number>()
   const guests = { approved: vi.fn((target: WebContents) => approved.has(target.id)), mismatch: vi.fn() }
@@ -78,6 +81,7 @@ function fixture(options: FixtureOptions = {}) {
     contentsOf: (frame: WebFrameMain) => frames.get(frame),
     contentsById: vi.fn((): WebContents | undefined => undefined),
     embeds: vi.fn(() => new Set(options.embeds ?? [])),
+    guestPreload: 'C:/app/lib/preload-messages-guest.cjs',
   } satisfies MessagesSessionHost
   configureMessagesSession(partition, '8451', guests, host)
   const beforeRequest = partition.webRequest.onBeforeRequest.mock.calls[0]![0]
@@ -103,6 +107,14 @@ function fixture(options: FixtureOptions = {}) {
     new Promise<boolean>((resolve) => { request(target, name, resolve, details) })
   return { partition, guests, host, add, send, answer, permission, beforeRequest, check, display, download, approved, explanation }
 }
+
+describe('partition setup', () => {
+  it('marks the user agent and registers the guest preload for main frames', () => {
+    const f = fixture()
+    expect(f.partition.setUserAgent).toHaveBeenCalledExactlyOnceWith('Mozilla/5.0 app-desktop/0.2.3 Electron/44.7.0 VibeDevMessages/1')
+    expect(f.partition.registerPreloadScript).toHaveBeenCalledExactlyOnceWith({ type: 'frame', filePath: 'C:/app/lib/preload-messages-guest.cjs' })
+  })
+})
 
 describe('requests', () => {
   it('cancels requests outside the deployment', () => {
@@ -235,7 +247,7 @@ describe('media permissions', () => {
   it('refuses other permissions, frames, documents and guests without asking', async () => {
     const f = fixture({ answers: [0] })
     const { guest } = f.add(1)
-    await expect(f.permission(guest, 'notifications', { isMainFrame: true, requestingUrl: `${CHAT}/` })).resolves.toBe(false)
+    await expect(f.permission(guest, 'geolocation', { isMainFrame: true, requestingUrl: `${CHAT}/` })).resolves.toBe(false)
     await expect(f.permission(guest, 'media', { ...media(['audio']), isMainFrame: false })).resolves.toBe(false)
     await expect(f.permission(guest, 'media', media(['audio'], 'https://account.example.org/login'))).resolves.toBe(false)
     await expect(f.permission(contents(2).guest, 'media', media(['audio']))).resolves.toBe(false)
@@ -251,6 +263,21 @@ describe('media permissions', () => {
       await expect(f.permission(guest, 'clipboard-sanitized-write', { isMainFrame: false, requestingUrl: `${origin}/` })).resolves.toBe(false)
       expect(f.check(guest, 'media', origin, { isMainFrame: false, requestingUrl: `${origin}/` })).toBe(false)
     }
+    expect(f.host.ask).not.toHaveBeenCalled()
+  })
+
+  it('lets only the Element document of a current guest show notifications', async () => {
+    const f = fixture({ embeds: ['https://player.example.com'] })
+    const { guest } = f.add(1)
+    await expect(f.permission(guest, 'notifications', { isMainFrame: true, requestingUrl: `${CHAT}/#/room/x` })).resolves.toBe(true)
+    expect(f.check(guest, 'notifications', CHAT, { isMainFrame: true, requestingUrl: `${CHAT}/` })).toBe(true)
+    // Frames inside the chat, other documents and other guests never do.
+    for (const url of ['https://integrations.example.org/', 'https://player.example.com/', `${CHAT}/usercontent/`]) {
+      await expect(f.permission(guest, 'notifications', { isMainFrame: false, requestingUrl: url })).resolves.toBe(false)
+      expect(f.check(guest, 'notifications', new URL(url).origin, { isMainFrame: false, requestingUrl: url })).toBe(false)
+    }
+    await expect(f.permission(guest, 'notifications', { isMainFrame: true, requestingUrl: 'https://account.example.org/login' })).resolves.toBe(false)
+    await expect(f.permission(contents(2).guest, 'notifications', { isMainFrame: true, requestingUrl: `${CHAT}/` })).resolves.toBe(false)
     expect(f.host.ask).not.toHaveBeenCalled()
   })
 
@@ -293,7 +320,7 @@ describe('media permissions', () => {
     const { guest } = f.add(1)
     expect(f.check(guest, 'media', CHAT, { isMainFrame: true })).toBe(true)
     expect(f.check(guest, 'media', 'https://account.example.org', { isMainFrame: true })).toBe(false)
-    expect(f.check(guest, 'notifications', CHAT, { isMainFrame: true })).toBe(false)
+    expect(f.check(guest, 'geolocation', CHAT, { isMainFrame: true })).toBe(false)
     expect(f.check(null, 'media', CHAT, { isMainFrame: true })).toBe(false)
   })
 })

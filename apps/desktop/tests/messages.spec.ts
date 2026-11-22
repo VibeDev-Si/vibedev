@@ -37,6 +37,9 @@ function webContents(id: number, url = `${CHAT}/#/home`) {
       return undefined
     }),
     once: vi.fn((_name: string, _listener: (...args: unknown[]) => void): unknown => undefined),
+    /** @param event - an Electron event of the guest. @param args - its arguments after the event object. */
+    fire: (event: string, ...args: unknown[]) => { for (const listener of listeners.get(event) ?? []) listener({}, ...args) },
+    mainFrame: { url } as Partial<Electron.WebFrameMain> as Electron.WebFrameMain,
     /** @param event - an Electron input event of the guest. @param type - the input's type. */
     input: (event: string, type: string) => { for (const listener of listeners.get(event) ?? []) listener({}, { type }) },
     id, isDestroyed: () => false, getURL: vi.fn(() => url), getTitle: vi.fn(() => 'Element'), send: vi.fn(),
@@ -96,6 +99,8 @@ function fixture(initial: VibeDevIdentity = SIGNED_IN, answers: Answer[] = []) {
     clear: vi.fn(async (_partition: string) => {}),
     openExternal: vi.fn(async () => {}),
     accountChanged: vi.fn(),
+    focus: vi.fn(),
+    unread: vi.fn((_count: number, _increased: boolean) => {}),
   } satisfies DesktopMessagesHost
   const ownerFake = webContents(100)
   const owner = ownerFake as Partial<WebContents> as WebContents
@@ -388,6 +393,73 @@ describe('guest policy', () => {
     expect(f.host.ask).toHaveBeenCalledTimes(2)
   })})
 
+describe('attention', () => {
+  async function chat(f: ReturnType<typeof fixture>) {
+    const { lease, partition } = await f.messages.acquire(f.owner)
+    const guest = f.attach(lease)
+    f.sessions.set(guest, partition)
+    f.messages.adopt(asContents(guest))
+    return { lease, guest }
+  }
+
+  it('reports Element\'s unread count of the current chat and clears it when the chat goes', async () => {
+    const f = fixture()
+    const { lease, guest } = await chat(f)
+    guest.fire('page-title-updated', 'VibeDev 聊天 [3] | 产品讨论', true)
+    guest.fire('page-title-updated', 'VibeDev 聊天 [3] | 设计', true)
+    guest.fire('page-title-updated', 'VibeDev 聊天 [1] | 设计', true)
+    guest.fire('page-title-updated', 'VibeDev 聊天 [4] | 设计', true)
+    await f.messages.release(f.owner, lease)
+    expect(f.host.unread.mock.calls).toEqual([[3, true], [1, false], [4, true], [0, false]])
+  })
+
+  it('ignores the titles of a guest no lease holds', async () => {
+    const f = fixture()
+    const { partition } = await f.messages.acquire(f.owner)
+    const stray = webContents(9)
+    f.sessions.set(stray, partition)
+    f.messages.adopt(asContents(stray))
+    stray.fire('page-title-updated', 'VibeDev 聊天 [7]', true)
+    expect(f.host.unread).not.toHaveBeenCalled()
+  })
+
+  it('brings the window forward and asks the plugin to show the chat when a notification is clicked', async () => {
+    vi.useFakeTimers({ now: 10_000 })
+    const f = fixture()
+    const { guest } = await chat(f)
+    const target = asContents(guest)
+    const frame = guest.mainFrame
+    f.messages.notificationClicked(target, frame)
+    expect(f.host.focus).toHaveBeenCalledOnce()
+    expect(f.ownerFake.send).toHaveBeenCalledExactlyOnceWith(DESKTOP_IPC.messagesOpenRequested, { reason: 'notification' })
+    // One per second at most.
+    f.messages.notificationClicked(target, frame)
+    expect(f.host.focus).toHaveBeenCalledOnce()
+    vi.advanceTimersByTime(1_000)
+    f.messages.notificationClicked(target, frame)
+    expect(f.host.focus).toHaveBeenCalledTimes(2)
+  })
+
+  it('hears clicks only from the Element document of a current guest', async () => {
+    const f = fixture()
+    const { guest } = await chat(f)
+    const subframe = { url: `${CHAT}/` } as Partial<Electron.WebFrameMain> as Electron.WebFrameMain
+    f.messages.notificationClicked(asContents(guest), subframe)
+    f.messages.notificationClicked(asContents(guest), null)
+    const stray = webContents(9)
+    f.messages.notificationClicked(asContents(stray), stray.mainFrame)
+    // A current guest whose main frame shows another document, an account page here.
+    const other = fixture()
+    const { lease } = await other.messages.acquire(other.owner)
+    const account = other.attach(lease, 'https://account.example.org/login')
+    other.messages.notificationClicked(asContents(account), account.mainFrame)
+    expect(f.host.focus).not.toHaveBeenCalled()
+    expect(other.host.focus).not.toHaveBeenCalled()
+    expect(f.ownerFake.send).not.toHaveBeenCalled()
+    expect(other.ownerFake.send).not.toHaveBeenCalled()
+  })
+})
+
 describe('support room', () => {
   it('opens the room the support endpoint names', async () => {
     const f = fixture()
@@ -612,7 +684,12 @@ describe('bridge IPC', () => {
     const f = fixture()
     const handlers = new Map<string, (event: IpcMainInvokeEvent, ...args: unknown[]) => unknown>()
     const sender = vi.fn((event: IpcMainInvokeEvent) => event.sender)
-    installDesktopMessagesIpc({ handle: (channel, handler) => { handlers.set(channel, handler) } }, f.messages, sender)
+    const listeners = new Map<string, (event: Electron.IpcMainEvent, ...args: unknown[]) => void>()
+    const on = ((channel: string, listener: (event: Electron.IpcMainEvent, ...args: unknown[]) => void) => {
+      listeners.set(channel, listener)
+    }) as unknown as Electron.IpcMain['on']
+    installDesktopMessagesIpc({ handle: (channel, handler) => { handlers.set(channel, handler) }, on }, f.messages, sender)
+    expect([...listeners.keys()]).toEqual([DESKTOP_IPC.messagesNotificationClicked])
     expect([...handlers.keys()].sort()).toEqual([DESKTOP_IPC.messagesAccountState, DESKTOP_IPC.messagesAcquire,
       DESKTOP_IPC.messagesClearData, DESKTOP_IPC.messagesConfig, DESKTOP_IPC.messagesContactSupport, DESKTOP_IPC.messagesRelease].sort())
     const event = { sender: f.owner } as Partial<IpcMainInvokeEvent> as IpcMainInvokeEvent
@@ -632,7 +709,8 @@ describe('bridge IPC', () => {
   it('answers the account state, support and data removal through the handlers', async () => {
     const f = fixture(SIGNED_IN, [1])
     const handlers = new Map<string, (event: IpcMainInvokeEvent, ...args: unknown[]) => unknown>()
-    installDesktopMessagesIpc({ handle: (channel, handler) => { handlers.set(channel, handler) } }, f.messages, event => event.sender)
+    const on = (() => {}) as unknown as Electron.IpcMain['on']
+    installDesktopMessagesIpc({ handle: (channel, handler) => { handlers.set(channel, handler) }, on }, f.messages, event => event.sender)
     const event = { sender: f.owner } as Partial<IpcMainInvokeEvent> as IpcMainInvokeEvent
     await expect(handlers.get(DESKTOP_IPC.messagesAccountState)!(event)).resolves.toEqual({ signedIn: true })
     const { lease } = await (handlers.get(DESKTOP_IPC.messagesAcquire)!(event) as Promise<{ lease: string }>)

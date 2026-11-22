@@ -34,6 +34,10 @@ export const DESKTOP_IPC = {
   messagesClearData: 'dsh-desktop:messages-clear-data',
   messagesAccountChanged: 'dsh-desktop:messages-account-changed',
   messagesIdentityMismatch: 'dsh-desktop:messages-identity-mismatch',
+  messagesOpenRequested: 'dsh-desktop:messages-open-requested',
+  /** Sent by the chat guest's preload (preload-messages-guest.ts), not by the application document. */
+  /** Equals MESSAGES_NOTIFICATION_CLICKED_CHANNEL (messages-attention.ts), which the guest preload sends. */
+  messagesNotificationClicked: 'dsh-desktop:messages-notification-clicked',
   directoryPick: 'dsh-desktop:directory-pick',
   fileDragPrepare: 'dsh-desktop:file-drag-prepare',
   fileDragCancel: 'dsh-desktop:file-drag-cancel',
@@ -125,6 +129,12 @@ export interface DesktopMessagesReservation {
   readonly chatUrl: string
 }
 
+/** VibeDev: why the desktop asks the Messages plugin to show the chat. */
+export interface DesktopMessagesOpenRequest {
+  /** The person clicked one of the chat's system notifications; Element itself opens the room. */
+  readonly reason: 'notification'
+}
+
 /** VibeDev: outcome of opening the account's support room. */
 export interface DesktopMessagesSupportResult {
   readonly status: 'ready' | 'pending' | 'sign-in' | 'unavailable' | 'failed'
@@ -132,7 +142,9 @@ export interface DesktopMessagesSupportResult {
 
 /**
  * VibeDev: native Messages operations (bridge version 2), present only when the build configures a Messages
- * deployment. Every operation is answered by the main process for the primary application frame only.
+ * deployment. Every operation is answered by the main process for the primary application frame only. An added
+ * optional member keeps the version; only a change that breaks existing plugins raises it, since plugins that know only
+ * version 2 would otherwise stop using the native chat.
  */
 export interface DesktopMessagesBridge {
   readonly version: 2
@@ -152,6 +164,12 @@ export interface DesktopMessagesBridge {
   onAccountChanged(listener: () => void): () => void
   /** @param listener - receives a lease whose chat signed in as another Matrix user. @returns unsubscribe callback. */
   onIdentityMismatch(listener: (lease: DesktopBrowserLeaseId) => void): () => void
+  /**
+   * Added after version 2 shipped; plugins test `typeof bridge.onOpenRequest === 'function'`. Called after the desktop
+   * brought its window forward because the person clicked a notification of the chat; the plugin shows the chat.
+   * @param listener - receives the request. @returns unsubscribe callback.
+   */
+  onOpenRequest(listener: (request: DesktopMessagesOpenRequest) => void): () => void
 }
 
 /** Product documents cannot supply update versions, package URLs, or installation authorization. */

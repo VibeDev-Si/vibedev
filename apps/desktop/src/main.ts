@@ -429,6 +429,10 @@ function createWindow(preload: string, show = false, primary = false, preloadArg
 async function main(): Promise<void> {
   const desktopSettings = await readDesktopSettings(app.getPath('userData'))
   const manifest: unknown = JSON.parse(await readFile(join(app.getAppPath(), 'package.json'), 'utf8'))
+  // VibeDev: Windows attributes notifications and the taskbar button to the Start menu shortcut the installer created
+  // with this id (electron-builder's appId); without it notifications name Electron's generated id.
+  const appUserModelId = typeof manifest === 'object' && manifest !== null && 'dshDesktopAppId' in manifest ? manifest.dshDesktopAppId : undefined
+  if (process.platform === 'win32' && app.isPackaged && typeof appUserModelId === 'string' && appUserModelId !== '') app.setAppUserModelId(appUserModelId)
   // VibeDev fork: native Messages only in a build (or development launch) that names a deployment; an invalid one stops startup.
   const messagesDeployment = selectMessagesDeployment(app.isPackaged, manifest, process.env[MESSAGES_DEPLOYMENT_ENV])
   void pruneCrashReports(app.getPath('logs'))
@@ -634,6 +638,7 @@ async function main(): Promise<void> {
           contentsOf: frame => electronWebContents.fromFrame(frame),
           contentsById: id => electronWebContents.fromId(id),
           embeds: () => embedList.origins(),
+          guestPreload: fileURLToPath(new URL('./preload-messages-guest.cjs', import.meta.url)),
         })
       },
       sameSession: (contents, partition) => contents.session === session.fromPartition(partition),
@@ -649,6 +654,17 @@ async function main(): Promise<void> {
       openExternal: url => shell.openExternal(url),
       accountChanged: () => {
         if (mainWindow !== undefined && !mainWindow.isDestroyed()) mainWindow.webContents.send(DESKTOP_IPC.messagesAccountChanged)
+      },
+      focus: () => { focusPrimaryWindow() },
+      // Element's unread count: the Dock badge on macOS; a flashing taskbar button elsewhere when it grows while the
+      // window is in the background, until the window is focused (messages-attention.ts).
+      unread: (count, increased) => {
+        if (process.platform === 'darwin') { app.setBadgeCount(count); return }
+        const window = mainWindow
+        if (window === undefined || window.isDestroyed()) return
+        if (count === 0) window.flashFrame(false)
+        // A window minimized or hidden by the program can still report focus on Windows; it is in the background too.
+        else if (increased && (!window.isFocused() || window.isMinimized() || !window.isVisible())) window.flashFrame(true)
       },
     })
   })()
@@ -1518,6 +1534,8 @@ async function main(): Promise<void> {
     browserGuests.bind(window, (guest, name) => shortcuts.attachGuest(window, guest, name))
     shortcuts.attach(window)
     window.on('focus', automaticCheck)
+    // VibeDev: a taskbar button flashing for new chat messages stops once the window is in front.
+    if (process.platform !== 'darwin') window.on('focus', () => { window.flashFrame(false) })
     // Closing hides: the page and the Host keep running, and the next show resumes the same document.
     window.on('close', (event) => {
       if (quitting || shellInstallerOwnsQuit || sessionEnding) return

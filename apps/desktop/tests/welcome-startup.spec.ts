@@ -85,6 +85,7 @@ vi.mock('electron', () => ({
     isDestroyed() { return false }
     isMinimized() { return false }
     restore = vi.fn()
+    flashFrame = vi.fn()
     focus = state.focusWorkspace
     moveTop = state.moveTopWorkspace
     hide = vi.fn()

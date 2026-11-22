@@ -70,6 +70,28 @@ it('delivers account changes and identity mismatches until unsubscribed', async 
   expect(electron.ipcRenderer.off).toHaveBeenCalledWith(DESKTOP_IPC.messagesIdentityMismatch, handler(DESKTOP_IPC.messagesIdentityMismatch))
 })
 
+it('keeps reporting version 2, which every published Messages plugin recognizes', async () => {
+  const messages = (await productApi([DESKTOP_MESSAGES_ARGUMENT])).messages!
+  // Plugins up to 0.2.1 accept only version 2 and fall back to the sidebar browser otherwise; added optional members
+  // such as onOpenRequest keep the version.
+  expect(messages.version).toBe(2)
+  expect(typeof messages.onOpenRequest).toBe('function')
+})
+
+it('delivers requests to show the chat until unsubscribed, and nothing it does not know', async () => {
+  const messages = (await productApi([DESKTOP_MESSAGES_ARGUMENT])).messages!
+  const open = vi.fn()
+  const stop = messages.onOpenRequest(open)
+  const handler = electron.ipcRenderer.on.mock.calls.find(([name]) => name === DESKTOP_IPC.messagesOpenRequested)?.[1] as
+    (event: unknown, ...args: unknown[]) => void
+  handler({}, { reason: 'notification', extra: 'dropped' })
+  handler({}, { reason: 'other' })
+  handler({}, null)
+  expect(open.mock.calls).toEqual([[{ reason: 'notification' }]])
+  stop()
+  expect(electron.ipcRenderer.off).toHaveBeenCalledWith(DESKTOP_IPC.messagesOpenRequested, handler)
+})
+
 it('keeps the bridge away from documents other than the application main frame', async () => {
   vi.stubGlobal('location', new URL('https://chat.example.org/'))
   expect(await productApi([DESKTOP_MESSAGES_ARGUMENT])).toEqual({ protocolVersion: 1 })

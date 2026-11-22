@@ -6,6 +6,7 @@ import {
   type DesktopMessagesAccountState,
   type DesktopMessagesBridge,
   type DesktopMessagesConfig,
+  type DesktopMessagesOpenRequest,
   type DesktopMessagesReservation,
   type DesktopMessagesSupportResult,
 } from './ipc.ts'
@@ -48,6 +49,16 @@ export function createDesktopMessagesBridge(): DesktopMessagesBridge {
       }
       ipcRenderer.on(DESKTOP_IPC.messagesIdentityMismatch, mismatch)
       return () => { ipcRenderer.off(DESKTOP_IPC.messagesIdentityMismatch, mismatch) }
+    },
+    onOpenRequest(listener) {
+      const open = (_event: Electron.IpcRendererEvent, request: unknown): void => {
+        if (typeof request === 'object' && request !== null && 'reason' in request && request.reason === 'notification') {
+          const known: DesktopMessagesOpenRequest = { reason: 'notification' }
+          listener(known)
+        }
+      }
+      ipcRenderer.on(DESKTOP_IPC.messagesOpenRequested, open)
+      return () => { ipcRenderer.off(DESKTOP_IPC.messagesOpenRequested, open) }
     },
   }
 }
