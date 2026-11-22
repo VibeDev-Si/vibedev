@@ -94,6 +94,11 @@ export interface DesktopMessagesHost {
    * @param increased - whether the count grew since the last report.
    */
   unread(count: number, increased: boolean): void
+  /**
+   * Offer the person's actions on text selected in a current chat: copying it and translating it (messages-translate.ts).
+   * @param selection - the selected text; it never reaches the application document.
+   */
+  selectionMenu(selection: string): void
 }
 
 interface MessagesLease {
@@ -246,7 +251,11 @@ export class DesktopMessagesController {
     for (const partition of this.configured) {
       if (!this.host.sameSession(contents, partition)) continue
       try {
-        guardMessagesGuest(this.guards, contents, this.host.deployment)
+        // Element leaves the context menu of a selection to the browser; the guard keeps it from the element and hands
+        // it to the shell, which offers copying and translating the selection.
+        guardMessagesGuest(this.guards, contents, this.host.deployment, (name, args) => {
+          if (name === 'context-menu') this.contextMenu(contents, args[1])
+        })
         // The person's clicks and keys in the guest: the first click into an unfocused guest reaches only
         // `before-mouse-event`; keys arrive through `before-input-event`, touch and gestures through `input-event`.
         const note = (type: string): void => { if (MESSAGES_GESTURE_INPUT.has(type)) this.gestures.note(contents) }
@@ -465,6 +474,16 @@ export class DesktopMessagesController {
       if (entry.subject === subject && this.host.guests.attachedGuest(entry.owner, lease)?.id === contents.id) return true
     }
     return false
+  }
+
+  /**
+   * @param contents - a guest that asked for a context menu.
+   * @param params - Electron's context-menu parameters.
+   */
+  private contextMenu(contents: WebContents, params: unknown): void {
+    if (this.ownerOf(contents) === undefined || typeof params !== 'object' || params === null || !('selectionText' in params)) return
+    const selection = params.selectionText
+    if (typeof selection === 'string' && selection.trim() !== '') this.host.selectionMenu(selection)
   }
 
   /** @param contents - any WebContents. @returns the owner of the current lease it is the guest of. */

@@ -240,6 +240,24 @@ describe('guarded Messages guest', () => {
     expect(received.at(-1)).toEqual(['-ipc-message', { channel: 'x', url: SIGNED_IN_URL }])
   })
 
+  it('hands withheld events to the shell\'s observer, unredacted, and still to no listener', () => {
+    const fake = fakeGuest()
+    const observe = vi.fn()
+    guardMessagesGuest(new GuestGuards(), fake.guest, deployment, observe)
+    const listener = vi.fn()
+    fake.guest.on('context-menu', listener)
+    const params = { selectionText: 'See you tomorrow', linkURL: SIGNED_IN_URL }
+    expect(fake.guest.emit('context-menu', {}, params)).toBe(false)
+    expect(listener).not.toHaveBeenCalled()
+    expect(observe).toHaveBeenCalledExactlyOnceWith('context-menu', [{}, params])
+    // An observer that throws never reaches Electron's emit.
+    observe.mockImplementationOnce(() => { throw new Error('observer failed') })
+    const error = vi.spyOn(console, 'error').mockImplementation(() => undefined)
+    expect(fake.guest.emit('context-menu', {}, params)).toBe(false)
+    expect(error).toHaveBeenCalledOnce()
+    error.mockRestore()
+  })
+
   it('guards a guest once per instance, and its methods stay fixed', () => {
     const { guest, methods } = fakeGuest()
     const guards = new GuestGuards()

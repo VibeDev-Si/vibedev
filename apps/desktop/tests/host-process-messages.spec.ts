@@ -32,6 +32,10 @@ process.on('message', message => {
     process.send({ type: 'messages-consent', requestId: message.requestId, result: answers[message.subject] })
     return
   }
+  if (message.type === 'messages-translate') {
+    process.send({ type: 'messages-translate', requestId: message.requestId, result: { status: 'translated', text: message.text.toUpperCase() } })
+    return
+  }
   if (message.type === 'shutdown') process.send({ type: 'shutdown-complete' }, () => process.disconnect())
 })
 `
@@ -90,6 +94,15 @@ it('fails an unanswered authorization at its deadline, and reports an unanswered
     vi.useRealTimers()
     warn.mockRestore()
   }
+})
+
+it('returns a translation answer for the caller to parse, and the Host keeps running', async () => {
+  const failure = vi.fn()
+  const host = await start(failure)
+  await expect(host.translateMessagesSelection({ text: 'hello', targetLanguage: 'zh', provider: 'bing' }))
+    .resolves.toEqual({ status: 'translated', text: 'HELLO' })
+  expect(failure).not.toHaveBeenCalled()
+  await expect(host.messagesConsentAvailable()).resolves.toBe(true)
 })
 
 it('fails without a running Host', async () => {

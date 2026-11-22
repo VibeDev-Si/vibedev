@@ -101,6 +101,7 @@ function fixture(initial: VibeDevIdentity = SIGNED_IN, answers: Answer[] = []) {
     accountChanged: vi.fn(),
     focus: vi.fn(),
     unread: vi.fn((_count: number, _increased: boolean) => {}),
+    selectionMenu: vi.fn((_selection: string) => {}),
   } satisfies DesktopMessagesHost
   const ownerFake = webContents(100)
   const owner = ownerFake as Partial<WebContents> as WebContents
@@ -457,6 +458,32 @@ describe('attention', () => {
     expect(other.host.focus).not.toHaveBeenCalled()
     expect(f.ownerFake.send).not.toHaveBeenCalled()
     expect(other.ownerFake.send).not.toHaveBeenCalled()
+  })
+})
+
+describe('selection menu', () => {
+  it('offers the shell\'s menu for text selected in the current chat, which the element never learns of', async () => {
+    const f = fixture()
+    const { lease, partition } = await f.messages.acquire(f.owner)
+    const guest = f.attach(lease)
+    const emit = guest.emit
+    f.sessions.set(guest, partition)
+    f.messages.adopt(asContents(guest))
+    expect(guest.emit('context-menu', {}, { selectionText: 'See you tomorrow' })).toBe(false)
+    guest.emit('context-menu', {}, { selectionText: '   ' })
+    guest.emit('context-menu', {}, { isEditable: true })
+    expect(f.host.selectionMenu).toHaveBeenCalledExactlyOnceWith('See you tomorrow')
+    expect(emit).not.toHaveBeenCalledWith('context-menu', expect.anything(), expect.anything())
+  })
+
+  it('ignores the menus of a guest no lease holds', async () => {
+    const f = fixture()
+    const { partition } = await f.messages.acquire(f.owner)
+    const stray = webContents(9)
+    f.sessions.set(stray, partition)
+    f.messages.adopt(asContents(stray))
+    stray.emit('context-menu', {}, { selectionText: 'secret' })
+    expect(f.host.selectionMenu).not.toHaveBeenCalled()
   })
 })
 

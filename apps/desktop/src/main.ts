@@ -83,6 +83,7 @@ import { DesktopMessagesController, installDesktopMessagesIpc } from './messages
 import type { MessagesDialogOptions } from './messages-consent.ts'
 import { MESSAGES_EMBED_SCHEME, messagesPartitionOfDirectory } from './messages-policy.ts'
 import { MessagesEmbedList } from './messages-embeds.ts'
+import { MessagesTranslationPanel } from './messages-translate.ts'
 import { clearMessagesPartition, configureMessagesSession, messagesWhoami } from './messages-session.ts'
 
 // VibeDev fork: the Harness home defaults to ~/.vibedev-app, so this app never
@@ -609,6 +610,29 @@ async function main(): Promise<void> {
         return controller.signal.aborted || window.isDestroyed() || updateDialog.isOpen ? undefined : response
       } finally { ordinaryDialogs.delete(controller) }
     }
+    // Translations of chat selections, shown in the shell's own dialog; the selection never reaches the application
+    // document (messages-translate.ts). Like other ordinary dialogs, a mandatory update closes it.
+    const translationPanel = new MessagesTranslationPanel({
+      locale: () => locale,
+      show: async (view) => {
+        const window = mainWindow
+        if (isMandatory() || window === undefined || window.isDestroyed()) return undefined
+        const controller = new AbortController()
+        ordinaryDialogs.add(controller)
+        try {
+          const { response } = await updateDialog.show(window, { title: view.title, message: view.message, detail: view.detail,
+            buttons: [...view.buttons], cancelId: view.cancelId, signal: controller.signal,
+            ...view.technicalDetails === undefined ? {} : { technicalDetails: view.technicalDetails },
+            ...view.action === undefined ? {} : { action: view.action } })
+          return controller.signal.aborted || window.isDestroyed() ? undefined : response
+        } finally { ordinaryDialogs.delete(controller) }
+      },
+      translate: async (request) => {
+        if (backend.host === undefined) throw new Error('the Host is not running')
+        return await backend.host.translateMessagesSelection(request)
+      },
+      copy: selected => clipboard.writeText(selected),
+    })
     return new DesktopMessagesController({
       deployment,
       guests: browserGuests,
@@ -656,6 +680,16 @@ async function main(): Promise<void> {
         if (mainWindow !== undefined && !mainWindow.isDestroyed()) mainWindow.webContents.send(DESKTOP_IPC.messagesAccountChanged)
       },
       focus: () => { focusPrimaryWindow() },
+      selectionMenu: (selection) => {
+        const window = mainWindow
+        if (window === undefined || window.isDestroyed()) return
+        const messages = locale.messages
+        Menu.buildFromTemplate([
+          { label: messages.messagesContextCopy,
+            click: () => { void clipboard.writeText(selection).catch((error: unknown) => { console.error(error) }) } },
+          { label: messages.messagesContextTranslate, click: () => { void translationPanel.open(selection) } },
+        ]).popup({ window })
+      },
       // Element's unread count: the Dock badge on macOS; a flashing taskbar button elsewhere when it grows while the
       // window is in the background, until the window is focused (messages-attention.ts).
       unread: (count, increased) => {
@@ -809,6 +843,7 @@ async function main(): Promise<void> {
       resolveDragResource: (address: string, signal?: AbortSignal) => host.resolveDragResource(address, signal),
       messagesConsentAvailable: () => host.messagesConsentAvailable(),
       resolveMessagesConsent: (request: Parameters<DesktopHostProcess['resolveMessagesConsent']>[0]) => host.resolveMessagesConsent(request),
+      translateMessagesSelection: (request: Parameters<DesktopHostProcess['translateMessagesSelection']>[0]) => host.translateMessagesSelection(request),
     }
   }, (state) => {
     if (state.phase === 'error') reportFatal(state.failure, 'host')
