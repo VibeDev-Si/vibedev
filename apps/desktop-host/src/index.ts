@@ -17,6 +17,7 @@ import { installPlatformSessionPublisher } from './platform-session.ts'
 import { installOperationDiagnostics } from './operation-diagnostics.ts'
 import { removeEcosystemLeftover } from './ecosystem-leftover.ts'
 import { MessagesConsentControl } from './messages-consent.ts'
+import { MessagesTranslateControl } from './messages-translate.ts'
 
 async function main(): Promise<void> {
   const runId = randomUUID() as PluginOperationRunId
@@ -66,11 +67,16 @@ async function main(): Promise<void> {
   const consent = new MessagesConsentControl({
     context: async () => (await application).ctx, stopping: () => stopping !== undefined, send,
   })
+  // VibeDev: translations of chat selections with the application's translator; its absence is an answer too.
+  const translate = new MessagesTranslateControl({
+    context: async () => (await application).ctx, stopping: () => stopping !== undefined, send,
+  })
   const stop = (): Promise<void> => stopping ??= (async () => {
     for (const abort of dragReads.values()) abort.abort()
     await Promise.allSettled(dragTasks)
     // An answer the plugin is still preparing is sent before the plugins stop; the service bounds it at 10 s.
     await consent.settle()
+    await translate.settle()
     // Startup failure is reported by main; shutdown only owns a tree that booted.
     const running = await application.catch(() => undefined)
     await running?.shutdown.shutdown(0)
@@ -84,6 +90,7 @@ async function main(): Promise<void> {
     if (typeof message !== 'object' || message === null || !('type' in message)) return
     if (message.type === 'shutdown') { void stop(); return }
     if (consent.handle(message)) return
+    if (translate.handle(message)) return
     if (message.type === 'file-drag-cancel') {
       if ('requestId' in message && typeof message.requestId === 'number') dragReads.get(message.requestId)?.abort()
       return

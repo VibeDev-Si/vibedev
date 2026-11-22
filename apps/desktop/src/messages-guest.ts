@@ -123,7 +123,9 @@ export function messagesGuestRules(deployment: MessagesDeployment): GuestGuardRu
  * @param guards - the guards the Messages controller owns.
  * @param contents - the guest, before its `<webview>` element can reach it.
  * @param deployment - Validated deployment.
+ * @param observe - the shell's own view of the withheld events, such as the context menu of a selection.
  */
-export function guardMessagesGuest(guards: GuestGuards, contents: GuardableGuest, deployment: MessagesDeployment): void {
-  guards.guard(contents, messagesGuestRules(deployment))
+export function guardMessagesGuest(guards: GuestGuards, contents: GuardableGuest, deployment: MessagesDeployment,
+  observe?: (name: string, args: readonly unknown[]) => void): void {
+  guards.guard(contents, observe === undefined ? messagesGuestRules(deployment) : { ...messagesGuestRules(deployment), observe })
 }

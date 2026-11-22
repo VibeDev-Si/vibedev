@@ -5,6 +5,7 @@ import { join } from 'node:path'
 import { z } from 'zod'
 import type { PlatformSession } from '@deepseek-ai/dsh-deepseek-account'
 import { parseMessagesConsentResult, type MessagesConsentRequest, type MessagesConsentResult } from './messages-consent.ts'
+import { MESSAGES_TRANSLATE_DEADLINE_MS, type MessagesTranslateRequest } from './messages-translate.ts'
 import { desktopNodeEnvironment } from './node-environment.ts'
 import { parsePluginOperationRecord, type PluginOperationRecord, type PluginOperationRunId } from '@deepseek-ai/dsh-plugin-manager/diagnostic'
 
@@ -56,6 +57,12 @@ type DesktopHostEvent = ReadyEvent | FatalEvent | PlatformSessionEvent | {
   readonly type: 'messages-consent-status'
   readonly requestId: number
   readonly available?: unknown
+  readonly error?: string
+} | {
+  // VibeDev: a translation of a chat selection, parsed by the caller (messages-translate.ts).
+  readonly type: 'messages-translate'
+  readonly requestId: number
+  readonly result?: unknown
   readonly error?: string
 }
 
@@ -120,6 +127,7 @@ function isDesktopHostEvent(message: unknown): message is DesktopHostEvent {
         && typeof candidate.scheduledTasks === 'boolean' && (candidate.error === undefined || typeof candidate.error === 'string')
     case 'messages-consent':
     case 'messages-consent-status':
+    case 'messages-translate':
       return Number.isSafeInteger(candidate.requestId) && (candidate.error === undefined || typeof candidate.error === 'string')
     default:
       return false
@@ -354,10 +362,24 @@ export class DesktopHostProcess {
     return response.type === 'messages-consent-status' && response.available === true
   }
 
+  /**
+   * VibeDev: translate a selection from the chat with the Host's translator service.
+   * @param request - the text, the target language and an anonymous provider.
+   * @returns the Host's answer, unchecked; the caller parses it. Rejects when the Host is unavailable or misses the
+   * deadline, a little longer than the Host's own.
+   */
+  async translateMessagesSelection(request: MessagesTranslateRequest): Promise<unknown> {
+    const response = await this.control({ type: 'messages-translate', ...request }, MESSAGES_TRANSLATE_DEADLINE_MS,
+      'desktop messages: translation timed out', 'desktop messages')
+    if (response.type !== 'messages-translate') throw new Error('desktop messages: Host answered with a different control response')
+    return response.result
+  }
+
   private async control(
     request: { readonly type: 'update-tasks'; readonly action: 'inspect' | 'lock' | 'unlock' } | { readonly type: 'quit-inspection' }
       | { readonly type: 'file-drag-resource'; readonly address: string }
-      | ({ readonly type: 'messages-consent' } & MessagesConsentRequest) | { readonly type: 'messages-consent-status' },
+      | ({ readonly type: 'messages-consent' } & MessagesConsentRequest) | { readonly type: 'messages-consent-status' }
+      | ({ readonly type: 'messages-translate' } & MessagesTranslateRequest),
     deadlineMs: number, deadlineMessage: string, operation: string, signal?: AbortSignal,
   ): Promise<DesktopHostControlResponse> {
     const child = this.child
