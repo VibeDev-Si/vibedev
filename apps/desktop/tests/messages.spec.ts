@@ -102,6 +102,7 @@ function fixture(initial: VibeDevIdentity = SIGNED_IN, answers: Answer[] = []) {
     focus: vi.fn(),
     unread: vi.fn((_count: number, _increased: boolean) => {}),
     selectionMenu: vi.fn((_selection: string) => {}),
+    dialogOpen: vi.fn(() => false),
   } satisfies DesktopMessagesHost
   const ownerFake = webContents(100)
   const owner = ownerFake as Partial<WebContents> as WebContents
@@ -411,7 +412,7 @@ describe('guest policy', () => {
     expect(f.host.openExternal).not.toHaveBeenCalled()
   })
 
-  it('drops unclicked windows after a cancel until the person clicks in the guest again', async () => {
+  it('drops unclicked windows after a cancel until the person clicks in the Element document again', async () => {
     const f = fixture(SIGNED_IN, [1, 1])
     const { guest, partition, decide } = await policy(f)
     f.sessions.set(guest, partition)
@@ -424,14 +425,38 @@ describe('guest policy', () => {
     decide.open(target, 'https://spam.example/3')
     await new Promise((resolve) => { setTimeout(resolve, 0) })
     expect(f.host.ask).toHaveBeenCalledOnce()
-    // Typing does not end the quiet period, or every key would bring the question back; a click does.
+    // Typing does not end the quiet period, or every key would bring the question back; nor does a mouse press the guest
+    // reports for any of its frames. A click the preload saw in the Element document does.
     guest.input('before-input-event', 'keyDown')
+    guest.input('before-mouse-event', 'mouseDown')
     decide.open(target, 'https://spam.example/4')
     await new Promise((resolve) => { setTimeout(resolve, 0) })
     expect(f.host.ask).toHaveBeenCalledOnce()
-    guest.input('before-mouse-event', 'mouseDown')
+    f.messages.documentClicked(target, guest.mainFrame)
     decide.open(target, 'https://spam.example/5')
     await vi.waitFor(() => { expect(f.host.ask).toHaveBeenCalledTimes(2) })
+    expect(f.host.openExternal).not.toHaveBeenCalled()
+  })
+
+  it('never puts a link question over another shell dialog, and takes a replaced question as a cancel', async () => {
+    const f = fixture(SIGNED_IN, ['none', 1])
+    const { guest, partition, decide } = await policy(f)
+    f.sessions.set(guest, partition)
+    f.messages.adopt(asContents(guest))
+    const target = asContents(guest)
+    // The microphone and camera question is open: a page's window would replace it, so it is dropped.
+    f.host.dialogOpen.mockReturnValue(true)
+    decide.open(target, 'https://spam.example/while-asking')
+    await new Promise((resolve) => { setTimeout(resolve, 0) })
+    expect(f.host.ask).not.toHaveBeenCalled()
+    f.host.dialogOpen.mockReturnValue(false)
+    // A question another dialog replaced (ask answers undefined) starts the quiet period like a cancel.
+    decide.open(target, 'https://spam.example/replaced')
+    await vi.waitFor(() => { expect(f.host.ask).toHaveBeenCalledOnce() })
+    await new Promise((resolve) => { setTimeout(resolve, 0) })
+    decide.open(target, 'https://spam.example/after')
+    await new Promise((resolve) => { setTimeout(resolve, 0) })
+    expect(f.host.ask).toHaveBeenCalledOnce()
     expect(f.host.openExternal).not.toHaveBeenCalled()
   })
 
@@ -781,7 +806,7 @@ describe('bridge IPC', () => {
     }) as unknown as Electron.IpcMain['on']
     installDesktopMessagesIpc({ handle: (channel, handler) => { handlers.set(channel, handler) }, on }, f.messages, sender)
     expect([...listeners.keys()]).toEqual([DESKTOP_IPC.messagesNotificationClicked, DESKTOP_IPC.messagesLinkClicked,
-      DESKTOP_IPC.messagesNotificationShown])
+      DESKTOP_IPC.messagesNotificationShown, DESKTOP_IPC.messagesDocumentClicked])
     expect([...handlers.keys()].sort()).toEqual([DESKTOP_IPC.messagesAccountState, DESKTOP_IPC.messagesAcquire,
       DESKTOP_IPC.messagesClearData, DESKTOP_IPC.messagesConfig, DESKTOP_IPC.messagesContactSupport, DESKTOP_IPC.messagesRelease].sort())
     const event = { sender: f.owner } as Partial<IpcMainInvokeEvent> as IpcMainInvokeEvent

@@ -638,6 +638,7 @@ async function main(): Promise<void> {
     })
     return new DesktopMessagesController({
       deployment,
+      dialogOpen: () => updateDialog.isOpen,
       guests: browserGuests,
       locale: () => locale,
       ask,

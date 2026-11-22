@@ -7,23 +7,37 @@
 /** IPC channel of the guest preload: the person clicked a link in the Element document. */
 export const MESSAGES_LINK_CLICKED_CHANNEL = 'dsh-desktop:messages-link-clicked'
 
+/** IPC channel of the guest preload: the person clicked anywhere in the Element document itself. */
+export const MESSAGES_DOCUMENT_CLICKED_CHANNEL = 'dsh-desktop:messages-document-clicked'
+
+/** What the click watcher reports. */
+export interface ChatClickReports {
+  /** Any trusted click in the document. */
+  readonly clicked: () => void
+  /** A trusted click on an HTTP(S) link, with its resolved address; follows `clicked`. */
+  readonly link: (href: string) => void
+}
+
 /**
- * Report the HTTP(S) links the person clicks in a document: trusted `click` events (a primary click, or Enter on a
- * focused link) and middle clicks (`auxclick`) on an `<a href>`, seen in the capture phase before the page's own
- * handlers. Events a script dispatches are never trusted, so a page cannot report a click it made up.
+ * Report the person's clicks in a document: trusted `click` events (a primary click, or Enter or Space on a focused
+ * control) and middle clicks (`auxclick`), seen in the capture phase before the page's own handlers, and the address
+ * when the click is on an HTTP(S) `<a href>`. Events a script dispatches are never trusted, so a page cannot report a
+ * click it made up; a click inside a frame of the document is that frame's event and never reaches this one.
  * @param target - the document's window.
- * @param send - receives the link's resolved address.
+ * @param report - receives the clicks.
  */
-export function watchChatLinkClicks(target: Pick<EventTarget, 'addEventListener'>, send: (href: string) => void): void {
-  const report = (event: Event): void => {
+export function watchChatClicks(target: Pick<EventTarget, 'addEventListener'>, report: ChatClickReports): void {
+  const handle = (event: Event): void => {
     if (!event.isTrusted) return
     if (event.type === 'auxclick' && (event as MouseEvent).button !== 1) return
+    report.clicked()
     const origin = event.target
     const element = origin instanceof Element ? origin : origin instanceof Node ? origin.parentElement : null
     const anchor = element?.closest('a[href]')
     const href = anchor instanceof HTMLAnchorElement ? anchor.href : undefined
-    if (href !== undefined && /^https?:/iu.test(href)) send(href)
+    if (href !== undefined && /^https?:/iu.test(href)) report.link(href)
   }
-  target.addEventListener('click', report, true)
-  target.addEventListener('auxclick', report, true)
+  target.addEventListener('click', handle, true)
+  target.addEventListener('auxclick', handle, true)
+
 }

@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest'
 import {
   MESSAGES_CLICK_MS,
   MESSAGES_LINK_MAX_LENGTH,
+  MESSAGES_QUIET_CLICK_LIMIT,
   MESSAGES_QUIET_MAX_MS,
   MESSAGES_QUIET_MS,
   MessagesLinkClicks,
@@ -80,6 +81,10 @@ describe('quiet guests', () => {
     expect(quiet.isQuiet(guest)).toBe(false)
     quiet.quiet(guest)
     now += 4 * MESSAGES_QUIET_MS - 1
+    expect(quiet.isQuiet(guest)).toBe(true)
+    // That was the third cancel in a row: a click no longer ends the period, only its time does.
+    expect(MESSAGES_QUIET_CLICK_LIMIT).toBe(3)
+    quiet.clear(guest)
     expect(quiet.isQuiet(guest)).toBe(true)
     // Never longer than the limit.
     for (let cancel = 0; cancel < 10; cancel++) quiet.quiet(guest)

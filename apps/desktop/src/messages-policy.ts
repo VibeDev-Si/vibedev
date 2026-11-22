@@ -159,8 +159,10 @@ export const MESSAGES_EMBED_SCHEME = 'vibedev-embed'
 /**
  * Downloads of the chat: Element saves files from the homeserver's media and from its own `blob:` URLs. It decrypts an
  * encrypted attachment in its sandboxed `usercontent/` frame, whose blob URLs have an opaque origin (`blob:null/…`) and
- * cannot be attributed to a frame. Electron reports no initiating frame for any download, so the address decides; every
- * download shows the save dialog. Element makes no `data:` download, so none is accepted.
+ * cannot be attributed to a frame; any other sandboxed frame makes the same URLs, so the session lets one start only
+ * right after the person's click in the Element document ({@link isMessagesOpaqueDownload}). Electron reports no
+ * initiating frame for any download, so the address decides; every download shows the save dialog. Element makes no
+ * `data:` download, so none is accepted.
  * @param deployment - Validated deployment.
  * @param value - The download's URL.
  * @returns whether the chat may download it.
@@ -171,6 +173,16 @@ export function messagesDownloadAllowed(deployment: MessagesDeployment, value: s
   if (url.protocol === 'blob:' && url.origin === 'null') return true
   if (url.protocol !== 'https:' && url.protocol !== 'blob:') return false
   return url.origin === chatOrigin(deployment) || url.origin === deployment.homeserverUrl
+}
+
+/**
+ * @param value - a download's URL.
+ * @returns whether it is an opaque `blob:null` URL, as Element's sandboxed attachment frame makes, and any other
+ * sandboxed frame can.
+ */
+export function isMessagesOpaqueDownload(value: string): boolean {
+  const url = parsed(value)
+  return url?.protocol === 'blob:' && url.origin === 'null'
 }
 
 /** Origins a frame inside the chat may show besides the chat, the homeserver and the integrations site. */

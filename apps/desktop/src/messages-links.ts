@@ -25,11 +25,20 @@ export const MESSAGES_CLICK_MS = 2_000
 
 /**
  * After the person cancels a window they did not click, further unclicked windows of that guest are dropped for this long,
- * doubling with each further cancel up to {@link MESSAGES_QUIET_MAX_MS}, or until the person's next click in the guest.
+ * doubling with each further cancel up to {@link MESSAGES_QUIET_MAX_MS}, or until the person's next click in the Element
+ * document (not after {@link MESSAGES_QUIET_CLICK_LIMIT} cancels in a row). Opaque blob downloads whose save dialog
+ * the person cancelled follow the same rule.
  */
 export const MESSAGES_QUIET_MS = 60_000
 /** Longest quiet period; cancels this long apart no longer count as consecutive. */
 export const MESSAGES_QUIET_MAX_MS = 15 * 60_000
+/** After this many cancels in a row, a click no longer ends a quiet period; only its time does. */
+export const MESSAGES_QUIET_CLICK_LIMIT = 3
+/**
+ * How long after the person's click in the Element document an opaque blob download (Element's attachment frame) may
+ * start; one click lets one download start.
+ */
+export const MESSAGES_DOWNLOAD_CLICK_MS = 10_000
 
 /** Query and fragment parameters that sign in, compared by their decoded, lower-cased names. */
 const TOKEN_PARAMETERS: ReadonlySet<string> = new Set(['access_token', 'scalar_token', 'refresh_token', 'id_token', 'logintoken'])
@@ -192,10 +201,13 @@ export class MessagesQuietGuests {
     this.state.set(guest.id, { until: now + period, strikes, last: now })
   }
 
-  /** @param guest - a guest the person clicked in: its quiet period ends, its count of cancels stays. */
+  /**
+   * @param guest - a guest whose Element document the person clicked: its quiet period ends and its count of cancels
+   * stays, unless the person cancelled {@link MESSAGES_QUIET_CLICK_LIMIT} times in a row; then only time ends it.
+   */
   clear(guest: { readonly id: number }): void {
     const state = this.state.get(guest.id)
-    if (state !== undefined) state.until = 0
+    if (state !== undefined && state.strikes < MESSAGES_QUIET_CLICK_LIMIT) state.until = 0
   }
 
   /** @param guest - a guest whose unclicked window the person chose to open, or one that is gone. */

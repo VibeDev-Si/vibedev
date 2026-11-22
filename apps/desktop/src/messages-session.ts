@@ -12,6 +12,7 @@ import { messagesUserAgent } from './messages-attention.ts'
 import { messagesEmbedExplanation, MessagesEmbedExplanations } from './messages-embeds.ts'
 import {
   isMessagesChatDocument,
+  isMessagesOpaqueDownload,
   MESSAGES_EMBED_SCHEME,
   messagesDownloadAllowed,
   messagesCredentialUse,
@@ -30,6 +31,14 @@ export interface MessagesSessionGuests {
   approved(contents: WebContents): boolean
   /** @param contents - an approved guest whose chat signed in as another Matrix user. */
   mismatch(contents: WebContents): void
+  /**
+   * @param contents - an approved guest whose page starts an opaque `blob:null` download (Element's attachment frame).
+   * @returns whether it may: the person clicked in the Element document within the last 10 seconds and has not cancelled
+   * such downloads lately. The click is used up.
+   */
+  download(contents: WebContents): boolean
+  /** @param contents - an approved guest whose person cancelled the save dialog of an opaque blob download. */
+  downloadDismissed(contents: WebContents): void
 }
 
 /** Shell services a partition uses. */
@@ -86,19 +95,19 @@ const LABEL_WIDTH = 40
 const WIDE = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}\p{Extended_Pictographic}\u3000-\u303f\uff00-\uffef]/u
 const BEARER = /^Bearer [\x21-\x7e]{1,2048}$/iu
 
+/** How long a request to the integrations site waits for the cookie store. */
+const COOKIE_READ_MS = 1_500
+
 /**
  * @param value - a `Cookie` request header.
- * @param foreign - cookies that must not reach the site.
- * @returns the header without one `name=value` pair per foreign cookie, or undefined when none is left.
+ * @param names - names of cookies that must not reach the site.
+ * @returns the header without every pair of those names, or undefined when none is left.
  */
-function withoutCookies(value: string, foreign: readonly Electron.Cookie[]): string | undefined {
-  const drop = foreign.map(cookie => cookie.name === '' ? cookie.value : `${cookie.name}=${cookie.value}`)
-  const kept: string[] = []
-  for (const pair of value.split(';').map(part => part.trim()).filter(part => part !== '')) {
-    const index = drop.indexOf(pair)
-    if (index >= 0) drop.splice(index, 1)
-    else kept.push(pair)
-  }
+function withoutCookies(value: string, names: ReadonlySet<string>): string | undefined {
+  const kept = value.split(';').map(part => part.trim()).filter(part => part !== '').filter((pair) => {
+    const equals = pair.indexOf('=')
+    return !names.has(equals < 0 ? '' : pair.slice(0, equals).trim())
+  })
   return kept.length === 0 ? undefined : kept.join('; ')
 }
 
@@ -227,12 +236,19 @@ export function configureMessagesSession(
       if (integrations && cookie !== undefined) {
         const rest = Object.fromEntries(Object.entries(details.requestHeaders).filter(([name]) => name !== cookie))
         const site = new URL(details.url).hostname
-        // When the cookie store cannot be read, the request goes without cookies.
-        void partition.cookies.get({ url: details.url }).then((cookies) => {
-          const foreign = cookies.filter(entry => entry.hostOnly !== true && (entry.domain ?? '').replace(/^\./u, '') !== site)
+        // A cookie store that fails or does not answer within COOKIE_READ_MS sends no cookie at all.
+        let timer: ReturnType<typeof setTimeout> | undefined
+        const late = new Promise<undefined>((resolve) => { timer = setTimeout(resolve, COOKIE_READ_MS, undefined) })
+        void Promise.race([partition.cookies.get({ url: details.url }).catch(() => undefined), late]).then((cookies) => {
+          clearTimeout(timer)
+          if (cookies === undefined) { proceed({ requestHeaders: rest }); return }
+          // By name: a parent-domain cookie goes even when the site has one of the same name, or its value changed after
+          // the request's header was made.
+          const foreign = new Set(cookies.filter(entry => entry.hostOnly !== true && (entry.domain ?? '').replace(/^\./u, '') !== site)
+            .map(entry => entry.name))
           const kept = withoutCookies(details.requestHeaders[cookie] ?? '', foreign)
           proceed({ requestHeaders: kept === undefined ? rest : { ...rest, [cookie]: kept } })
-        }, () => { proceed({ requestHeaders: rest }) })
+        })
         return
       }
       proceed({})
@@ -400,12 +416,32 @@ export function configureMessagesSession(
     }).finally(() => { picking = false })
   })
 
+  // One save dialog per guest at a time: the download that has not left its dialog yet, by guest.
+  const saving = new Map<number, Electron.DownloadItem>()
   partition.on('will-download', (event, item, contents) => {
     if (!guests.approved(contents) || !isMessagesChatDocument(deployment, contents.getURL())
-      || !messagesDownloadAllowed(deployment, item.getURL())) {
+      || !messagesDownloadAllowed(deployment, item.getURL()) || saving.has(contents.id)) {
       event.preventDefault()
       return
     }
+    // Element's attachment frame makes these, and so can any other sandboxed frame: one only right after the person's
+    // click in the Element document, and none while the person keeps cancelling them.
+    const opaque = isMessagesOpaqueDownload(item.getURL())
+    if (opaque && !guests.download(contents)) {
+      event.preventDefault()
+      return
+    }
+    saving.set(contents.id, item)
     item.setSaveDialogOptions({ defaultPath: basename(item.getFilename()) })
+    const settle = (): void => { if (saving.get(contents.id) === item) saving.delete(contents.id) }
+    // The dialog closed with a place to save: the download runs on its own.
+    const updated = (): void => { if (item.getSavePath() !== '') settle() }
+    item.on('updated', updated)
+    item.once('done', (_event, state) => {
+      item.off('updated', updated)
+      const dismissed = state === 'cancelled' && item.getSavePath() === ''
+      settle()
+      if (dismissed && opaque) guests.downloadDismissed(contents)
+    })
   })
 }

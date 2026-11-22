@@ -25,8 +25,15 @@ import {
 } from './messages-consent.ts'
 import type { MessagesDeployment } from './messages-deployment.ts'
 import { guardMessagesGuest } from './messages-guest.ts'
-import { MESSAGES_LINK_CLICKED_CHANNEL } from './messages-guest-protocol.ts'
-import { MessagesLinkClicks, messagesLinkConcern, MessagesQuietGuests, messagesStripTokens, type MessagesLinkConcern } from './messages-links.ts'
+import { MESSAGES_DOCUMENT_CLICKED_CHANNEL, MESSAGES_LINK_CLICKED_CHANNEL } from './messages-guest-protocol.ts'
+import {
+  MESSAGES_DOWNLOAD_CLICK_MS,
+  MessagesLinkClicks,
+  messagesLinkConcern,
+  MessagesQuietGuests,
+  messagesStripTokens,
+  type MessagesLinkConcern,
+} from './messages-links.ts'
 import { isMessagesChatDocument, isMessagesChatRoute, messagesExternalUrl, messagesNavigationAllowed, messagesPartition } from './messages-policy.ts'
 import type { MessagesSessionGuests } from './messages-session.ts'
 import { MESSAGES_SUPPORT_BUDGET_MS, messagesLogoutScript, messagesSupportOutcome, messagesSupportScript } from './messages-support.ts'
@@ -57,6 +64,8 @@ export interface DesktopMessagesIdentityRead {
 
 /** Shell services Messages uses. */
 export interface DesktopMessagesHost {
+  /** @returns whether a shell dialog is open now; a link question would replace it. */
+  dialogOpen(): boolean
   readonly deployment: MessagesDeployment
   readonly guests: Pick<DesktopBrowserGuests, 'reserve' | 'release' | 'attachedGuest' | 'holds'>
   locale(): DesktopLocale
@@ -130,6 +139,10 @@ export class DesktopMessagesController {
   private readonly linkClicks = new MessagesLinkClicks()
   /** Guests whose page-opened windows are dropped after the person cancelled one. */
   private readonly quietGuests = new MessagesQuietGuests()
+  /** When the person last clicked in each guest's Element document, by WebContents id; an opaque download uses it up. */
+  private readonly documentClicks = new Map<number, number>()
+  /** Guests whose opaque blob downloads are dropped after the person cancelled one's save dialog. */
+  private readonly downloadQuiet = new MessagesQuietGuests()
   /** Notifications each guest showed and the person has not clicked yet, by WebContents id; a click uses one up. */
   private readonly shownNotifications = new Map<number, number>()
   /** Element's unread count of each chat guest, by WebContents id, read from its title (messages-attention.ts). */
@@ -224,6 +237,8 @@ export class DesktopMessagesController {
         this.host.configure(partition, subject, {
           approved: contents => this.approved(subject, contents),
           mismatch: (contents) => { this.mismatch(contents) },
+          download: contents => this.takeDownloadClick(contents),
+          downloadDismissed: (contents) => { this.downloadQuiet.quiet(contents) },
         })
         this.configured.add(partition)
       }
@@ -261,9 +276,6 @@ export class DesktopMessagesController {
         guardMessagesGuest(this.guards, contents, this.host.deployment, (name, args) => {
           if (name === 'context-menu') this.contextMenu(contents, args[1])
         })
-        // The person's next click in the guest ends a quiet period after a cancelled window (typing does not: each key would
-        // bring the question back); the first click into an unfocused guest reaches only `before-mouse-event`.
-        contents.on('before-mouse-event', (_event, mouse) => { if (mouse.type === 'mouseDown') this.quietGuests.clear(contents) })
         // A guest never answers a server's request for a client certificate; Electron would otherwise offer the first one.
         contents.on('select-client-certificate', (event, _url, _list, callback) => {
           event.preventDefault()
@@ -279,6 +291,8 @@ export class DesktopMessagesController {
           this.linkClicks.forget(contents)
           this.quietGuests.forget(contents)
           this.shownNotifications.delete(contents.id)
+          this.documentClicks.delete(contents.id)
+          this.downloadQuiet.forget(contents)
           this.unreadCounts.delete(contents.id)
           this.reportUnread()
         })
@@ -513,6 +527,29 @@ export class DesktopMessagesController {
   }
 
   /**
+   * The guest's preload saw the person click in the Element document itself (a click inside a frame of it never gets
+   * here): a quiet period ends, unless the person cancelled three times in a row, and one opaque download may start.
+   * @param sender - the WebContents that sent the message.
+   * @param frame - the frame that sent it.
+   */
+  documentClicked(sender: WebContents, frame: WebFrameMain | null): void {
+    if (frame === null || frame !== sender.mainFrame || this.ownerOf(sender) === undefined) return
+    if (!isMessagesChatDocument(this.host.deployment, frame.url)) return
+    this.documentClicks.set(sender.id, Date.now())
+    this.quietGuests.clear(sender)
+    this.downloadQuiet.clear(sender)
+  }
+
+  /** @returns whether an opaque download of the guest may start now; it uses up the person's latest click. */
+  private takeDownloadClick(contents: WebContents): boolean {
+    if (this.downloadQuiet.isQuiet(contents)) return false
+    const at = this.documentClicks.get(contents.id)
+    if (at === undefined || Date.now() - at > MESSAGES_DOWNLOAD_CLICK_MS) return false
+    this.documentClicks.delete(contents.id)
+    return true
+  }
+
+  /**
    * The guest's preload saw the person click a link in the Element document; a window for exactly that link may then open
    * without a question, once.
    * @param sender - the WebContents that sent the message.
@@ -588,6 +625,9 @@ export class DesktopMessagesController {
     // After the person cancelled a window they did not click, further unclicked ones are dropped for a while, whatever
     // made the address worth a question: a page cannot keep the question up by opening windows in a loop.
     if (!clicked && this.quietGuests.isQuiet(guest)) return
+    // Never over another shell question: it would replace that one (the microphone and camera, screen sharing, sign-in, a
+    // translation), which would then fail as unanswered.
+    if (this.host.dialogOpen()) return
     // One question per guest at a time.
     if (this.linkPrompts.has(guest)) return
     this.linkPrompts.add(guest)
@@ -603,7 +643,8 @@ export class DesktopMessagesController {
       if (choice === 0 && live()) {
         if (!clicked) this.quietGuests.forget(guest)
         await this.host.openExternal(target)
-      } else if (choice !== undefined && !clicked) {
+      } else if (!clicked) {
+        // Cancelled, or replaced by another shell question: either way the page's windows are dropped for a while.
         this.quietGuests.quiet(guest)
       }
     } catch (error) {
@@ -632,4 +673,5 @@ export function installDesktopMessagesIpc(ipc: Pick<IpcMain, 'handle' | 'on'>, m
   ipc.on(DESKTOP_IPC.messagesNotificationClicked, (event) => { messages.notificationClicked(event.sender, event.senderFrame) })
   ipc.on(MESSAGES_LINK_CLICKED_CHANNEL, (event, href: unknown) => { messages.linkClicked(event.sender, event.senderFrame, href) })
   ipc.on(DESKTOP_IPC.messagesNotificationShown, (event) => { messages.notificationShown(event.sender, event.senderFrame) })
+  ipc.on(MESSAGES_DOCUMENT_CLICKED_CHANNEL, (event) => { messages.documentClicked(event.sender, event.senderFrame) })
 }

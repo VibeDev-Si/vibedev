@@ -78,6 +78,7 @@ async function controller(answers: Array<number | undefined> = []) {
     focus: vi.fn(),
     unread: vi.fn(),
     selectionMenu: vi.fn(),
+    dialogOpen: vi.fn(() => false),
   } satisfies DesktopMessagesHost
   const owner = guestFake(100) as unknown as WebContents
   const messages = new DesktopMessagesController(host)
@@ -119,8 +120,13 @@ describe('link concerns (L6)', () => {
 /** An account page's cookie for the parent domain, which must not reach the integrations site. */
 const ACCOUNT_COOKIE = { name: 'session', value: 'account', domain: '.example.org', hostOnly: false } as Electron.Cookie
 
-/** @param embeds - trusted embed origins. @param cookies - what the cookie store holds for a request. */
-function session(embeds: readonly string[], cookies: readonly Electron.Cookie[] = [ACCOUNT_COOKIE]) {
+/**
+ * @param embeds - trusted embed origins.
+ * @param cookies - what the cookie store holds for a request, or how it answers.
+ * @param guests - the opaque-download decisions, normally the controller's.
+ */
+function session(embeds: readonly string[], cookies: readonly Electron.Cookie[] | (() => Promise<Electron.Cookie[]>) = [ACCOUNT_COOKIE],
+  guests: Pick<MessagesSessionGuests, 'download' | 'downloadDismissed'> = { download: () => false, downloadDismissed: vi.fn() }) {
   const partition = {
     webRequest: {
       onBeforeRequest: vi.fn<MessagesPartitionSession['webRequest']['onBeforeRequest']>(),
@@ -135,11 +141,12 @@ function session(embeds: readonly string[], cookies: readonly Electron.Cookie[] 
     getUserAgent: vi.fn(() => 'Electron'),
     setUserAgent: vi.fn<Session['setUserAgent']>(),
     registerPreloadScript: vi.fn<Session['registerPreloadScript']>(() => 'preload'),
-    cookies: { get: vi.fn(async (_filter: Electron.CookiesGetFilter): Promise<Electron.Cookie[]> => [...cookies]) },
+    cookies: { get: vi.fn(async (_filter: Electron.CookiesGetFilter): Promise<Electron.Cookie[]> =>
+      typeof cookies === 'function' ? await cookies() : [...cookies]) },
   } satisfies MessagesPartitionSession
   const guest = { id: 1, isDestroyed: () => false, getURL: () => 'https://chat.example.org/#/home' } as Partial<WebContents> as WebContents
   // The session's guests offer no notification counter: a permission request counts nothing.
-  configureMessagesSession(partition, '8451', { approved: () => true, mismatch: vi.fn() }, {
+  configureMessagesSession(partition, '8451', { approved: () => true, mismatch: vi.fn(), ...guests }, {
     deployment, platform: 'win32',
     whoami: vi.fn(async () => ({ kind: 'user' as const, userId: '@example_8451:example.org' })),
     ask: vi.fn(async () => 1), locale: () => resolveDesktopLocale('en'), sources: vi.fn(async () => []),
@@ -150,7 +157,8 @@ function session(embeds: readonly string[], cookies: readonly Electron.Cookie[] 
   const send = (url: string, requestHeaders: Record<string, string>) => new Promise<Electron.BeforeSendResponse>((resolve) => {
     beforeSend({ url, method: 'GET', requestHeaders, webContents: guest } as unknown as Electron.OnBeforeSendHeadersListenerDetails, resolve)
   })
-  return { send, permission: partition.setPermissionRequestHandler.mock.calls[0]![0]!, guest }
+  const download = partition.on.mock.calls.find(([name]) => name === 'will-download')![1]
+  return { send, permission: partition.setPermissionRequestHandler.mock.calls[0]![0]!, guest, download }
 }
 
 describe('credentials to third parties (L4)', () => {
@@ -349,5 +357,91 @@ describe('re-review: client certificates (L10)', () => {
     f.guest.fire('select-client-certificate', event, 'https://player.example.com', [{}], callback)
     expect(event.preventDefault).toHaveBeenCalledOnce()
     expect(callback).toHaveBeenCalledExactlyOnceWith()
+  })
+})
+
+// Third review of #39 (eb18a086): the auditor's 5 reproductions, now refused.
+describe('third review: replaced questions (M3)', () => {
+  it('takes a question another shell question replaced as a cancel, so a looping page asks once', async () => {
+    const f = await controller([undefined, undefined, undefined])
+    for (let round = 1; round <= 3; round++) {
+      f.policy.open(f.target, `https://spam.example/${String(round)}`)
+      await vi.waitFor(() => { expect(f.host.ask).toHaveBeenCalledOnce() })
+      await settle()
+    }
+    expect(f.host.ask).toHaveBeenCalledOnce()
+  })
+})
+
+describe('third review: what ends a quiet period (M3)', () => {
+  it('ends it only on a click in the Element document, and not at all after three cancels in a row', async () => {
+    const f = await controller([1, 1, 1, 1])
+    f.policy.open(f.target, 'https://spam.example/1')
+    await vi.waitFor(() => { expect(f.host.ask).toHaveBeenCalledOnce() })
+    await settle()
+    // A mouse press the guest reports for any frame, an embed's included, ends nothing.
+    f.guest.input('before-mouse-event', 'mouseDown')
+    f.policy.open(f.target, 'https://spam.example/2')
+    await settle()
+    expect(f.host.ask).toHaveBeenCalledOnce()
+    // Clicks in the Element document end it, twice more.
+    for (const round of [2, 3]) {
+      f.messages.documentClicked(f.target, f.guest.mainFrame)
+      f.policy.open(f.target, `https://spam.example/after-click-${String(round)}`)
+      await vi.waitFor(() => { expect(f.host.ask).toHaveBeenCalledTimes(round) })
+      await settle()
+    }
+    // The third cancel in a row: now only time ends it.
+    f.messages.documentClicked(f.target, f.guest.mainFrame)
+    f.policy.open(f.target, 'https://spam.example/after-third-cancel')
+    await settle()
+    expect(f.host.ask).toHaveBeenCalledTimes(3)
+  })
+})
+
+describe('third review: opaque blob downloads (medium)', () => {
+  it('lets one start per click in the Element document, one save dialog at a time, none after a dismissed dialog', async () => {
+    const f = await controller()
+    const guests = f.host.configure.mock.calls[0]![2]
+    const { download, guest } = session([], [], guests)
+    const items: Array<{ done: (state: string) => void }> = []
+    const attempt = (n: number): boolean => {
+      const event = { preventDefault: vi.fn() }
+      const listeners = new Map<string, (...args: unknown[]) => void>()
+      const item = { getURL: () => `blob:null/0000000${String(n)}-0000-4000-8000-000000000000`, getFilename: () => `VibeDev-update-${String(n)}.exe`,
+        setSaveDialogOptions: vi.fn(), getSavePath: () => '', on: vi.fn((name: string, l: (...args: unknown[]) => void) => { listeners.set(name, l) }),
+        once: vi.fn((name: string, l: (...args: unknown[]) => void) => { listeners.set(name, l) }), off: vi.fn() }
+      download(event as unknown as Electron.Event, item as unknown as Electron.DownloadItem, guest)
+      const allowed = event.preventDefault.mock.calls.length === 0
+      if (allowed) items.push({ done: (state) => { listeners.get('done')?.({}, state) } })
+      return allowed
+    }
+    // No click: none of ten starts, whatever their names.
+    expect(Array.from({ length: 10 }, (_, n) => attempt(n)).filter(Boolean)).toHaveLength(0)
+    // One click in the Element document: one starts; its save dialog is open, so the rest are dropped.
+    f.messages.documentClicked(f.target, f.guest.mainFrame)
+    expect(Array.from({ length: 10 }, (_, n) => attempt(n)).filter(Boolean)).toHaveLength(1)
+    // The person cancels that dialog: none starts during the quiet period. A click in the Element document ends it (it was
+    // the first cancel) and lets exactly one start again.
+    items[0]!.done('cancelled')
+    expect(attempt(20)).toBe(false)
+    f.messages.documentClicked(f.target, f.guest.mainFrame)
+    expect(attempt(21)).toBe(true)
+    expect(attempt(22)).toBe(false)
+  })
+})
+
+describe('third review: cookies of the integrations site (L4)', () => {
+  it('removes a parent-domain cookie by name, even when its value changed after the header was made', async () => {
+    const { send } = session([], async () => [{ name: 'session', value: 'NEW', domain: '.example.org', hostOnly: false } as Electron.Cookie])
+    await expect(send('https://integrations.example.org/api', { Cookie: 'session=OLD; im=1' })).resolves.toEqual({ requestHeaders: { Cookie: 'im=1' } })
+  })
+
+  it('does not hold the request when the cookie store does not answer, and sends no cookie', async () => {
+    const { send } = session([], async () => await new Promise<Electron.Cookie[]>(() => {}))
+    const settled = vi.fn()
+    void send('https://integrations.example.org/api', { Cookie: 'im=1' }).then(settled)
+    await new Promise((resolve) => { setTimeout(resolve, 1_700) })
+    expect(settled).toHaveBeenCalledExactlyOnceWith({ requestHeaders: {} })
   })
 })

@@ -40,6 +40,8 @@ export const DESKTOP_IPC = {
   messagesNotificationClicked: 'dsh-desktop:messages-notification-clicked',
   /** Equals MESSAGES_NOTIFICATION_SHOWN_CHANNEL (messages-attention.ts), which the guest preload sends. */
   messagesNotificationShown: 'dsh-desktop:messages-notification-shown',
+  /** Equals MESSAGES_DOCUMENT_CLICKED_CHANNEL (messages-guest-protocol.ts), which the guest preload sends. */
+  messagesDocumentClicked: 'dsh-desktop:messages-document-clicked',
   /** Equals MESSAGES_LINK_CLICKED_CHANNEL (messages-guest-protocol.ts), which the guest preload sends. */
   messagesLinkClicked: 'dsh-desktop:messages-link-clicked',
   directoryPick: 'dsh-desktop:directory-pick',
