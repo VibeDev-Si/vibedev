@@ -102,19 +102,21 @@ git push origin desktop-v0.2.1-alpha.2.20261013.3
 
 ### 内置插件必须是 npm 最新版
 
-`prepare` job 会拒绝发版（不建草稿 Release、不打包）：只要 tag 里内置的 VibeDev 插件（现在只有账号插件 `@vibedev-si/dsh-vibedev`）不是 npm latest，或在 `apps/cli/package.json`、`packages/vibedev/defaults/package.json`、`packages/vibedev/web-defaults/package.json` 里版本不一致，它就会失败。比 npm latest 新也算失败（npm 上还没有）。打 tag 前先在本地跑 `pnpm --dir apps/desktop run check:bundled-plugins`，每个包一行，全是 `OK` 才行。
+`prepare` job 会拒绝发版（不建草稿 Release、不打包）：只要 tag 里内置的 VibeDev 插件（账号插件 `@vibedev-si/dsh-vibedev`、消息插件 `@vibedev-si/dsh-vibedev-messages`、新手指南 `@vibedev-si/dsh-vibedev-super`）有一个不是 npm latest，或在 `apps/cli/package.json`、`packages/vibedev/defaults/package.json`、`packages/vibedev/web-defaults/package.json` 里版本不一致，它就会失败。比 npm latest 新也算失败（npm 上还没有）。打 tag 前先在本地跑 `pnpm --dir apps/desktop run check:bundled-plugins`，每个包一行，全是 `OK` 才行。
 
 升版本：先把插件发到 npm，再改 pin。
 
-- 账号插件：写 npm 精确版本（如 `0.3.5`），同时改 `apps/cli/package.json` 和 `packages/vibedev/defaults/package.json`。插件仓库是私有的，不要再用 `raw.githubusercontent.com` 或 GitHub 归档地址：CI 匿名安装会 404，`check:bundled-plugins` 也会拒绝。再把 `apps/desktop/resources/bundled-account/` 里的旧 tgz 换成 npm 上这个版本的 tarball，文件名为 `vibedev-si-dsh-vibedev-<版本>.tgz`，它的 sha512 必须等于 npm 的 `dist.integrity`。打包时会对照 pin 和 lockfile 校验它。
+- 写 npm 精确版本（如 `0.3.5`），同时改 `apps/cli/package.json` 和 `packages/vibedev/defaults/package.json`。不要用 `raw.githubusercontent.com` 或 GitHub 归档地址：私有仓库匿名安装会 404，`check:bundled-plugins` 也会拒绝。
+- 把内置目录里的旧 tgz 换成 npm 上这个版本的 tarball：账号插件放 `apps/desktop/resources/bundled-account/`，文件名 `vibedev-si-dsh-vibedev-<版本>.tgz`；消息插件放 `apps/desktop/resources/bundled-messages/`，文件名 `vibedev-si-dsh-vibedev-messages-<版本>.tgz`；新手指南放 `apps/desktop/resources/bundled-guide/`，文件名 `vibedev-si-dsh-vibedev-super-<版本>.tgz`。每个目录只放一个包，它的 sha512 必须等于 npm 的 `dist.integrity`。三个打包 job 都会对照 pin 和 lockfile 校验它们，所以 Windows 和两个 macOS 安装包带的是同一批文件。
 - 最后跑 `pnpm install --lockfile-only`，确认 `pnpm-lock.yaml` 只改了这个插件的条目，再跑 `pnpm install --frozen-lockfile`。
+- 内置插件不能在插件页关闭或卸载（可以更新到 npm 上更新的版本，或恢复内置版本）。用户不想用「消息」时，在它自己的设置里隐藏悬浮按钮；新手指南有自己的「首次使用时自动打开指南」开关。
 
 ### 内置消息（正式聊天站）
 
 发布构建内置「消息」：三个打包 job 写的 `.env.windows`、`.env.macos` 里都有 `DSH_DESKTOP_MESSAGES=production`，打包时把 `apps/desktop/config/messages/production.json`（`https://chat.vibedev.studio/`、`https://matrix.vibedev.studio`）写进安装包。带消息的 macOS 构建改用含摄像头权限的 `scripts/macos-entitlements-messages.plist` 签名，证书和公证照常，不需要新的 secrets。
 
 - 打 tag 前确认正式聊天站和网关的正式聊天客户端都已上线（`design/messages-port/production.md`），否则新版本里的「消息」只能打开错误页。
-- 原生一次授权要求内置的账号插件提供 `vibedevDesktopChatConsent`，且其默认回调是正式回调 `https://matrix.vibedev.studio/_synapse/client/oidc/callback`（账号插件切到正式环境的版本）。内置的还是 0.10.0 时，「消息」改走网页授权，其他功能不受影响。
+- 原生一次授权要求内置的账号插件提供 `vibedevDesktopChatConsent`，且其默认回调是正式回调 `https://matrix.vibedev.studio/_synapse/client/oidc/callback`；内置的 0.11.0 满足这两点。换成不带该服务的账号插件时，「消息」改走网页授权，其他功能不受影响。
 - 要临时发不带消息的版本，把三处 `DSH_DESKTOP_MESSAGES` 改成 `off`，并同步修改 `apps/desktop/tests/messages-deployment.spec.ts` 里对发布目标的检查。
 
 ## 推下载服务器
@@ -124,19 +126,33 @@ CI 只负责打包和建 Release。你在页面上点了 **Publish release** 之
 
 Mac 资产包含安装包、ZIP、blockmap、`nightly-mac.yml` 和记录 commit 与版本的 `mac-arm64-release.json`。
 
+在与这个 Release **同一产品版本**的检出里运行（先 `git checkout` 到这个 tag 或同版本的提交，并 `pnpm install`），脚本和清单格式才对得上。
+
 ```bash
-# 先看一眼要做什么（只读 GitHub，不碰服务器）
+# 先看一眼要做什么：只读 GitHub，不连服务器
 corepack pnpm --dir apps/desktop run upload:release:win:x64 \
   --tag desktop-v0.2.1-alpha.2.20261013.4 \
-  --ssh root@64.204.25.216 --identity <私钥> --known-hosts <known_hosts> \
+  --ssh root@216.106.177.177 --identity gthost_vm2api_ed25519 --known-hosts known_hosts_216_106_177_177 \
   --root /data/vibedev-download/public --latest --dry-run
 
 # 确认无误后去掉 --dry-run 真跑
 ```
 
-macOS 把 `upload:release:win:x64` 换成 `upload:release:mac:arm64`（Intel 是 `mac:x64`）。
+- macOS 把 `upload:release:win:x64` 换成 `upload:release:mac:arm64`（Intel 是 `mac:x64`）。
+- Node 25 起不再自带 corepack；没有 corepack 时把 `corepack pnpm` 换成 `npx pnpm@11.28.5`（仓库 `packageManager` 固定的版本）。
+- `--dry-run` 只读 GitHub、不连服务器，所以它通过不代表密钥和主机密钥没问题。想先确认连接，可以用同样的私钥和 known_hosts 跑一条只读 ssh：
 
-服务器：`download.vibedev.studio` 解析到 `64.204.25.216`、`64.204.24.138`、`64.204.24.195`，三个地址是同一台机器、同一把主机密钥，`--ssh` 用哪个都行；原来的 `64.204.25.8` 已在 2026-10-29 停用。`--identity` 用 `vmrack_us_ed25519`，`--known-hosts` 用 `vmrack_us_known_hosts`，里面记着这几个地址的主机密钥。
+  ```bash
+  ssh -i gthost_vm2api_ed25519 -o UserKnownHostsFile=known_hosts_216_106_177_177 -o StrictHostKeyChecking=yes \
+    -o BatchMode=yes root@216.106.177.177 'ls /data/vibedev-download/public'
+  ```
+
+服务器：下载站已迁到 GTHost `216.106.177.177`（与正式聊天站同一台机器），`download.vibedev.studio` 解析到这里，目录布局不变（`--root /data/vibedev-download/public`）。
+
+- `--ssh` 必须写 IP `root@216.106.177.177`：known_hosts 只登记了这个 IP，写域名会因主机密钥校验失败而拒绝连接。
+- `--identity` 用 `gthost_vm2api_ed25519`，`--known-hosts` 用 `known_hosts_216_106_177_177`，两个文件都在交接压缩包 `GTHost.zip` 里。
+- 下载站证书是 `*.vibedev.studio` 通配证书，2027-01-06 到期，**不会自动续期**，到期前要手动换。
+- 原来的 `64.204.x` 服务器（`vmrack_us_*` 密钥）不再用于下载站。
 
 它做的事：
 

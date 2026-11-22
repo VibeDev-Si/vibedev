@@ -25,11 +25,21 @@ const ACCOUNT_PLUGIN_CALLBACKS: Readonly<Record<string, string>> = {
   test: 'https://matrix-test.vibedev.studio/_synapse/client/oidc/callback',
 }
 /**
- * `DEFAULT_CHAT_CONSENT_CALLBACK_URL` of `@vibedev-si/dsh-vibedev` (`src/chat-consent/contract.ts`), which the account
- * plugin's production switch sets to the production homeserver's callback (design/messages-port/production.md, 2026-11-22;
- * 0.11.0 still defaults to the test callback). Update it with the account plugin version the desktop bundles.
+ * `DEFAULT_CHAT_CONSENT_CALLBACK_URL` of `@vibedev-si/dsh-vibedev` 0.11.0 (`src/chat-consent/contract.ts`), the version the
+ * desktop bundles: the production homeserver's callback (design/messages-port/production.md, 2026-11-22). Update it with
+ * the account plugin version the desktop bundles.
  */
 const PLUGIN_DEFAULT_CALLBACK = 'https://matrix.vibedev.studio/_synapse/client/oidc/callback'
+
+/** The account plugin version the desktop bundles, from the pin in `@vibedev/dsh-defaults` (see check-bundled-plugins). */
+function bundledAccountPluginVersion(): string | undefined {
+  const manifest: unknown = JSON.parse(readFileSync(new URL('../../../packages/vibedev/defaults/package.json', import.meta.url), 'utf8'))
+  if (typeof manifest !== 'object' || manifest === null || !('dependencies' in manifest)) return undefined
+  const dependencies = manifest.dependencies
+  if (typeof dependencies !== 'object' || dependencies === null || !('@vibedev-si/dsh-vibedev' in dependencies)) return undefined
+  const version = dependencies['@vibedev-si/dsh-vibedev']
+  return typeof version === 'string' ? version : undefined
+}
 
 /** The deployment each release target selects in `.github/workflows/vibedev-release.yml`: Windows, macOS arm64 and x64. */
 function releaseDeployments(): string[] {
@@ -136,6 +146,8 @@ describe('checked-in deployments', () => {
     const effective = row?.config?.chatConsent?.callbackUrl ?? PLUGIN_DEFAULT_CALLBACK
     // One defaults file serves every build; release builds ship one deployment, which must lead to that callback.
     for (const name of new Set(releaseDeployments())) expect(ACCOUNT_PLUGIN_CALLBACKS[name], name).toBe(effective)
+    // PLUGIN_DEFAULT_CALLBACK states the default of this version; a new pin needs that constant checked again.
+    expect(bundledAccountPluginVersion(), 'the account plugin version whose default PLUGIN_DEFAULT_CALLBACK names').toBe('0.11.0')
   })
 })
 

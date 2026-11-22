@@ -1,6 +1,6 @@
 {
   "name": "@vibedev/dsh-defaults",
-  "description": "VibeDev product defaults over dsh-base: no data uploads to DeepSeek, the model is told it runs in VibeDev, and the VibeDev account plugin leads beside the DeepSeek account",
+  "description": "VibeDev product defaults over dsh-base: no data uploads to DeepSeek, the model is told it runs in VibeDev, the VibeDev account plugin leads beside the DeepSeek account, and VibeDev Messages and the VibeDev guide are built in",
   "version": "0.2.2-rc.5",
   "type": "module",
   "main": "lib/index.js",
@@ -21,7 +21,9 @@
   ],
   "license": "UNLICENSED",
   "dependencies": {
-    "@vibedev-si/dsh-vibedev": "0.10.0"
+    "@vibedev-si/dsh-vibedev": "0.11.0",
+    "@vibedev-si/dsh-vibedev-messages": "0.2.1",
+    "@vibedev-si/dsh-vibedev-super": "0.1.8"
   },
   "peerDependencies": {
     "@deepseek-ai/cordis": "workspace:~"
