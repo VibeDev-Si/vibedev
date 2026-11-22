@@ -3,7 +3,7 @@
  * authorization, links, support room and data removal, and the IPC behind `dshDesktop.messages`. The shell creates
  * this only when the build configures a Messages deployment.
  */
-import type { IpcMain, IpcMainInvokeEvent, WebContents } from 'electron'
+import type { IpcMain, IpcMainInvokeEvent, WebContents, WebFrameMain } from 'electron'
 import type { DesktopBrowserLeaseId } from '@deepseek-ai/dsh-client-ui-sidebar-browser/types'
 import type { DesktopBrowserGuests, DesktopGuestPolicy } from './browser-guests.ts'
 import { GuestGuards, type ShellGuestMethods } from './guest-guard.ts'
@@ -15,6 +15,7 @@ import {
   type DesktopMessagesSupportResult,
 } from './ipc.ts'
 import { formatDesktopMessage, type DesktopLocale } from './locale.ts'
+import { messagesUnreadCount } from './messages-attention.ts'
 import {
   guestNavigationFailed,
   MessagesConsent,
@@ -86,6 +87,13 @@ export interface DesktopMessagesHost {
   openExternal(url: string): Promise<void>
   /** Tell the primary application document that the known VibeDev account changed. */
   accountChanged(): void
+  /** Bring the application window forward, as the tray's 「打开」 does. */
+  focus(): void
+  /**
+   * @param count - Element's count of rooms with unread notifications in the current chat; 0 without one.
+   * @param increased - whether the count grew since the last report.
+   */
+  unread(count: number, increased: boolean): void
 }
 
 interface MessagesLease {
@@ -114,6 +122,11 @@ export class DesktopMessagesController {
   private readonly linkPrompts = new WeakSet<WebContents>()
   /** The person's latest input in each chat guest; a window the page asks for right after it opens without a question. */
   private readonly gestures = new MessagesGestures()
+  /** Element's unread count of each chat guest, by WebContents id, read from its title (messages-attention.ts). */
+  private readonly unreadCounts = new Map<number, number>()
+  private unreadReported = 0
+  /** When the last clicked notification brought the window forward; one per second at most. */
+  private notificationOpened = Number.NEGATIVE_INFINITY
   private readonly guards = new GuestGuards()
   private readonly consent: MessagesConsent
   /** Account work runs one task at a time: reservations, data removal, and the release after an account change. */
@@ -240,7 +253,16 @@ export class DesktopMessagesController {
         contents.on('before-mouse-event', (_event, mouse) => { note(mouse.type) })
         contents.on('before-input-event', (_event, input) => { note(input.type) })
         contents.on('input-event', (_event, input) => { note(input.type) })
-        contents.once('destroyed', () => { this.gestures.forget(contents) })
+        // Element keeps its unread count in the document title; the shell turns it into attention (messages-attention.ts).
+        contents.on('page-title-updated', (_event, title) => {
+          this.unreadCounts.set(contents.id, messagesUnreadCount(title))
+          this.reportUnread()
+        })
+        contents.once('destroyed', () => {
+          this.gestures.forget(contents)
+          this.unreadCounts.delete(contents.id)
+          this.reportUnread()
+        })
       } catch (error) {
         // A chat guest that could not be guarded is never shown.
         console.error('desktop messages: guarding a chat guest failed', error)
@@ -269,6 +291,24 @@ export class DesktopMessagesController {
     if (!this.held().has(lease)) return
     await this.host.guests.release(owner, lease)
     this.leases.delete(lease)
+    this.reportUnread()
+  }
+
+  /**
+   * The person clicked a system notification of a chat: bring the window forward and ask the Messages plugin to show
+   * the chat; Element opens the room itself. Only the Element document of a current guest is heard.
+   * @param sender - the WebContents that sent the message.
+   * @param frame - the frame that sent it.
+   */
+  notificationClicked(sender: WebContents, frame: WebFrameMain | null): void {
+    const owner = this.ownerOf(sender)
+    if (owner === undefined || frame === null || frame !== sender.mainFrame) return
+    if (!isMessagesChatDocument(this.host.deployment, frame.url)) return
+    const now = Date.now()
+    if (now - this.notificationOpened < 1_000) return
+    this.notificationOpened = now
+    this.host.focus()
+    if (!owner.isDestroyed()) owner.send(DESKTOP_IPC.messagesOpenRequested, { reason: 'notification' })
   }
 
   /**
@@ -427,6 +467,27 @@ export class DesktopMessagesController {
     return false
   }
 
+  /** @param contents - any WebContents. @returns the owner of the current lease it is the guest of. */
+  private ownerOf(contents: WebContents): WebContents | undefined {
+    for (const [lease, entry] of this.held()) {
+      if (this.host.guests.attachedGuest(entry.owner, lease)?.id === contents.id) return entry.owner
+    }
+    return undefined
+  }
+
+  /** Report Element's unread count of the current chats when it changed. */
+  private reportUnread(): void {
+    let count = 0
+    for (const [lease, entry] of this.held()) {
+      const guest = this.host.guests.attachedGuest(entry.owner, lease)
+      if (guest !== undefined) count += this.unreadCounts.get(guest.id) ?? 0
+    }
+    if (count === this.unreadReported) return
+    const increased = count > this.unreadReported
+    this.unreadReported = count
+    this.host.unread(count, increased)
+  }
+
   private mismatch(contents: WebContents): void {
     for (const [lease, entry] of this.held()) {
       if (this.host.guests.attachedGuest(entry.owner, lease)?.id !== contents.id || entry.mismatchReported) continue
@@ -446,6 +507,7 @@ export class DesktopMessagesController {
         console.error('desktop messages: releasing a chat guest failed', error)
       })
     }))
+    this.reportUnread()
   }
 
   private async openLink(guest: WebContents, url: string, live: () => boolean): Promise<void> {
@@ -485,12 +547,13 @@ export class DesktopMessagesController {
 }
 
 /**
- * Register the Messages bridge's IPC handlers; every handler first authenticates the primary application frame.
+ * Register the Messages bridge's IPC handlers; every handler first authenticates the primary application frame. The
+ * chat guest's one message, a clicked notification, is checked by the controller against its current guests.
  * @param ipc - main-process IPC.
  * @param messages - the Messages controller.
  * @param sender - returns the authenticated sender, or throws for any other frame.
  */
-export function installDesktopMessagesIpc(ipc: Pick<IpcMain, 'handle'>, messages: DesktopMessagesController,
+export function installDesktopMessagesIpc(ipc: Pick<IpcMain, 'handle' | 'on'>, messages: DesktopMessagesController,
   sender: (event: IpcMainInvokeEvent) => WebContents): void {
   ipc.handle(DESKTOP_IPC.messagesConfig, (event) => { sender(event); return messages.config() })
   ipc.handle(DESKTOP_IPC.messagesAccountState, (event) => { sender(event); return messages.accountState() })
@@ -498,4 +561,5 @@ export function installDesktopMessagesIpc(ipc: Pick<IpcMain, 'handle'>, messages
   ipc.handle(DESKTOP_IPC.messagesRelease, (event, lease: unknown) => messages.release(sender(event), lease))
   ipc.handle(DESKTOP_IPC.messagesContactSupport, (event, lease: unknown) => messages.contactSupport(sender(event), lease))
   ipc.handle(DESKTOP_IPC.messagesClearData, event => messages.clearData(sender(event)))
+  ipc.on(DESKTOP_IPC.messagesNotificationClicked, (event) => { messages.notificationClicked(event.sender, event.senderFrame) })
 }

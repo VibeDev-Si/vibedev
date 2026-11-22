@@ -112,6 +112,7 @@ const harness = await vi.hoisted(async () => {
     readonly setMinimumSize = vi.fn()
     readonly setTitleBarOverlay = vi.fn()
     readonly setVibrancy = vi.fn()
+    readonly flashFrame = vi.fn()
     readonly setBackgroundColor = vi.fn()
     constructor(readonly options: {
       show: boolean
@@ -194,6 +195,8 @@ const harness = await vi.hoisted(async () => {
     setAboutPanelOptions: vi.fn<(options: Electron.AboutPanelOptionsOptions) => void>(),
     requestSingleInstanceLock: () => true,
     setAsDefaultProtocolClient: vi.fn(),
+    setAppUserModelId: vi.fn(),
+    setBadgeCount: vi.fn(),
     exit: vi.fn(),
     relaunch: vi.fn(),
     focus: vi.fn(),

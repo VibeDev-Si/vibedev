@@ -8,6 +8,7 @@ import type { Session, WebContents, WebFrameMain } from 'electron'
 import { formatDesktopMessage, type DesktopLocale } from './locale.ts'
 import type { MessagesDialog } from './messages-consent.ts'
 import type { MessagesDeployment } from './messages-deployment.ts'
+import { messagesUserAgent } from './messages-attention.ts'
 import { messagesEmbedExplanation, messagesEmbedExplanationUrl } from './messages-embeds.ts'
 import {
   isMessagesChatDocument,
@@ -48,11 +49,13 @@ export interface MessagesSessionHost {
   contentsById(id: number): WebContents | undefined
   /** @returns the trusted embed origins now in force (messages-embeds.ts). */
   embeds(): MessagesEmbedOrigins
+  /** Path of the chat guest's preload (preload-messages-guest.ts), which reports clicked notifications. */
+  readonly guestPreload: string
 }
 
 /** The parts of a partition's session that this module configures. */
 export interface MessagesPartitionSession extends Pick<Session, 'setPermissionRequestHandler' | 'setPermissionCheckHandler'
-  | 'setDevicePermissionHandler' | 'setDisplayMediaRequestHandler'> {
+  | 'setDevicePermissionHandler' | 'setDisplayMediaRequestHandler' | 'getUserAgent' | 'setUserAgent' | 'registerPreloadScript'> {
   /** Request listeners for every URL of the partition. */
   readonly webRequest: {
     onBeforeRequest(listener: (details: Electron.OnBeforeRequestListenerDetails,
@@ -168,6 +171,11 @@ export function configureMessagesSession(
     && !contents.isDestroyed() && mainFrame && guests.approved(contents) && isMessagesChatDocument(deployment, url)
     && isMessagesChatDocument(deployment, contents.getURL())
 
+  // The chat site tells this desktop, which shows its notifications, from earlier ones (messages-attention.ts).
+  partition.setUserAgent(messagesUserAgent(partition.getUserAgent()))
+  // Main frames only: without nodeIntegrationInSubFrames, Electron runs a session's frame preloads in no subframe.
+  partition.registerPreloadScript({ type: 'frame', filePath: host.guestPreload })
+
   partition.webRequest.onBeforeRequest((details, proceed) => {
     const kind = details.resourceType === 'mainFrame' || details.resourceType === 'subFrame' ? details.resourceType : 'other'
     if (messagesRequestAllowed(deployment, details.url, kind, host.embeds())) { proceed({ cancel: false }); return }
@@ -262,6 +270,12 @@ export function configureMessagesSession(
       respond(chatFrame(contents, details.requestingUrl, details.isMainFrame))
       return
     }
+    // System notifications: the Element document asks once, and Electron asks again for every notification it shows;
+    // Element's own settings decide which messages notify. Frames inside the chat never show one.
+    if (permission === 'notifications') {
+      respond(chatFrame(contents, details.requestingUrl, details.isMainFrame))
+      return
+    }
     if ((permission !== 'media' && permission !== 'display-capture') || !chatFrame(contents, details.requestingUrl, details.isMainFrame)) {
       respond(false)
       return
@@ -320,7 +334,8 @@ export function configureMessagesSession(
   })
   // A check answers what a request would be granted, so a permission query agrees with the request handler above.
   partition.setPermissionCheckHandler((contents, permission, requestingOrigin, details) =>
-    (permission === 'media' || permission === 'clipboard-sanitized-write') && chatFrame(contents, requestingOrigin, details.isMainFrame))
+    (permission === 'media' || permission === 'clipboard-sanitized-write' || permission === 'notifications')
+      && chatFrame(contents, requestingOrigin, details.isMainFrame))
   partition.setDevicePermissionHandler(() => false)
 
   partition.setDisplayMediaRequestHandler((request, respond) => {
