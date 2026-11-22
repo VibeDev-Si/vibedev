@@ -6,7 +6,7 @@ import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { afterEach, describe, expect, it } from 'vitest'
 import { EXPERIMENTAL_PACKAGE_NAME_EXCEPTIONS } from './experimental-package-policy.ts'
-import { verifyDefaultProductIsolation } from './verify-default-product-isolation.ts'
+import { verifyDefaultProductIsolation, VIBEDEV_DEFAULT_EXPERIMENTAL_PACKAGES } from './verify-default-product-isolation.ts'
 import { writeFixtureFile as write } from './fixture-file.ts'
 
 const roots: string[] = []
@@ -489,5 +489,11 @@ describe('default product isolation', () => {
     const root = fixture()
     write(root, profile, source)
     expect(() => verifyDefaultProductIsolation(root)).toThrow(`${profile}: `)
+  })
+})
+
+describe('VibeDev default experimental packages', () => {
+  it('ships only the translation service by default', () => {
+    expect([...VIBEDEV_DEFAULT_EXPERIMENTAL_PACKAGES]).toEqual(['@deepseek-ai/dsh-experimental-translator'])
   })
 })

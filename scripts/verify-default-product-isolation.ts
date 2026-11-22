@@ -21,6 +21,13 @@ import {
 } from './verify-client-packages.ts'
 
 import { isExperimentalPackageName } from './experimental-package-policy.ts'
+/**
+ * VibeDev fork: experimental packages the VibeDev default product ships on purpose (user decision 2026-11-23: the
+ * translation service is on by default). They are checked like default packages: their own dependencies and sources
+ * must still stay clear of every other experimental package.
+ */
+export const VIBEDEV_DEFAULT_EXPERIMENTAL_PACKAGES: ReadonlySet<string> = new Set(['@deepseek-ai/dsh-experimental-translator'])
+const isolated = (name: string): boolean => isExperimentalPackageName(name) && !VIBEDEV_DEFAULT_EXPERIMENTAL_PACKAGES.has(name)
 // The independently published entry package owns platform-engine dependencies.
 const EXTERNAL_KIT_PACKAGES = new Set(['@deepseek-ai/libreoffice-kit'])
 const PROFILE_SOURCE = 'packages/util/official-bundles/src/bundles.ts'
@@ -107,8 +114,8 @@ export function verifyDefaultProductIsolation(root: string): ProductIsolationRes
   const sources = new Set<string>()
   const configs = new Set<string>()
   let webPluginCount = 0
-  const isExperimental = (pkg: Package): boolean => isExperimentalPackageName(pkg.manifest.name)
-    || display(pkg.directory).startsWith('packages/experimental/')
+  const isExperimental = (pkg: Package): boolean => !VIBEDEV_DEFAULT_EXPERIMENTAL_PACKAGES.has(pkg.manifest.name)
+    && (isExperimentalPackageName(pkg.manifest.name) || display(pkg.directory).startsWith('packages/experimental/'))
   const add = (pkg: Package, origin: string): void => {
     if (isExperimental(pkg)) {
       failures.push(`${origin} -> ${pkg.manifest.name}: default product must not include experimental packages`)
@@ -136,7 +143,7 @@ export function verifyDefaultProductIsolation(root: string): ProductIsolationRes
       return
     }
     const packageName = barePackageName(name)
-    if (isExperimentalPackageName(packageName)) {
+    if (isolated(packageName)) {
       failures.push(`${origin} -> ${name}: default product must not include experimental packages`)
       return
     }

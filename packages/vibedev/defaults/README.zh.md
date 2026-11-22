@@ -9,7 +9,7 @@ kind: "package-bundle"
 
 ## 概述
 
-本 bundle 在 `dsh-base` 上叠加 VibeDev 身份、停用 DeepSeek 遥测、VibeDev 账号插件、VibeDev 消息、VibeDev 新手指南以及网关模型和搜索默认项。官方 DeepSeek 账号保留为副账号。
+本 bundle 在 `dsh-base` 上叠加 VibeDev 身份、停用 DeepSeek 遥测、VibeDev 账号插件、VibeDev 消息、VibeDev 新手指南、翻译服务以及网关模型和搜索默认项。官方 DeepSeek 账号保留为副账号。
 
 ## 目录
 

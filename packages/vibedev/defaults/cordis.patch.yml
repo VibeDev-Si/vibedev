@@ -84,3 +84,12 @@
     - id: dsh-vibedev-super
       name: '@vibedev-si/dsh-vibedev-super'
       config: {}
+    # The translation service, on by default (user decision, 2026-11-23): chat
+    # translation in Messages and the VibeDev island use it with no paid route,
+    # Bing unless a profile chooses Google. Only the service: the 「思考过程机器
+    # 翻译」 interface stays the optional cot-translation bundle, whose patch no
+    # longer inserts this row, so a profile that selects it still runs one
+    # `translator` row, the one a person's own patch (`disabled: true`, another
+    # provider) addresses by this id.
+    - id: translator
+      name: '@deepseek-ai/dsh-experimental-translator'
