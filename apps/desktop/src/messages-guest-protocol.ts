@@ -30,9 +30,11 @@ export function watchChatClicks(target: Pick<EventTarget, 'addEventListener'>, r
   const handle = (event: Event): void => {
     if (!event.isTrusted) return
     if (event.type === 'auxclick' && (event as MouseEvent).button !== 1) return
-    report.clicked()
     const origin = event.target
     const element = origin instanceof Element ? origin : origin instanceof Node ? origin.parentElement : null
+    // A click on a frame or plugin element itself is aimed at its content, never at the Element document.
+    if (element?.matches('iframe, frame, object, embed') === true) return
+    report.clicked()
     const anchor = element?.closest('a[href]')
     const href = anchor instanceof HTMLAnchorElement ? anchor.href : undefined
     if (href !== undefined && /^https?:/iu.test(href)) report.link(href)

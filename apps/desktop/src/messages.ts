@@ -139,9 +139,12 @@ export class DesktopMessagesController {
   private readonly linkClicks = new MessagesLinkClicks()
   /** Guests whose page-opened windows are dropped after the person cancelled one. */
   private readonly quietGuests = new MessagesQuietGuests()
-  /** When the person last clicked in each guest's Element document, by WebContents id; an opaque download uses it up. */
-  private readonly documentClicks = new Map<number, number>()
-  /** Guests whose opaque blob downloads are dropped after the person cancelled one's save dialog. */
+  /**
+   * When the person last clicked in each guest, by WebContents id: in the Element document, or a mouse button released
+   * over any of its frames. An opaque download uses it up.
+   */
+  private readonly downloadClicks = new Map<number, number>()
+  /** Guests whose downloads are dropped after the person cancelled a save dialog. */
   private readonly downloadQuiet = new MessagesQuietGuests()
   /** Notifications each guest showed and the person has not clicked yet, by WebContents id; a click uses one up. */
   private readonly shownNotifications = new Map<number, number>()
@@ -237,7 +240,7 @@ export class DesktopMessagesController {
         this.host.configure(partition, subject, {
           approved: contents => this.approved(subject, contents),
           mismatch: (contents) => { this.mismatch(contents) },
-          download: contents => this.takeDownloadClick(contents),
+          download: (contents, opaque) => this.takeDownload(contents, opaque),
           downloadDismissed: (contents) => { this.downloadQuiet.quiet(contents) },
         })
         this.configured.add(partition)
@@ -276,6 +279,9 @@ export class DesktopMessagesController {
         guardMessagesGuest(this.guards, contents, this.host.deployment, (name, args) => {
           if (name === 'context-menu') this.contextMenu(contents, args[1])
         })
+        // A mouse button released over any frame of the guest is a click that lets one opaque download start (Element's
+        // attachment frame); it ends no quiet period, which only a click the preload saw in the Element document does.
+        contents.on('before-mouse-event', (_event, mouse) => { if (mouse.type === 'mouseUp') this.downloadClicks.set(contents.id, Date.now()) })
         // A guest never answers a server's request for a client certificate; Electron would otherwise offer the first one.
         contents.on('select-client-certificate', (event, _url, _list, callback) => {
           event.preventDefault()
@@ -291,7 +297,7 @@ export class DesktopMessagesController {
           this.linkClicks.forget(contents)
           this.quietGuests.forget(contents)
           this.shownNotifications.delete(contents.id)
-          this.documentClicks.delete(contents.id)
+          this.downloadClicks.delete(contents.id)
           this.downloadQuiet.forget(contents)
           this.unreadCounts.delete(contents.id)
           this.reportUnread()
@@ -535,17 +541,22 @@ export class DesktopMessagesController {
   documentClicked(sender: WebContents, frame: WebFrameMain | null): void {
     if (frame === null || frame !== sender.mainFrame || this.ownerOf(sender) === undefined) return
     if (!isMessagesChatDocument(this.host.deployment, frame.url)) return
-    this.documentClicks.set(sender.id, Date.now())
+    this.downloadClicks.set(sender.id, Date.now())
     this.quietGuests.clear(sender)
     this.downloadQuiet.clear(sender)
   }
 
-  /** @returns whether an opaque download of the guest may start now; it uses up the person's latest click. */
-  private takeDownloadClick(contents: WebContents): boolean {
+  /**
+   * @param contents - a guest that starts a download.
+   * @param opaque - whether it is an opaque blob download.
+   * @returns whether it may start now; an opaque one uses up the person's latest click.
+   */
+  private takeDownload(contents: WebContents, opaque: boolean): boolean {
     if (this.downloadQuiet.isQuiet(contents)) return false
-    const at = this.documentClicks.get(contents.id)
+    if (!opaque) return true
+    const at = this.downloadClicks.get(contents.id)
     if (at === undefined || Date.now() - at > MESSAGES_DOWNLOAD_CLICK_MS) return false
-    this.documentClicks.delete(contents.id)
+    this.downloadClicks.delete(contents.id)
     return true
   }
 

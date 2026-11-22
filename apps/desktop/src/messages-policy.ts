@@ -160,7 +160,7 @@ export const MESSAGES_EMBED_SCHEME = 'vibedev-embed'
  * Downloads of the chat: Element saves files from the homeserver's media and from its own `blob:` URLs. It decrypts an
  * encrypted attachment in its sandboxed `usercontent/` frame, whose blob URLs have an opaque origin (`blob:null/…`) and
  * cannot be attributed to a frame; any other sandboxed frame makes the same URLs, so the session lets one start only
- * right after the person's click in the Element document ({@link isMessagesOpaqueDownload}). Electron reports no
+ * shortly after the person's click in the guest, one per click ({@link isMessagesOpaqueDownload}). Electron reports no
  * initiating frame for any download, so the address decides; every download shows the save dialog. Element makes no
  * `data:` download, so none is accepted.
  * @param deployment - Validated deployment.

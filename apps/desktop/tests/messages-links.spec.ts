@@ -5,6 +5,7 @@ import {
   MESSAGES_LINK_MAX_LENGTH,
   MESSAGES_QUIET_CLICK_LIMIT,
   MESSAGES_QUIET_MAX_MS,
+  MESSAGES_QUIET_RESET_MS,
   MESSAGES_QUIET_MS,
   MessagesLinkClicks,
   messagesLinkConcern,
@@ -86,18 +87,26 @@ describe('quiet guests', () => {
     expect(MESSAGES_QUIET_CLICK_LIMIT).toBe(3)
     quiet.clear(guest)
     expect(quiet.isQuiet(guest)).toBe(true)
-    // Never longer than the limit.
+    // Never longer than the limit, and a cancel after a period at the limit stays there: the count holds.
     for (let cancel = 0; cancel < 10; cancel++) quiet.quiet(guest)
     now += MESSAGES_QUIET_MAX_MS
     expect(quiet.isQuiet(guest)).toBe(false)
-    // Choosing to open one starts over, and so do cancels far apart.
+    quiet.quiet(guest)
+    now += MESSAGES_QUIET_MAX_MS - 1
+    expect(quiet.isQuiet(guest)).toBe(true)
+    quiet.clear(guest)
+    expect(quiet.isQuiet(guest)).toBe(true)
+    now += 1
+    // Choosing to open one starts over, and so does an hour without cancels after the last quiet period.
     quiet.forget(guest)
     quiet.quiet(guest)
     now += MESSAGES_QUIET_MS
     expect(quiet.isQuiet(guest)).toBe(false)
-    now += MESSAGES_QUIET_MAX_MS + 1
+    now += MESSAGES_QUIET_RESET_MS + 1
     quiet.quiet(guest)
-    now += MESSAGES_QUIET_MS
+    now += MESSAGES_QUIET_MS - 1
+    expect(quiet.isQuiet(guest)).toBe(true)
+    now += 1
     expect(quiet.isQuiet(guest)).toBe(false)
   })
 })

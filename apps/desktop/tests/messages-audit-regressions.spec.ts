@@ -64,7 +64,8 @@ async function controller(answers: Array<number | undefined> = []) {
       holds: vi.fn((lease: DesktopBrowserLeaseId) => leases.has(lease)),
     },
     locale: () => resolveDesktopLocale('en'),
-    ask: vi.fn(async (_options: MessagesDialogOptions): Promise<number | undefined> => answers.shift() ?? 1),
+    // An undefined answer is what ask() gives when another shell question replaced this one; it stays undefined.
+    ask: vi.fn(async (_options: MessagesDialogOptions): Promise<number | undefined> => answers.length > 0 ? answers.shift() : 1),
     readIdentity: vi.fn(async (): Promise<DesktopMessagesIdentityRead> =>
       ({ generation: 1, read: { identity: { kind: 'signed-in', subject: '8451' }, sequence: 1 } })),
     consentAvailable: vi.fn(async () => false),
@@ -126,7 +127,7 @@ const ACCOUNT_COOKIE = { name: 'session', value: 'account', domain: '.example.or
  * @param guests - the opaque-download decisions, normally the controller's.
  */
 function session(embeds: readonly string[], cookies: readonly Electron.Cookie[] | (() => Promise<Electron.Cookie[]>) = [ACCOUNT_COOKIE],
-  guests: Pick<MessagesSessionGuests, 'download' | 'downloadDismissed'> = { download: () => false, downloadDismissed: vi.fn() }) {
+  guests: Pick<MessagesSessionGuests, 'download' | 'downloadDismissed'> = { download: (_contents, opaque) => !opaque, downloadDismissed: vi.fn() }) {
   const partition = {
     webRequest: {
       onBeforeRequest: vi.fn<MessagesPartitionSession['webRequest']['onBeforeRequest']>(),
@@ -360,7 +361,7 @@ describe('re-review: client certificates (L10)', () => {
   })
 })
 
-// Third review of #39 (eb18a086): the auditor's 5 reproductions, now refused.
+// Third review of #39: the auditor's 5 reproductions, now refused.
 describe('third review: replaced questions (M3)', () => {
   it('takes a question another shell question replaced as a cancel, so a looping page asks once', async () => {
     const f = await controller([undefined, undefined, undefined])
@@ -443,5 +444,91 @@ describe('third review: cookies of the integrations site (L4)', () => {
     void send('https://integrations.example.org/api', { Cookie: 'im=1' }).then(settled)
     await new Promise((resolve) => { setTimeout(resolve, 1_700) })
     expect(settled).toHaveBeenCalledExactlyOnceWith({ requestHeaders: {} })
+  })
+})
+
+// Fourth review of #39: the count of cancels in a row, dismissed downloads of any kind.
+describe('fourth review: cancels in a row', () => {
+  it('keeps the count after a quiet period at its limit, so clicks still cannot end the next one', async () => {
+    vi.useFakeTimers({ now: 1_000_000 })
+    const f = await controller([1, 1, 1, 1, 1, 1, 1])
+    const cancel = async (round: number): Promise<void> => {
+      f.policy.open(f.target, `https://spam.example/${String(round)}`)
+      await vi.waitFor(() => { expect(f.host.ask).toHaveBeenCalledTimes(round) })
+    }
+    // Six cancels, each after the previous quiet period ran out: 1, 2, 4, 8, 15, 15 minutes.
+    for (let round = 1; round <= 6; round++) {
+      await cancel(round)
+      vi.advanceTimersByTime(15 * 60_000)
+    }
+    // The seventh window right after another click: still dropped, the count held across the longest period.
+    await cancel(7)
+    f.messages.documentClicked(f.target, f.guest.mainFrame)
+    f.policy.open(f.target, 'https://spam.example/after-click')
+    await Promise.resolve()
+    expect(f.host.ask).toHaveBeenCalledTimes(7)
+    vi.useRealTimers()
+  })
+})
+
+describe('fourth review: dismissed downloads of any kind', () => {
+  it('drops the next download of the chat itself after its save dialog was cancelled, until a click', async () => {
+    const f = await controller()
+    const guests = f.host.configure.mock.calls[0]![2]
+    const { download, guest } = session([], [], guests)
+    const attempt = (url: string): { allowed: boolean; done: (state: string) => void } => {
+      const event = { preventDefault: vi.fn() }
+      const listeners = new Map<string, (...args: unknown[]) => void>()
+      const item = { getURL: () => url, getFilename: () => 'export.zip', setSaveDialogOptions: vi.fn(), getSavePath: () => '',
+        on: vi.fn((name: string, l: (...args: unknown[]) => void) => { listeners.set(name, l) }),
+        once: vi.fn((name: string, l: (...args: unknown[]) => void) => { listeners.set(name, l) }), off: vi.fn() }
+      download(event as unknown as Electron.Event, item as unknown as Electron.DownloadItem, guest)
+      return { allowed: event.preventDefault.mock.calls.length === 0, done: (state) => { listeners.get('done')?.({}, state) } }
+    }
+    const first = attempt('https://chat.example.org/export.zip')
+    expect(first.allowed).toBe(true)
+    first.done('cancelled')
+    expect(attempt('https://chat.example.org/export-again.zip').allowed).toBe(false)
+    f.messages.documentClicked(f.target, f.guest.mainFrame)
+    expect(attempt('https://chat.example.org/export-after-click.zip').allowed).toBe(true)
+  })
+})
+
+describe('fourth review: attachment downloads after slow fetches', () => {
+  it('lets one opaque download start within 30 seconds of a click anywhere in the guest, and none after', async () => {
+    vi.useFakeTimers({ now: 5_000_000 })
+    const f = await controller()
+    const guests = f.host.configure.mock.calls[0]![2]
+    const { download, guest } = session([], [], guests)
+    const attempt = (n: number): boolean => {
+      const event = { preventDefault: vi.fn() }
+      const item = { getURL: () => `blob:null/0000000${String(n)}-0000-4000-8000-000000000000`, getFilename: () => 'big.bin', setSaveDialogOptions: vi.fn(),
+        getSavePath: () => 'C:/Downloads/big.bin', on: vi.fn(), once: vi.fn((_name: string, l: (...args: unknown[]) => void) => { l({}, 'completed') }), off: vi.fn() }
+      download(event as unknown as Electron.Event, item as unknown as Electron.DownloadItem, guest)
+      return event.preventDefault.mock.calls.length === 0
+    }
+    // Element fetches and decrypts a large attachment first: the download comes 22 seconds after the click.
+    f.guest.input('before-mouse-event', 'mouseUp')
+    vi.advanceTimersByTime(22_000)
+    expect(attempt(1)).toBe(true)
+    expect(attempt(2)).toBe(false)
+    // A mouse press alone is no click; a click older than 30 seconds lets nothing start.
+    f.guest.input('before-mouse-event', 'mouseDown')
+    expect(attempt(3)).toBe(false)
+    f.guest.input('before-mouse-event', 'mouseUp')
+    vi.advanceTimersByTime(30_001)
+    expect(attempt(4)).toBe(false)
+    vi.useRealTimers()
+  })
+
+  it('does not end a quiet period on a mouse-up the guest reports for any frame', async () => {
+    const f = await controller([1])
+    f.policy.open(f.target, 'https://spam.example/1')
+    await vi.waitFor(() => { expect(f.host.ask).toHaveBeenCalledOnce() })
+    await settle()
+    f.guest.input('before-mouse-event', 'mouseUp')
+    f.policy.open(f.target, 'https://spam.example/2')
+    await settle()
+    expect(f.host.ask).toHaveBeenCalledOnce()
   })
 })

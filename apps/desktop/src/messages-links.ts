@@ -30,15 +30,22 @@ export const MESSAGES_CLICK_MS = 2_000
  * the person cancelled follow the same rule.
  */
 export const MESSAGES_QUIET_MS = 60_000
-/** Longest quiet period; cancels this long apart no longer count as consecutive. */
+/** Longest quiet period. */
 export const MESSAGES_QUIET_MAX_MS = 15 * 60_000
+/**
+ * A cancel counts as consecutive while it comes within this long after the previous quiet period ended, so the count
+ * outlives a period at {@link MESSAGES_QUIET_MAX_MS}.
+ */
+export const MESSAGES_QUIET_RESET_MS = 60 * 60_000
 /** After this many cancels in a row, a click no longer ends a quiet period; only its time does. */
 export const MESSAGES_QUIET_CLICK_LIMIT = 3
 /**
- * How long after the person's click in the Element document an opaque blob download (Element's attachment frame) may
- * start; one click lets one download start.
+ * How long after the person's click in the guest an opaque blob download (Element's attachment frame) may start: a click
+ * in the Element document as its preload reports it, or a mouse button released over any frame of the guest. Element
+ * starts the download only after it has fetched and decrypted the whole file, which for a 20 MB attachment on a
+ * 1 MB/s connection takes over 20 seconds. One click lets one download start.
  */
-export const MESSAGES_DOWNLOAD_CLICK_MS = 10_000
+export const MESSAGES_DOWNLOAD_CLICK_MS = 30_000
 
 /** Query and fragment parameters that sign in, compared by their decoded, lower-cased names. */
 const TOKEN_PARAMETERS: ReadonlySet<string> = new Set(['access_token', 'scalar_token', 'refresh_token', 'id_token', 'logintoken'])
@@ -185,9 +192,10 @@ export class MessagesLinkClicks {
   }
 }
 
-/** Guests whose unclicked windows are dropped after the person cancelled one. */
+/** Guests whose unclicked windows (or downloads) are dropped after the person cancelled one. */
 export class MessagesQuietGuests {
-  private readonly state = new Map<number, { until: number; strikes: number; last: number }>()
+  /** By WebContents id: when the quiet period ends, the cancels in a row, and until when the next cancel continues them. */
+  private readonly state = new Map<number, { until: number; strikes: number; keep: number }>()
 
   /** @param now - clock in milliseconds. */
   constructor(private readonly now: () => number = Date.now) {}
@@ -196,9 +204,9 @@ export class MessagesQuietGuests {
   quiet(guest: { readonly id: number }): void {
     const now = this.now()
     const previous = this.state.get(guest.id)
-    const strikes = previous !== undefined && now - previous.last <= MESSAGES_QUIET_MAX_MS ? previous.strikes + 1 : 1
-    const period = Math.min(MESSAGES_QUIET_MS * 2 ** (strikes - 1), MESSAGES_QUIET_MAX_MS)
-    this.state.set(guest.id, { until: now + period, strikes, last: now })
+    const strikes = previous !== undefined && now <= previous.keep ? previous.strikes + 1 : 1
+    const period = Math.min(MESSAGES_QUIET_MS * 2 ** Math.min(strikes - 1, 20), MESSAGES_QUIET_MAX_MS)
+    this.state.set(guest.id, { until: now + period, strikes, keep: now + period + MESSAGES_QUIET_RESET_MS })
   }
 
   /**

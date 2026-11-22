@@ -69,7 +69,7 @@ function fixture(options: FixtureOptions = {}) {
   } satisfies MessagesPartitionSession
   const approved = new Set<number>()
   const guests = { approved: vi.fn((target: WebContents) => approved.has(target.id)), mismatch: vi.fn(),
-    download: vi.fn((_target: WebContents) => true), downloadDismissed: vi.fn() }
+    download: vi.fn((_target: WebContents, _opaque: boolean) => true), downloadDismissed: vi.fn() }
   const answers = [...options.answers ?? []]
   const frames = new Map<WebFrameMain, WebContents>()
   const host = {
@@ -515,27 +515,27 @@ describe('downloads and partition data', () => {
     expect(download(item('data:text/plain,hello'), guest)).toBe(false)
   })
 
-  it('lets an opaque blob download start only when the controller allows it, and reports a dismissed save dialog', () => {
+  it('lets a download start only when the controller allows it, and reports every dismissed save dialog', () => {
     const f = fixture()
     const { guest } = f.add(1)
     const download = downloads(f)
     // Element's attachment frame: allowed after the person's click in the Element document (the controller decides).
     const attachment = item('blob:null/0b6c1f0e-1d7e-4f1f-9d1c-2f0f7a0b2c3d')
     expect(download(attachment, guest)).toBe(true)
-    expect(f.guests.download).toHaveBeenCalledExactlyOnceWith(guest)
+    expect(f.guests.download).toHaveBeenCalledExactlyOnceWith(guest, true)
     expect(attachment.setSaveDialogOptions).toHaveBeenCalledWith({ defaultPath: 'report.pdf' })
     // The person cancels its save dialog: no place to save, cancelled.
     attachment.done('cancelled')
     expect(f.guests.downloadDismissed).toHaveBeenCalledExactlyOnceWith(guest)
-    // Without the controller's yes, none starts; downloads of the chat's own origins never ask it.
-    f.guests.download.mockReturnValue(false)
+    // Without the controller's yes, none starts; it decides for downloads of the chat's own origins too, as not opaque.
+    f.guests.download.mockImplementation((_target, opaque) => !opaque)
     expect(download(item('blob:null/1b6c1f0e-1d7e-4f1f-9d1c-2f0f7a0b2c3d'), guest)).toBe(false)
     const own = item(`blob:${CHAT}/2b6c1f0e-1d7e-4f1f-9d1c-2f0f7a0b2c3d`)
     expect(download(own, guest)).toBe(true)
-    expect(f.guests.download).toHaveBeenCalledTimes(2)
-    // A dismissed dialog of another download is not the opaque kind.
+    expect(f.guests.download).toHaveBeenLastCalledWith(guest, false)
+    // Every dismissed save dialog is reported, whatever the download.
     own.done('cancelled')
-    expect(f.guests.downloadDismissed).toHaveBeenCalledOnce()
+    expect(f.guests.downloadDismissed).toHaveBeenCalledTimes(2)
   })
 
   it('shows one save dialog per guest at a time and drops the downloads that come meanwhile', () => {

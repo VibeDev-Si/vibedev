@@ -32,12 +32,13 @@ export interface MessagesSessionGuests {
   /** @param contents - an approved guest whose chat signed in as another Matrix user. */
   mismatch(contents: WebContents): void
   /**
-   * @param contents - an approved guest whose page starts an opaque `blob:null` download (Element's attachment frame).
-   * @returns whether it may: the person clicked in the Element document within the last 10 seconds and has not cancelled
-   * such downloads lately. The click is used up.
+   * @param contents - an approved guest whose page starts a download.
+   * @param opaque - whether it is an opaque `blob:null` download (Element's attachment frame, or any sandboxed frame).
+   * @returns whether it may: never while the person keeps cancelling save dialogs; an opaque one also needs the
+   * person's click in the guest within the last 30 seconds, and uses it up.
    */
-  download(contents: WebContents): boolean
-  /** @param contents - an approved guest whose person cancelled the save dialog of an opaque blob download. */
+  download(contents: WebContents, opaque: boolean): boolean
+  /** @param contents - an approved guest whose person cancelled a save dialog. */
   downloadDismissed(contents: WebContents): void
 }
 
@@ -424,10 +425,10 @@ export function configureMessagesSession(
       event.preventDefault()
       return
     }
-    // Element's attachment frame makes these, and so can any other sandboxed frame: one only right after the person's
-    // click in the Element document, and none while the person keeps cancelling them.
+    // None while the person keeps cancelling save dialogs. Element's attachment frame makes opaque ones, and so can any
+    // other sandboxed frame: one per click in the guest, shortly after it.
     const opaque = isMessagesOpaqueDownload(item.getURL())
-    if (opaque && !guests.download(contents)) {
+    if (!guests.download(contents, opaque)) {
       event.preventDefault()
       return
     }
@@ -441,7 +442,7 @@ export function configureMessagesSession(
       item.off('updated', updated)
       const dismissed = state === 'cancelled' && item.getSavePath() === ''
       settle()
-      if (dismissed && opaque) guests.downloadDismissed(contents)
+      if (dismissed) guests.downloadDismissed(contents)
     })
   })
 }

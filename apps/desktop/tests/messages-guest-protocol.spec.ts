@@ -36,8 +36,11 @@ describe('click watcher', () => {
     deliver('click', document.getElementById('script')!)
     expect(clicked).toHaveBeenCalledTimes(5)
     expect(link).toHaveBeenCalledTimes(2)
-    // A right click is no click.
+    // A right click is no click, and neither is a click on a frame or plugin element itself.
     deliver('auxclick', document.getElementById('docs')!, true, 2)
+    document.body.insertAdjacentHTML('beforeend', '<iframe id="embed"></iframe><object id="plugin"></object>')
+    deliver('click', document.getElementById('embed')!)
+    deliver('click', document.getElementById('plugin')!)
     expect(clicked).toHaveBeenCalledTimes(5)
   })
 
