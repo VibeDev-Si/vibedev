@@ -4,7 +4,8 @@
  * stay with the chat document alone). A frame that asks for any other site shows the shell's own page instead, which
  * explains that the content opens in the browser and links to it.
  */
-import { redactMessagesSecrets } from './messages-guest.ts'
+import { randomUUID } from 'node:crypto'
+import { messagesStripTokens } from './messages-links.ts'
 import { MESSAGES_EMBED_SCHEME, type MessagesEmbedOrigins } from './messages-policy.ts'
 import type { MessagesDeployment } from './messages-deployment.ts'
 
@@ -16,6 +17,10 @@ export const MESSAGES_EMBED_LIST_MAX_BYTES = 16 * 1024
 export const MESSAGES_EMBED_LIST_MAX_ORIGINS = 100
 /** How often a running shell reads the list again. */
 export const MESSAGES_EMBED_LIST_REFRESH_MS = 6 * 60 * 60 * 1000
+/** How long a list read from the chat site stays in force without a newer one; an older list counts as empty. */
+export const MESSAGES_EMBED_LIST_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000
+/** How many explanation pages the shell remembers; an older one answers 404. */
+const MAX_EXPLANATIONS = 256
 const FETCH_TIMEOUT_MS = 10_000
 /** Longest blocked address the explanation page links to. */
 const MAX_BLOCKED_URL_LENGTH = 2048
@@ -24,8 +29,9 @@ const IPV4 = /^\d{1,3}(?:\.\d{1,3}){3}$/u
 /**
  * Validate the list document `{ "version": 1, "origins": ["https://player.example.com", …] }`: exactly those two fields;
  * at most {@link MESSAGES_EMBED_LIST_MAX_ORIGINS} distinct origins, each written exactly as its HTTPS origin (lower
- * case, Punycode, no path, trailing slash, port, credentials or IP address), none of them the chat, homeserver,
- * integrations or an account origin. Any violation rejects the whole document.
+ * case, Punycode, no path, trailing slash or dot, port, credentials or IP address), none of them on the deployment's own
+ * domains (the chat, homeserver, integrations and account hosts and their subdomains, by their last two labels). Any
+ * violation rejects the whole document.
  * @param deployment - Validated deployment.
  * @param value - Parsed JSON.
  * @returns The trusted origins.
@@ -41,16 +47,20 @@ export function parseMessagesEmbedList(deployment: MessagesDeployment, value: un
   if (!Array.isArray(origins) || origins.length > MESSAGES_EMBED_LIST_MAX_ORIGINS) {
     throw new Error(`origins must be an array of at most ${String(MESSAGES_EMBED_LIST_MAX_ORIGINS)} entries`)
   }
-  const reserved = new Set([new URL(deployment.chatUrl).origin, deployment.homeserverUrl, ...deployment.accountOrigins,
-    ...deployment.integrationsOrigin === undefined ? [] : [deployment.integrationsOrigin]])
+  const own = [deployment.chatUrl, deployment.homeserverUrl, ...deployment.accountOrigins,
+    ...deployment.integrationsOrigin === undefined ? [] : [deployment.integrationsOrigin]]
+    .map(value => new URL(value).hostname.split('.').slice(-2).join('.'))
   const seen = new Set<string>()
   for (const entry of origins) {
     if (typeof entry !== 'string' || entry.length > 255 || !URL.canParse(entry)) throw new Error('every origin must be an HTTPS origin')
     const url = new URL(entry)
-    if (url.protocol !== 'https:' || url.origin !== entry || url.port !== '' || url.hostname.startsWith('[') || IPV4.test(url.hostname)) {
+    if (url.protocol !== 'https:' || url.origin !== entry || url.port !== '' || url.hostname.startsWith('[') || IPV4.test(url.hostname)
+      || url.hostname.endsWith('.')) {
       throw new Error(`${entry.slice(0, 80)} is not an HTTPS origin written as https://host`)
     }
-    if (reserved.has(entry)) throw new Error(`${entry} is the chat, homeserver, integrations or an account origin`)
+    if (own.some(domain => url.hostname === domain || url.hostname.endsWith(`.${domain}`))) {
+      throw new Error(`${entry} is on the deployment's own domains, which the list does not cover`)
+    }
     if (seen.has(entry)) throw new Error(`${entry} is listed twice`)
     seen.add(entry)
   }
@@ -98,18 +108,29 @@ async function boundedText(response: Response): Promise<string> {
  */
 export class MessagesEmbedList {
   private current: MessagesEmbedOrigins = new Set()
+  /** When the origins in force were read from the chat site. */
+  private fetchedAt = 0
   private timer: ReturnType<typeof setInterval> | undefined
+  private started: Promise<void> | undefined
 
-  /** @param host - deployment, network and cache. */
-  constructor(private readonly host: MessagesEmbedListHost) {}
+  /** @param host - deployment, network and cache. @param now - clock in milliseconds. */
+  constructor(private readonly host: MessagesEmbedListHost, private readonly now: () => number = Date.now) {}
 
-  /** @returns the trusted origins now in force. */
+  /** @returns the trusted origins now in force; none once the last list is older than {@link MESSAGES_EMBED_LIST_MAX_AGE_MS}. */
   origins(): MessagesEmbedOrigins {
-    return this.current
+    return this.now() - this.fetchedAt > MESSAGES_EMBED_LIST_MAX_AGE_MS ? new Set() : this.current
   }
 
-  /** Load the cached list, read the chat site's list, and read it again every {@link MESSAGES_EMBED_LIST_REFRESH_MS}. */
-  async start(): Promise<void> {
+  /**
+   * Load the cached list, read the chat site's list, and read it again every {@link MESSAGES_EMBED_LIST_REFRESH_MS}; the shell
+   * calls it when Messages is first used. A second call returns the first one's promise.
+   */
+  start(): Promise<void> {
+    this.started ??= this.begin()
+    return this.started
+  }
+
+  private async begin(): Promise<void> {
     await this.load()
     if (this.timer === undefined) {
       this.timer = setInterval(() => { void this.refresh().catch(() => undefined) }, MESSAGES_EMBED_LIST_REFRESH_MS)
@@ -156,9 +177,13 @@ export class MessagesEmbedList {
       const text = await this.host.readCache()
       if (text === undefined) return
       const cached: unknown = JSON.parse(text)
-      if (typeof cached !== 'object' || cached === null || !('chatUrl' in cached) || !('list' in cached)
-        || cached.chatUrl !== this.host.deployment.chatUrl) return
+      if (typeof cached !== 'object' || cached === null || !('chatUrl' in cached) || !('list' in cached) || !('fetchedAt' in cached)
+        || cached.chatUrl !== this.host.deployment.chatUrl || typeof cached.fetchedAt !== 'number') return
+      // A cached list older than the maximum age counts as empty; a time in the future counts as now, so it still expires.
+      const fetchedAt = Math.min(cached.fetchedAt, this.now())
+      if (this.now() - fetchedAt > MESSAGES_EMBED_LIST_MAX_AGE_MS) return
       this.current = new Set(parseMessagesEmbedList(this.host.deployment, cached.list))
+      this.fetchedAt = fetchedAt
     } catch (error) {
       console.warn('desktop messages: the cached trusted embed list was ignored', error instanceof Error ? error.message : error)
     }
@@ -167,24 +192,49 @@ export class MessagesEmbedList {
   /** @returns whether the origins in force changed; the cache follows them. */
   private async apply(origins: readonly string[]): Promise<boolean> {
     const next = new Set(origins)
-    if (next.size === this.current.size && [...next].every(origin => this.current.has(origin))) return false
+    const changed = next.size !== this.current.size || [...next].some(origin => !this.current.has(origin))
     this.current = next
+    this.fetchedAt = this.now()
     try {
-      await this.host.writeCache(JSON.stringify({ chatUrl: this.host.deployment.chatUrl, list: { version: 1, origins } }))
+      const { chatUrl } = this.host.deployment
+      await this.host.writeCache(JSON.stringify({ chatUrl, fetchedAt: this.fetchedAt, list: { version: 1, origins } }))
     } catch (error) {
       console.warn('desktop messages: the trusted embed list was not cached', error instanceof Error ? error.message : error)
     }
-    return true
+    return changed
   }
 }
 
 /**
- * @param blocked - URL a frame inside the chat asked for.
- * @returns the address of the shell's page that a blocked frame shows instead; sign-in tokens in the blocked address
- * are removed, so its link never carries one to the browser.
+ * The explanation pages the shell issued, by a random id: only the main process makes their addresses, so no page can show
+ * an explanation of its own choosing.
  */
-export function messagesEmbedExplanationUrl(blocked: string): string {
-  return `${MESSAGES_EMBED_SCHEME}://blocked/?url=${encodeURIComponent(redactMessagesSecrets(blocked).slice(0, MAX_BLOCKED_URL_LENGTH))}`
+export class MessagesEmbedExplanations {
+  private readonly blocked = new Map<string, string>()
+
+  /**
+   * @param url - URL a frame inside the chat asked for.
+   * @returns the address of the page that frame shows instead.
+   */
+  register(url: string): string {
+    const id = randomUUID()
+    this.blocked.set(id, url.slice(0, MAX_BLOCKED_URL_LENGTH))
+    for (const old of this.blocked.keys()) {
+      if (this.blocked.size <= MAX_EXPLANATIONS) break
+      this.blocked.delete(old)
+    }
+    return `${MESSAGES_EMBED_SCHEME}://blocked/${id}`
+  }
+
+  /**
+   * @param request - URL of a request of the explanation scheme.
+   * @returns the blocked URL the shell issued that page for, or undefined.
+   */
+  lookup(request: string): string | undefined {
+    if (!URL.canParse(request)) return undefined
+    const url = new URL(request)
+    return url.host === 'blocked' ? this.blocked.get(url.pathname.replace(/^\//u, '')) : undefined
+  }
 }
 
 /** Text of the explanation page. */
@@ -203,13 +253,15 @@ function escapeHtml(text: string): string {
 }
 
 /**
- * The explanation page for a request of {@link MESSAGES_EMBED_SCHEME}: static HTML without script, whose link (an
- * ordinary new-window link, which the chat's link rules then open) leads to the blocked HTTP(S) address.
- * @param request - URL of the request.
+ * The explanation page: static HTML without script whose link (an ordinary new-window link, which the chat's link rules
+ * then handle) leads to the blocked HTTP(S) address without its sign-in tokens.
+ * @param blocked - the blocked URL the shell issued the page for; undefined answers 404.
  * @param text - Localized text.
+ * @param linkable - whether the page may offer to open the address; account and authorization pages get no link.
  * @returns the response.
  */
-export function messagesEmbedExplanation(request: string, text: MessagesEmbedExplanationText): Response {
+export function messagesEmbedExplanation(blocked: string | undefined, text: MessagesEmbedExplanationText,
+  linkable: (url: URL) => boolean = () => true): Response {
   const headers = {
     'content-type': 'text/html; charset=utf-8',
     'content-security-policy': "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'",
@@ -217,14 +269,13 @@ export function messagesEmbedExplanation(request: string, text: MessagesEmbedExp
     'x-content-type-options': 'nosniff',
     'cache-control': 'no-store',
   }
-  const url = URL.canParse(request) ? new URL(request) : undefined
-  if (url === undefined || url.host !== 'blocked') return new Response('', { status: 404, headers })
-  const raw = url.searchParams.get('url') ?? ''
-  const target = raw.length <= MAX_BLOCKED_URL_LENGTH && URL.canParse(raw) ? new URL(raw) : undefined
-  const link = target !== undefined && (target.protocol === 'https:' || target.protocol === 'http:')
-    && target.username === '' && target.password === '' ? target : undefined
-  const site = link?.origin ?? ''
-  const detail = escapeHtml(text.detail).replace('{site}', `<span class="site">${escapeHtml(site)}</span>`)
+  if (blocked === undefined) return new Response('', { status: 404, headers })
+  const target = URL.canParse(blocked) ? new URL(messagesStripTokens(blocked)) : undefined
+  const web = target !== undefined && (target.protocol === 'https:' || target.protocol === 'http:') && target.username === '' && target.password === ''
+  const site = web ? target.origin : ''
+  const link = web && linkable(target) ? target : undefined
+  // A replacement function: a host name may hold "$", which a replacement string would read as a pattern.
+  const detail = escapeHtml(text.detail).replace('{site}', () => `<span class="site">${escapeHtml(site)}</span>`)
   const action = link === undefined ? ''
     : `<a class="open" href="${escapeHtml(link.href)}" target="_blank" rel="noopener noreferrer">${escapeHtml(text.open)}</a>`
   const body = `<!doctype html><html lang="${escapeHtml(text.lang)}"><head><meta charset="utf-8">`

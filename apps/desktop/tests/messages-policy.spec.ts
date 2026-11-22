@@ -11,6 +11,7 @@ import {
   messagesConsentCallback,
   messagesConsentHandle,
   messagesCredentialUse,
+  messagesDownloadAllowed,
   messagesExternalUrl,
   messagesMatrixUserId,
   messagesNavigationAllowed,
@@ -224,5 +225,16 @@ describe('identities', () => {
     expect(isMessagesSupportRoom(deployment, '!opaque:other.example')).toBe(false)
     expect(isMessagesSupportRoom(deployment, '#/login')).toBe(false)
     expect(isMessagesSupportRoom(deployment, 42)).toBe(false)
+  })
+
+  it('accepts downloads from the chat and homeserver origins and from Element\'s sandboxed attachment frame only', () => {
+    for (const url of [`${MATRIX}/_matrix/client/v1/media/download/example.org/abc`, `blob:${CHAT}/0b6c1f0e-1d7e-4f1f-9d1c-2f0f7a0b2c3d`,
+      'blob:null/0b6c1f0e-1d7e-4f1f-9d1c-2f0f7a0b2c3d', `${CHAT}/export.zip`]) {
+      expect(messagesDownloadAllowed(deployment, url), url).toBe(true)
+    }
+    for (const url of ['data:text/plain,hello', 'https://tracker.example.net/x', 'blob:https://player.example.com/0b6c',
+      'http://matrix.example.org/x', 'file:///C:/x', 'javascript:alert(1)', 'not a url']) {
+      expect(messagesDownloadAllowed(deployment, url), url).toBe(false)
+    }
   })
 })

@@ -24,6 +24,11 @@ describe('answers', () => {
     expect(parseMessagesTranslateResult({ status: 'translated', text: 'Hello' })).toEqual({ status: 'translated', text: 'Hello' })
     expect(parseMessagesTranslateResult({ status: 'unavailable' })).toEqual({ status: 'unavailable' })
     expect(parseMessagesTranslateResult({ status: 'failed', reason: 'HTTP 429' })).toEqual({ status: 'failed', reason: 'HTTP 429' })
+    expect(parseMessagesTranslateResult({ status: 'translated', text: 'Hi', translatedChars: 9 }))
+      .toEqual({ status: 'translated', text: 'Hi', translatedChars: 9 })
+    for (const translatedChars of [0, -1, 1.5, MESSAGES_TRANSLATE_MAX_CHARS, '9']) {
+      expect(parseMessagesTranslateResult({ status: 'translated', text: 'Hi', translatedChars })).toEqual({ status: 'translated', text: 'Hi' })
+    }
     for (const value of [null, 'Hello', { status: 'translated', text: ' ' }, { status: 'translated' }, { status: 'other' }]) {
       expect(parseMessagesTranslateResult(value).status).toBe('failed')
     }
@@ -45,7 +50,8 @@ describe('panel', () => {
         if (answer === 0 && view.action !== undefined) await view.action.run()
         return answer === 0 && view.action !== undefined ? answers.shift() : answer
       }),
-      translate: vi.fn(async (_request: MessagesTranslateRequest) => results.shift()),
+      canShow: vi.fn(() => true),
+      translate: vi.fn(async (_request: MessagesTranslateRequest, _signal: AbortSignal) => results.shift()),
       copy: vi.fn(async (_text: string) => {}),
     }
     return { host, shown, panel: new MessagesTranslationPanel(host) }
@@ -97,6 +103,18 @@ describe('panel', () => {
     expect(f.host.translate.mock.calls[0]![0].text).toHaveLength(MESSAGES_TRANSLATE_MAX_CHARS)
     expect(f.shown).toHaveLength(1)
     expect(f.shown[0]!.detail).toContain(`只翻译了前 ${String(MESSAGES_TRANSLATE_MAX_CHARS)} 个字符`)
+  })
+
+  it('says how much was translated when the Host cut the text further, counting an emoji as one character', async () => {
+    const f = fixture([3], [{ status: 'translated', text: 'Smile', translatedChars: 6 }])
+    await f.panel.open('😀😀😀 and the rest')
+    const detail = f.shown.at(-1)!.detail ?? ''
+    expect(detail).toContain('😀😀😀')
+    expect(detail).not.toContain('the rest')
+    expect(detail).toContain('只翻译了前 3 个字符')
+    // The working view, before the answer, showed the whole selection without a note.
+    expect(f.shown[0]!.detail).toContain('the rest')
+    expect(f.shown[0]!.detail).not.toContain('只翻译了前')
   })
 
   it('ignores an empty selection', async () => {

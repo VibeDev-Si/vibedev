@@ -9,10 +9,12 @@ import { formatDesktopMessage, type DesktopLocale } from './locale.ts'
 import type { MessagesDialog } from './messages-consent.ts'
 import type { MessagesDeployment } from './messages-deployment.ts'
 import { messagesUserAgent } from './messages-attention.ts'
-import { messagesEmbedExplanation, messagesEmbedExplanationUrl } from './messages-embeds.ts'
+import { messagesEmbedExplanation, MessagesEmbedExplanations } from './messages-embeds.ts'
 import {
   isMessagesChatDocument,
+  isMessagesOpaqueDownload,
   MESSAGES_EMBED_SCHEME,
+  messagesDownloadAllowed,
   messagesCredentialUse,
   messagesMatrixUserId,
   messagesRequestAllowed,
@@ -29,6 +31,15 @@ export interface MessagesSessionGuests {
   approved(contents: WebContents): boolean
   /** @param contents - an approved guest whose chat signed in as another Matrix user. */
   mismatch(contents: WebContents): void
+  /**
+   * @param contents - an approved guest whose page starts a download.
+   * @param opaque - whether it is an opaque `blob:null` download (Element's attachment frame, or any sandboxed frame).
+   * @returns whether it may: never while the person keeps cancelling save dialogs; an opaque one also needs the
+   * person's click in the guest within the last 30 seconds, and uses it up.
+   */
+  download(contents: WebContents, opaque: boolean): boolean
+  /** @param contents - an approved guest whose person cancelled a save dialog. */
+  downloadDismissed(contents: WebContents): void
 }
 
 /** Shell services a partition uses. */
@@ -67,6 +78,8 @@ export interface MessagesPartitionSession extends Pick<Session, 'setPermissionRe
   on(event: 'will-download', listener: (event: Electron.Event, item: Electron.DownloadItem, webContents: WebContents) => void): unknown
   /** The partition's own schemes: the page a blocked frame shows. */
   readonly protocol: Pick<Electron.Protocol, 'handle'>
+  /** The partition's cookie store: which cookies of a request belong to a parent domain. */
+  readonly cookies: Pick<Electron.Cookies, 'get'>
 }
 
 /** Screens the picker's first step offers. */
@@ -82,6 +95,22 @@ const PICKER_WINDOWS = 60
 const LABEL_WIDTH = 40
 const WIDE = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}\p{Extended_Pictographic}\u3000-\u303f\uff00-\uffef]/u
 const BEARER = /^Bearer [\x21-\x7e]{1,2048}$/iu
+
+/** How long a request to the integrations site waits for the cookie store. */
+const COOKIE_READ_MS = 1_500
+
+/**
+ * @param value - a `Cookie` request header.
+ * @param names - names of cookies that must not reach the site.
+ * @returns the header without every pair of those names, or undefined when none is left.
+ */
+function withoutCookies(value: string, names: ReadonlySet<string>): string | undefined {
+  const kept = value.split(';').map(part => part.trim()).filter(part => part !== '').filter((pair) => {
+    const equals = pair.indexOf('=')
+    return !names.has(equals < 0 ? '' : pair.slice(0, equals).trim())
+  })
+  return kept.length === 0 ? undefined : kept.join('; ')
+}
 
 function header(headers: Readonly<Record<string, string>>, name: string): string | undefined {
   return Object.entries(headers).find(([key]) => key.toLowerCase() === name)?.[1]
@@ -176,22 +205,56 @@ export function configureMessagesSession(
   // Main frames only: without nodeIntegrationInSubFrames, Electron runs a session's frame preloads in no subframe.
   partition.registerPreloadScript({ type: 'frame', filePath: host.guestPreload })
 
+  const explanations = new MessagesEmbedExplanations()
   partition.webRequest.onBeforeRequest((details, proceed) => {
     const kind = details.resourceType === 'mainFrame' || details.resourceType === 'subFrame' ? details.resourceType : 'other'
     if (messagesRequestAllowed(deployment, details.url, kind, host.embeds())) { proceed({ cancel: false }); return }
     // A frame that asks for another site shows the shell's explanation, with a link to open the site in the browser.
     const web = /^https?:/iu.test(details.url)
-    proceed(kind === 'subFrame' && web ? { redirectURL: messagesEmbedExplanationUrl(details.url) } : { cancel: true })
+    proceed(kind === 'subFrame' && web ? { redirectURL: explanations.register(details.url) } : { cancel: true })
   })
   partition.protocol.handle(MESSAGES_EMBED_SCHEME, (request) => {
     const messages = host.locale().messages
-    return messagesEmbedExplanation(request.url, { lang: host.locale().id, title: messages.messagesEmbedBlockedTitle,
-      detail: messages.messagesEmbedBlockedDetail, open: messages.messagesEmbedBlockedOpen })
+    // Only pages the shell issued exist; account and authorization pages get no link to open.
+    return messagesEmbedExplanation(explanations.lookup(request.url), { lang: host.locale().id, title: messages.messagesEmbedBlockedTitle,
+      detail: messages.messagesEmbedBlockedDetail, open: messages.messagesEmbedBlockedOpen },
+    url => !deployment.accountOrigins.includes(url.origin))
   })
 
   // Only the latest token is remembered, by digest; a match or mismatch is final for it, other answers are asked again.
   let verification: { readonly digest: string; readonly result: Promise<MessagesWhoami> } | undefined
   partition.webRequest.onBeforeSendHeaders((details, proceed) => {
+    // The integrations site and trusted embeds never receive the Matrix access token, and the integrations site, which
+    // shares the account sites' domain, receives no cookie set for a parent domain (an account page's
+    // `Domain=vibedev.studio`); its own cookies, host-only or for its own host, stay.
+    const target = URL.canParse(details.url) ? new URL(details.url).origin : ''
+    const integrations = target === deployment.integrationsOrigin
+    if (integrations || host.embeds().has(target)) {
+      const authorization = header(details.requestHeaders, 'authorization')
+      if (authorization !== undefined && BEARER.test(authorization) && (/^Bearer syt_/iu.test(authorization)
+        || createHash('sha256').update(authorization).digest('hex') === verification?.digest)) { proceed({ cancel: true }); return }
+      const cookie = Object.keys(details.requestHeaders).find(name => name.toLowerCase() === 'cookie')
+      if (integrations && cookie !== undefined) {
+        const rest = Object.fromEntries(Object.entries(details.requestHeaders).filter(([name]) => name !== cookie))
+        const site = new URL(details.url).hostname
+        // A cookie store that fails or does not answer within COOKIE_READ_MS sends no cookie at all.
+        let timer: ReturnType<typeof setTimeout> | undefined
+        const late = new Promise<undefined>((resolve) => { timer = setTimeout(resolve, COOKIE_READ_MS, undefined) })
+        void Promise.race([partition.cookies.get({ url: details.url }).catch(() => undefined), late]).then((cookies) => {
+          clearTimeout(timer)
+          if (cookies === undefined) { proceed({ requestHeaders: rest }); return }
+          // By name: a parent-domain cookie goes even when the site has one of the same name, or its value changed after
+          // the request's header was made.
+          const foreign = new Set(cookies.filter(entry => entry.hostOnly !== true && (entry.domain ?? '').replace(/^\./u, '') !== site)
+            .map(entry => entry.name))
+          const kept = withoutCookies(details.requestHeaders[cookie] ?? '', foreign)
+          proceed({ requestHeaders: kept === undefined ? rest : { ...rest, [cookie]: kept } })
+        })
+        return
+      }
+      proceed({})
+      return
+    }
     const use = messagesCredentialUse(deployment, details.url)
     if (use === 'none') { proceed({}); return }
     if (new URL(details.url).searchParams.has('access_token')) { proceed({ cancel: true }); return }
@@ -354,12 +417,32 @@ export function configureMessagesSession(
     }).finally(() => { picking = false })
   })
 
+  // One save dialog per guest at a time: the download that has not left its dialog yet, by guest.
+  const saving = new Map<number, Electron.DownloadItem>()
   partition.on('will-download', (event, item, contents) => {
     if (!guests.approved(contents) || !isMessagesChatDocument(deployment, contents.getURL())
-      || !messagesRequestAllowed(deployment, item.getURL(), 'other', host.embeds())) {
+      || !messagesDownloadAllowed(deployment, item.getURL()) || saving.has(contents.id)) {
       event.preventDefault()
       return
     }
+    // None while the person keeps cancelling save dialogs. Element's attachment frame makes opaque ones, and so can any
+    // other sandboxed frame: one per click in the guest, shortly after it.
+    const opaque = isMessagesOpaqueDownload(item.getURL())
+    if (!guests.download(contents, opaque)) {
+      event.preventDefault()
+      return
+    }
+    saving.set(contents.id, item)
     item.setSaveDialogOptions({ defaultPath: basename(item.getFilename()) })
+    const settle = (): void => { if (saving.get(contents.id) === item) saving.delete(contents.id) }
+    // The dialog closed with a place to save: the download runs on its own.
+    const updated = (): void => { if (item.getSavePath() !== '') settle() }
+    item.on('updated', updated)
+    item.once('done', (_event, state) => {
+      item.off('updated', updated)
+      const dismissed = state === 'cancelled' && item.getSavePath() === ''
+      settle()
+      if (dismissed) guests.downloadDismissed(contents)
+    })
   })
 }

@@ -10,7 +10,9 @@ import { isMessagesChatRoute, isMessagesLeaseDocument } from './messages-policy.
 
 /**
  * The Electron release whose `<webview>` lists below the rules classify. A test fails when the installed Electron is
- * another one: its element methods and the screen-capture grant (messages-session.ts) must then be audited again.
+ * another one: its element methods, the screen-capture grant (messages-session.ts) and the rule that a session's frame
+ * preloads run in main frames only while `nodeIntegrationInSubFrames` is false (preload-messages-guest.ts, registered in
+ * messages-session.ts) must then be audited again.
  */
 export const MESSAGES_GUEST_ELECTRON = '44.7.0'
 
@@ -127,5 +129,7 @@ export function messagesGuestRules(deployment: MessagesDeployment): GuestGuardRu
  */
 export function guardMessagesGuest(guards: GuestGuards, contents: GuardableGuest, deployment: MessagesDeployment,
   observe?: (name: string, args: readonly unknown[]) => void): void {
-  guards.guard(contents, observe === undefined ? messagesGuestRules(deployment) : { ...messagesGuestRules(deployment), observe })
+  // Only the context menu of a selection reaches the shell's observer; the console, hovers and icons reach nobody.
+  guards.guard(contents, observe === undefined ? messagesGuestRules(deployment)
+    : { ...messagesGuestRules(deployment), observed: ['context-menu'], observe })
 }

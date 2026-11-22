@@ -84,6 +84,7 @@ import type { MessagesDialogOptions } from './messages-consent.ts'
 import { MESSAGES_EMBED_SCHEME, messagesPartitionOfDirectory } from './messages-policy.ts'
 import { MessagesEmbedList } from './messages-embeds.ts'
 import { MessagesTranslationPanel } from './messages-translate.ts'
+import { WindowAttention } from './window-attention.ts'
 import { clearMessagesPartition, configureMessagesSession, messagesWhoami } from './messages-session.ts'
 
 // VibeDev fork: the Harness home defaults to ~/.vibedev-app, so this app never
@@ -580,6 +581,8 @@ async function main(): Promise<void> {
     }
     return mainWindow
   }
+  // VibeDev: taskbar flashing needs of the main window (new chat messages, a waiting mandatory update).
+  const windowAttention = new WindowAttention()
   // VibeDev fork: native Messages (messages.ts). Every VibeDev account read carries the Host start it came from.
   let identityGeneration = 0
   const messagesController = messagesDeployment === undefined ? undefined : (() => {
@@ -596,7 +599,6 @@ async function main(): Promise<void> {
       }),
       writeCache: text => writeFile(embedCache, text, { mode: 0o600 }),
     })
-    void embedList.start().catch((error: unknown) => { console.warn('desktop messages: the trusted embed list did not start', error) })
     // Ordinary dialogs: a mandatory update closes an open one and refuses new ones. Nobody answered such a dialog, one
     // the main window cannot show or lost, or one another shell prompt replaced (that prompt is then the open one), so
     // the caller learns undefined rather than a cancel.
@@ -614,6 +616,7 @@ async function main(): Promise<void> {
     // document (messages-translate.ts). Like other ordinary dialogs, a mandatory update closes it.
     const translationPanel = new MessagesTranslationPanel({
       locale: () => locale,
+      canShow: () => !isMandatory() && mainWindow !== undefined && !mainWindow.isDestroyed(),
       show: async (view) => {
         const window = mainWindow
         if (isMandatory() || window === undefined || window.isDestroyed()) return undefined
@@ -627,14 +630,15 @@ async function main(): Promise<void> {
           return controller.signal.aborted || window.isDestroyed() ? undefined : response
         } finally { ordinaryDialogs.delete(controller) }
       },
-      translate: async (request) => {
+      translate: async (request, signal) => {
         if (backend.host === undefined) throw new Error('the Host is not running')
-        return await backend.host.translateMessagesSelection(request)
+        return await backend.host.translateMessagesSelection(request, signal)
       },
       copy: selected => clipboard.writeText(selected),
     })
     return new DesktopMessagesController({
       deployment,
+      dialogOpen: () => updateDialog.isOpen,
       guests: browserGuests,
       locale: () => locale,
       ask,
@@ -646,6 +650,8 @@ async function main(): Promise<void> {
       consentAvailable: async () => backend.host === undefined ? undefined : await backend.host.messagesConsentAvailable(),
       resolveConsent: async request => await backend.host?.resolveMessagesConsent(request) ?? { status: 'failed' },
       configure: (partition, subject, guests) => {
+        // The trusted embed list is read when Messages is first used, not at startup.
+        void embedList.start().catch((error: unknown) => { console.warn('desktop messages: the trusted embed list did not start', error) })
         configureMessagesSession(session.fromPartition(partition), subject, guests, {
           deployment,
           platform: process.platform,
@@ -696,9 +702,9 @@ async function main(): Promise<void> {
         if (process.platform === 'darwin') { app.setBadgeCount(count); return }
         const window = mainWindow
         if (window === undefined || window.isDestroyed()) return
-        if (count === 0) window.flashFrame(false)
+        if (count === 0) windowAttention.set(window, 'messages', false)
         // A window minimized or hidden by the program can still report focus on Windows; it is in the background too.
-        else if (increased && (!window.isFocused() || window.isMinimized() || !window.isVisible())) window.flashFrame(true)
+        else if (increased && (!window.isFocused() || window.isMinimized() || !window.isVisible())) windowAttention.set(window, 'messages', true)
       },
     })
   })()
@@ -843,7 +849,8 @@ async function main(): Promise<void> {
       resolveDragResource: (address: string, signal?: AbortSignal) => host.resolveDragResource(address, signal),
       messagesConsentAvailable: () => host.messagesConsentAvailable(),
       resolveMessagesConsent: (request: Parameters<DesktopHostProcess['resolveMessagesConsent']>[0]) => host.resolveMessagesConsent(request),
-      translateMessagesSelection: (request: Parameters<DesktopHostProcess['translateMessagesSelection']>[0]) => host.translateMessagesSelection(request),
+      translateMessagesSelection: (request: Parameters<DesktopHostProcess['translateMessagesSelection']>[0], signal?: AbortSignal) =>
+        host.translateMessagesSelection(request, signal),
     }
   }, (state) => {
     if (state.phase === 'error') reportFatal(state.failure, 'host')
@@ -1570,7 +1577,7 @@ async function main(): Promise<void> {
     shortcuts.attach(window)
     window.on('focus', automaticCheck)
     // VibeDev: a taskbar button flashing for new chat messages stops once the window is in front.
-    if (process.platform !== 'darwin') window.on('focus', () => { window.flashFrame(false) })
+    if (process.platform !== 'darwin') window.on('focus', () => { windowAttention.set(window, 'messages', false) })
     // Closing hides: the page and the Host keep running, and the next show resumes the same document.
     window.on('close', (event) => {
       if (quitting || shellInstallerOwnsQuit || sessionEnding) return
@@ -1845,6 +1852,7 @@ async function main(): Promise<void> {
     }, policyAuth?.request, () => desktopClientMetadata(locale.id))
     const policy = mandatoryPolicy
     mandatoryUI = new DesktopMandatoryUpdateWindow({
+      flash: (window, on) => { windowAttention.set(window, 'update', on) },
       overlays: updateOverlays,
       preload: fileURLToPath(new URL('./preload-mandatory.cjs', import.meta.url)), locale,
       allowedPageOrigins: policyConfig.allowedPageOrigins, parent: () => mainWindow,

@@ -35,6 +35,8 @@ export interface MandatoryUpdateWindowOptions {
   readonly preload: string
   readonly overlays: Pick<DesktopUpdateOverlays, 'create'>
   readonly locale: DesktopLocale
+  /** VibeDev: registers the reminder's taskbar flashing with the window's other needs; default flashes directly. */
+  readonly flash?: (window: BrowserWindow, on: boolean) => void
   readonly allowedPageOrigins: readonly string[]
   readonly parent: () => BrowserWindow | undefined
   readonly policy: () => DesktopPolicyState
@@ -71,7 +73,7 @@ export class DesktopMandatoryUpdateWindow {
 
   /** @param options - Main-process actions and immutable deployment/navigation settings. */
   constructor(private readonly options: MandatoryUpdateWindowOptions) {
-    this.attention = new DesktopUpdateAttention(options.locale)
+    this.attention = new DesktopUpdateAttention(options.locale, process.platform, options.flash)
     this.embeddedParent = this.embedded ? options.parent() : undefined
     this.embeddedParent?.webContents.on('did-finish-load', this.publishEmbedded)
     ipcMain.handle(MANDATORY_IPC.status, (event) => { this.assertSender(event); return this.view() })

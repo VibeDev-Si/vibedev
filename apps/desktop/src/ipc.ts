@@ -38,6 +38,12 @@ export const DESKTOP_IPC = {
   /** Sent by the chat guest's preload (preload-messages-guest.ts), not by the application document. */
   /** Equals MESSAGES_NOTIFICATION_CLICKED_CHANNEL (messages-attention.ts), which the guest preload sends. */
   messagesNotificationClicked: 'dsh-desktop:messages-notification-clicked',
+  /** Equals MESSAGES_NOTIFICATION_SHOWN_CHANNEL (messages-attention.ts), which the guest preload sends. */
+  messagesNotificationShown: 'dsh-desktop:messages-notification-shown',
+  /** Equals MESSAGES_DOCUMENT_CLICKED_CHANNEL (messages-guest-protocol.ts), which the guest preload sends. */
+  messagesDocumentClicked: 'dsh-desktop:messages-document-clicked',
+  /** Equals MESSAGES_LINK_CLICKED_CHANNEL (messages-guest-protocol.ts), which the guest preload sends. */
+  messagesLinkClicked: 'dsh-desktop:messages-link-clicked',
   directoryPick: 'dsh-desktop:directory-pick',
   fileDragPrepare: 'dsh-desktop:file-drag-prepare',
   fileDragCancel: 'dsh-desktop:file-drag-cancel',

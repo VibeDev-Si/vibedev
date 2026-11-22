@@ -65,9 +65,11 @@ function fixture(options: FixtureOptions = {}) {
     getUserAgent: vi.fn(() => 'Mozilla/5.0 app-desktop/0.2.3 Electron/44.7.0'),
     setUserAgent: vi.fn<Session['setUserAgent']>(),
     registerPreloadScript: vi.fn<Session['registerPreloadScript']>(() => 'preload-1'),
+    cookies: { get: vi.fn(async (_filter: Electron.CookiesGetFilter): Promise<Electron.Cookie[]> => []) },
   } satisfies MessagesPartitionSession
   const approved = new Set<number>()
-  const guests = { approved: vi.fn((target: WebContents) => approved.has(target.id)), mismatch: vi.fn() }
+  const guests = { approved: vi.fn((target: WebContents) => approved.has(target.id)), mismatch: vi.fn(),
+    download: vi.fn((_target: WebContents, _opaque: boolean) => true), downloadDismissed: vi.fn() }
   const answers = [...options.answers ?? []]
   const frames = new Map<WebFrameMain, WebContents>()
   const host = {
@@ -134,18 +136,22 @@ describe('requests', () => {
   it('shows the explanation page in a frame that asks for another site, an account page included', async () => {
     const f = fixture()
     // A frame inside the chat never shows an account page, the authorization page included.
-    expect(await f.answer('https://account.example.org/chat-consent?request=x', 'subFrame')).toEqual({
-      redirectURL: `vibedev-embed://blocked/?url=${encodeURIComponent('https://account.example.org/chat-consent?request=x')}` })
-    expect(await f.answer('https://widget.example.net/app?id=1', 'subFrame')).toEqual({
-      redirectURL: `vibedev-embed://blocked/?url=${encodeURIComponent('https://widget.example.net/app?id=1')}` })
-    expect(await f.answer('vibedev-embed://blocked/?url=x', 'subFrame')).toEqual({ cancel: false })
+    const issued = /^vibedev-embed:\/\/blocked\/[0-9a-f-]{36}$/u
+    const account = await f.answer('https://account.example.org/chat-consent?request=x', 'subFrame')
+    expect(account.redirectURL).toMatch(issued)
+    const widget = await f.answer('https://widget.example.net/app?id=1', 'subFrame')
+    expect(widget.redirectURL).toMatch(issued)
+    expect(await f.answer('vibedev-embed://blocked/x', 'subFrame')).toEqual({ cancel: false })
     // Only frames get the explanation; anything else from another site is refused.
     expect(await f.answer('https://widget.example.net/app.js', 'script')).toEqual({ cancel: true })
     expect(await f.answer('ftp://files.example.net/', 'subFrame')).toEqual({ cancel: true })
     expect(f.explanation[0]).toBe('vibedev-embed')
-    const page = await f.explanation[1](new Request(`vibedev-embed://blocked/?url=${encodeURIComponent('https://widget.example.net/app?id=1')}`))
+    const page = await f.explanation[1](new Request(widget.redirectURL!))
     expect(page.headers.get('content-security-policy')).toContain("default-src 'none'")
     expect(await page.text()).toContain('href="https://widget.example.net/app?id=1" target="_blank" rel="noopener noreferrer"')
+    // The account page gets no link; a page the shell did not issue does not exist.
+    expect(await (await f.explanation[1](new Request(account.redirectURL!))).text()).not.toContain('<a ')
+    expect((await f.explanation[1](new Request('vibedev-embed://blocked/00000000-0000-4000-8000-000000000000'))).status).toBe(404)
   })
 
   it('admits the integrations site and the trusted embed origins as frames and resources, never as the chat document', async () => {
@@ -456,22 +462,126 @@ describe('screen sharing', () => {
 })
 
 describe('downloads and partition data', () => {
+  it('sends no cookie to the integrations site when the cookie store does not answer within 1.5 seconds', async () => {
+    vi.useFakeTimers()
+    try {
+      const f = fixture()
+      const { guest } = f.add(1)
+      f.partition.cookies.get.mockReturnValueOnce(new Promise<Electron.Cookie[]>(() => {}))
+      const answer = f.send({ url: 'https://integrations.example.org/api', webContents: guest, requestHeaders: { Cookie: 'im=1', Accept: '*/*' } })
+      await vi.advanceTimersByTimeAsync(1_499)
+      const pending = vi.fn()
+      void answer.then(pending)
+      await vi.advanceTimersByTimeAsync(0)
+      expect(pending).not.toHaveBeenCalled()
+      await vi.advanceTimersByTimeAsync(1)
+      await expect(answer).resolves.toEqual({ requestHeaders: { Accept: '*/*' } })
+    } finally { vi.useRealTimers() }
+  })
+
+  /** A download item whose 'done' and 'updated' listeners the test can call. */
+  function item(url: string, savePath = '') {
+    const listeners = new Map<string, (...args: unknown[]) => void>()
+    return {
+      getURL: () => url, getFilename: () => '../report.pdf', setSaveDialogOptions: vi.fn(), getSavePath: vi.fn(() => savePath),
+      on: vi.fn((name: string, listener: (...args: unknown[]) => void) => { listeners.set(name, listener) }),
+      once: vi.fn((name: string, listener: (...args: unknown[]) => void) => { listeners.set(name, listener) }),
+      off: vi.fn((name: string) => { listeners.delete(name) }),
+      done: (state: string) => { listeners.get('done')?.({}, state) },
+      updated: () => { listeners.get('updated')?.({}, 'progressing') },
+    }
+  }
+  function downloads(f: ReturnType<typeof fixture>) {
+    type Prevented = Electron.Event & { preventDefault: ReturnType<typeof vi.fn> }
+    const event = () => ({ preventDefault: vi.fn() }) as Partial<Electron.Event> as Prevented
+    return (value: ReturnType<typeof item>, target: WebContents): boolean => {
+      const e = event()
+      f.download(e, value as unknown as Electron.DownloadItem, target)
+      return e.preventDefault.mock.calls.length === 0
+    }
+  }
+
   it('saves downloads of the Element document through a dialog and cancels others', () => {
     const f = fixture()
     const { guest } = f.add(1)
-    const item = (url: string) => ({ getURL: () => url, getFilename: () => '../report.pdf', setSaveDialogOptions: vi.fn() })
+    const download = downloads(f)
     const allowed = item(`${MATRIX}/_matrix/client/v1/media/download/example.org/abc`)
-    const preventDefault = vi.fn()
-    const event = { preventDefault } as Partial<Electron.Event> as Electron.Event
-    const download = (value: ReturnType<typeof item>, target: WebContents) => {
-      f.download(event, value as Partial<Electron.DownloadItem> as Electron.DownloadItem, target)
-    }
-    download(allowed, guest)
+    expect(download(allowed, guest)).toBe(true)
     expect(allowed.setSaveDialogOptions).toHaveBeenCalledWith({ defaultPath: 'report.pdf' })
-    expect(preventDefault).not.toHaveBeenCalled()
-    download(item('https://tracker.example.net/x'), guest)
-    download(allowed, contents(2).guest)
-    expect(preventDefault).toHaveBeenCalledTimes(2)
+    allowed.done('completed')
+    expect(download(item('https://tracker.example.net/x'), guest)).toBe(false)
+    expect(download(item(`${MATRIX}/_matrix/client/v1/media/download/example.org/abc`), contents(2).guest)).toBe(false)
+    // Element makes no data: download.
+    expect(download(item('data:text/plain,hello'), guest)).toBe(false)
+  })
+
+  it('lets a download start only when the controller allows it, and reports every dismissed save dialog', () => {
+    const f = fixture()
+    const { guest } = f.add(1)
+    const download = downloads(f)
+    // Element's attachment frame: allowed after the person's click in the Element document (the controller decides).
+    const attachment = item('blob:null/0b6c1f0e-1d7e-4f1f-9d1c-2f0f7a0b2c3d')
+    expect(download(attachment, guest)).toBe(true)
+    expect(f.guests.download).toHaveBeenCalledExactlyOnceWith(guest, true)
+    expect(attachment.setSaveDialogOptions).toHaveBeenCalledWith({ defaultPath: 'report.pdf' })
+    // The person cancels its save dialog: no place to save, cancelled.
+    attachment.done('cancelled')
+    expect(f.guests.downloadDismissed).toHaveBeenCalledExactlyOnceWith(guest)
+    // Without the controller's yes, none starts; it decides for downloads of the chat's own origins too, as not opaque.
+    f.guests.download.mockImplementation((_target, opaque) => !opaque)
+    expect(download(item('blob:null/1b6c1f0e-1d7e-4f1f-9d1c-2f0f7a0b2c3d'), guest)).toBe(false)
+    const own = item(`blob:${CHAT}/2b6c1f0e-1d7e-4f1f-9d1c-2f0f7a0b2c3d`)
+    expect(download(own, guest)).toBe(true)
+    expect(f.guests.download).toHaveBeenLastCalledWith(guest, false)
+    // Every dismissed save dialog is reported, whatever the download.
+    own.done('cancelled')
+    expect(f.guests.downloadDismissed).toHaveBeenCalledTimes(2)
+  })
+
+  it('shows one save dialog per guest at a time and drops the downloads that come meanwhile', () => {
+    const f = fixture()
+    const { guest } = f.add(1)
+    const download = downloads(f)
+    const first = item(`${CHAT}/export.zip`)
+    expect(download(first, guest)).toBe(true)
+    for (let attempt = 0; attempt < 5; attempt++) expect(download(item(`${CHAT}/spam-${String(attempt)}.zip`), guest)).toBe(false)
+    // The dialog closes with a place to save: the next download may ask.
+    first.getSavePath.mockReturnValue('C:/Users/me/Downloads/export.zip')
+    first.updated()
+    const second = item(`${CHAT}/second.zip`)
+    expect(download(second, guest)).toBe(true)
+    // The first one finishing later does not free the second one's turn.
+    first.done('completed')
+    expect(download(item(`${CHAT}/third.zip`), guest)).toBe(false)
+    second.done('cancelled')
+    expect(download(item(`${CHAT}/third.zip`), guest)).toBe(true)
+  })
+
+  it('removes only cookies of a parent domain from requests to the integrations site', async () => {
+    const f = fixture()
+    const { guest } = f.add(1)
+    f.partition.cookies.get.mockResolvedValue([
+      { name: 'account', value: 'a1', domain: '.example.org', hostOnly: false },
+      { name: 'im_session', value: 's1', domain: 'integrations.example.org', hostOnly: true },
+      { name: 'im_csrf', value: 'c1', domain: '.integrations.example.org', hostOnly: false },
+    ] as Electron.Cookie[])
+    await expect(f.send({ url: 'https://integrations.example.org/api/session', webContents: guest,
+      requestHeaders: { Cookie: 'account=a1; im_session=s1; im_csrf=c1', Accept: 'application/json' } }))
+      .resolves.toEqual({ requestHeaders: { Cookie: 'im_session=s1; im_csrf=c1', Accept: 'application/json' } })
+    expect(f.partition.cookies.get).toHaveBeenCalledWith({ url: 'https://integrations.example.org/api/session' })
+    // Nothing else left: the header goes. A cookie store that cannot be read sends no cookie at all.
+    await expect(f.send({ url: 'https://integrations.example.org/api', webContents: guest, requestHeaders: { Cookie: 'account=a1' } }))
+      .resolves.toEqual({ requestHeaders: {} })
+    f.partition.cookies.get.mockRejectedValueOnce(new Error('store busy'))
+    await expect(f.send({ url: 'https://integrations.example.org/api', webContents: guest, requestHeaders: { Cookie: 'im_session=s1' } }))
+      .resolves.toEqual({ requestHeaders: {} })
+    // By name: a parent-domain cookie goes even when the site has one of the same name, or its value changed meanwhile.
+    f.partition.cookies.get.mockResolvedValueOnce([{ name: 'sid', value: 'NEW', domain: '.example.org', hostOnly: false },
+      { name: 'sid', value: 'mine', domain: 'integrations.example.org', hostOnly: true }] as Electron.Cookie[])
+    await expect(f.send({ url: 'https://integrations.example.org/api', webContents: guest, requestHeaders: { Cookie: 'sid=OLD; sid=mine; im=1' } }))
+      .resolves.toEqual({ requestHeaders: { Cookie: 'im=1' } })
+    // Other sites keep their cookies untouched.
+    await expect(f.send({ url: `${CHAT}/config.json`, webContents: guest, requestHeaders: { Cookie: 'account=a1' } })).resolves.toEqual({})
   })
 
   it('reads whoami answers without trusting anything but a user id', async () => {

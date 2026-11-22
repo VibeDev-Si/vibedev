@@ -49,6 +49,32 @@ describe('translations', () => {
   })
 })
 
+describe('limits and endpoints', () => {
+  it('sends chat text only to the translator\'s default endpoints', async () => {
+    const translate = vi.fn(async () => '明天见')
+    const custom = { config: { bingEndpoint: 'https://translate.example.org/bing',
+      googleEndpoint: 'https://translate.googleapis.com/translate_a/single' }, resolve: (request: object) => request, translate }
+    await expect(messagesTranslate(custom, REQUEST)).resolves.toEqual({ status: 'failed',
+      reason: 'The translator sends bing requests to a custom endpoint, which chat translation does not use.' })
+    expect(translate).not.toHaveBeenCalled()
+    await expect(messagesTranslate(custom, { ...REQUEST, provider: 'google' })).resolves.toEqual({ status: 'translated', text: '明天见' })
+  })
+
+  // Audit #39 re-review (L8): the Host cut to the translator's limit without telling the panel.
+  it('cuts the text to the translator\'s own limit without splitting a character, and says how much it translated', async () => {
+    const resolve = vi.fn((request: { text: string }) => request)
+    const service = { maxTextChars: 10, resolve, translate: vi.fn(async () => 'x') }
+    await expect(messagesTranslate(service, { ...REQUEST, text: `${'a'.repeat(9)}😀 and more` }))
+      .resolves.toEqual({ status: 'translated', text: 'x', translatedChars: 9 })
+    expect(resolve.mock.calls[0]![0].text).toBe('a'.repeat(9))
+    await expect(messagesTranslate(service, { ...REQUEST, text: 'short' })).resolves.toEqual({ status: 'translated', text: 'x' })
+    // A translator limit above the shell's counts as the shell's.
+    const roomy = { maxTextChars: 10_000, resolve, translate: vi.fn(async () => 'y') }
+    await expect(messagesTranslate(roomy, { ...REQUEST, text: 'a'.repeat(MESSAGES_TRANSLATE_MAX_CHARS) }))
+      .resolves.toEqual({ status: 'translated', text: 'y' })
+  })
+})
+
 describe('control', () => {
   it('answers each request with the translator\'s result and settles before shutdown', async () => {
     const send = vi.fn(async (_message: object) => {})
@@ -65,6 +91,30 @@ describe('control', () => {
       { type: 'messages-translate', requestId: 7, result: { status: 'translated', text: '明天见' } },
       { type: 'messages-translate', requestId: 8, result: { status: 'failed', reason: 'The request was not valid.' } },
     ])
+  })
+
+  it('stops a translation the shell no longer waits for', async () => {
+    const send = vi.fn(async (_message: object) => {})
+    let signal: AbortSignal | undefined
+    const translator = {
+      resolve: (request: object) => request,
+      translate: vi.fn(async (_spec: unknown, aborted: AbortSignal) => {
+        signal = aborted
+        return await new Promise<string>((_resolve, reject) => { aborted.addEventListener('abort', () => { reject(new Error('aborted')) }) })
+      }),
+    }
+    const control = new MessagesTranslateControl({ context: async () => ({ get: () => translator }), stopping: () => false, send })
+    control.handle(message({ requestId: 11, ...REQUEST }))
+    await vi.waitFor(() => { expect(signal).toBeDefined() })
+    const cancel = { type: 'messages-translate-cancel', requestId: 11 }
+    expect(control.handle(cancel)).toBe(true)
+    await vi.waitFor(() => { expect(send).toHaveBeenCalledOnce() })
+    expect(signal?.aborted).toBe(true)
+    expect(send).toHaveBeenCalledExactlyOnceWith({ type: 'messages-translate', requestId: 11, result: { status: 'failed', reason: 'aborted' } })
+    // A cancel for a request that is not running is taken and changes nothing.
+    const unknown = { type: 'messages-translate-cancel', requestId: 99 }
+    expect(control.handle(unknown)).toBe(true)
+    await control.settle()
   })
 
   it('answers without translating while the Host stops', async () => {
