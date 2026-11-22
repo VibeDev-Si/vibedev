@@ -383,7 +383,7 @@ describe('guest policy', () => {
     await vi.waitFor(() => { expect(f.host.openExternal).toHaveBeenCalledTimes(2) })
     expect(f.host.openExternal).toHaveBeenLastCalledWith('https://docs.example.net/guide')
     expect(f.host.ask).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ message: 'Open this link in your browser?',
-      detail: 'https://docs.example.net/guide\n\nThe chat opened this link without your click.', buttons: ['Open in browser', 'Cancel'] }))
+      detail: 'https://docs.example.net/guide\n\nThis page wants to open the address above in your browser.', buttons: ['Open in browser', 'Cancel'] }))
     // A suspicious address asks even right after its click.
     f.messages.linkClicked(target, guest.mainFrame, 'https://203.0.113.7/login')
     decide.open(target, 'https://203.0.113.7/login')
@@ -411,7 +411,7 @@ describe('guest policy', () => {
     expect(f.host.openExternal).not.toHaveBeenCalled()
   })
 
-  it('drops page-opened windows after a cancel until the person acts in the guest again', async () => {
+  it('drops unclicked windows after a cancel until the person clicks in the guest again', async () => {
     const f = fixture(SIGNED_IN, [1, 1])
     const { guest, partition, decide } = await policy(f)
     f.sessions.set(guest, partition)
@@ -424,9 +424,13 @@ describe('guest policy', () => {
     decide.open(target, 'https://spam.example/3')
     await new Promise((resolve) => { setTimeout(resolve, 0) })
     expect(f.host.ask).toHaveBeenCalledOnce()
-    // The person's next input ends the quiet period.
-    guest.input('before-mouse-event', 'mouseDown')
+    // Typing does not end the quiet period, or every key would bring the question back; a click does.
+    guest.input('before-input-event', 'keyDown')
     decide.open(target, 'https://spam.example/4')
+    await new Promise((resolve) => { setTimeout(resolve, 0) })
+    expect(f.host.ask).toHaveBeenCalledOnce()
+    guest.input('before-mouse-event', 'mouseDown')
+    decide.open(target, 'https://spam.example/5')
     await vi.waitFor(() => { expect(f.host.ask).toHaveBeenCalledTimes(2) })
     expect(f.host.openExternal).not.toHaveBeenCalled()
   })
@@ -483,11 +487,13 @@ describe('attention', () => {
     const { guest } = await chat(f)
     const target = asContents(guest)
     const frame = guest.mainFrame
-    // Each click needs a notification the guest showed; the session reports every one it allows.
-    const guests = f.host.configure.mock.calls[0]![2]
-    guests.notificationShown(target)
-    guests.notificationShown(target)
-    guests.notificationShown(target)
+    // Each click needs a notification the Element document created, as the guest's preload reports; reports from a
+    // subframe or another WebContents count for nothing.
+    f.messages.notificationShown(target, { url: `${CHAT}/` } as Partial<Electron.WebFrameMain> as Electron.WebFrameMain)
+    f.messages.notificationShown(asContents(webContents(9)), webContents(9).mainFrame)
+    f.messages.notificationShown(target, frame)
+    f.messages.notificationShown(target, frame)
+    f.messages.notificationShown(target, frame)
     f.messages.notificationClicked(target, frame)
     expect(f.host.focus).toHaveBeenCalledOnce()
     expect(f.ownerFake.send).toHaveBeenCalledExactlyOnceWith(DESKTOP_IPC.messagesOpenRequested, { reason: 'notification' })
@@ -774,7 +780,8 @@ describe('bridge IPC', () => {
       listeners.set(channel, listener)
     }) as unknown as Electron.IpcMain['on']
     installDesktopMessagesIpc({ handle: (channel, handler) => { handlers.set(channel, handler) }, on }, f.messages, sender)
-    expect([...listeners.keys()]).toEqual([DESKTOP_IPC.messagesNotificationClicked, DESKTOP_IPC.messagesLinkClicked])
+    expect([...listeners.keys()]).toEqual([DESKTOP_IPC.messagesNotificationClicked, DESKTOP_IPC.messagesLinkClicked,
+      DESKTOP_IPC.messagesNotificationShown])
     expect([...handlers.keys()].sort()).toEqual([DESKTOP_IPC.messagesAccountState, DESKTOP_IPC.messagesAcquire,
       DESKTOP_IPC.messagesClearData, DESKTOP_IPC.messagesConfig, DESKTOP_IPC.messagesContactSupport, DESKTOP_IPC.messagesRelease].sort())
     const event = { sender: f.owner } as Partial<IpcMainInvokeEvent> as IpcMainInvokeEvent

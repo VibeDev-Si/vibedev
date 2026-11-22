@@ -88,6 +88,19 @@ describe('notification wrapper', () => {
     expect(clicked).toHaveBeenCalledOnce()
   })
 
+  it('tells the shell about every notification it creates, and only about trusted clicks', () => {
+    const clicked = vi.fn()
+    const shown = vi.fn()
+    const { Wrapped, added } = wrapped(clicked, (notify) => { wrapChatNotifications(notify, shown) })
+    new Wrapped('Ada')
+    new Wrapped('Grace').dispatchEvent(new Event('click'))
+    expect(shown).toHaveBeenCalledTimes(2)
+    expect(clicked).not.toHaveBeenCalled()
+    added.at(-1)!({ isTrusted: true } as Event)
+    expect(clicked).toHaveBeenCalledOnce()
+    expect(shown).toHaveBeenCalledTimes(2)
+  })
+
   it('leaves a document without notifications alone', () => {
     vi.stubGlobal('Notification', undefined)
     wrapChatNotifications(vi.fn())
@@ -98,9 +111,11 @@ describe('notification wrapper', () => {
     // eslint-disable-next-line @typescript-eslint/no-implied-eval -- the shape executeInMainWorld evaluates.
     const evaluate = new Function(`return (${wrapChatNotifications.toString()})`) as () => typeof wrapChatNotifications
     const clicked = vi.fn()
-    const { Wrapped, added } = wrapped(clicked, evaluate())
+    const shown = vi.fn()
+    const { Wrapped, added } = wrapped(clicked, (notify) => { evaluate()(notify, shown) })
     new Wrapped('Ada').dispatchEvent(new Event('click'))
     expect(clicked).not.toHaveBeenCalled()
+    expect(shown).toHaveBeenCalledOnce()
     added.at(-1)!({ isTrusted: true } as Event)
     expect(clicked).toHaveBeenCalledOnce()
   })

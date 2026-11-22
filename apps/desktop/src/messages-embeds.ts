@@ -179,10 +179,11 @@ export class MessagesEmbedList {
       const cached: unknown = JSON.parse(text)
       if (typeof cached !== 'object' || cached === null || !('chatUrl' in cached) || !('list' in cached) || !('fetchedAt' in cached)
         || cached.chatUrl !== this.host.deployment.chatUrl || typeof cached.fetchedAt !== 'number') return
-      // A cached list older than the maximum age counts as empty.
-      if (this.now() - cached.fetchedAt > MESSAGES_EMBED_LIST_MAX_AGE_MS) return
+      // A cached list older than the maximum age counts as empty; a time in the future counts as now, so it still expires.
+      const fetchedAt = Math.min(cached.fetchedAt, this.now())
+      if (this.now() - fetchedAt > MESSAGES_EMBED_LIST_MAX_AGE_MS) return
       this.current = new Set(parseMessagesEmbedList(this.host.deployment, cached.list))
-      this.fetchedAt = cached.fetchedAt
+      this.fetchedAt = fetchedAt
     } catch (error) {
       console.warn('desktop messages: the cached trusted embed list was ignored', error instanceof Error ? error.message : error)
     }
@@ -273,7 +274,7 @@ export function messagesEmbedExplanation(blocked: string | undefined, text: Mess
   const web = target !== undefined && (target.protocol === 'https:' || target.protocol === 'http:') && target.username === '' && target.password === ''
   const site = web ? target.origin : ''
   const link = web && linkable(target) ? target : undefined
-  // A replacement function: a host name cannot hold "$", but nothing here relies on that.
+  // A replacement function: a host name may hold "$", which a replacement string would read as a pattern.
   const detail = escapeHtml(text.detail).replace('{site}', () => `<span class="site">${escapeHtml(site)}</span>`)
   const action = link === undefined ? ''
     : `<a class="open" href="${escapeHtml(link.href)}" target="_blank" rel="noopener noreferrer">${escapeHtml(text.open)}</a>`

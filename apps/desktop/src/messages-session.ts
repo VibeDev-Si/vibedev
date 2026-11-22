@@ -30,8 +30,6 @@ export interface MessagesSessionGuests {
   approved(contents: WebContents): boolean
   /** @param contents - an approved guest whose chat signed in as another Matrix user. */
   mismatch(contents: WebContents): void
-  /** @param contents - an approved guest that shows a system notification now. */
-  notificationShown(contents: WebContents): void
 }
 
 /** Shell services a partition uses. */
@@ -70,6 +68,8 @@ export interface MessagesPartitionSession extends Pick<Session, 'setPermissionRe
   on(event: 'will-download', listener: (event: Electron.Event, item: Electron.DownloadItem, webContents: WebContents) => void): unknown
   /** The partition's own schemes: the page a blocked frame shows. */
   readonly protocol: Pick<Electron.Protocol, 'handle'>
+  /** The partition's cookie store: which cookies of a request belong to a parent domain. */
+  readonly cookies: Pick<Electron.Cookies, 'get'>
 }
 
 /** Screens the picker's first step offers. */
@@ -85,6 +85,22 @@ const PICKER_WINDOWS = 60
 const LABEL_WIDTH = 40
 const WIDE = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}\p{Extended_Pictographic}\u3000-\u303f\uff00-\uffef]/u
 const BEARER = /^Bearer [\x21-\x7e]{1,2048}$/iu
+
+/**
+ * @param value - a `Cookie` request header.
+ * @param foreign - cookies that must not reach the site.
+ * @returns the header without one `name=value` pair per foreign cookie, or undefined when none is left.
+ */
+function withoutCookies(value: string, foreign: readonly Electron.Cookie[]): string | undefined {
+  const drop = foreign.map(cookie => cookie.name === '' ? cookie.value : `${cookie.name}=${cookie.value}`)
+  const kept: string[] = []
+  for (const pair of value.split(';').map(part => part.trim()).filter(part => part !== '')) {
+    const index = drop.indexOf(pair)
+    if (index >= 0) drop.splice(index, 1)
+    else kept.push(pair)
+  }
+  return kept.length === 0 ? undefined : kept.join('; ')
+}
 
 function header(headers: Readonly<Record<string, string>>, name: string): string | undefined {
   return Object.entries(headers).find(([key]) => key.toLowerCase() === name)?.[1]
@@ -199,15 +215,24 @@ export function configureMessagesSession(
   let verification: { readonly digest: string; readonly result: Promise<MessagesWhoami> } | undefined
   partition.webRequest.onBeforeSendHeaders((details, proceed) => {
     // The integrations site and trusted embeds never receive the Matrix access token, and the integrations site, which
-    // shares the account sites' domain, receives no cookie the account pages may have set for that domain.
+    // shares the account sites' domain, receives no cookie set for a parent domain (an account page's
+    // `Domain=vibedev.studio`); its own cookies, host-only or for its own host, stay.
     const target = URL.canParse(details.url) ? new URL(details.url).origin : ''
     const integrations = target === deployment.integrationsOrigin
     if (integrations || host.embeds().has(target)) {
       const authorization = header(details.requestHeaders, 'authorization')
       if (authorization !== undefined && BEARER.test(authorization) && (/^Bearer syt_/iu.test(authorization)
         || createHash('sha256').update(authorization).digest('hex') === verification?.digest)) { proceed({ cancel: true }); return }
-      if (integrations && header(details.requestHeaders, 'cookie') !== undefined) {
-        proceed({ requestHeaders: Object.fromEntries(Object.entries(details.requestHeaders).filter(([name]) => name.toLowerCase() !== 'cookie')) })
+      const cookie = Object.keys(details.requestHeaders).find(name => name.toLowerCase() === 'cookie')
+      if (integrations && cookie !== undefined) {
+        const rest = Object.fromEntries(Object.entries(details.requestHeaders).filter(([name]) => name !== cookie))
+        const site = new URL(details.url).hostname
+        // When the cookie store cannot be read, the request goes without cookies.
+        void partition.cookies.get({ url: details.url }).then((cookies) => {
+          const foreign = cookies.filter(entry => entry.hostOnly !== true && (entry.domain ?? '').replace(/^\./u, '') !== site)
+          const kept = withoutCookies(details.requestHeaders[cookie] ?? '', foreign)
+          proceed({ requestHeaders: kept === undefined ? rest : { ...rest, [cookie]: kept } })
+        }, () => { proceed({ requestHeaders: rest }) })
         return
       }
       proceed({})
@@ -294,10 +319,7 @@ export function configureMessagesSession(
     // System notifications: the Element document asks once, and Electron asks again for every notification it shows;
     // Element's own settings decide which messages notify. Frames inside the chat never show one.
     if (permission === 'notifications') {
-      const allowed = chatFrame(contents, details.requestingUrl, details.isMainFrame)
-      // Every notification shown is one click the shell may hear from the page (messages.ts).
-      if (allowed) guests.notificationShown(contents)
-      respond(allowed)
+      respond(chatFrame(contents, details.requestingUrl, details.isMainFrame))
       return
     }
     if ((permission !== 'media' && permission !== 'display-capture') || !chatFrame(contents, details.requestingUrl, details.isMainFrame)) {

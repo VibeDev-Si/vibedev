@@ -9,8 +9,8 @@ import type { DesktopGuestPolicy } from '../src/browser-guests.ts'
 import { resolveDesktopLocale } from '../src/locale.ts'
 import { wrapChatNotifications } from '../src/messages-attention.ts'
 import { parseMessagesDeployment } from '../src/messages-deployment.ts'
-import { messagesEmbedExplanation, parseMessagesEmbedList } from '../src/messages-embeds.ts'
-import { messagesLinkConcern } from '../src/messages-links.ts'
+import { MESSAGES_EMBED_LIST_MAX_AGE_MS, MessagesEmbedList, messagesEmbedExplanation, parseMessagesEmbedList } from '../src/messages-embeds.ts'
+import { messagesLinkConcern, messagesStripTokens } from '../src/messages-links.ts'
 import type { MessagesDialogOptions } from '../src/messages-consent.ts'
 import { configureMessagesSession, type MessagesPartitionSession, type MessagesSessionGuests } from '../src/messages-session.ts'
 import { MessagesTranslationPanel, type MessagesTranslationView } from '../src/messages-translate.ts'
@@ -38,6 +38,7 @@ function guestFake(id: number) {
     }),
     once: vi.fn((): unknown => undefined),
     input: (event: string, type: string) => { for (const listener of listeners.get(event) ?? []) listener({}, { type }) },
+    fire: (name: string, ...args: unknown[]) => { for (const listener of listeners.get(name) ?? []) listener(...args) },
     mainFrame: { url: 'https://chat.example.org/#/home' } as WebFrameMain,
     id, isDestroyed: () => false, getURL: vi.fn(() => 'https://chat.example.org/#/home'), getTitle: vi.fn(() => 'Element'), send: vi.fn(),
     getType: (): ReturnType<WebContents['getType']> => 'webview',
@@ -115,39 +116,46 @@ describe('link concerns (L6)', () => {
   })
 })
 
-describe('credentials to third parties (L4)', () => {
-  function session(embeds: readonly string[]) {
-    const partition = {
-      webRequest: {
-        onBeforeRequest: vi.fn<MessagesPartitionSession['webRequest']['onBeforeRequest']>(),
-        onBeforeSendHeaders: vi.fn<MessagesPartitionSession['webRequest']['onBeforeSendHeaders']>(),
-      },
-      setPermissionRequestHandler: vi.fn<Session['setPermissionRequestHandler']>(),
-      setPermissionCheckHandler: vi.fn<Session['setPermissionCheckHandler']>(),
-      setDevicePermissionHandler: vi.fn<Session['setDevicePermissionHandler']>(),
-      setDisplayMediaRequestHandler: vi.fn<Session['setDisplayMediaRequestHandler']>(),
-      on: vi.fn<MessagesPartitionSession['on']>(),
-      protocol: { handle: vi.fn<MessagesPartitionSession['protocol']['handle']>() },
-      getUserAgent: vi.fn(() => 'Electron'),
-      setUserAgent: vi.fn<Session['setUserAgent']>(),
-      registerPreloadScript: vi.fn<Session['registerPreloadScript']>(() => 'preload'),
-    } satisfies MessagesPartitionSession
-    const guest = { id: 1, isDestroyed: () => false, getURL: () => 'https://chat.example.org/#/home' } as Partial<WebContents> as WebContents
-    configureMessagesSession(partition, '8451', { approved: () => true, mismatch: vi.fn(), notificationShown: vi.fn() }, {
-      deployment, platform: 'win32',
-      whoami: vi.fn(async () => ({ kind: 'user' as const, userId: '@example_8451:example.org' })),
-      ask: vi.fn(async () => 1), locale: () => resolveDesktopLocale('en'), sources: vi.fn(async () => []),
-      systemAccess: vi.fn(async () => true), contentsOf: () => guest, contentsById: () => guest,
-      embeds: () => new Set(embeds), guestPreload: 'preload.cjs',
-    })
-    const send = partition.webRequest.onBeforeSendHeaders.mock.calls[0]![0]
-    return (url: string, requestHeaders: Record<string, string>) => new Promise<Electron.BeforeSendResponse>((resolve) => {
-      send({ url, method: 'GET', requestHeaders, webContents: guest } as unknown as Electron.OnBeforeSendHeadersListenerDetails, resolve)
-    })
-  }
+/** An account page's cookie for the parent domain, which must not reach the integrations site. */
+const ACCOUNT_COOKIE = { name: 'session', value: 'account', domain: '.example.org', hostOnly: false } as Electron.Cookie
 
+/** @param embeds - trusted embed origins. @param cookies - what the cookie store holds for a request. */
+function session(embeds: readonly string[], cookies: readonly Electron.Cookie[] = [ACCOUNT_COOKIE]) {
+  const partition = {
+    webRequest: {
+      onBeforeRequest: vi.fn<MessagesPartitionSession['webRequest']['onBeforeRequest']>(),
+      onBeforeSendHeaders: vi.fn<MessagesPartitionSession['webRequest']['onBeforeSendHeaders']>(),
+    },
+    setPermissionRequestHandler: vi.fn<Session['setPermissionRequestHandler']>(),
+    setPermissionCheckHandler: vi.fn<Session['setPermissionCheckHandler']>(),
+    setDevicePermissionHandler: vi.fn<Session['setDevicePermissionHandler']>(),
+    setDisplayMediaRequestHandler: vi.fn<Session['setDisplayMediaRequestHandler']>(),
+    on: vi.fn<MessagesPartitionSession['on']>(),
+    protocol: { handle: vi.fn<MessagesPartitionSession['protocol']['handle']>() },
+    getUserAgent: vi.fn(() => 'Electron'),
+    setUserAgent: vi.fn<Session['setUserAgent']>(),
+    registerPreloadScript: vi.fn<Session['registerPreloadScript']>(() => 'preload'),
+    cookies: { get: vi.fn(async (_filter: Electron.CookiesGetFilter): Promise<Electron.Cookie[]> => [...cookies]) },
+  } satisfies MessagesPartitionSession
+  const guest = { id: 1, isDestroyed: () => false, getURL: () => 'https://chat.example.org/#/home' } as Partial<WebContents> as WebContents
+  // The session's guests offer no notification counter: a permission request counts nothing.
+  configureMessagesSession(partition, '8451', { approved: () => true, mismatch: vi.fn() }, {
+    deployment, platform: 'win32',
+    whoami: vi.fn(async () => ({ kind: 'user' as const, userId: '@example_8451:example.org' })),
+    ask: vi.fn(async () => 1), locale: () => resolveDesktopLocale('en'), sources: vi.fn(async () => []),
+    systemAccess: vi.fn(async () => true), contentsOf: () => guest, contentsById: () => guest,
+    embeds: () => new Set(embeds), guestPreload: 'preload.cjs',
+  })
+  const beforeSend = partition.webRequest.onBeforeSendHeaders.mock.calls[0]![0]
+  const send = (url: string, requestHeaders: Record<string, string>) => new Promise<Electron.BeforeSendResponse>((resolve) => {
+    beforeSend({ url, method: 'GET', requestHeaders, webContents: guest } as unknown as Electron.OnBeforeSendHeadersListenerDetails, resolve)
+  })
+  return { send, permission: partition.setPermissionRequestHandler.mock.calls[0]![0]!, guest }
+}
+
+describe('credentials to third parties (L4)', () => {
   it('never sends the Matrix access token to the integrations site or a trusted embed', async () => {
-    const send = session(['https://player.example.com'])
+    const { send } = session(['https://player.example.com'])
     const token = 'Bearer syt_ZXhhbXBsZQ_secret_123'
     // The homeserver verifies the token first, as Element's first requests do.
     await send('https://matrix.example.org/_matrix/client/v3/sync', { Authorization: token })
@@ -217,7 +225,7 @@ describe('notification clicks (M2)', () => {
       vi.advanceTimersByTime(1_000)
     }
     expect(f.host.focus).not.toHaveBeenCalled()
-    f.host.configure.mock.calls[0]![2].notificationShown(f.target)
+    f.messages.notificationShown(f.target, f.guest.mainFrame)
     for (let second = 0; second < 3; second++) {
       f.messages.notificationClicked(f.target, f.guest.mainFrame)
       vi.advanceTimersByTime(1_000)
@@ -250,5 +258,96 @@ describe('translation (L7)', () => {
     })
     await panel.open('private chat text')
     expect(signal?.aborted).toBe(true)
+  })
+})
+
+// Re-review of #39 (audit-next-desktop, 2026-11-23): the auditor's 12 reproductions of residual behavior, now refused. The
+// Host-side case (L8, the Host cut the text without telling the panel) is in apps/desktop-host/tests/messages-translate.spec.ts.
+describe('re-review: page loops to suspicious addresses (M3)', () => {
+  it.each([
+    ['an IP address', (n: number) => `https://203.0.113.${String(n)}/`],
+    ['localhost', (n: number) => `http://localhost/${String(n)}`],
+    ['a Punycode name', (n: number) => `https://xn--pple-43d.com/${String(n)}`],
+    ['a non-default port', (n: number) => `https://e.example:8443/${String(n)}`],
+    ['a long address', (n: number) => `https://e.example/${'a'.repeat(1100)}${String(n)}`],
+  ])('stops asking after a cancel when a page opens windows to %s in a loop', async (_kind, url) => {
+    const f = await controller([1, 1, 1])
+    for (let round = 1; round <= 3; round++) {
+      f.policy.open(f.target, url(round))
+      await vi.waitFor(() => { expect(f.host.ask).toHaveBeenCalledOnce() })
+      await settle()
+    }
+    expect(f.host.ask).toHaveBeenCalledOnce()
+    expect(f.host.openExternal).not.toHaveBeenCalled()
+  })
+})
+
+describe('re-review: notification count (M2)', () => {
+  it('counts notifications the Element document created, never permission requests', async () => {
+    const { permission, guest } = session([])
+    for (let request = 0; request < 3; request++) {
+      const respond = vi.fn()
+      permission(guest, 'notifications', respond, { isMainFrame: true, requestingUrl: 'https://chat.example.org/' })
+      expect(respond).toHaveBeenCalledOnce()
+    }
+    const f = await controller()
+    f.messages.notificationClicked(f.target, f.guest.mainFrame)
+    expect(f.host.focus).not.toHaveBeenCalled()
+    f.messages.notificationShown(f.target, f.guest.mainFrame)
+    f.messages.notificationClicked(f.target, f.guest.mainFrame)
+    expect(f.host.focus).toHaveBeenCalledOnce()
+  })
+})
+
+describe('re-review: sign-in tokens (L1)', () => {
+  it('leaves an address without a token exactly as it is, and keeps the separators of one with a token', () => {
+    expect(messagesStripTokens('https://e.example/search?q=a;b')).toBe('https://e.example/search?q=a;b')
+    expect(messagesStripTokens('https://e.example/#k=a;b')).toBe('https://e.example/#k=a;b')
+    expect(messagesStripTokens('https://e.example/?a=1;access_token=x;b=2&c=3')).toBe('https://e.example/?a=1;b=2&c=3')
+  })
+})
+
+describe('re-review: the integrations site\'s own cookies (L4)', () => {
+  it('keeps the cookies the integrations site set for itself', async () => {
+    const { send } = session([], [{ name: 'im_session', value: 'own-cookie', domain: 'integrations.example.org', hostOnly: true } as Electron.Cookie])
+    await expect(send('https://integrations.example.org/api/session', { Cookie: 'im_session=own-cookie' }))
+      .resolves.toEqual({ requestHeaders: { Cookie: 'im_session=own-cookie' } })
+  })
+})
+
+describe('re-review: a cached list dated in the future (L5)', () => {
+  it('still expires seven days after now', async () => {
+    let now = 1_000_000_000
+    const host = {
+      deployment,
+      fetch: vi.fn(async (): Promise<Response> => { throw new Error('offline') }),
+      readCache: vi.fn(async () => JSON.stringify({ chatUrl: 'https://chat.example.org/', fetchedAt: now + 10 * 365 * 24 * 3600 * 1000,
+        list: { version: 1, origins: ['https://player.example.com'] } })),
+      writeCache: vi.fn(async (_text: string) => {}),
+    }
+    vi.spyOn(console, 'warn').mockImplementation(() => undefined)
+    const list = new MessagesEmbedList(host, () => now)
+    await list.start()
+    list.stop()
+    now += 30 * MESSAGES_EMBED_LIST_MAX_AGE_MS
+    expect(list.origins().size).toBe(0)
+  })
+})
+
+describe('re-review: "$" in a blocked host name (L3)', () => {
+  it('renders the host name as it is', async () => {
+    const html = await messagesEmbedExplanation('https://a$`b.example/', { lang: 'en', title: 'T', detail: 'from {site} inside', open: 'Open' }).text()
+    expect(html).toContain('<span class="site">https://a$`b.example</span>')
+  })
+})
+
+describe('re-review: client certificates (L10)', () => {
+  it('declines a client-certificate request', async () => {
+    const f = await controller()
+    const event = { preventDefault: vi.fn() }
+    const callback = vi.fn()
+    f.guest.fire('select-client-certificate', event, 'https://player.example.com', [{}], callback)
+    expect(event.preventDefault).toHaveBeenCalledOnce()
+    expect(callback).toHaveBeenCalledExactlyOnceWith()
   })
 })

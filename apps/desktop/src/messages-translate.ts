@@ -21,7 +21,8 @@ export interface MessagesTranslateRequest {
 
 /** The Host's answer after checking. */
 export type MessagesTranslateResult =
-  | { readonly status: 'translated'; readonly text: string }
+  /** `translatedChars`: the UTF-16 length of the part the Host translated, when its translator's limit cut the text. */
+  | { readonly status: 'translated'; readonly text: string; readonly translatedChars?: number }
   | { readonly status: 'unavailable' }
   | { readonly status: 'failed'; readonly reason: string }
 
@@ -61,7 +62,9 @@ export function messagesTranslateTarget(text: string): MessagesTranslateLanguage
 export function parseMessagesTranslateResult(value: unknown): MessagesTranslateResult {
   if (typeof value !== 'object' || value === null || !('status' in value)) return { status: 'failed', reason: 'malformed answer' }
   if (value.status === 'translated' && 'text' in value && typeof value.text === 'string' && value.text.trim() !== '') {
-    return { status: 'translated', text: value.text }
+    const cut = 'translatedChars' in value && typeof value.translatedChars === 'number' && Number.isSafeInteger(value.translatedChars)
+      && value.translatedChars > 0 && value.translatedChars < MESSAGES_TRANSLATE_MAX_CHARS ? value.translatedChars : undefined
+    return cut === undefined ? { status: 'translated', text: value.text } : { status: 'translated', text: value.text, translatedChars: cut }
   }
   if (value.status === 'unavailable') return { status: 'unavailable' }
   const reason = value.status === 'failed' && 'reason' in value && typeof value.reason === 'string' ? value.reason.slice(0, 300) : 'malformed answer'
@@ -123,7 +126,7 @@ export class MessagesTranslationPanel {
     const current = (): boolean => generation === this.generation
     for (;;) {
       const messages = this.host.locale().messages
-      const source = this.source(text, whole.length > text.length)
+      const source = this.source(text, whole.length > text.length ? text.length : undefined)
       const working = this.host.show({ title: messages.messagesTranslateTitle, message: messages.messagesTranslateWorking,
         detail: source, buttons: [messages.messagesTranslateClose], cancelId: 0 })
       const abort = new AbortController()
@@ -136,18 +139,30 @@ export class MessagesTranslationPanel {
         abort.abort()
         return
       }
-      const choice = await this.result(first, text, source, target, provider)
+      // The Host may have translated less than it was sent; the result then says how much.
+      const translated = first.status === 'translated' && first.translatedChars !== undefined && first.translatedChars < text.length
+        ? this.source(text, first.translatedChars) : source
+      const choice = await this.result(first, text, translated, target, provider)
       if (!current() || choice === 'close') return
       if (choice === 'direction') target = target === 'zh' ? 'en' : 'zh'
       if (choice === 'provider') provider = provider === 'bing' ? 'google' : 'bing'
     }
   }
 
-  private source(text: string, truncated: boolean): string {
+  /**
+   * @param text - the text sent for translation.
+   * @param translated - UTF-16 length of the part translated when not all of the selection was; undefined for all.
+   * @returns the source line of the panel, with the number of characters translated when the text was cut.
+   */
+  private source(text: string, translated: number | undefined): string {
     const messages = this.host.locale().messages
-    const preview = text.length > SOURCE_PREVIEW_CHARS ? `${text.slice(0, SOURCE_PREVIEW_CHARS)}…` : text
+    const part = translated === undefined ? text : text.slice(0, translated)
+    const preview = part.length > SOURCE_PREVIEW_CHARS ? `${part.slice(0, SOURCE_PREVIEW_CHARS)}…` : part
     const source = formatDesktopMessage(messages.messagesTranslateSource, { text: preview })
-    return truncated ? `${source}\n${formatDesktopMessage(messages.messagesTranslateTruncated, { count: String(MESSAGES_TRANSLATE_MAX_CHARS) })}` : source
+    if (translated === undefined) return source
+    // Counted in characters as the person sees them: an emoji, even one made of several, counts as one.
+    const count = Array.from(new Intl.Segmenter(undefined, { granularity: 'grapheme' }).segment(part)).length
+    return `${source}\n${formatDesktopMessage(messages.messagesTranslateTruncated, { count: String(count) })}`
   }
 
   /** @returns what the person chose on the result. */

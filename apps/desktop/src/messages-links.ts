@@ -24,10 +24,12 @@ export const MESSAGES_LINK_MAX_LENGTH = 1024
 export const MESSAGES_CLICK_MS = 2_000
 
 /**
- * After the person cancels a window the page asked for by itself, further such windows of that guest are dropped for this
- * long, or until the person's next input in the guest.
+ * After the person cancels a window they did not click, further unclicked windows of that guest are dropped for this long,
+ * doubling with each further cancel up to {@link MESSAGES_QUIET_MAX_MS}, or until the person's next click in the guest.
  */
 export const MESSAGES_QUIET_MS = 60_000
+/** Longest quiet period; cancels this long apart no longer count as consecutive. */
+export const MESSAGES_QUIET_MAX_MS = 15 * 60_000
 
 /** Query and fragment parameters that sign in, compared by their decoded, lower-cased names. */
 const TOKEN_PARAMETERS: ReadonlySet<string> = new Set(['access_token', 'scalar_token', 'refresh_token', 'id_token', 'logintoken'])
@@ -43,7 +45,8 @@ export function messagesLinkConcern(value: string): MessagesLinkConcern | undefi
   // The URL parser has already turned decimal, octal and hexadecimal forms of an IPv4 address into dotted decimal.
   if (url.hostname.startsWith('[') || IPV4.test(url.hostname)) return { kind: 'ip-address' }
   const host = url.hostname.replace(/\.$/u, '')
-  if (host === 'localhost' || host.endsWith('.localhost') || !host.includes('.')) return { kind: 'local' }
+  const local = ['localhost', 'local', 'internal'].some(name => host === name || host.endsWith(`.${name}`))
+  if (local || !host.includes('.')) return { kind: 'local' }
   if (url.hostname.split('.').some(label => label.startsWith('xn--'))) {
     return { kind: 'punycode', name: domainToUnicode(url.hostname) || url.hostname }
   }
@@ -62,35 +65,50 @@ function decoded(text: string): string | undefined {
 
 /**
  * Remove sign-in parameters from a `&`- or `;`-separated parameter list, and from HTTP(S) URLs encoded in its values.
- * A name that cannot be decoded counts as a token, so nothing doubtful passes.
+ * A name that cannot be decoded counts as a token, so nothing doubtful passes. A list that loses nothing comes back as it
+ * was, and a list that does keeps its own separators.
+ * @returns the list, and whether it changed.
  */
-function stripParameters(list: string, depth: number): string {
+function stripParameters(list: string, depth: number): { readonly text: string; readonly changed: boolean } {
   const parts = list.split(/([&;])/u)
-  const kept: string[] = []
+  let changed = false
+  let text = ''
   for (let index = 0; index < parts.length; index += 2) {
     const part = parts[index] ?? ''
-    if (part === '') continue
-    const separator = part.indexOf('=')
-    const name = decoded(separator < 0 ? part : part.slice(0, separator))
-    if (name === undefined || TOKEN_PARAMETERS.has(name.trim().toLowerCase())) continue
+    const separator = index === 0 ? '' : parts[index - 1] ?? ''
+    const equals = part.indexOf('=')
+    const name = part === '' ? '' : decoded(equals < 0 ? part : part.slice(0, equals))
+    if (name === undefined || TOKEN_PARAMETERS.has(name.trim().toLowerCase())) {
+      changed = true
+      continue
+    }
     let segment = part
-    if (separator >= 0 && depth > 0) {
-      const value = decoded(part.slice(separator + 1))
+    if (equals >= 0 && depth > 0) {
+      const value = decoded(part.slice(equals + 1))
       if (value !== undefined && /^https?:\/\//iu.test(value) && URL.canParse(value)) {
         const inner = stripUrl(value, depth - 1)
-        if (inner !== value) segment = `${part.slice(0, separator)}=${encodeURIComponent(inner)}`
+        if (inner !== value) {
+          segment = `${part.slice(0, equals)}=${encodeURIComponent(inner)}`
+          changed = true
+        }
       }
     }
-    kept.push(segment)
+    // The first kept parameter takes no separator; every later one keeps the separator written before it.
+    text += text === '' && index > 0 && changed ? segment : `${separator}${segment}`
   }
-  return kept.join('&')
+  return changed ? { text: text.replace(/^[&;]/u, ''), changed } : { text: list, changed }
 }
 
+/** @returns the URL without sign-in parameters; the input itself, character for character, when it held none. */
 function stripUrl(value: string, depth: number): string {
   const url = new URL(value)
+  let changed = false
   if (url.search !== '') {
     const query = stripParameters(url.search.slice(1), depth)
-    url.search = query === '' ? '' : `?${query}`
+    if (query.changed) {
+      url.search = query.text === '' ? '' : `?${query.text}`
+      changed = true
+    }
   }
   if (url.hash !== '') {
     const hash = url.hash.slice(1)
@@ -98,12 +116,19 @@ function stripUrl(value: string, depth: number): string {
     // A fragment either holds a route with its own query (`#/room/x?via=…`, `#?roomId=…`) or parameters (`#access_token=…`).
     if (mark >= 0) {
       const query = stripParameters(hash.slice(mark + 1), depth)
-      url.hash = `${hash.slice(0, mark)}${query === '' ? '' : `?${query}`}`
+      if (query.changed) {
+        url.hash = `${hash.slice(0, mark)}${query.text === '' ? '' : `?${query.text}`}`
+        changed = true
+      }
     } else if (hash.includes('=')) {
-      url.hash = stripParameters(hash, depth)
+      const parameters = stripParameters(hash, depth)
+      if (parameters.changed) {
+        url.hash = parameters.text
+        changed = true
+      }
     }
   }
-  return url.href
+  return changed ? url.href : value
 }
 
 /**
@@ -151,29 +176,36 @@ export class MessagesLinkClicks {
   }
 }
 
-/** Guests whose page-opened windows are dropped after the person cancelled one. */
+/** Guests whose unclicked windows are dropped after the person cancelled one. */
 export class MessagesQuietGuests {
-  private readonly until = new Map<number, number>()
+  private readonly state = new Map<number, { until: number; strikes: number; last: number }>()
 
   /** @param now - clock in milliseconds. */
   constructor(private readonly now: () => number = Date.now) {}
 
-  /** @param guest - a guest whose page-opened window the person cancelled. */
+  /** @param guest - a guest whose unclicked window the person cancelled; each consecutive cancel doubles the period. */
   quiet(guest: { readonly id: number }): void {
-    this.until.set(guest.id, this.now() + MESSAGES_QUIET_MS)
+    const now = this.now()
+    const previous = this.state.get(guest.id)
+    const strikes = previous !== undefined && now - previous.last <= MESSAGES_QUIET_MAX_MS ? previous.strikes + 1 : 1
+    const period = Math.min(MESSAGES_QUIET_MS * 2 ** (strikes - 1), MESSAGES_QUIET_MAX_MS)
+    this.state.set(guest.id, { until: now + period, strikes, last: now })
   }
 
-  /** @param guest - a guest the person acted in, or one that is gone. */
+  /** @param guest - a guest the person clicked in: its quiet period ends, its count of cancels stays. */
   clear(guest: { readonly id: number }): void {
-    this.until.delete(guest.id)
+    const state = this.state.get(guest.id)
+    if (state !== undefined) state.until = 0
   }
 
-  /** @param guest - a guest asking for a window. @returns whether its page-opened windows are dropped now. */
+  /** @param guest - a guest whose unclicked window the person chose to open, or one that is gone. */
+  forget(guest: { readonly id: number }): void {
+    this.state.delete(guest.id)
+  }
+
+  /** @param guest - a guest asking for a window. @returns whether its unclicked windows are dropped now. */
   isQuiet(guest: { readonly id: number }): boolean {
-    const until = this.until.get(guest.id)
-    if (until === undefined) return false
-    if (this.now() < until) return true
-    this.until.delete(guest.id)
-    return false
+    const state = this.state.get(guest.id)
+    return state !== undefined && this.now() < state.until
   }
 }

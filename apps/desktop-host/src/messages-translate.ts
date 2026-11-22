@@ -31,7 +31,8 @@ export interface MessagesTranslateRequest {
 
 /** The answer sent back to the shell. */
 export type MessagesTranslateReply =
-  | { readonly status: 'translated'; readonly text: string }
+  /** `translatedChars`: the UTF-16 length of the part translated, when the translator's limit cut the text. */
+  | { readonly status: 'translated'; readonly text: string; readonly translatedChars?: number }
   | { readonly status: 'unavailable' }
   | { readonly status: 'failed'; readonly reason: string }
 
@@ -99,7 +100,8 @@ export async function messagesTranslate(
     const deadline = AbortSignal.timeout(MESSAGES_TRANSLATE_TIMEOUT_MS)
     const translated = await found.translate(spec, signal === undefined ? deadline : AbortSignal.any([signal, deadline]))
     if (typeof translated !== 'string' || translated.trim() === '') return { status: 'failed', reason: 'The translator returned no text.' }
-    return { status: 'translated', text: translated.slice(0, MAX_RESULT_CHARS) }
+    const cut = text.length < request.text.length ? { translatedChars: text.length } : {}
+    return { status: 'translated', text: translated.slice(0, MAX_RESULT_CHARS), ...cut }
   } catch (error) {
     return { status: 'failed', reason: error instanceof Error ? error.message.slice(0, 300) : 'The translation failed.' }
   }

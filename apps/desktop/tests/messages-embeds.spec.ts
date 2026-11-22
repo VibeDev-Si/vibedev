@@ -155,6 +155,22 @@ describe('list age and start', () => {
     expect(list.origins().size).toBe(0)
   })
 
+  it('counts a cached time in the future as now, so the list still expires', async () => {
+    let now = 1_000_000_000
+    const host = { deployment, fetch: vi.fn(async (): Promise<Response> => { throw new Error('offline') }),
+      readCache: vi.fn(async () => JSON.stringify({ chatUrl: 'https://chat.example.org/', fetchedAt: now + 10 * 365 * 24 * 3600 * 1000,
+        list: { version: 1, origins: ['https://player.example.com'] } })),
+      writeCache: vi.fn(async (_text: string) => {}) }
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
+    const list = new MessagesEmbedList(host, () => now)
+    await list.start()
+    list.stop()
+    warn.mockRestore()
+    expect([...list.origins()]).toEqual(['https://player.example.com'])
+    now += MESSAGES_EMBED_LIST_MAX_AGE_MS + 1
+    expect(list.origins().size).toBe(0)
+  })
+
   it('starts once however often it is asked to', async () => {
     const host = { deployment, fetch: vi.fn(async () => new Response('', { status: 404 })), readCache: vi.fn(async () => undefined),
       writeCache: vi.fn(async (_text: string) => {}) }
@@ -205,6 +221,12 @@ describe('explanation page', () => {
     }
     const html = await messagesEmbedExplanation('https://widget.example.net/', { ...text, detail: 'From {site} $& $1' }).text()
     expect(html).toContain('From <span class="site">https://widget.example.net</span> $&amp; $1')
+  })
+
+  it('shows a "$" in the blocked host name as it is', async () => {
+    // A replacement string would read "$`" as the text before {site}.
+    const html = await messagesEmbedExplanation('https://a$`b.example/', { ...text, detail: 'from {site} inside' }).text()
+    expect(html).toContain('from <span class="site">https://a$`b.example</span> inside')
   })
 
   it('remembers a bounded number of pages', () => {

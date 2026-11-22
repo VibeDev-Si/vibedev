@@ -65,9 +65,10 @@ function fixture(options: FixtureOptions = {}) {
     getUserAgent: vi.fn(() => 'Mozilla/5.0 app-desktop/0.2.3 Electron/44.7.0'),
     setUserAgent: vi.fn<Session['setUserAgent']>(),
     registerPreloadScript: vi.fn<Session['registerPreloadScript']>(() => 'preload-1'),
+    cookies: { get: vi.fn(async (_filter: Electron.CookiesGetFilter): Promise<Electron.Cookie[]> => []) },
   } satisfies MessagesPartitionSession
   const approved = new Set<number>()
-  const guests = { approved: vi.fn((target: WebContents) => approved.has(target.id)), mismatch: vi.fn(), notificationShown: vi.fn() }
+  const guests = { approved: vi.fn((target: WebContents) => approved.has(target.id)), mismatch: vi.fn() }
   const answers = [...options.answers ?? []]
   const frames = new Map<WebFrameMain, WebContents>()
   const host = {
@@ -274,8 +275,6 @@ describe('media permissions', () => {
     const f = fixture({ embeds: ['https://player.example.com'] })
     const { guest } = f.add(1)
     await expect(f.permission(guest, 'notifications', { isMainFrame: true, requestingUrl: `${CHAT}/#/room/x` })).resolves.toBe(true)
-    // Every notification shown is reported, so a click can be heard once for it.
-    expect(f.guests.notificationShown).toHaveBeenCalledExactlyOnceWith(guest)
     expect(f.check(guest, 'notifications', CHAT, { isMainFrame: true, requestingUrl: `${CHAT}/` })).toBe(true)
     // Frames inside the chat, other documents and other guests never do.
     for (const url of ['https://integrations.example.org/', 'https://player.example.com/', `${CHAT}/usercontent/`]) {
@@ -284,7 +283,6 @@ describe('media permissions', () => {
     }
     await expect(f.permission(guest, 'notifications', { isMainFrame: true, requestingUrl: 'https://account.example.org/login' })).resolves.toBe(false)
     await expect(f.permission(contents(2).guest, 'notifications', { isMainFrame: true, requestingUrl: `${CHAT}/` })).resolves.toBe(false)
-    expect(f.guests.notificationShown).toHaveBeenCalledOnce()
     expect(f.host.ask).not.toHaveBeenCalled()
   })
 
@@ -479,6 +477,34 @@ describe('downloads and partition data', () => {
     download(item('https://tracker.example.net/x'), guest)
     download(allowed, contents(2).guest)
     expect(preventDefault).toHaveBeenCalledTimes(2)
+    // Element's sandboxed attachment frame downloads opaque blob URLs; it makes no data: download.
+    const attachment = item('blob:null/0b6c1f0e-1d7e-4f1f-9d1c-2f0f7a0b2c3d')
+    download(attachment, guest)
+    expect(attachment.setSaveDialogOptions).toHaveBeenCalledWith({ defaultPath: 'report.pdf' })
+    download(item('data:text/plain,hello'), guest)
+    expect(preventDefault).toHaveBeenCalledTimes(3)
+  })
+
+  it('removes only cookies of a parent domain from requests to the integrations site', async () => {
+    const f = fixture()
+    const { guest } = f.add(1)
+    f.partition.cookies.get.mockResolvedValue([
+      { name: 'account', value: 'a1', domain: '.example.org', hostOnly: false },
+      { name: 'im_session', value: 's1', domain: 'integrations.example.org', hostOnly: true },
+      { name: 'im_csrf', value: 'c1', domain: '.integrations.example.org', hostOnly: false },
+    ] as Electron.Cookie[])
+    await expect(f.send({ url: 'https://integrations.example.org/api/session', webContents: guest,
+      requestHeaders: { Cookie: 'account=a1; im_session=s1; im_csrf=c1', Accept: 'application/json' } }))
+      .resolves.toEqual({ requestHeaders: { Cookie: 'im_session=s1; im_csrf=c1', Accept: 'application/json' } })
+    expect(f.partition.cookies.get).toHaveBeenCalledWith({ url: 'https://integrations.example.org/api/session' })
+    // Nothing else left: the header goes. A cookie store that cannot be read sends no cookie at all.
+    await expect(f.send({ url: 'https://integrations.example.org/api', webContents: guest, requestHeaders: { Cookie: 'account=a1' } }))
+      .resolves.toEqual({ requestHeaders: {} })
+    f.partition.cookies.get.mockRejectedValueOnce(new Error('store busy'))
+    await expect(f.send({ url: 'https://integrations.example.org/api', webContents: guest, requestHeaders: { Cookie: 'im_session=s1' } }))
+      .resolves.toEqual({ requestHeaders: {} })
+    // Other sites keep their cookies untouched.
+    await expect(f.send({ url: `${CHAT}/config.json`, webContents: guest, requestHeaders: { Cookie: 'account=a1' } })).resolves.toEqual({})
   })
 
   it('reads whoami answers without trusting anything but a user id', async () => {

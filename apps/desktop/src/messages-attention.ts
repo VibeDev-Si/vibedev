@@ -7,6 +7,8 @@
 
 /** IPC channel of the chat guest's preload (preload-messages-guest.ts): the person clicked a notification of the chat. */
 export const MESSAGES_NOTIFICATION_CLICKED_CHANNEL = 'dsh-desktop:messages-notification-clicked'
+/** IPC channel of the chat guest's preload: the Element document created a notification, which the system shows. */
+export const MESSAGES_NOTIFICATION_SHOWN_CHANNEL = 'dsh-desktop:messages-notification-shown'
 
 /**
  * Product token the Messages partitions add to their user agent, so that the chat site can tell this desktop, which
@@ -46,8 +48,9 @@ export function messagesUnreadCount(title: string): number {
  * members (`permission`, `requestPermission`) and the page's own `onclick`, which Element uses to focus its window and
  * open the room.
  * @param clicked - tells the shell; a function the context bridge passes from the preload's world.
+ * @param shown - tells the shell that a notification was created; the shell hears one click per notification.
  */
-export function wrapChatNotifications(clicked: () => void): void {
+export function wrapChatNotifications(clicked: () => void, shown?: () => void): void {
   const original = globalThis.Notification as typeof Notification | undefined
   if (typeof original !== 'function') return
   // Kept unbound on purpose: it is applied to each notification below, before a page script could replace it.
@@ -58,6 +61,7 @@ export function wrapChatNotifications(clicked: () => void): void {
     constructor(title: string, options?: NotificationOptions) {
       super(title, options)
       apply(listen, this, ['click', (event: Event) => { if (event.isTrusted) clicked() }])
+      shown?.()
     }
   }
   Object.defineProperty(globalThis, 'Notification', { value: ChatNotification, writable: true, configurable: true, enumerable: false })

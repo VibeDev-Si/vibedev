@@ -224,9 +224,6 @@ export class DesktopMessagesController {
         this.host.configure(partition, subject, {
           approved: contents => this.approved(subject, contents),
           mismatch: (contents) => { this.mismatch(contents) },
-          notificationShown: (contents) => {
-            this.shownNotifications.set(contents.id, Math.min((this.shownNotifications.get(contents.id) ?? 0) + 1, 50))
-          },
         })
         this.configured.add(partition)
       }
@@ -264,12 +261,9 @@ export class DesktopMessagesController {
         guardMessagesGuest(this.guards, contents, this.host.deployment, (name, args) => {
           if (name === 'context-menu') this.contextMenu(contents, args[1])
         })
-        // The person's next click or key in the guest ends a quiet period after a cancelled page-opened window; the first
-        // click into an unfocused guest reaches only `before-mouse-event`.
+        // The person's next click in the guest ends a quiet period after a cancelled window (typing does not: each key would
+        // bring the question back); the first click into an unfocused guest reaches only `before-mouse-event`.
         contents.on('before-mouse-event', (_event, mouse) => { if (mouse.type === 'mouseDown') this.quietGuests.clear(contents) })
-        contents.on('before-input-event', (_event, input) => {
-          if (input.type === 'keyDown' || input.type === 'rawKeyDown') this.quietGuests.clear(contents)
-        })
         // A guest never answers a server's request for a client certificate; Electron would otherwise offer the first one.
         contents.on('select-client-certificate', (event, _url, _list, callback) => {
           event.preventDefault()
@@ -283,7 +277,7 @@ export class DesktopMessagesController {
         })
         contents.once('destroyed', () => {
           this.linkClicks.forget(contents)
-          this.quietGuests.clear(contents)
+          this.quietGuests.forget(contents)
           this.shownNotifications.delete(contents.id)
           this.unreadCounts.delete(contents.id)
           this.reportUnread()
@@ -507,6 +501,18 @@ export class DesktopMessagesController {
   }
 
   /**
+   * The guest's preload reports a notification the Element document created; each is one click the shell may hear.
+   * At most 20 unclicked notifications are remembered per guest.
+   * @param sender - the WebContents that sent the message.
+   * @param frame - the frame that sent it.
+   */
+  notificationShown(sender: WebContents, frame: WebFrameMain | null): void {
+    if (frame === null || frame !== sender.mainFrame || this.ownerOf(sender) === undefined) return
+    if (!isMessagesChatDocument(this.host.deployment, frame.url)) return
+    this.shownNotifications.set(sender.id, Math.min((this.shownNotifications.get(sender.id) ?? 0) + 1, 20))
+  }
+
+  /**
    * The guest's preload saw the person click a link in the Element document; a window for exactly that link may then open
    * without a question, once.
    * @param sender - the WebContents that sent the message.
@@ -579,9 +585,9 @@ export class DesktopMessagesController {
       await this.host.openExternal(target).catch((error: unknown) => { console.error('desktop messages: opening a link failed', error) })
       return
     }
-    // After the person cancelled a page-opened window, further ones are dropped for a while: a page cannot keep the
-    // question up by opening windows in a loop.
-    if (concern.kind === 'no-gesture' && this.quietGuests.isQuiet(guest)) return
+    // After the person cancelled a window they did not click, further unclicked ones are dropped for a while, whatever
+    // made the address worth a question: a page cannot keep the question up by opening windows in a loop.
+    if (!clicked && this.quietGuests.isQuiet(guest)) return
     // One question per guest at a time.
     if (this.linkPrompts.has(guest)) return
     this.linkPrompts.add(guest)
@@ -594,8 +600,12 @@ export class DesktopMessagesController {
               : concern.kind === 'long' ? messages.messagesLinkConcernLong : messages.messagesLinkConcernNoGesture
       const choice = await this.host.ask({ title: messages.messagesTitle, message: messages.messagesLinkMessage,
         detail: `${target.slice(0, 2048)}\n\n${reason}`, buttons: [messages.messagesLinkOpen, messages.messagesCancel], cancelId: 1 })
-      if (choice === 0 && live()) await this.host.openExternal(target)
-      else if (choice !== undefined && concern.kind === 'no-gesture') this.quietGuests.quiet(guest)
+      if (choice === 0 && live()) {
+        if (!clicked) this.quietGuests.forget(guest)
+        await this.host.openExternal(target)
+      } else if (choice !== undefined && !clicked) {
+        this.quietGuests.quiet(guest)
+      }
     } catch (error) {
       console.error('desktop messages: opening a link failed', error)
     } finally {
@@ -621,4 +631,5 @@ export function installDesktopMessagesIpc(ipc: Pick<IpcMain, 'handle' | 'on'>, m
   ipc.handle(DESKTOP_IPC.messagesClearData, event => messages.clearData(sender(event)))
   ipc.on(DESKTOP_IPC.messagesNotificationClicked, (event) => { messages.notificationClicked(event.sender, event.senderFrame) })
   ipc.on(MESSAGES_LINK_CLICKED_CHANNEL, (event, href: unknown) => { messages.linkClicked(event.sender, event.senderFrame, href) })
+  ipc.on(DESKTOP_IPC.messagesNotificationShown, (event) => { messages.notificationShown(event.sender, event.senderFrame) })
 }

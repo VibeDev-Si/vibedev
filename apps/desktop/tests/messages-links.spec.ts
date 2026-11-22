@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest'
 import {
   MESSAGES_CLICK_MS,
   MESSAGES_LINK_MAX_LENGTH,
+  MESSAGES_QUIET_MAX_MS,
   MESSAGES_QUIET_MS,
   MessagesLinkClicks,
   messagesLinkConcern,
@@ -25,6 +26,8 @@ describe('link concerns', () => {
     ['a Punycode label in a subdomain', 'https://xn--80ak6aa92e.example.com/', 'punycode'],
     ['a non-standard port', 'https://example.com:8443/', 'port'],
     ['localhost', 'http://localhost/admin', 'local'],
+    ['a .local name', 'http://printer.local/', 'local'],
+    ['an .internal name', 'https://wiki.corp.internal/', 'local'],
     ['localhost with a trailing dot', 'http://localhost./admin', 'local'],
     ['a .localhost name', 'https://app.localhost/', 'local'],
     ['a single-label name', 'http://intranet/', 'local'],
@@ -58,7 +61,7 @@ describe('clicked links', () => {
 })
 
 describe('quiet guests', () => {
-  it('stays quiet for a minute or until cleared', () => {
+  it('doubles the quiet period with each cancel up to a limit, ends it on a click, and starts over after an open', () => {
     let now = 0
     const quiet = new MessagesQuietGuests(() => now)
     const guest = { id: 4 }
@@ -68,8 +71,28 @@ describe('quiet guests', () => {
     expect(quiet.isQuiet(guest)).toBe(true)
     now += 1
     expect(quiet.isQuiet(guest)).toBe(false)
+    // A second cancel soon after: twice as long.
     quiet.quiet(guest)
+    now += 2 * MESSAGES_QUIET_MS - 1
+    expect(quiet.isQuiet(guest)).toBe(true)
+    // A click ends the period; the next cancel still counts as consecutive.
     quiet.clear(guest)
+    expect(quiet.isQuiet(guest)).toBe(false)
+    quiet.quiet(guest)
+    now += 4 * MESSAGES_QUIET_MS - 1
+    expect(quiet.isQuiet(guest)).toBe(true)
+    // Never longer than the limit.
+    for (let cancel = 0; cancel < 10; cancel++) quiet.quiet(guest)
+    now += MESSAGES_QUIET_MAX_MS
+    expect(quiet.isQuiet(guest)).toBe(false)
+    // Choosing to open one starts over, and so do cancels far apart.
+    quiet.forget(guest)
+    quiet.quiet(guest)
+    now += MESSAGES_QUIET_MS
+    expect(quiet.isQuiet(guest)).toBe(false)
+    now += MESSAGES_QUIET_MAX_MS + 1
+    quiet.quiet(guest)
+    now += MESSAGES_QUIET_MS
     expect(quiet.isQuiet(guest)).toBe(false)
   })
 })
@@ -80,7 +103,7 @@ describe('sign-in tokens', () => {
     ['fragment tokens', 'https://e.example/#access_token=a&state=s', 'https://e.example/#state=s'],
     ['a route with a query in the fragment', 'https://e.example/#/room/x?via=e.example&scalar_token=b', 'https://e.example/#/room/x?via=e.example'],
     ['refresh, id and login tokens', 'https://e.example/?refresh_token=a&id_token=b&loginToken=c&ok=1', 'https://e.example/?ok=1'],
-    ['";" separators', 'https://e.example/?a=1;access_token=x;b=2', 'https://e.example/?a=1&b=2'],
+    ['";" separators, keeping them', 'https://e.example/?a=1;access_token=x;b=2&c=3', 'https://e.example/?a=1;b=2&c=3'],
     ['encoded names', 'https://e.example/?scalar%5Ftoken=x&ok=1', 'https://e.example/?ok=1'],
     ['upper-case names', 'https://e.example/?ACCESS_TOKEN=x&ok=1', 'https://e.example/?ok=1'],
   ])('removes %s', (_name, url, expected) => {
@@ -95,7 +118,8 @@ describe('sign-in tokens', () => {
   })
 
   it('leaves other addresses alone', () => {
-    for (const url of ['https://e.example/path?q=token&tokenizer=1', 'https://e.example/#section', 'https://e.example/']) {
+    for (const url of ['https://e.example/path?q=token&tokenizer=1', 'https://e.example/#section', 'https://e.example/',
+      'https://e.example/search?q=a;b', 'https://e.example/#k=a;b', 'https://e.example/?next=https%3A%2F%2FExample.com&x=%7e']) {
       expect(messagesStripTokens(url)).toBe(url)
     }
   })

@@ -19,6 +19,8 @@ const answers = {
   '5': { status: 'unavailable' },
 }
 const available = [true, 'yes', false, 'silent']
+const waiting = []
+const cancelled = []
 process.send({ type: 'ready', url: 'http://127.0.0.1:9/' })
 process.on('message', message => {
   if (message.type === 'messages-consent-status') {
@@ -32,8 +34,11 @@ process.on('message', message => {
     process.send({ type: 'messages-consent', requestId: message.requestId, result: answers[message.subject] })
     return
   }
+  if (message.type === 'messages-translate-cancel') { cancelled.push(message.requestId); return }
   if (message.type === 'messages-translate') {
-    process.send({ type: 'messages-translate', requestId: message.requestId, result: { status: 'translated', text: message.text.toUpperCase() } })
+    if (message.text === 'wait') { waiting.push(message.requestId); return }
+    const text = message.text === 'report' ? JSON.stringify({ waiting, cancelled }) : message.text.toUpperCase()
+    process.send({ type: 'messages-translate', requestId: message.requestId, result: { status: 'translated', text } })
     return
   }
   if (message.type === 'shutdown') process.send({ type: 'shutdown-complete' }, () => process.disconnect())
@@ -103,6 +108,18 @@ it('returns a translation answer for the caller to parse, and the Host keeps run
     .resolves.toEqual({ status: 'translated', text: 'HELLO' })
   expect(failure).not.toHaveBeenCalled()
   await expect(host.messagesConsentAvailable()).resolves.toBe(true)
+})
+
+it('stops a translation in the Host when the caller gives up on it', async () => {
+  const host = await start(vi.fn())
+  const abort = new AbortController()
+  const pending = host.translateMessagesSelection({ text: 'wait', targetLanguage: 'zh', provider: 'bing' }, abort.signal)
+  abort.abort(new Error('closed'))
+  await expect(pending).rejects.toThrow('closed')
+  const report = await host.translateMessagesSelection({ text: 'report', targetLanguage: 'zh', provider: 'bing' }) as { text: string }
+  const { waiting, cancelled } = JSON.parse(report.text) as { waiting: number[]; cancelled: number[] }
+  expect(waiting).toHaveLength(1)
+  expect(cancelled).toEqual(waiting)
 })
 
 it('fails without a running Host', async () => {
