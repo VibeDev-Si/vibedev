@@ -45,7 +45,8 @@ describe('panel', () => {
         if (answer === 0 && view.action !== undefined) await view.action.run()
         return answer === 0 && view.action !== undefined ? answers.shift() : answer
       }),
-      translate: vi.fn(async (_request: MessagesTranslateRequest) => results.shift()),
+      canShow: vi.fn(() => true),
+      translate: vi.fn(async (_request: MessagesTranslateRequest, _signal: AbortSignal) => results.shift()),
       copy: vi.fn(async (_text: string) => {}),
     }
     return { host, shown, panel: new MessagesTranslationPanel(host) }

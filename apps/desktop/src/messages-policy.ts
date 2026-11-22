@@ -156,6 +156,22 @@ export type MessagesRequestKind = 'mainFrame' | 'subFrame' | 'other'
  */
 export const MESSAGES_EMBED_SCHEME = 'vibedev-embed'
 
+/**
+ * Downloads of the chat: Element saves files from the homeserver's media and from its own `blob:` URLs, and `data:`
+ * URLs carry no origin to judge. Electron reports no initiating frame for a download, so the address decides; every
+ * download still shows the save dialog.
+ * @param deployment - Validated deployment.
+ * @param value - The download's URL.
+ * @returns whether the chat may download it.
+ */
+export function messagesDownloadAllowed(deployment: MessagesDeployment, value: string): boolean {
+  const url = parsed(value)
+  if (url === undefined) return false
+  if (url.protocol === 'data:') return true
+  if (url.protocol !== 'https:' && url.protocol !== 'blob:') return false
+  return url.origin === chatOrigin(deployment) || url.origin === deployment.homeserverUrl
+}
+
 /** Origins a frame inside the chat may show besides the chat, the homeserver and the integrations site. */
 export type MessagesEmbedOrigins = ReadonlySet<string>
 

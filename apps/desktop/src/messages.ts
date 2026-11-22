@@ -25,7 +25,8 @@ import {
 } from './messages-consent.ts'
 import type { MessagesDeployment } from './messages-deployment.ts'
 import { guardMessagesGuest } from './messages-guest.ts'
-import { MESSAGES_GESTURE_INPUT, MessagesGestures, messagesLinkConcern, type MessagesLinkConcern } from './messages-links.ts'
+import { MESSAGES_LINK_CLICKED_CHANNEL } from './messages-guest-protocol.ts'
+import { MessagesLinkClicks, messagesLinkConcern, MessagesQuietGuests, messagesStripTokens, type MessagesLinkConcern } from './messages-links.ts'
 import { isMessagesChatDocument, isMessagesChatRoute, messagesExternalUrl, messagesNavigationAllowed, messagesPartition } from './messages-policy.ts'
 import type { MessagesSessionGuests } from './messages-session.ts'
 import { MESSAGES_SUPPORT_BUDGET_MS, messagesLogoutScript, messagesSupportOutcome, messagesSupportScript } from './messages-support.ts'
@@ -125,8 +126,12 @@ export class DesktopMessagesController {
   private readonly leases = new Map<DesktopBrowserLeaseId, MessagesLease>()
   private readonly configured = new Set<string>()
   private readonly linkPrompts = new WeakSet<WebContents>()
-  /** The person's latest input in each chat guest; a window the page asks for right after it opens without a question. */
-  private readonly gestures = new MessagesGestures()
+  /** The link the person last clicked in each chat guest's Element document; that window alone opens without a question. */
+  private readonly linkClicks = new MessagesLinkClicks()
+  /** Guests whose page-opened windows are dropped after the person cancelled one. */
+  private readonly quietGuests = new MessagesQuietGuests()
+  /** Notifications each guest showed and the person has not clicked yet, by WebContents id; a click uses one up. */
+  private readonly shownNotifications = new Map<number, number>()
   /** Element's unread count of each chat guest, by WebContents id, read from its title (messages-attention.ts). */
   private readonly unreadCounts = new Map<number, number>()
   private unreadReported = 0
@@ -219,6 +224,9 @@ export class DesktopMessagesController {
         this.host.configure(partition, subject, {
           approved: contents => this.approved(subject, contents),
           mismatch: (contents) => { this.mismatch(contents) },
+          notificationShown: (contents) => {
+            this.shownNotifications.set(contents.id, Math.min((this.shownNotifications.get(contents.id) ?? 0) + 1, 50))
+          },
         })
         this.configured.add(partition)
       }
@@ -256,19 +264,27 @@ export class DesktopMessagesController {
         guardMessagesGuest(this.guards, contents, this.host.deployment, (name, args) => {
           if (name === 'context-menu') this.contextMenu(contents, args[1])
         })
-        // The person's clicks and keys in the guest: the first click into an unfocused guest reaches only
-        // `before-mouse-event`; keys arrive through `before-input-event`, touch and gestures through `input-event`.
-        const note = (type: string): void => { if (MESSAGES_GESTURE_INPUT.has(type)) this.gestures.note(contents) }
-        contents.on('before-mouse-event', (_event, mouse) => { note(mouse.type) })
-        contents.on('before-input-event', (_event, input) => { note(input.type) })
-        contents.on('input-event', (_event, input) => { note(input.type) })
+        // The person's next click or key in the guest ends a quiet period after a cancelled page-opened window; the first
+        // click into an unfocused guest reaches only `before-mouse-event`.
+        contents.on('before-mouse-event', (_event, mouse) => { if (mouse.type === 'mouseDown') this.quietGuests.clear(contents) })
+        contents.on('before-input-event', (_event, input) => {
+          if (input.type === 'keyDown' || input.type === 'rawKeyDown') this.quietGuests.clear(contents)
+        })
+        // A guest never answers a server's request for a client certificate; Electron would otherwise offer the first one.
+        contents.on('select-client-certificate', (event, _url, _list, callback) => {
+          event.preventDefault()
+          // Electron continues without a certificate when the callback receives none; its typing asks for one.
+          ;(callback as (certificate?: Electron.Certificate) => void)()
+        })
         // Element keeps its unread count in the document title; the shell turns it into attention (messages-attention.ts).
         contents.on('page-title-updated', (_event, title) => {
           this.unreadCounts.set(contents.id, messagesUnreadCount(title))
           this.reportUnread()
         })
         contents.once('destroyed', () => {
-          this.gestures.forget(contents)
+          this.linkClicks.forget(contents)
+          this.quietGuests.clear(contents)
+          this.shownNotifications.delete(contents.id)
           this.unreadCounts.delete(contents.id)
           this.reportUnread()
         })
@@ -313,6 +329,10 @@ export class DesktopMessagesController {
     const owner = this.ownerOf(sender)
     if (owner === undefined || frame === null || frame !== sender.mainFrame) return
     if (!isMessagesChatDocument(this.host.deployment, frame.url)) return
+    // A click needs a notification the guest showed and nobody clicked yet; a page cannot make one up.
+    const shown = this.shownNotifications.get(sender.id) ?? 0
+    if (shown === 0) return
+    this.shownNotifications.set(sender.id, shown - 1)
     const now = Date.now()
     if (now - this.notificationOpened < 1_000) return
     this.notificationOpened = now
@@ -486,6 +506,19 @@ export class DesktopMessagesController {
     if (typeof selection === 'string' && selection.trim() !== '') this.host.selectionMenu(selection)
   }
 
+  /**
+   * The guest's preload saw the person click a link in the Element document; a window for exactly that link may then open
+   * without a question, once.
+   * @param sender - the WebContents that sent the message.
+   * @param frame - the frame that sent it.
+   * @param href - the clicked link's address.
+   */
+  linkClicked(sender: WebContents, frame: WebFrameMain | null, href: unknown): void {
+    if (typeof href !== 'string' || href.length > 8192 || frame === null || frame !== sender.mainFrame) return
+    if (this.ownerOf(sender) === undefined || !isMessagesChatDocument(this.host.deployment, frame.url)) return
+    this.linkClicks.note(sender, href)
+  }
+
   /** @param contents - any WebContents. @returns the owner of the current lease it is the guest of. */
   private ownerOf(contents: WebContents): WebContents | undefined {
     for (const [lease, entry] of this.held()) {
@@ -530,33 +563,39 @@ export class DesktopMessagesController {
   }
 
   private async openLink(guest: WebContents, url: string, live: () => boolean): Promise<void> {
-    const target = messagesExternalUrl(url)
-    if (target === undefined || !live()) return
+    const external = messagesExternalUrl(url)
+    if (external === undefined || !live()) return
     // A room, a user or home of this chat opens in the guest; any other address, of this site too, opens in the browser.
-    if (isMessagesChatRoute(this.host.deployment, target)) {
-      void this.guards.shellMethods(guest).loadURL(target).catch(guestNavigationFailed)
+    if (isMessagesChatRoute(this.host.deployment, external)) {
+      void this.guards.shellMethods(guest).loadURL(external).catch(guestNavigationFailed)
       return
     }
-    // A link the person just clicked opens at once; a suspicious address, or a window the page asked for by itself,
-    // shows the address first (messages-links.ts).
-    const gesture = this.gestures.take(guest)
-    const concern: MessagesLinkConcern | undefined = messagesLinkConcern(target) ?? (gesture ? undefined : { kind: 'no-gesture' })
+    // Only the link the person just clicked in the Element document opens at once (messages-links.ts); windows of frames
+    // inside the chat and those a page opens by itself show the address first. Sign-in tokens never reach the browser.
+    const clicked = this.linkClicks.take(guest, external)
+    const target = messagesStripTokens(external)
+    const concern: MessagesLinkConcern | undefined = messagesLinkConcern(target) ?? (clicked ? undefined : { kind: 'no-gesture' })
     if (concern === undefined) {
       await this.host.openExternal(target).catch((error: unknown) => { console.error('desktop messages: opening a link failed', error) })
       return
     }
-    // One question per guest at a time: a page cannot queue prompts by opening windows in a loop.
+    // After the person cancelled a page-opened window, further ones are dropped for a while: a page cannot keep the
+    // question up by opening windows in a loop.
+    if (concern.kind === 'no-gesture' && this.quietGuests.isQuiet(guest)) return
+    // One question per guest at a time.
     if (this.linkPrompts.has(guest)) return
     this.linkPrompts.add(guest)
     try {
       const messages = this.host.locale().messages
       const reason = concern.kind === 'ip-address' ? messages.messagesLinkConcernIpAddress
-        : concern.kind === 'punycode' ? formatDesktopMessage(messages.messagesLinkConcernPunycode, { name: concern.name })
-          : concern.kind === 'port' ? messages.messagesLinkConcernPort
-            : concern.kind === 'long' ? messages.messagesLinkConcernLong : messages.messagesLinkConcernNoGesture
+        : concern.kind === 'local' ? messages.messagesLinkConcernLocal
+          : concern.kind === 'punycode' ? formatDesktopMessage(messages.messagesLinkConcernPunycode, { name: concern.name })
+            : concern.kind === 'port' ? messages.messagesLinkConcernPort
+              : concern.kind === 'long' ? messages.messagesLinkConcernLong : messages.messagesLinkConcernNoGesture
       const choice = await this.host.ask({ title: messages.messagesTitle, message: messages.messagesLinkMessage,
         detail: `${target.slice(0, 2048)}\n\n${reason}`, buttons: [messages.messagesLinkOpen, messages.messagesCancel], cancelId: 1 })
       if (choice === 0 && live()) await this.host.openExternal(target)
+      else if (choice !== undefined && concern.kind === 'no-gesture') this.quietGuests.quiet(guest)
     } catch (error) {
       console.error('desktop messages: opening a link failed', error)
     } finally {
@@ -581,4 +620,5 @@ export function installDesktopMessagesIpc(ipc: Pick<IpcMain, 'handle' | 'on'>, m
   ipc.handle(DESKTOP_IPC.messagesContactSupport, (event, lease: unknown) => messages.contactSupport(sender(event), lease))
   ipc.handle(DESKTOP_IPC.messagesClearData, event => messages.clearData(sender(event)))
   ipc.on(DESKTOP_IPC.messagesNotificationClicked, (event) => { messages.notificationClicked(event.sender, event.senderFrame) })
+  ipc.on(MESSAGES_LINK_CLICKED_CHANNEL, (event, href: unknown) => { messages.linkClicked(event.sender, event.senderFrame, href) })
 }

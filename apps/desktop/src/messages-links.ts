@@ -1,14 +1,17 @@
 /**
- * VibeDev Messages: which links from the chat open in the system browser at once. A link the person just clicked opens
- * without a question; the shell asks first, showing the whole address, when the link points at an IP address, uses an
- * internationalized (Punycode) site name, a port other than the scheme's default, or an unusually long address, or
- * when the page asked for the window without the person's input.
+ * VibeDev Messages: which links from the chat open in the system browser at once. A link opens without a question only
+ * when the chat guest's preload saw the person click exactly that link in the Element document (a trusted click on an
+ * `<a href>`), once. The shell asks first, showing the whole address, for every other window — those of frames inside
+ * the chat and those a page opens by itself — and for links to an IP address, a local or single-label host name, an
+ * internationalized (Punycode) site name, a port other than the scheme's default, or an unusually long address. Every
+ * address loses its sign-in tokens before it is shown or opened.
  */
 import { domainToUnicode } from 'node:url'
 
 /** Why a link is shown to the person before it opens. */
 export type MessagesLinkConcern =
   | { readonly kind: 'ip-address' }
+  | { readonly kind: 'local' }
   | { readonly kind: 'punycode'; readonly name: string }
   | { readonly kind: 'port' }
   | { readonly kind: 'long' }
@@ -17,15 +20,17 @@ export type MessagesLinkConcern =
 /** Longest address that opens without a question, in UTF-16 code units of its serialization. */
 export const MESSAGES_LINK_MAX_LENGTH = 1024
 
-/**
- * How long after the person's input a window the page asks for counts as theirs, as Chromium's transient user
- * activation does: a widget may first ask its server for the address (the GitHub sign-in of the integrations panel).
- */
-export const MESSAGES_GESTURE_MS = 5_000
+/** How long a click the preload reported may open its link: the window request follows the click at once. */
+export const MESSAGES_CLICK_MS = 2_000
 
-/** Input of the chat guest that counts as the person acting, by the type Electron's input events report. */
-export const MESSAGES_GESTURE_INPUT: ReadonlySet<string> = new Set(['mouseDown', 'mouseUp', 'keyDown', 'rawKeyDown',
-  'gestureTap', 'touchEnd'])
+/**
+ * After the person cancels a window the page asked for by itself, further such windows of that guest are dropped for this
+ * long, or until the person's next input in the guest.
+ */
+export const MESSAGES_QUIET_MS = 60_000
+
+/** Query and fragment parameters that sign in, compared by their decoded, lower-cased names. */
+const TOKEN_PARAMETERS: ReadonlySet<string> = new Set(['access_token', 'scalar_token', 'refresh_token', 'id_token', 'logintoken'])
 
 const IPV4 = /^\d{1,3}(?:\.\d{1,3}){3}$/u
 
@@ -37,6 +42,8 @@ export function messagesLinkConcern(value: string): MessagesLinkConcern | undefi
   const url = new URL(value)
   // The URL parser has already turned decimal, octal and hexadecimal forms of an IPv4 address into dotted decimal.
   if (url.hostname.startsWith('[') || IPV4.test(url.hostname)) return { kind: 'ip-address' }
+  const host = url.hostname.replace(/\.$/u, '')
+  if (host === 'localhost' || host.endsWith('.localhost') || !host.includes('.')) return { kind: 'local' }
   if (url.hostname.split('.').some(label => label.startsWith('xn--'))) {
     return { kind: 'punycode', name: domainToUnicode(url.hostname) || url.hostname }
   }
@@ -45,32 +52,128 @@ export function messagesLinkConcern(value: string): MessagesLinkConcern | undefi
   return undefined
 }
 
-/** The latest input of each chat guest; one window the page asks for may use it. */
-export class MessagesGestures {
+function decoded(text: string): string | undefined {
+  try {
+    return decodeURIComponent(text.replace(/\+/gu, ' '))
+  } catch (_error) {
+    return undefined
+  }
+}
+
+/**
+ * Remove sign-in parameters from a `&`- or `;`-separated parameter list, and from HTTP(S) URLs encoded in its values.
+ * A name that cannot be decoded counts as a token, so nothing doubtful passes.
+ */
+function stripParameters(list: string, depth: number): string {
+  const parts = list.split(/([&;])/u)
+  const kept: string[] = []
+  for (let index = 0; index < parts.length; index += 2) {
+    const part = parts[index] ?? ''
+    if (part === '') continue
+    const separator = part.indexOf('=')
+    const name = decoded(separator < 0 ? part : part.slice(0, separator))
+    if (name === undefined || TOKEN_PARAMETERS.has(name.trim().toLowerCase())) continue
+    let segment = part
+    if (separator >= 0 && depth > 0) {
+      const value = decoded(part.slice(separator + 1))
+      if (value !== undefined && /^https?:\/\//iu.test(value) && URL.canParse(value)) {
+        const inner = stripUrl(value, depth - 1)
+        if (inner !== value) segment = `${part.slice(0, separator)}=${encodeURIComponent(inner)}`
+      }
+    }
+    kept.push(segment)
+  }
+  return kept.join('&')
+}
+
+function stripUrl(value: string, depth: number): string {
+  const url = new URL(value)
+  if (url.search !== '') {
+    const query = stripParameters(url.search.slice(1), depth)
+    url.search = query === '' ? '' : `?${query}`
+  }
+  if (url.hash !== '') {
+    const hash = url.hash.slice(1)
+    const mark = hash.indexOf('?')
+    // A fragment either holds a route with its own query (`#/room/x?via=…`, `#?roomId=…`) or parameters (`#access_token=…`).
+    if (mark >= 0) {
+      const query = stripParameters(hash.slice(mark + 1), depth)
+      url.hash = `${hash.slice(0, mark)}${query === '' ? '' : `?${query}`}`
+    } else if (hash.includes('=')) {
+      url.hash = stripParameters(hash, depth)
+    }
+  }
+  return url.href
+}
+
+/**
+ * @param value - An HTTP(S) URL.
+ * @returns the URL without sign-in parameters (`access_token`, `scalar_token`, `refresh_token`, `id_token`, `loginToken`)
+ * in its query or fragment, by decoded name and also when separated by `;`, and without them in HTTP(S) URLs encoded in
+ * its parameter values (two levels deep).
+ */
+export function messagesStripTokens(value: string): string {
+  return URL.canParse(value) ? stripUrl(value, 2) : value
+}
+
+/** The links the person clicked in each chat guest's Element document, as the guest's preload reports them. */
+export class MessagesLinkClicks {
   /** By WebContents id: the guest objects Electron hands to different events are not always the same object. */
-  private readonly last = new Map<number, number>()
+  private readonly last = new Map<number, { readonly href: string; readonly at: number }>()
 
   /** @param now - clock in milliseconds. */
   constructor(private readonly now: () => number = Date.now) {}
 
-  /** @param guest - a chat guest the person just acted in. */
-  note(guest: { readonly id: number }): void {
-    this.last.set(guest.id, this.now())
+  /**
+   * @param guest - the chat guest.
+   * @param href - the clicked link's address.
+   */
+  note(guest: { readonly id: number }, href: string): void {
+    if (!URL.canParse(href)) return
+    this.last.set(guest.id, { href: new URL(href).href, at: this.now() })
   }
 
   /**
    * @param guest - the chat guest that asked for a window.
-   * @returns whether the person acted in it within {@link MESSAGES_GESTURE_MS}; that input is then used up, so a page
-   * cannot open several windows on one click without a question.
+   * @param url - the window's address.
+   * @returns whether the person clicked exactly this link within {@link MESSAGES_CLICK_MS}; the click is then used up.
    */
-  take(guest: { readonly id: number }): boolean {
-    const at = this.last.get(guest.id)
+  take(guest: { readonly id: number }, url: string): boolean {
+    const click = this.last.get(guest.id)
+    if (click === undefined || !URL.canParse(url) || click.href !== new URL(url).href) return false
     this.last.delete(guest.id)
-    return at !== undefined && this.now() - at <= MESSAGES_GESTURE_MS
+    return this.now() - click.at <= MESSAGES_CLICK_MS
   }
 
   /** @param guest - a chat guest that is gone. */
   forget(guest: { readonly id: number }): void {
     this.last.delete(guest.id)
+  }
+}
+
+/** Guests whose page-opened windows are dropped after the person cancelled one. */
+export class MessagesQuietGuests {
+  private readonly until = new Map<number, number>()
+
+  /** @param now - clock in milliseconds. */
+  constructor(private readonly now: () => number = Date.now) {}
+
+  /** @param guest - a guest whose page-opened window the person cancelled. */
+  quiet(guest: { readonly id: number }): void {
+    this.until.set(guest.id, this.now() + MESSAGES_QUIET_MS)
+  }
+
+  /** @param guest - a guest the person acted in, or one that is gone. */
+  clear(guest: { readonly id: number }): void {
+    this.until.delete(guest.id)
+  }
+
+  /** @param guest - a guest asking for a window. @returns whether its page-opened windows are dropped now. */
+  isQuiet(guest: { readonly id: number }): boolean {
+    const until = this.until.get(guest.id)
+    if (until === undefined) return false
+    if (this.now() < until) return true
+    this.until.delete(guest.id)
+    return false
   }
 }

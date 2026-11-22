@@ -12,7 +12,11 @@ export class DesktopUpdateAttention {
    * @param locale - Shell-owned notification copy.
    * @param platform - Native attention implementation, replaceable for platform tests.
    */
-  constructor(private readonly locale: DesktopLocale, private readonly platform: string = process.platform) {}
+  /**
+   * VibeDev: `flash` registers this reminder's taskbar flashing with the window's other needs (window-attention.ts).
+   */
+  constructor(private readonly locale: DesktopLocale, private readonly platform: string = process.platform,
+    private readonly flash: (window: BrowserWindow, on: boolean) => void = (window, on) => { window.flashFrame(on) }) {}
 
   /**
    * @param version - Prepared target whose confirmation is waiting.
@@ -31,11 +35,11 @@ export class DesktopUpdateAttention {
     this.stop = () => {
       parent.off('focus', clear)
       modal.off('focus', clear)
-      if (this.platform === 'win32' && !parent.isDestroyed()) parent.flashFrame(false)
+      if (this.platform === 'win32' && !parent.isDestroyed()) this.flash(parent, false)
       if (bounce !== undefined) app.dock?.cancelBounce(bounce)
     }
     try {
-      if (this.platform === 'win32') parent.flashFrame(true)
+      if (this.platform === 'win32') this.flash(parent, true)
       if (this.platform === 'darwin') bounce = app.dock?.bounce('informational')
     } catch (error) { console.warn('desktop update: attention unavailable', error) }
     try {

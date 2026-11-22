@@ -33,9 +33,11 @@ export interface GuestGuardRules {
   readonly history: Readonly<Record<string, 'allow' | 'refuse'>>
   /** Events no listener receives. */
   readonly withheld: readonly string[]
+  /** VibeDev: the withheld events the shell observes itself; any other withheld event reaches nobody. */
+  readonly observed?: readonly string[]
   /**
-   * VibeDev: the shell's own view of the withheld events, which reaches no listener and so not the element.
-   * @param name - a withheld event.
+   * VibeDev: the shell's own view of the {@link observed} events, which reach no listener and so not the element.
+   * @param name - an observed withheld event.
    * @param args - its arguments, unredacted.
    */
   readonly observe?: (name: string, args: readonly unknown[]) => void
@@ -126,7 +128,9 @@ export class GuestGuards {
       // Electron's internal events (named with a leading dash) carry IPC, not page content.
       if (typeof name !== 'string' || name.startsWith('-')) return emit(name, ...args)
       if (rules.withheld.includes(name)) {
-        try { rules.observe?.(name, args) } catch (error) { console.error('guest guard: observing a withheld event failed', error) }
+        if (rules.observed?.includes(name) === true) {
+          try { rules.observe?.(name, args) } catch (error) { console.error('guest guard: observing a withheld event failed', error) }
+        }
         return false
       }
       return emit(name, ...args.map(argument => redactArgument(argument, text => rules.redact(text))))

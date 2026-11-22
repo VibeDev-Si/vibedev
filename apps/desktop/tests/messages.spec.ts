@@ -364,26 +364,28 @@ describe('guest policy', () => {
     expect(f.host.consentAvailable).toHaveBeenCalledOnce()
   })
 
-  it('opens a link the person just clicked at once and asks first for other windows, one question at a time', async () => {
+  it('opens only the link the person clicked in the Element document at once, and asks first for every other window', async () => {
     const f = fixture(SIGNED_IN, [0, 1])
     const { guest, partition, decide } = await policy(f)
     const { loadURL } = guest
     f.sessions.set(guest, partition)
     f.messages.adopt(asContents(guest))
     const target = asContents(guest)
-    guest.input('before-mouse-event', 'mouseUp')
+    // The preload reports a trusted click on the link; that window alone opens at once, and only once.
+    f.messages.linkClicked(target, guest.mainFrame, 'https://docs.example.net/clicked')
     decide.open(target, 'https://docs.example.net/clicked')
     await vi.waitFor(() => { expect(f.host.openExternal).toHaveBeenCalledExactlyOnceWith('https://docs.example.net/clicked') })
     expect(f.host.ask).not.toHaveBeenCalled()
-    // The click is used up: windows the page asks for afterwards show their address first, one question at a time.
+    // Another address after the click, or the same one again, shows the address first, one question at a time.
+    f.messages.linkClicked(target, guest.mainFrame, 'https://docs.example.net/clicked')
     decide.open(target, 'https://docs.example.net/guide')
     decide.open(target, 'https://docs.example.net/other')
     await vi.waitFor(() => { expect(f.host.openExternal).toHaveBeenCalledTimes(2) })
     expect(f.host.openExternal).toHaveBeenLastCalledWith('https://docs.example.net/guide')
     expect(f.host.ask).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ message: 'Open this link in your browser?',
       detail: 'https://docs.example.net/guide\n\nThe chat opened this link without your click.', buttons: ['Open in browser', 'Cancel'] }))
-    // A suspicious address asks even right after a click.
-    guest.input('before-input-event', 'keyDown')
+    // A suspicious address asks even right after its click.
+    f.messages.linkClicked(target, guest.mainFrame, 'https://203.0.113.7/login')
     decide.open(target, 'https://203.0.113.7/login')
     await vi.waitFor(() => { expect(f.host.ask).toHaveBeenCalledTimes(2) })
     expect(f.host.ask.mock.calls[1]![0].detail).toBe('https://203.0.113.7/login\n\nThis link points to an IP address instead of a site name.')
@@ -392,7 +394,58 @@ describe('guest policy', () => {
     decide.open(target, 'javascript:alert(1)')
     await vi.waitFor(() => { expect(loadURL).toHaveBeenCalledExactlyOnceWith(`${CHAT}/#/room/!a:example.org`) })
     expect(f.host.ask).toHaveBeenCalledTimes(2)
-  })})
+  })
+
+  it('hears clicks only from the Element document of a current guest', async () => {
+    const f = fixture(SIGNED_IN, [1])
+    const { guest, partition, decide } = await policy(f)
+    f.sessions.set(guest, partition)
+    f.messages.adopt(asContents(guest))
+    const target = asContents(guest)
+    const subframe = { url: `${CHAT}/` } as Partial<Electron.WebFrameMain> as Electron.WebFrameMain
+    f.messages.linkClicked(target, subframe, 'https://docs.example.net/a')
+    f.messages.linkClicked(target, guest.mainFrame, 42)
+    f.messages.linkClicked(asContents(webContents(9)), webContents(9).mainFrame, 'https://docs.example.net/a')
+    decide.open(target, 'https://docs.example.net/a')
+    await vi.waitFor(() => { expect(f.host.ask).toHaveBeenCalledOnce() })
+    expect(f.host.openExternal).not.toHaveBeenCalled()
+  })
+
+  it('drops page-opened windows after a cancel until the person acts in the guest again', async () => {
+    const f = fixture(SIGNED_IN, [1, 1])
+    const { guest, partition, decide } = await policy(f)
+    f.sessions.set(guest, partition)
+    f.messages.adopt(asContents(guest))
+    const target = asContents(guest)
+    decide.open(target, 'https://spam.example/1')
+    await vi.waitFor(() => { expect(f.host.ask).toHaveBeenCalledOnce() })
+    await new Promise((resolve) => { setTimeout(resolve, 0) })
+    decide.open(target, 'https://spam.example/2')
+    decide.open(target, 'https://spam.example/3')
+    await new Promise((resolve) => { setTimeout(resolve, 0) })
+    expect(f.host.ask).toHaveBeenCalledOnce()
+    // The person's next input ends the quiet period.
+    guest.input('before-mouse-event', 'mouseDown')
+    decide.open(target, 'https://spam.example/4')
+    await vi.waitFor(() => { expect(f.host.ask).toHaveBeenCalledTimes(2) })
+    expect(f.host.openExternal).not.toHaveBeenCalled()
+  })
+
+  it('hands the browser addresses without sign-in tokens', async () => {
+    const f = fixture(SIGNED_IN, [0])
+    const { guest, partition, decide } = await policy(f)
+    f.sessions.set(guest, partition)
+    f.messages.adopt(asContents(guest))
+    const target = asContents(guest)
+    const url = 'https://im.example.net/?scalar_token=s3cr3t&room=1#access_token=t0k3n'
+    f.messages.linkClicked(target, guest.mainFrame, url)
+    decide.open(target, url)
+    await vi.waitFor(() => { expect(f.host.openExternal).toHaveBeenCalledExactlyOnceWith('https://im.example.net/?room=1') })
+    decide.open(target, 'https://im.example.net/?access_token=t0k3n')
+    await vi.waitFor(() => { expect(f.host.ask).toHaveBeenCalledOnce() })
+    expect(f.host.ask.mock.calls[0]![0].detail).not.toContain('t0k3n')
+  })
+})
 
 describe('attention', () => {
   async function chat(f: ReturnType<typeof fixture>) {
@@ -430,6 +483,11 @@ describe('attention', () => {
     const { guest } = await chat(f)
     const target = asContents(guest)
     const frame = guest.mainFrame
+    // Each click needs a notification the guest showed; the session reports every one it allows.
+    const guests = f.host.configure.mock.calls[0]![2]
+    guests.notificationShown(target)
+    guests.notificationShown(target)
+    guests.notificationShown(target)
     f.messages.notificationClicked(target, frame)
     expect(f.host.focus).toHaveBeenCalledOnce()
     expect(f.ownerFake.send).toHaveBeenCalledExactlyOnceWith(DESKTOP_IPC.messagesOpenRequested, { reason: 'notification' })
@@ -716,7 +774,7 @@ describe('bridge IPC', () => {
       listeners.set(channel, listener)
     }) as unknown as Electron.IpcMain['on']
     installDesktopMessagesIpc({ handle: (channel, handler) => { handlers.set(channel, handler) }, on }, f.messages, sender)
-    expect([...listeners.keys()]).toEqual([DESKTOP_IPC.messagesNotificationClicked])
+    expect([...listeners.keys()]).toEqual([DESKTOP_IPC.messagesNotificationClicked, DESKTOP_IPC.messagesLinkClicked])
     expect([...handlers.keys()].sort()).toEqual([DESKTOP_IPC.messagesAccountState, DESKTOP_IPC.messagesAcquire,
       DESKTOP_IPC.messagesClearData, DESKTOP_IPC.messagesConfig, DESKTOP_IPC.messagesContactSupport, DESKTOP_IPC.messagesRelease].sort())
     const event = { sender: f.owner } as Partial<IpcMainInvokeEvent> as IpcMainInvokeEvent

@@ -518,6 +518,14 @@ afterEach(async () => {
 })
 
 describe('desktop main startup', () => {
+  it.each([true, false])('names the Windows AppUserModelID only in a packaged build (packaged=%s)', async (packaged) => {
+    harness.app.isPackaged = packaged
+    harness.app.setAppUserModelId.mockClear()
+    await readyForUpdate()
+    if (packaged) expect(harness.app.setAppUserModelId).toHaveBeenCalledExactlyOnceWith('com.deepseek.dsh')
+    else expect(harness.app.setAppUserModelId).not.toHaveBeenCalled()
+  })
+
   it.each([true, false])('selects the package manager before Host startup (packaged=%s)', async (packaged) => {
     harness.app.isPackaged = packaged
     await readyForUpdate()

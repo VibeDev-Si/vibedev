@@ -51,11 +51,26 @@ describe('notification wrapper', () => {
     }
   }
 
-  it('tells the shell about a click and keeps the page\'s handler and the static members', () => {
+  // eslint-disable-next-line @typescript-eslint/unbound-method -- applied to its own receivers below.
+  const nativeListen = EventTarget.prototype.addEventListener
+  afterEach(() => { vi.restoreAllMocks() })
+
+  /** The wrapper adds its listener, last, with the addEventListener it kept; capture what is added. */
+  function wrapped(clicked: () => void, wrap: (notify: () => void) => void = wrapChatNotifications) {
+    const added: Array<(event: Event) => void> = []
+    const original = nativeListen
+    vi.spyOn(EventTarget.prototype, 'addEventListener').mockImplementation(function (this: EventTarget, type, listener, options) {
+      if (type === 'click' && typeof listener === 'function' && this instanceof FakeNotification) added.push(listener)
+      Reflect.apply(original, this, [type, listener, options])
+    })
     vi.stubGlobal('Notification', FakeNotification)
+    wrap(clicked)
+    return { Wrapped: globalThis.Notification as unknown as typeof FakeNotification, added }
+  }
+
+  it('tells the shell about a trusted click only, and keeps the page\'s handler and the static members', () => {
     const clicked = vi.fn()
-    wrapChatNotifications(clicked)
-    const Wrapped = globalThis.Notification as unknown as typeof FakeNotification
+    const { Wrapped, added } = wrapped(clicked)
     expect(Wrapped).not.toBe(FakeNotification)
     expect(Wrapped.permission).toBe('granted')
     expect(Wrapped.requestPermission).toBe(FakeNotification.requestPermission)
@@ -64,10 +79,12 @@ describe('notification wrapper', () => {
     notification.onclick = page
     expect(notification).toBeInstanceOf(FakeNotification)
     expect(notification.title).toBe('Ada')
+    // A click a script dispatches is never trusted: the page's own handler runs, the shell hears nothing.
     notification.dispatchEvent(new Event('click'))
-    expect(clicked).toHaveBeenCalledOnce()
     expect(page).toHaveBeenCalledOnce()
-    notification.dispatchEvent(new Event('close'))
+    expect(clicked).not.toHaveBeenCalled()
+    // The browser's click for a shown notification is trusted.
+    added.at(-1)!({ isTrusted: true } as Event)
     expect(clicked).toHaveBeenCalledOnce()
   })
 
@@ -78,14 +95,13 @@ describe('notification wrapper', () => {
   })
 
   it('uses nothing but its argument and the page\'s globals, as executeInMainWorld serializes it', () => {
-    vi.stubGlobal('Notification', FakeNotification)
-    const clicked = vi.fn()
     // eslint-disable-next-line @typescript-eslint/no-implied-eval -- the shape executeInMainWorld evaluates.
     const evaluate = new Function(`return (${wrapChatNotifications.toString()})`) as () => typeof wrapChatNotifications
-    const serialized = evaluate()
-    serialized(clicked)
-    const Wrapped = globalThis.Notification as unknown as typeof FakeNotification
+    const clicked = vi.fn()
+    const { Wrapped, added } = wrapped(clicked, evaluate())
     new Wrapped('Ada').dispatchEvent(new Event('click'))
+    expect(clicked).not.toHaveBeenCalled()
+    added.at(-1)!({ isTrusted: true } as Event)
     expect(clicked).toHaveBeenCalledOnce()
   })
 })

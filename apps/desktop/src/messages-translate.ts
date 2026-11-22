@@ -35,6 +35,18 @@ const SOURCE_PREVIEW_CHARS = 600
 const HAS_CHINESE = /[\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff]/u
 
 /**
+ * @param text - any text.
+ * @param max - most UTF-16 code units to keep.
+ * @returns the text cut to at most `max` code units without splitting a surrogate pair, so no emoji is cut in half.
+ */
+export function messagesTranslateLimit(text: string, max: number): string {
+  if (text.length <= max) return text
+  const cut = text.slice(0, max)
+  const last = cut.charCodeAt(cut.length - 1)
+  return last >= 0xd800 && last <= 0xdbff ? cut.slice(0, -1) : cut
+}
+
+/**
  * @param text - the selection.
  * @returns English for text that holds Chinese characters, Chinese otherwise.
  */
@@ -71,13 +83,19 @@ export interface MessagesTranslationView {
 /** Shell services the panel uses. */
 export interface MessagesTranslationPanelHost {
   locale(): DesktopLocale
+  /** @returns whether the panel can be shown now (no mandatory update, a window to show it in). */
+  canShow(): boolean
   /**
    * @param view - the content.
    * @returns the button the person chose, or undefined when the panel was closed, replaced or could not be shown.
    */
   show(view: MessagesTranslationView): Promise<number | undefined>
-  /** @param request - one translation. @returns the Host's unchecked answer; rejects when the Host is unavailable. */
-  translate(request: MessagesTranslateRequest): Promise<unknown>
+  /**
+   * @param request - one translation.
+   * @param signal - aborted when the panel no longer waits for it; the Host then stops the translation.
+   * @returns the Host's unchecked answer; rejects when the Host is unavailable or the request is aborted.
+   */
+  translate(request: MessagesTranslateRequest, signal: AbortSignal): Promise<unknown>
   /** @param text - text for the clipboard. @returns after it is written. */
   copy(text: string): Promise<void>
 }
@@ -97,8 +115,9 @@ export class MessagesTranslationPanel {
   async open(selection: string): Promise<void> {
     const generation = ++this.generation
     const whole = selection.trim()
-    const text = whole.slice(0, MESSAGES_TRANSLATE_MAX_CHARS)
-    if (text === '') return
+    const text = messagesTranslateLimit(whole, MESSAGES_TRANSLATE_MAX_CHARS)
+    // Nothing leaves the shell unless the panel that shows the result can be shown.
+    if (text === '' || !this.host.canShow()) return
     let target = messagesTranslateTarget(text)
     let provider: MessagesTranslateProvider = 'bing'
     const current = (): boolean => generation === this.generation
@@ -107,11 +126,16 @@ export class MessagesTranslationPanel {
       const source = this.source(text, whole.length > text.length)
       const working = this.host.show({ title: messages.messagesTranslateTitle, message: messages.messagesTranslateWorking,
         detail: source, buttons: [messages.messagesTranslateClose], cancelId: 0 })
-      const translation = this.host.translate({ text, targetLanguage: target, provider })
+      const abort = new AbortController()
+      const translation = this.host.translate({ text, targetLanguage: target, provider }, abort.signal)
         .then(parseMessagesTranslateResult, (error: unknown): MessagesTranslateResult =>
           ({ status: 'failed', reason: error instanceof Error ? error.message.slice(0, 300) : 'the Host did not answer' }))
       const first = await Promise.race([working.then(() => 'closed' as const), translation])
-      if (first === 'closed' || !current()) return
+      if (first === 'closed' || !current()) {
+        // Closed, replaced, or ended by a mandatory update: the Host stops the translation.
+        abort.abort()
+        return
+      }
       const choice = await this.result(first, text, source, target, provider)
       if (!current() || choice === 'close') return
       if (choice === 'direction') target = target === 'zh' ? 'en' : 'zh'

@@ -76,6 +76,8 @@ describe('feature-owned guests', () => {
     expect(attached.preferences).toEqual(expect.objectContaining({ partition: 'persist:vdm-test', nodeIntegration: false, sandbox: true,
       contextIsolation: true, webviewTag: false, disableDialogs: true, disablePopups: false }))
     expect(attached.preferences).not.toHaveProperty('preload')
+    // The Messages guest preload (preload-messages-guest.ts) relies on this: a session's frame preloads stay out of subframes.
+    expect(attached.preferences).toEqual(expect.objectContaining({ nodeIntegrationInSubFrames: false }))
     // Electron's first load of a feature guest carries no referrer and no user agent the element chose.
     expect(attached.params).toEqual(expect.objectContaining({ httpreferrer: '', useragent: '' }))
     expect(attach(f.owner.fake, lease, 'persist:vdm-test').event.preventDefault).toHaveBeenCalled()

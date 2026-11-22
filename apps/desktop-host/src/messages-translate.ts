@@ -16,6 +16,9 @@ export const MESSAGES_TRANSLATE_LANGUAGES = ['zh', 'en'] as const
 export const MESSAGES_TRANSLATE_MAX_CHARS = 4000
 /** Deadline of one translation in the Host; the shell waits a little longer. */
 export const MESSAGES_TRANSLATE_TIMEOUT_MS = 20_000
+/** The translator's default anonymous endpoints; chat text goes to no other (`@deepseek-ai/dsh-experimental-translator`). */
+const DEFAULT_ENDPOINTS = { bing: 'https://edge.microsoft.com/translate/translatetext',
+  google: 'https://translate.googleapis.com/translate_a/single' } as const
 /** Longest translation sent back. */
 const MAX_RESULT_CHARS = 20_000
 
@@ -33,8 +36,16 @@ export type MessagesTranslateReply =
   | { readonly status: 'failed'; readonly reason: string }
 
 interface TranslatorService {
+  readonly maxTextChars?: unknown
   resolve(request: { readonly text: string; readonly targetLanguage: string; readonly provider: string }): unknown
   translate(spec: unknown, signal?: AbortSignal): Promise<unknown>
+}
+
+function limit(text: string, max: number): string {
+  if (text.length <= max) return text
+  const cut = text.slice(0, max)
+  const last = cut.charCodeAt(cut.length - 1)
+  return last >= 0xd800 && last <= 0xdbff ? cut.slice(0, -1) : cut
 }
 
 function translator(value: unknown): TranslatorService | undefined {
@@ -70,8 +81,21 @@ export async function messagesTranslate(
 ): Promise<MessagesTranslateReply> {
   const found = translator(service)
   if (found === undefined) return { status: 'unavailable' }
+  // A profile may point the translator at another endpoint; chat text goes only to the default HTTPS ones. The translator
+  // keeps its configuration on the instance, which this reads when it can.
+  const config: unknown = Reflect.get(found, 'config')
+  if (typeof config === 'object' && config !== null) {
+    const endpoint: unknown = Reflect.get(config, `${request.provider}Endpoint`)
+    if (endpoint !== undefined && endpoint !== DEFAULT_ENDPOINTS[request.provider]) {
+      return { status: 'failed', reason: `The translator sends ${request.provider} requests to a custom endpoint, which chat translation does not use.` }
+    }
+  }
   try {
-    const spec = found.resolve({ text: request.text, targetLanguage: request.targetLanguage, provider: request.provider })
+    // The smaller of the shell's limit and the translator's own, cut without splitting a surrogate pair.
+    const own = typeof found.maxTextChars === 'number' && Number.isSafeInteger(found.maxTextChars) && found.maxTextChars > 1
+      ? found.maxTextChars : MESSAGES_TRANSLATE_MAX_CHARS
+    const text = limit(request.text, Math.min(MESSAGES_TRANSLATE_MAX_CHARS, own))
+    const spec = found.resolve({ text, targetLanguage: request.targetLanguage, provider: request.provider })
     const deadline = AbortSignal.timeout(MESSAGES_TRANSLATE_TIMEOUT_MS)
     const translated = await found.translate(spec, signal === undefined ? deadline : AbortSignal.any([signal, deadline]))
     if (typeof translated !== 'string' || translated.trim() === '') return { status: 'failed', reason: 'The translator returned no text.' }
@@ -95,6 +119,8 @@ export interface MessagesTranslateControlHost {
 export class MessagesTranslateControl {
   private readonly tasks = new Set<Promise<void>>()
   private readonly abort = new AbortController()
+  /** Translations in progress by request id; the shell's `messages-translate-cancel` aborts one. */
+  private readonly running = new Map<number, AbortController>()
 
   /** @param host - the Host process's context, state and reply channel. */
   constructor(private readonly host: MessagesTranslateControlHost) {}
@@ -105,19 +131,27 @@ export class MessagesTranslateControl {
    * @returns whether the message was a translation request.
    */
   handle(message: object & { readonly type: unknown }): boolean {
+    if (message.type === 'messages-translate-cancel') {
+      if ('requestId' in message && typeof message.requestId === 'number') this.running.get(message.requestId)?.abort()
+      return true
+    }
     if (message.type !== 'messages-translate') return false
     const read = readMessagesTranslateRequest(message)
     if (read === undefined) return true
     const { requestId, request } = read
+    const cancel = new AbortController()
+    this.running.set(requestId, cancel)
     const task = (async () => {
       let result: MessagesTranslateReply = { status: 'failed', reason: 'The request was not valid.' }
       try {
         if (request !== undefined && !this.host.stopping()) {
-          result = await messagesTranslate((await this.host.context()).get(TRANSLATOR_SERVICE), request, this.abort.signal)
+          result = await messagesTranslate((await this.host.context()).get(TRANSLATOR_SERVICE), request,
+            AbortSignal.any([this.abort.signal, cancel.signal]))
         }
       } catch (error) {
         console.error('desktop messages: translating a selection failed', error instanceof Error ? error.name : typeof error)
       }
+      this.running.delete(requestId)
       await this.host.send({ type: 'messages-translate', requestId, result })
     })().catch((error: unknown) => { console.error('desktop messages: a translation reply was not sent', error) })
     this.tasks.add(task)

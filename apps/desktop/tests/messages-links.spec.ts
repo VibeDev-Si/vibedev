@@ -1,6 +1,14 @@
 /** Which chat links open in the system browser at once. */
 import { describe, expect, it } from 'vitest'
-import { MESSAGES_GESTURE_MS, MESSAGES_LINK_MAX_LENGTH, MessagesGestures, messagesLinkConcern } from '../src/messages-links.ts'
+import {
+  MESSAGES_CLICK_MS,
+  MESSAGES_LINK_MAX_LENGTH,
+  MESSAGES_QUIET_MS,
+  MessagesLinkClicks,
+  messagesLinkConcern,
+  MessagesQuietGuests,
+  messagesStripTokens,
+} from '../src/messages-links.ts'
 
 describe('link concerns', () => {
   it('opens ordinary links at once', () => {
@@ -16,6 +24,10 @@ describe('link concerns', () => {
     ['a Punycode name', 'https://xn--pple-43d.com/', 'punycode'],
     ['a Punycode label in a subdomain', 'https://xn--80ak6aa92e.example.com/', 'punycode'],
     ['a non-standard port', 'https://example.com:8443/', 'port'],
+    ['localhost', 'http://localhost/admin', 'local'],
+    ['localhost with a trailing dot', 'http://localhost./admin', 'local'],
+    ['a .localhost name', 'https://app.localhost/', 'local'],
+    ['a single-label name', 'http://intranet/', 'local'],
     ['an unusually long address', `https://example.com/${'a'.repeat(MESSAGES_LINK_MAX_LENGTH)}`, 'long'],
   ])('asks first for %s', (_name, url, kind) => {
     expect(messagesLinkConcern(new URL(url).href)?.kind).toBe(kind)
@@ -26,22 +38,65 @@ describe('link concerns', () => {
   })
 })
 
-describe('gestures', () => {
-  it('lets one window use the input of the last few seconds', () => {
+describe('clicked links', () => {
+  it('lets one window open for exactly the link clicked, shortly after the click', () => {
     let now = 1_000
-    const gestures = new MessagesGestures(() => now)
+    const clicks = new MessagesLinkClicks(() => now)
     const guest = { id: 3 }
-    expect(gestures.take(guest)).toBe(false)
-    gestures.note(guest)
-    now += MESSAGES_GESTURE_MS
-    expect(gestures.take(guest)).toBe(true)
-    // The input is used up: a second window on the same click asks first.
-    expect(gestures.take(guest)).toBe(false)
-    gestures.note(guest)
-    now += MESSAGES_GESTURE_MS + 1
-    expect(gestures.take(guest)).toBe(false)
-    // Another object for the same guest counts as the same guest.
-    gestures.note({ id: 3 })
-    expect(gestures.take(guest)).toBe(true)
+    expect(clicks.take(guest, 'https://docs.example.net/a')).toBe(false)
+    clicks.note(guest, 'https://docs.example.net/a')
+    expect(clicks.take(guest, 'https://docs.example.net/b')).toBe(false)
+    clicks.note(guest, 'https://docs.example.net/a')
+    now += MESSAGES_CLICK_MS
+    expect(clicks.take({ id: 3 }, 'https://docs.example.net/a')).toBe(true)
+    // The click is used up.
+    expect(clicks.take(guest, 'https://docs.example.net/a')).toBe(false)
+    clicks.note(guest, 'https://docs.example.net/a')
+    now += MESSAGES_CLICK_MS + 1
+    expect(clicks.take(guest, 'https://docs.example.net/a')).toBe(false)
+  })
+})
+
+describe('quiet guests', () => {
+  it('stays quiet for a minute or until cleared', () => {
+    let now = 0
+    const quiet = new MessagesQuietGuests(() => now)
+    const guest = { id: 4 }
+    expect(quiet.isQuiet(guest)).toBe(false)
+    quiet.quiet(guest)
+    now += MESSAGES_QUIET_MS - 1
+    expect(quiet.isQuiet(guest)).toBe(true)
+    now += 1
+    expect(quiet.isQuiet(guest)).toBe(false)
+    quiet.quiet(guest)
+    quiet.clear(guest)
+    expect(quiet.isQuiet(guest)).toBe(false)
+  })
+})
+
+describe('sign-in tokens', () => {
+  it.each([
+    ['query tokens', 'https://e.example/?access_token=a&x=1&scalar_token=b', 'https://e.example/?x=1'],
+    ['fragment tokens', 'https://e.example/#access_token=a&state=s', 'https://e.example/#state=s'],
+    ['a route with a query in the fragment', 'https://e.example/#/room/x?via=e.example&scalar_token=b', 'https://e.example/#/room/x?via=e.example'],
+    ['refresh, id and login tokens', 'https://e.example/?refresh_token=a&id_token=b&loginToken=c&ok=1', 'https://e.example/?ok=1'],
+    ['";" separators', 'https://e.example/?a=1;access_token=x;b=2', 'https://e.example/?a=1&b=2'],
+    ['encoded names', 'https://e.example/?scalar%5Ftoken=x&ok=1', 'https://e.example/?ok=1'],
+    ['upper-case names', 'https://e.example/?ACCESS_TOKEN=x&ok=1', 'https://e.example/?ok=1'],
+  ])('removes %s', (_name, url, expected) => {
+    expect(messagesStripTokens(url)).toBe(expected)
+  })
+
+  it('removes tokens from URLs encoded in parameter values', () => {
+    const inner = 'https://manager.example/?scalar_token=secret&room=1'
+    const stripped = messagesStripTokens(`https://e.example/?next=${encodeURIComponent(inner)}&ok=1`)
+    expect(stripped).not.toContain('secret')
+    expect(decodeURIComponent(new URL(stripped).searchParams.get('next') ?? '')).toBe('https://manager.example/?room=1')
+  })
+
+  it('leaves other addresses alone', () => {
+    for (const url of ['https://e.example/path?q=token&tokenizer=1', 'https://e.example/#section', 'https://e.example/']) {
+      expect(messagesStripTokens(url)).toBe(url)
+    }
   })
 })

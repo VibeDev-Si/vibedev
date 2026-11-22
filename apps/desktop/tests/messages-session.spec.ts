@@ -67,7 +67,7 @@ function fixture(options: FixtureOptions = {}) {
     registerPreloadScript: vi.fn<Session['registerPreloadScript']>(() => 'preload-1'),
   } satisfies MessagesPartitionSession
   const approved = new Set<number>()
-  const guests = { approved: vi.fn((target: WebContents) => approved.has(target.id)), mismatch: vi.fn() }
+  const guests = { approved: vi.fn((target: WebContents) => approved.has(target.id)), mismatch: vi.fn(), notificationShown: vi.fn() }
   const answers = [...options.answers ?? []]
   const frames = new Map<WebFrameMain, WebContents>()
   const host = {
@@ -134,18 +134,22 @@ describe('requests', () => {
   it('shows the explanation page in a frame that asks for another site, an account page included', async () => {
     const f = fixture()
     // A frame inside the chat never shows an account page, the authorization page included.
-    expect(await f.answer('https://account.example.org/chat-consent?request=x', 'subFrame')).toEqual({
-      redirectURL: `vibedev-embed://blocked/?url=${encodeURIComponent('https://account.example.org/chat-consent?request=x')}` })
-    expect(await f.answer('https://widget.example.net/app?id=1', 'subFrame')).toEqual({
-      redirectURL: `vibedev-embed://blocked/?url=${encodeURIComponent('https://widget.example.net/app?id=1')}` })
-    expect(await f.answer('vibedev-embed://blocked/?url=x', 'subFrame')).toEqual({ cancel: false })
+    const issued = /^vibedev-embed:\/\/blocked\/[0-9a-f-]{36}$/u
+    const account = await f.answer('https://account.example.org/chat-consent?request=x', 'subFrame')
+    expect(account.redirectURL).toMatch(issued)
+    const widget = await f.answer('https://widget.example.net/app?id=1', 'subFrame')
+    expect(widget.redirectURL).toMatch(issued)
+    expect(await f.answer('vibedev-embed://blocked/x', 'subFrame')).toEqual({ cancel: false })
     // Only frames get the explanation; anything else from another site is refused.
     expect(await f.answer('https://widget.example.net/app.js', 'script')).toEqual({ cancel: true })
     expect(await f.answer('ftp://files.example.net/', 'subFrame')).toEqual({ cancel: true })
     expect(f.explanation[0]).toBe('vibedev-embed')
-    const page = await f.explanation[1](new Request(`vibedev-embed://blocked/?url=${encodeURIComponent('https://widget.example.net/app?id=1')}`))
+    const page = await f.explanation[1](new Request(widget.redirectURL!))
     expect(page.headers.get('content-security-policy')).toContain("default-src 'none'")
     expect(await page.text()).toContain('href="https://widget.example.net/app?id=1" target="_blank" rel="noopener noreferrer"')
+    // The account page gets no link; a page the shell did not issue does not exist.
+    expect(await (await f.explanation[1](new Request(account.redirectURL!))).text()).not.toContain('<a ')
+    expect((await f.explanation[1](new Request('vibedev-embed://blocked/00000000-0000-4000-8000-000000000000'))).status).toBe(404)
   })
 
   it('admits the integrations site and the trusted embed origins as frames and resources, never as the chat document', async () => {
@@ -270,6 +274,8 @@ describe('media permissions', () => {
     const f = fixture({ embeds: ['https://player.example.com'] })
     const { guest } = f.add(1)
     await expect(f.permission(guest, 'notifications', { isMainFrame: true, requestingUrl: `${CHAT}/#/room/x` })).resolves.toBe(true)
+    // Every notification shown is reported, so a click can be heard once for it.
+    expect(f.guests.notificationShown).toHaveBeenCalledExactlyOnceWith(guest)
     expect(f.check(guest, 'notifications', CHAT, { isMainFrame: true, requestingUrl: `${CHAT}/` })).toBe(true)
     // Frames inside the chat, other documents and other guests never do.
     for (const url of ['https://integrations.example.org/', 'https://player.example.com/', `${CHAT}/usercontent/`]) {
@@ -278,6 +284,7 @@ describe('media permissions', () => {
     }
     await expect(f.permission(guest, 'notifications', { isMainFrame: true, requestingUrl: 'https://account.example.org/login' })).resolves.toBe(false)
     await expect(f.permission(contents(2).guest, 'notifications', { isMainFrame: true, requestingUrl: `${CHAT}/` })).resolves.toBe(false)
+    expect(f.guests.notificationShown).toHaveBeenCalledOnce()
     expect(f.host.ask).not.toHaveBeenCalled()
   })
 

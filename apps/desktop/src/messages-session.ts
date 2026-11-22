@@ -9,10 +9,11 @@ import { formatDesktopMessage, type DesktopLocale } from './locale.ts'
 import type { MessagesDialog } from './messages-consent.ts'
 import type { MessagesDeployment } from './messages-deployment.ts'
 import { messagesUserAgent } from './messages-attention.ts'
-import { messagesEmbedExplanation, messagesEmbedExplanationUrl } from './messages-embeds.ts'
+import { messagesEmbedExplanation, MessagesEmbedExplanations } from './messages-embeds.ts'
 import {
   isMessagesChatDocument,
   MESSAGES_EMBED_SCHEME,
+  messagesDownloadAllowed,
   messagesCredentialUse,
   messagesMatrixUserId,
   messagesRequestAllowed,
@@ -29,6 +30,8 @@ export interface MessagesSessionGuests {
   approved(contents: WebContents): boolean
   /** @param contents - an approved guest whose chat signed in as another Matrix user. */
   mismatch(contents: WebContents): void
+  /** @param contents - an approved guest that shows a system notification now. */
+  notificationShown(contents: WebContents): void
 }
 
 /** Shell services a partition uses. */
@@ -176,22 +179,40 @@ export function configureMessagesSession(
   // Main frames only: without nodeIntegrationInSubFrames, Electron runs a session's frame preloads in no subframe.
   partition.registerPreloadScript({ type: 'frame', filePath: host.guestPreload })
 
+  const explanations = new MessagesEmbedExplanations()
   partition.webRequest.onBeforeRequest((details, proceed) => {
     const kind = details.resourceType === 'mainFrame' || details.resourceType === 'subFrame' ? details.resourceType : 'other'
     if (messagesRequestAllowed(deployment, details.url, kind, host.embeds())) { proceed({ cancel: false }); return }
     // A frame that asks for another site shows the shell's explanation, with a link to open the site in the browser.
     const web = /^https?:/iu.test(details.url)
-    proceed(kind === 'subFrame' && web ? { redirectURL: messagesEmbedExplanationUrl(details.url) } : { cancel: true })
+    proceed(kind === 'subFrame' && web ? { redirectURL: explanations.register(details.url) } : { cancel: true })
   })
   partition.protocol.handle(MESSAGES_EMBED_SCHEME, (request) => {
     const messages = host.locale().messages
-    return messagesEmbedExplanation(request.url, { lang: host.locale().id, title: messages.messagesEmbedBlockedTitle,
-      detail: messages.messagesEmbedBlockedDetail, open: messages.messagesEmbedBlockedOpen })
+    // Only pages the shell issued exist; account and authorization pages get no link to open.
+    return messagesEmbedExplanation(explanations.lookup(request.url), { lang: host.locale().id, title: messages.messagesEmbedBlockedTitle,
+      detail: messages.messagesEmbedBlockedDetail, open: messages.messagesEmbedBlockedOpen },
+    url => !deployment.accountOrigins.includes(url.origin))
   })
 
   // Only the latest token is remembered, by digest; a match or mismatch is final for it, other answers are asked again.
   let verification: { readonly digest: string; readonly result: Promise<MessagesWhoami> } | undefined
   partition.webRequest.onBeforeSendHeaders((details, proceed) => {
+    // The integrations site and trusted embeds never receive the Matrix access token, and the integrations site, which
+    // shares the account sites' domain, receives no cookie the account pages may have set for that domain.
+    const target = URL.canParse(details.url) ? new URL(details.url).origin : ''
+    const integrations = target === deployment.integrationsOrigin
+    if (integrations || host.embeds().has(target)) {
+      const authorization = header(details.requestHeaders, 'authorization')
+      if (authorization !== undefined && BEARER.test(authorization) && (/^Bearer syt_/iu.test(authorization)
+        || createHash('sha256').update(authorization).digest('hex') === verification?.digest)) { proceed({ cancel: true }); return }
+      if (integrations && header(details.requestHeaders, 'cookie') !== undefined) {
+        proceed({ requestHeaders: Object.fromEntries(Object.entries(details.requestHeaders).filter(([name]) => name.toLowerCase() !== 'cookie')) })
+        return
+      }
+      proceed({})
+      return
+    }
     const use = messagesCredentialUse(deployment, details.url)
     if (use === 'none') { proceed({}); return }
     if (new URL(details.url).searchParams.has('access_token')) { proceed({ cancel: true }); return }
@@ -273,7 +294,10 @@ export function configureMessagesSession(
     // System notifications: the Element document asks once, and Electron asks again for every notification it shows;
     // Element's own settings decide which messages notify. Frames inside the chat never show one.
     if (permission === 'notifications') {
-      respond(chatFrame(contents, details.requestingUrl, details.isMainFrame))
+      const allowed = chatFrame(contents, details.requestingUrl, details.isMainFrame)
+      // Every notification shown is one click the shell may hear from the page (messages.ts).
+      if (allowed) guests.notificationShown(contents)
+      respond(allowed)
       return
     }
     if ((permission !== 'media' && permission !== 'display-capture') || !chatFrame(contents, details.requestingUrl, details.isMainFrame)) {
@@ -356,7 +380,7 @@ export function configureMessagesSession(
 
   partition.on('will-download', (event, item, contents) => {
     if (!guests.approved(contents) || !isMessagesChatDocument(deployment, contents.getURL())
-      || !messagesRequestAllowed(deployment, item.getURL(), 'other', host.embeds())) {
+      || !messagesDownloadAllowed(deployment, item.getURL())) {
       event.preventDefault()
       return
     }

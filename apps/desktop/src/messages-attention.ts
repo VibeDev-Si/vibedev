@@ -39,7 +39,9 @@ export function messagesUnreadCount(title: string): number {
 
 /**
  * Replace the chat document's `Notification` constructor with a subclass that also tells the shell when the person
- * clicks a notification. The preload runs it in the page's own world through `contextBridge.executeInMainWorld`, which
+ * clicks a notification. Only a trusted click counts, the one the browser dispatches for a shown notification;
+ * `dispatchEvent()` never makes one, and the listener is added with `addEventListener` kept before any page script runs.
+ * The preload runs it in the page's own world through `contextBridge.executeInMainWorld`, which
  * serializes the function: it uses nothing but its argument and the page's globals. The subclass keeps the static
  * members (`permission`, `requestPermission`) and the page's own `onclick`, which Element uses to focus its window and
  * open the room.
@@ -48,10 +50,14 @@ export function messagesUnreadCount(title: string): number {
 export function wrapChatNotifications(clicked: () => void): void {
   const original = globalThis.Notification as typeof Notification | undefined
   if (typeof original !== 'function') return
+  // Kept unbound on purpose: it is applied to each notification below, before a page script could replace it.
+  // eslint-disable-next-line @typescript-eslint/unbound-method
+  const listen = EventTarget.prototype.addEventListener
+  const apply = Reflect.apply
   class ChatNotification extends original {
     constructor(title: string, options?: NotificationOptions) {
       super(title, options)
-      this.addEventListener('click', () => { clicked() })
+      apply(listen, this, ['click', (event: Event) => { if (event.isTrusted) clicked() }])
     }
   }
   Object.defineProperty(globalThis, 'Notification', { value: ChatNotification, writable: true, configurable: true, enumerable: false })

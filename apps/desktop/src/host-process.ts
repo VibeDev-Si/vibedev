@@ -365,12 +365,13 @@ export class DesktopHostProcess {
   /**
    * VibeDev: translate a selection from the chat with the Host's translator service.
    * @param request - the text, the target language and an anonymous provider.
+   * @param signal - aborting it rejects the request and tells the Host to stop the translation.
    * @returns the Host's answer, unchecked; the caller parses it. Rejects when the Host is unavailable or misses the
    * deadline, a little longer than the Host's own.
    */
-  async translateMessagesSelection(request: MessagesTranslateRequest): Promise<unknown> {
+  async translateMessagesSelection(request: MessagesTranslateRequest, signal?: AbortSignal): Promise<unknown> {
     const response = await this.control({ type: 'messages-translate', ...request }, MESSAGES_TRANSLATE_DEADLINE_MS,
-      'desktop messages: translation timed out', 'desktop messages')
+      'desktop messages: translation timed out', 'desktop messages', signal)
     if (response.type !== 'messages-translate') throw new Error('desktop messages: Host answered with a different control response')
     return response.result
   }
@@ -391,6 +392,10 @@ export class DesktopHostProcess {
     let timer: ReturnType<typeof setTimeout> | undefined
     const abort = (): void => {
       if (request.type === 'file-drag-resource' && child.connected) child.send({ type: 'file-drag-cancel', requestId }, (_error) => {
+        // The request still rejects locally if the Host has disconnected.
+      })
+      // VibeDev: a translation nobody waits for any more stops in the Host.
+      if (request.type === 'messages-translate' && child.connected) child.send({ type: 'messages-translate-cancel', requestId }, (_error) => {
         // The request still rejects locally if the Host has disconnected.
       })
       const reason: unknown = signal?.reason
