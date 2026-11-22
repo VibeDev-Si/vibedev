@@ -72,7 +72,11 @@ const TEST = {
   matrixUserIdTemplate: '@vibedev_{sub}:matrix-test.vibedev.studio',
   communityRoomAlias: '#vibedev-community-test:matrix-test.vibedev.studio',
   supportPath: '/api/support/room',
+  // The test site's LiveKit services, as ops' test calls use them.
+  rtc: { jwtServiceUrl: 'https://matrix-test.vibedev.studio/livekit/jwt', sfuUrl: 'wss://matrix-test.vibedev.studio/livekit/sfu' },
 }
+
+const RTC = { jwtServiceUrl: 'https://matrix-test.vibedev.studio/livekit/jwt', sfuUrl: 'wss://matrix-test.vibedev.studio/livekit/sfu' }
 
 const directories: string[] = []
 afterEach(() => { for (const directory of directories.splice(0)) rmSync(directory, { recursive: true, force: true }) })
@@ -155,10 +159,16 @@ describe('checked-in deployments', () => {
 
 describe('deployment validation', () => {
   it('keeps exactly the documented fields and allows the optional ones to be absent', () => {
-    const { communityRoomAlias: _alias, supportPath: _support, ...required } = TEST
+    const { communityRoomAlias: _alias, supportPath: _support, rtc: _rtc, ...required } = TEST
     expect(parseMessagesDeployment(required)).toEqual(required)
     const integrations = { ...TEST, integrationsOrigin: 'https://integrations-test.vibedev.studio' }
     expect(parseMessagesDeployment(integrations)).toEqual(integrations)
+    expect(parseMessagesDeployment({ ...TEST, rtc: RTC }).rtc).toEqual(RTC)
+    const media = { ...RTC, mediaOrigins: ['https://media-test.vibedev.studio'] }
+    expect(parseMessagesDeployment({ ...TEST, rtc: media }).rtc).toEqual(media)
+    // A bare origin may leave out its "/"; the parsed deployment holds the canonical form.
+    expect(parseMessagesDeployment({ ...TEST, rtc: { ...RTC, sfuUrl: 'wss://livekit-test.vibedev.studio' } }).rtc?.sfuUrl)
+      .toBe('wss://livekit-test.vibedev.studio/')
     expect(Object.isFrozen(parseMessagesDeployment(TEST))).toBe(true)
   })
 
@@ -191,6 +201,17 @@ describe('deployment validation', () => {
     ['the chat site as the integrations site', { ...TEST, integrationsOrigin: 'https://chat-test.vibedev.studio' }, /integrationsOrigin must not be the chat/u],
     ['the homeserver as the integrations site', { ...TEST, integrationsOrigin: 'https://matrix-test.vibedev.studio' }, /integrationsOrigin must not be the chat/u],
     ['an account origin as the integrations site', { ...TEST, integrationsOrigin: 'https://api.vibedev.studio' }, /integrationsOrigin must not be the chat/u],
+    ['rtc that is not an object', { ...TEST, rtc: 'wss://livekit-test.vibedev.studio' }, /rtc must be an object/u],
+    ['an unknown rtc field', { ...TEST, rtc: { ...RTC, turnUrl: 'turn:x' } }, /rtc\.turnUrl is not an rtc field/u],
+    ['a JWT service over HTTP', { ...TEST, rtc: { ...RTC, jwtServiceUrl: 'http://matrix-test.vibedev.studio/livekit/jwt' } }, /rtc\.jwtServiceUrl must be/u],
+    ['a JWT service with a query', { ...TEST, rtc: { ...RTC, jwtServiceUrl: 'https://matrix-test.vibedev.studio/livekit/jwt?x=1' } }, /canonical form/u],
+    ['a JWT service on an account origin', { ...TEST, rtc: { ...RTC, jwtServiceUrl: 'https://api.vibedev.studio/livekit/jwt' } }, /rtc\.jwtServiceUrl must not be on an account origin/u],
+    ['a missing SFU', { ...TEST, rtc: { jwtServiceUrl: RTC.jwtServiceUrl } }, /rtc\.sfuUrl must be a WSS URL/u],
+    ['media origins that are not a list', { ...TEST, rtc: { ...RTC, mediaOrigins: 'https://media.vibedev.studio' } }, /rtc\.mediaOrigins must list/u],
+    ['a media origin with a path', { ...TEST, rtc: { ...RTC, mediaOrigins: ['https://media.vibedev.studio/a'] } }, /rtc\.mediaOrigins must hold origins/u],
+    ['an account origin among the media origins', { ...TEST, rtc: { ...RTC, mediaOrigins: ['https://vibedev.studio'] } }, /rtc\.mediaOrigins must not include/u],
+    ['an SFU over plain WebSocket', { ...TEST, rtc: { ...RTC, sfuUrl: 'ws://matrix-test.vibedev.studio/livekit/sfu' } }, /rtc\.sfuUrl must be a WSS URL/u],
+    ['an SFU with credentials', { ...TEST, rtc: { ...RTC, sfuUrl: 'wss://user:pw@matrix-test.vibedev.studio/livekit/sfu' } }, /rtc\.sfuUrl must be a WSS URL in canonical form/u],
   ])('refuses %s', (_name, value, message) => {
     expect(() => parseMessagesDeployment(value)).toThrow(message)
   })

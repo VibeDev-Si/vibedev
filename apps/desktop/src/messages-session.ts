@@ -11,9 +11,12 @@ import type { MessagesDeployment } from './messages-deployment.ts'
 import { messagesUserAgent } from './messages-attention.ts'
 import { messagesEmbedExplanation, MessagesEmbedExplanations } from './messages-embeds.ts'
 import {
+  isMessagesCallPage,
+  isMessagesCallSfuRequest,
   isMessagesChatDocument,
   isMessagesOpaqueDownload,
   MESSAGES_EMBED_SCHEME,
+  messagesCallRequestAllowed,
   messagesDownloadAllowed,
   messagesCredentialUse,
   messagesMatrixUserId,
@@ -184,6 +187,18 @@ export async function clearMessagesPartition(
 }
 
 /**
+ * @param frame - a request's or permission's frame.
+ * @returns its URL, or undefined without a frame or for one Electron has disposed of.
+ */
+function frameUrl(frame: WebFrameMain | null | undefined): string | undefined {
+  try {
+    return frame?.url
+  } catch (_error) {
+    return undefined
+  }
+}
+
+/**
  * Install every handler of one partition.
  * @param partition - the partition's session; configured once per process.
  * @param subject - VibeDev user id the partition belongs to.
@@ -199,6 +214,13 @@ export function configureMessagesSession(
   const chatFrame = (contents: WebContents | null, url: string, mainFrame: boolean): contents is WebContents => contents !== null
     && !contents.isDestroyed() && mainFrame && guests.approved(contents) && isMessagesChatDocument(deployment, url)
     && isMessagesChatDocument(deployment, contents.getURL())
+  // The Element Call page (MESSAGES_CALL_PATH): a frame of the chat that is the call page by origin and path, never merely
+  // by origin, in a current guest whose main frame still shows the Element document. Without a URL it is no call page.
+  const callFrame = (contents: WebContents | null, url: string | undefined, mainFrame: boolean): boolean =>
+    contents !== null && !contents.isDestroyed() && !mainFrame && url !== undefined && guests.approved(contents)
+    && isMessagesCallPage(deployment, url) && isMessagesChatDocument(deployment, contents.getURL())
+  const liveGuest = (contents: WebContents): boolean => !contents.isDestroyed() && guests.approved(contents)
+    && isMessagesChatDocument(deployment, contents.getURL())
 
   // The chat site tells this desktop, which shows its notifications, from earlier ones (messages-attention.ts).
   partition.setUserAgent(messagesUserAgent(partition.getUserAgent()))
@@ -209,6 +231,8 @@ export function configureMessagesSession(
   partition.webRequest.onBeforeRequest((details, proceed) => {
     const kind = details.resourceType === 'mainFrame' || details.resourceType === 'subFrame' ? details.resourceType : 'other'
     if (messagesRequestAllowed(deployment, details.url, kind, host.embeds())) { proceed({ cancel: false }); return }
+    // LiveKit: the JWT service and the SFU's WebSocket, for the Element Call page only.
+    if (kind === 'other' && messagesCallRequestAllowed(deployment, details.url, frameUrl(details.frame))) { proceed({ cancel: false }); return }
     // A frame that asks for another site shows the shell's explanation, with a link to open the site in the browser.
     const web = /^https?:/iu.test(details.url)
     proceed(kind === 'subFrame' && web ? { redirectURL: explanations.register(details.url) } : { cancel: true })
@@ -224,6 +248,9 @@ export function configureMessagesSession(
   // Only the latest token is remembered, by digest; a match or mismatch is final for it, other answers are asked again.
   let verification: { readonly digest: string; readonly result: Promise<MessagesWhoami> } | undefined
   partition.webRequest.onBeforeSendHeaders((details, proceed) => {
+    // The call page's requests to the LiveKit SFU carry LiveKit's token in their query and no Matrix credential.
+    if (header(details.requestHeaders, 'authorization') === undefined
+      && isMessagesCallSfuRequest(deployment, details.url, frameUrl(details.frame))) { proceed({}); return }
     // The integrations site and trusted embeds never receive the Matrix access token, and the integrations site, which
     // shares the account sites' domain, receives no cookie set for a parent domain (an account page's
     // `Domain=vibedev.studio`); its own cookies, host-only or for its own host, stay.
@@ -330,7 +357,13 @@ export function configureMessagesSession(
     // Element's copy buttons write through navigator.clipboard.writeText, which asks for this permission; the Element
     // document of a current guest may write the clipboard, and reading it stays refused like every other permission.
     if (permission === 'clipboard-sanitized-write') {
-      respond(chatFrame(contents, details.requestingUrl, details.isMainFrame))
+      respond(chatFrame(contents, details.requestingUrl, details.isMainFrame)
+        || callFrame(contents, details.requestingUrl, details.isMainFrame))
+      return
+    }
+    // Element Call picks the speaker and keeps the screen awake during a call.
+    if (permission === 'speaker-selection' || permission === 'screen-wake-lock') {
+      respond(callFrame(contents, details.requestingUrl, details.isMainFrame))
       return
     }
     // System notifications: the Element document asks once, and Electron asks again for every notification it shows;
@@ -339,7 +372,10 @@ export function configureMessagesSession(
       respond(chatFrame(contents, details.requestingUrl, details.isMainFrame))
       return
     }
-    if ((permission !== 'media' && permission !== 'display-capture') || !chatFrame(contents, details.requestingUrl, details.isMainFrame)) {
+    // Microphone, camera and screen: the Element document (calls of older Element configurations) and the Element Call
+    // page, which runs every call when Element uses Element Call exclusively. No other frame gets a device.
+    const call = callFrame(contents, details.requestingUrl, details.isMainFrame)
+    if ((permission !== 'media' && permission !== 'display-capture') || !(call || chatFrame(contents, details.requestingUrl, details.isMainFrame))) {
       respond(false)
       return
     }
@@ -364,7 +400,8 @@ export function configureMessagesSession(
     if (media === undefined) { respond(false); return }
     const audio = media.includes('audio')
     const video = media.includes('video')
-    const key = `${String(audio)}/${String(video)}`
+    const key = `${call ? 'call' : 'chat'}/${String(audio)}/${String(video)}`
+    const requester = call ? new URL(details.requestingUrl).host : site
     let grants = deviceGrants.get(contents)
     if (grants === undefined) { grants = new Map(); deviceGrants.set(contents, grants) }
     let decision = grants.get(key)
@@ -375,7 +412,7 @@ export function configureMessagesSession(
         title: messages.messagesTitle,
         message: audio && video ? messages.messagesMediaMicrophoneCamera
           : audio ? messages.messagesMediaMicrophone : messages.messagesMediaCamera,
-        detail: formatDesktopMessage(messages.messagesMediaDetail, { site }),
+        detail: formatDesktopMessage(messages.messagesMediaDetail, { site: requester }),
         buttons: [messages.messagesAllow, messages.messagesCancel],
         cancelId: 1,
       }).then(response => response === 0, (error: unknown) => {
@@ -390,23 +427,33 @@ export function configureMessagesSession(
     }
     void decision.then(async allowed => allowed && (host.platform !== 'darwin'
       || ((!audio || await host.systemAccess('microphone')) && (!video || await host.systemAccess('camera')))))
-      .then((granted) => { respond(granted && chatFrame(contents, contents.getURL(), true)) }, (error: unknown) => {
+      .then((granted) => {
+        respond(granted && (call ? liveGuest(contents) : chatFrame(contents, contents.getURL(), true)))
+      }, (error: unknown) => {
         console.error('desktop messages: media permission failed', error)
         respond(false)
       })
   })
   // A check answers what a request would be granted, so a permission query agrees with the request handler above.
   partition.setPermissionCheckHandler((contents, permission, requestingOrigin, details) =>
-    (permission === 'media' || permission === 'clipboard-sanitized-write' || permission === 'notifications')
+    ((permission === 'media' || permission === 'clipboard-sanitized-write' || permission === 'notifications')
       && chatFrame(contents, requestingOrigin, details.isMainFrame))
+    || (['media', 'speaker-selection', 'screen-wake-lock', 'clipboard-sanitized-write'].includes(permission)
+      && callFrame(contents, details.requestingUrl, details.isMainFrame)))
   partition.setDevicePermissionHandler(() => false)
 
   partition.setDisplayMediaRequestHandler((request, respond) => {
     const frame = request.frame
     const contents = frame === null ? undefined : host.contentsOf(frame)
     if (screenGrant !== undefined && screenGrant.contents.id === contents?.id) screenGrant.reached = true
-    const current = (): boolean => contents !== undefined && frame !== null && !frame.detached && frame.parent === null
-      && chatFrame(contents, contents.getURL(), true) && isMessagesChatDocument(deployment, request.securityOrigin)
+    const current = (): boolean => {
+      if (contents === undefined || frame === null || frame.detached) return false
+      if (frame.parent === null) {
+        return chatFrame(contents, contents.getURL(), true) && isMessagesChatDocument(deployment, request.securityOrigin)
+      }
+      const url = frameUrl(frame)
+      return callFrame(contents, url, false) && url !== undefined && new URL(url).origin === request.securityOrigin
+    }
     if (!request.videoRequested || !request.userGesture || picking || !current()) { respond({}); return }
     picking = true
     void pickSource(current).then((source) => {

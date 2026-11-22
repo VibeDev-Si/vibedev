@@ -3,6 +3,8 @@ import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 import { parseMessagesDeployment } from '../src/messages-deployment.ts'
 import {
+  isMessagesCallPage,
+  isMessagesCallSfuRequest,
   isMessagesChatDocument,
   isMessagesChatRoute,
   isMessagesLeaseDocument,
@@ -11,6 +13,7 @@ import {
   messagesConsentCallback,
   messagesConsentHandle,
   messagesCredentialUse,
+  messagesCallRequestAllowed,
   messagesDownloadAllowed,
   messagesExternalUrl,
   messagesMatrixUserId,
@@ -128,6 +131,50 @@ describe('requests', () => {
     expect(messagesRequestAllowed(deployment, 'vibedev-embed://blocked/?url=x', 'subFrame')).toBe(true)
     expect(messagesRequestAllowed(deployment, 'vibedev-embed://blocked/?url=x', 'mainFrame')).toBe(false)
     expect(messagesRequestAllowed(deployment, 'vibedev-embed://blocked/?url=x', 'other')).toBe(false)
+  })
+
+  it('knows the Element Call page by origin and path, and lets only it reach LiveKit', () => {
+    const calls = parseMessagesDeployment({ ...deployment, rtc: { jwtServiceUrl: `${MATRIX}/livekit/jwt`,
+      sfuUrl: `wss://${new URL(MATRIX).host}/livekit/sfu`, mediaOrigins: ['https://media.example.org'] } })
+    const page = `${CHAT}/widgets/element-call/#?userId=@a:example.org&roomId=!r:example.org`
+    expect(isMessagesCallPage(calls, page)).toBe(true)
+    expect(isMessagesCallPage(calls, `${CHAT}/widgets/element-call/assets/index.js`)).toBe(true)
+    expect(isMessagesCallPage(calls, `${CHAT}/widgets/element-call/?widgetId=w&parentUrl=x#?roomId=!r:example.org`)).toBe(true)
+    for (const other of [`${CHAT}/`, `${CHAT}/widgets/element-call-other/`, `${CHAT}/usercontent/`, 'https://other.example.org/widgets/element-call/']) {
+      expect(isMessagesCallPage(calls, other), other).toBe(false)
+    }
+    expect(isMessagesCallPage(deployment, page)).toBe(false)
+    // LiveKit: the JWT service, the SFU's WebSocket and its HTTPS checks, from the call page only.
+    const sfu = `wss://${new URL(MATRIX).host}/livekit/sfu`
+    // LiveKit's client signals on {sfuUrl}/rtc/v1 and checks …/rtc/v1/validate or …/rtc/validate when that fails.
+    for (const url of [`${MATRIX}/livekit/jwt/sfu/get`, `${MATRIX}/livekit/jwt`, `${sfu}/rtc?access_token=x`, `${sfu}/rtc/v1?access_token=x`,
+      `${MATRIX}/livekit/sfu/rtc/validate?access_token=x`, `${MATRIX}/livekit/sfu/rtc/v1/validate?access_token=x`,
+      'https://media.example.org/avatar.png']) {
+      expect(messagesCallRequestAllowed(calls, url, page), url).toBe(true)
+      expect(messagesCallRequestAllowed(calls, url, `${CHAT}/`), url).toBe(false)
+      expect(messagesCallRequestAllowed(calls, url, 'https://player.example.com/'), url).toBe(false)
+      expect(messagesCallRequestAllowed(calls, url, undefined), url).toBe(false)
+      expect(messagesCallRequestAllowed(deployment, url, page), url).toBe(false)
+    }
+    for (const url of ['wss://other.example.org/socket', `wss://${new URL(MATRIX).host}/`, `wss://${new URL(MATRIX).host}/livekit/sfux`,
+      `ws://${new URL(MATRIX).host}/livekit/sfu/rtc`, 'http://media.example.org/avatar.png']) {
+      expect(messagesCallRequestAllowed(calls, url, page), url).toBe(false)
+    }
+    // LiveKit's own query token on the SFU's requests from the call page is not the Matrix access token.
+    expect(isMessagesCallSfuRequest(calls, `${MATRIX}/livekit/sfu/rtc/validate?access_token=x`, page)).toBe(true)
+    expect(isMessagesCallSfuRequest(calls, `${sfu}/rtc?access_token=x`, page)).toBe(true)
+    expect(isMessagesCallSfuRequest(calls, `${MATRIX}/livekit/sfu/rtc/validate?access_token=x`, `${CHAT}/`)).toBe(false)
+    expect(isMessagesCallSfuRequest(calls, `${MATRIX}/livekit/jwt/sfu/get`, page)).toBe(false)
+    expect(isMessagesCallSfuRequest(calls, `${MATRIX}/_matrix/client/v3/sync?access_token=x`, page)).toBe(false)
+    // Every other WebSocket stays refused, also on the chat and homeserver origins.
+    expect(messagesRequestAllowed(calls, `${sfu}/rtc`, 'other')).toBe(false)
+    // The JWT service, LiveKit's checks and avatars on the homeserver origin pass by the homeserver rule anyway.
+    expect(messagesRequestAllowed(calls, `${MATRIX}/livekit/jwt/sfu/get`, 'other')).toBe(true)
+    expect(messagesRequestAllowed(calls, `${MATRIX}/_matrix/client/v1/media/thumbnail/example.org/a`, 'other')).toBe(true)
+    expect(messagesRequestAllowed(calls, `wss://${new URL(CHAT).host}/`, 'other')).toBe(false)
+    // The call page is a frame of the chat origin, never the chat's main document.
+    expect(messagesRequestAllowed(calls, page, 'subFrame')).toBe(true)
+    expect(messagesNavigationAllowed(calls, page, { kind: 'redirect' })).toBe(false)
   })
 
   it('verifies tokens sent to the homeserver and the support endpoint and always lets logout through', () => {

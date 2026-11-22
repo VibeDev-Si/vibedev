@@ -23,8 +23,10 @@ const deployment = parseMessagesDeployment({
   matrixUserIdTemplate: '@example_{sub}:example.org',
   supportPath: '/api/support/room',
   integrationsOrigin: 'https://integrations.example.org',
+  rtc: { jwtServiceUrl: 'https://matrix.example.org/livekit/jwt', sfuUrl: 'wss://matrix.example.org/livekit/sfu' },
 })
 const CHAT = 'https://chat.example.org'
+const CALL = `${CHAT}/widgets/element-call/#?userId=@example_8451:example.org&roomId=!r:example.org`
 const MATRIX = 'https://matrix.example.org'
 const TOKEN = 'Bearer syt_example_token'
 
@@ -107,7 +109,19 @@ function fixture(options: FixtureOptions = {}) {
   })
   const permission = (target: WebContents, name: Parameters<PermissionRequest>[1], details: Parameters<PermissionRequest>[3]) =>
     new Promise<boolean>((resolve) => { request(target, name, resolve, details) })
-  return { partition, guests, host, add, send, answer, permission, beforeRequest, check, display, download, approved, explanation }
+  /** @param url - a request. @param resourceType - its kind. @param from - URL of the frame that sends it. */
+  const answerFrom = (url: string, resourceType: string, from: string) => new Promise<Electron.CallbackResponse>((resolve) => {
+    beforeRequest({ url, resourceType, frame: { url: from } } as unknown as Electron.OnBeforeRequestListenerDetails, resolve)
+  })
+  /** @param guest - a guest added with add(). @param url - URL of a subframe of its main frame. @returns the subframe. */
+  const subframe = (guest: WebContents, url: string) => {
+    const parent = [...frames].find(([, owner]) => owner === guest)![0]
+    const frame = { detached: false, parent, url } as Partial<WebFrameMain> as WebFrameMain
+    frames.set(frame, guest)
+    return frame
+  }
+  return { partition, guests, host, add, send, answer, answerFrom, subframe, permission, beforeRequest, check, display, download, approved,
+    explanation }
 }
 
 describe('partition setup', () => {
@@ -328,6 +342,97 @@ describe('media permissions', () => {
     expect(f.check(guest, 'media', 'https://account.example.org', { isMainFrame: true })).toBe(false)
     expect(f.check(guest, 'geolocation', CHAT, { isMainFrame: true })).toBe(false)
     expect(f.check(null, 'media', CHAT, { isMainFrame: true })).toBe(false)
+  })
+})
+
+describe('Element Call', () => {
+  const media = (mediaTypes: Array<'audio' | 'video'>, requestingUrl = CALL) => ({ isMainFrame: false, requestingUrl, mediaTypes })
+
+  it('asks once for the call page\'s microphone and camera, as for the Element document', async () => {
+    const f = fixture({ answers: [0] })
+    const { guest } = f.add(1)
+    await expect(f.permission(guest, 'media', media(['audio', 'video']))).resolves.toBe(true)
+    await expect(f.permission(guest, 'media', media(['audio', 'video']))).resolves.toBe(true)
+    expect(f.host.ask).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ message: 'Allow Messages to use your microphone and camera?',
+      detail: 'Requested by chat.example.org.' }))
+    expect(f.check(guest, 'media', CHAT, { isMainFrame: false, requestingUrl: CALL })).toBe(true)
+  })
+
+  it('gives no other frame a device, not the chat\'s other frames, the integrations site, trusted embeds or widgets', async () => {
+    const f = fixture({ answers: [0, 0, 0, 0], embeds: ['https://player.example.com'] })
+    const { guest } = f.add(1)
+    for (const url of [`${CHAT}/usercontent/`, `${CHAT}/widgets/element-call-other/`, 'https://integrations.example.org/',
+      'https://player.example.com/', 'https://matrix.example.org/hookshot/widgetapi/', 'https://other.example.org/widgets/element-call/']) {
+      await expect(f.permission(guest, 'media', media(['audio'], url)), url).resolves.toBe(false)
+      await expect(f.permission(guest, 'media', { isMainFrame: false, requestingUrl: url, mediaTypes: [] }), url).resolves.toBe(false)
+      expect(f.check(guest, 'media', new URL(url).origin, { isMainFrame: false, requestingUrl: url }), url).toBe(false)
+    }
+    // Speaker selection, the screen wake lock and clipboard writes are the call page's alone; no notifications.
+    for (const name of ['speaker-selection', 'screen-wake-lock', 'clipboard-sanitized-write'] as const) {
+      await expect(f.permission(guest, name, { isMainFrame: false, requestingUrl: `${CHAT}/usercontent/` }), name).resolves.toBe(false)
+      await expect(f.permission(guest, name, { isMainFrame: false, requestingUrl: 'https://player.example.com/' }), name).resolves.toBe(false)
+    }
+    await expect(f.permission(guest, 'speaker-selection', { isMainFrame: true, requestingUrl: `${CHAT}/` })).resolves.toBe(false)
+    await expect(f.permission(guest, 'notifications', { isMainFrame: false, requestingUrl: CALL })).resolves.toBe(false)
+    await expect(f.permission(guest, 'media', { ...media(['audio']), isMainFrame: true })).resolves.toBe(false)
+    // Another guest, or a guest whose main frame left the Element document, gets nothing either.
+    await expect(f.permission(contents(2).guest, 'media', media(['audio']))).resolves.toBe(false)
+    const moved = f.add(3, 'https://account.example.org/login')
+    await expect(f.permission(moved.guest, 'media', media(['audio']))).resolves.toBe(false)
+    expect(f.host.ask).not.toHaveBeenCalled()
+  })
+
+  it('gives the call page speaker selection, a screen wake lock and clipboard writes', async () => {
+    const f = fixture()
+    const { guest } = f.add(1)
+    for (const name of ['speaker-selection', 'screen-wake-lock', 'clipboard-sanitized-write'] as const) {
+      await expect(f.permission(guest, name, { isMainFrame: false, requestingUrl: CALL }), name).resolves.toBe(true)
+      expect(f.check(guest, name, CHAT, { isMainFrame: false, requestingUrl: CALL }), name).toBe(true)
+    }
+    // Without the page's URL nothing is known to be the call page.
+    expect(f.check(guest, 'media', CHAT, { isMainFrame: false })).toBe(false)
+    expect(f.host.ask).not.toHaveBeenCalled()
+  })
+
+  it('lets only the call page reach the LiveKit services, and refuses every other WebSocket', async () => {
+    const f = fixture()
+    expect(await f.answerFrom('wss://matrix.example.org/livekit/sfu/rtc?access_token=x', 'webSocket', CALL)).toEqual({ cancel: false })
+    expect(await f.answerFrom('wss://matrix.example.org/livekit/sfu/rtc/v1?access_token=x', 'webSocket', CALL)).toEqual({ cancel: false })
+    expect(await f.answerFrom('https://matrix.example.org/livekit/jwt/sfu/get', 'xhr', CALL)).toEqual({ cancel: false })
+    expect(await f.answerFrom('https://matrix.example.org/livekit/sfu/rtc/validate', 'xhr', CALL)).toEqual({ cancel: false })
+    expect(await f.answerFrom('wss://matrix.example.org/livekit/sfu/rtc', 'webSocket', `${CHAT}/`)).toEqual({ cancel: true })
+    expect(await f.answerFrom('wss://matrix.example.org/livekit/sfu/rtc', 'webSocket', 'https://player.example.com/')).toEqual({ cancel: true })
+    expect(await f.answerFrom('wss://matrix.example.org/other', 'webSocket', CALL)).toEqual({ cancel: true })
+    expect(await f.answerFrom('wss://other.example.org/socket', 'webSocket', CALL)).toEqual({ cancel: true })
+    expect(await f.answer('wss://matrix.example.org/livekit/sfu/rtc', 'webSocket')).toEqual({ cancel: true })
+    expect(await f.answer(CALL, 'subFrame')).toEqual({ cancel: false })
+    // LiveKit's /rtc/validate carries LiveKit's token in its query; only the call page may send it, and a Matrix token in
+    // a query stays refused everywhere.
+    const validate = 'https://matrix.example.org/livekit/sfu/rtc/validate?access_token=lk'
+    const { guest } = f.add(1)
+    await expect(f.send({ url: validate, webContents: guest, frame: { url: CALL } as unknown as WebFrameMain })).resolves.toEqual({})
+    await expect(f.send({ url: validate, webContents: guest, frame: { url: `${CHAT}/` } as unknown as WebFrameMain })).resolves.toEqual({ cancel: true })
+    await expect(f.send({ url: `${MATRIX}/_matrix/client/v3/sync?access_token=x`, webContents: guest,
+      frame: { url: CALL } as unknown as WebFrameMain })).resolves.toEqual({ cancel: true })
+    await expect(f.send({ url: validate, webContents: guest, frame: { url: CALL } as unknown as WebFrameMain,
+      requestHeaders: { Authorization: TOKEN } })).resolves.toEqual({ cancel: true })
+  })
+
+  it('shares a screen chosen in the picker with the call page, without system audio', async () => {
+    const f = fixture({ answers: [0] })
+    const { guest } = f.add(1)
+    const frame = f.subframe(guest, CALL)
+    const picked = Promise.withResolvers<unknown>()
+    const respond = vi.fn((granted: boolean) => {
+      if (granted) f.display({ frame, securityOrigin: CHAT, videoRequested: true, audioRequested: true, userGesture: true }, picked.resolve)
+    })
+    f.partition.setPermissionRequestHandler.mock.calls[0]![0]!(guest, 'media', respond, { isMainFrame: false, requestingUrl: CALL, mediaTypes: [] })
+    expect(respond).toHaveBeenCalledExactlyOnceWith(true)
+    await expect(picked.promise).resolves.toEqual({ video: { id: 'screen:0:0', name: 'Entire screen' } })
+    // Another frame of the chat gets no picker.
+    const other = f.subframe(guest, `${CHAT}/usercontent/`)
+    await expect(new Promise((resolve) => { f.display({ frame: other, securityOrigin: CHAT, videoRequested: true, audioRequested: false,
+      userGesture: true }, resolve) })).resolves.toEqual({})
   })
 })
 
