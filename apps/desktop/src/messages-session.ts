@@ -272,8 +272,10 @@ export function configureMessagesSession(
 
   // The chat site tells this desktop, which shows its notifications, from earlier ones (messages-attention.ts).
   partition.setUserAgent(messagesUserAgent(partition.getUserAgent()))
-  // Main frames only: without nodeIntegrationInSubFrames, Electron runs a session's frame preloads in no subframe.
-  partition.registerPreloadScript({ type: 'frame', filePath: host.guestPreload })
+  // Main frames only: without nodeIntegrationInSubFrames, Electron runs a session's frame preloads in no subframe. And only
+  // documents of the chat site (match patterns, Electron 44.10 and later): not the blank lease page, the homeserver's
+  // sign-in pages or an account page. matchOriginAsFallback stays off, so about:blank is matched by its own URL.
+  partition.registerPreloadScript({ type: 'frame', filePath: host.guestPreload, matches: [`${chat}/*`] })
 
   const explanations = new MessagesEmbedExplanations()
   partition.webRequest.onBeforeRequest((details, proceed) => {
@@ -566,7 +568,8 @@ export function configureMessagesSession(
     void decision.then(async allowed => allowed && (host.platform !== 'darwin'
       || ((!audio || await host.systemAccess('microphone')) && (!video || await host.systemAccess('camera')))))
       .then((granted) => {
-        respond(granted && chatFrame(contents, contents.getURL(), true))
+        // A guest destroyed while the question was open has no URL to read: it gets no.
+        respond(granted && !contents.isDestroyed() && chatFrame(contents, contents.getURL(), true))
       }, (error: unknown) => {
         console.error('desktop messages: media permission failed', error)
         respond(false)
@@ -585,7 +588,7 @@ export function configureMessagesSession(
     const contents = frame === null ? undefined : host.contentsOf(frame)
     if (screenGrant !== undefined && screenGrant.contents.id === contents?.id) screenGrant.reached = true
     const current = (): boolean => {
-      if (contents === undefined || frame === null || frame.detached) return false
+      if (contents === undefined || contents.isDestroyed() || frame === null || frame.detached) return false
       if (frame.parent === null) {
         return chatFrame(contents, contents.getURL(), true) && isMessagesChatDocument(deployment, request.securityOrigin)
       }

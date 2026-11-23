@@ -44,11 +44,13 @@ function contents(id: number, url = `${CHAT}/#/home`) {
   // The main frame and its direct child frames, as WebFrameMain reports them; frame tree node ids are unique.
   const frame = withSubtree(({ detached: false, parent: null, url, origin: new URL(url).origin, frameTreeNodeId: id * 1000,
     frames: [] as WebFrameMain[] }) as Partial<WebFrameMain> as WebFrameMain)
-  // `crashed` stands for what isCrashed() reports; Electron updates it only after the renderer's end is noticed.
-  const state = { crashed: false }
+  // `crashed` stands for what isCrashed() reports; Electron updates it only after the renderer's end is noticed. A
+  // destroyed guest throws on getURL(), as Electron's does.
+  const state = { crashed: false, destroyed: false }
   const crash = vi.fn()
   const close = vi.fn()
-  const guest = { id, isDestroyed: () => false, getURL: () => url, forcefullyCrashRenderer: crash,
+  const guest = { id, isDestroyed: () => state.destroyed,
+    getURL: () => { if (state.destroyed) throw new Error('Object has been destroyed'); return url }, forcefullyCrashRenderer: crash,
     isCrashed: () => state.crashed, close, mainFrame: frame } as Partial<WebContents> as WebContents
   return { id, frame, guest, crash, close, state }
 }
@@ -72,7 +74,7 @@ function fixture(options: FixtureOptions = {}) {
     setDisplayMediaRequestHandler: vi.fn<Session['setDisplayMediaRequestHandler']>(),
     on: vi.fn<MessagesPartitionSession['on']>(),
     protocol: { handle: vi.fn<MessagesPartitionSession['protocol']['handle']>() },
-    getUserAgent: vi.fn(() => 'Mozilla/5.0 app-desktop/0.2.3 Electron/44.7.0'),
+    getUserAgent: vi.fn(() => 'Mozilla/5.0 app-desktop/0.2.3 Electron/44.11.5'),
     setUserAgent: vi.fn<Session['setUserAgent']>(),
     registerPreloadScript: vi.fn<Session['registerPreloadScript']>(() => 'preload-1'),
     cookies: { get: vi.fn(async (_filter: Electron.CookiesGetFilter): Promise<Electron.Cookie[]> => []) },
@@ -148,10 +150,12 @@ function fixture(options: FixtureOptions = {}) {
 }
 
 describe('partition setup', () => {
-  it('marks the user agent and registers the guest preload for main frames', () => {
+  it('marks the user agent and registers the guest preload for the chat site\'s main frames only', () => {
     const f = fixture()
-    expect(f.partition.setUserAgent).toHaveBeenCalledExactlyOnceWith('Mozilla/5.0 app-desktop/0.2.3 Electron/44.7.0 VibeDevMessages/1')
-    expect(f.partition.registerPreloadScript).toHaveBeenCalledExactlyOnceWith({ type: 'frame', filePath: 'C:/app/lib/preload-messages-guest.cjs' })
+    expect(f.partition.setUserAgent).toHaveBeenCalledExactlyOnceWith('Mozilla/5.0 app-desktop/0.2.3 Electron/44.11.5 VibeDevMessages/1')
+    // Not the blank lease page, the homeserver's sign-in pages or an account page (matchOriginAsFallback stays off).
+    expect(f.partition.registerPreloadScript).toHaveBeenCalledExactlyOnceWith({ type: 'frame', filePath: 'C:/app/lib/preload-messages-guest.cjs',
+      matches: ['https://chat.example.org/*'] })
   })
 })
 
@@ -168,6 +172,43 @@ describe('requests', () => {
       expect(cancel('https://tracker.example.net/', 'mainFrame')).resolves.toBe(true),
       expect(cancel(`${CHAT}/usercontent/`, 'subFrame')).resolves.toBe(false),
     ])
+  })
+
+  it('cancels a worker\'s frameless requests for the explanation scheme, files and other origins, and admits same-origin blobs', async () => {
+    const f = fixture()
+    // A worker's requests reach the request filter without a frame; they get no exemption for it.
+    const worker = (url: string) => new Promise<Electron.CallbackResponse>((resolve) => {
+      f.beforeRequest({ url, resourceType: 'other', frame: null } as unknown as Electron.OnBeforeRequestListenerDetails, resolve)
+    })
+    for (const url of ['vibedev-embed://blocked/1', 'file:///C:/Windows/win.ini', 'blob:https://evil.example/5d0c3b9e-1f9a-4e9b-8a7c-0e6f1b2c3d4e',
+      'https://matrix.example.org/livekit/jwt/sfu/get', 'wss://matrix.example.org/livekit/sfu/rtc/v1', 'http://127.0.0.1:3080/api/session']) {
+      expect(await worker(url), url).toEqual({ cancel: true })
+    }
+    expect(await worker(`blob:${CHAT}/5d0c3b9e-1f9a-4e9b-8a7c-0e6f1b2c3d4e`)).toEqual({ cancel: false })
+  })
+
+  it('never adds the desktop Host\'s session cookie, which belongs to the application window, and cancels the Host itself', async () => {
+    const f = fixture()
+    const { guest } = f.add(1)
+    const call = await f.subframe(guest, CALL)
+    // Host authentication v5: the shell sends dsh-desktop-session only from the default session's own handlers.
+    const answers = await Promise.all([
+      f.send({ url: `${CHAT}/config.json`, webContents: guest }),
+      f.send({ url: `${MATRIX}/_matrix/client/versions`, webContents: guest }),
+      f.send({ url: 'https://integrations.example.org/api', webContents: guest, requestHeaders: { Cookie: 'im=1' } }),
+      f.send({ url: 'https://account.example.org/chat-consent', webContents: guest }),
+      f.send({ url: 'https://matrix.example.org/livekit/sfu/rtc/validate?access_token=lk', webContents: guest, frame: call }),
+      f.send({ url: 'http://127.0.0.1:3080/api/session', webContents: guest }),
+    ])
+    for (const answer of answers) expect(JSON.stringify(answer)).not.toContain('dsh-desktop-session')
+    for (const [url, type] of [['http://127.0.0.1:3080/', 'mainFrame'], ['http://127.0.0.1:3080/', 'subFrame'],
+      ['ws://127.0.0.1:3080/api/remote.mux', 'webSocket'], ['http://127.0.0.1:3080/api/session', 'xhr']] as const) {
+      const answer = await f.answer(url, type)
+      expect(answer, `${type} ${url}`).not.toEqual({ cancel: false })
+      expect(answer, `${type} ${url}`).not.toHaveProperty('requestHeaders')
+    }
+    // The partition only reads its cookie jar, for the integrations site; it has no way to write one.
+    expect(Object.keys(f.partition.cookies)).toEqual(['get'])
   })
 
   it('shows the explanation page in a frame that asks for another site, an account page included', async () => {
@@ -285,6 +326,35 @@ describe('media permissions', () => {
     await expect(f.permission(guest, 'media', media(['audio', 'video']))).resolves.toBe(false)
     await expect(f.permission(guest, 'media', media(['audio', 'video']))).resolves.toBe(true)
     expect(f.host.ask).toHaveBeenCalledTimes(3)
+  })
+
+  it('answers no to a guest destroyed while its question was open, and refuses at once what a destroyed guest asks', async () => {
+    const f = fixture()
+    const chat = f.add(1)
+    const question = Promise.withResolvers<number>()
+    f.host.ask.mockImplementationOnce(async () => await question.promise)
+    const asked = f.permission(chat.guest, 'media', { isMainFrame: true, requestingUrl: `${CHAT}/#/room/x`, mediaTypes: ['audio'] })
+    await vi.waitFor(() => { expect(f.host.ask).toHaveBeenCalledOnce() })
+    chat.state.destroyed = true
+    question.resolve(0)
+    await expect(asked).resolves.toBe(false)
+    // The call page alike.
+    const g = fixture()
+    const other = g.add(2)
+    await g.subframe(other.guest, CALL)
+    const callQuestion = Promise.withResolvers<number>()
+    g.host.ask.mockImplementationOnce(async () => await callQuestion.promise)
+    const callAsked = g.permission(other.guest, 'media', { isMainFrame: false, requestingUrl: CALL, mediaTypes: ['video'] })
+    await vi.waitFor(() => { expect(g.host.ask).toHaveBeenCalledOnce() })
+    other.state.destroyed = true
+    callQuestion.resolve(0)
+    await expect(callAsked).resolves.toBe(false)
+    // A pointer lock or any other request of a destroyed guest is refused without a question.
+    for (const name of ['pointerLock', 'media', 'notifications', 'speaker-selection'] as const) {
+      await expect(g.permission(other.guest, name, { isMainFrame: name !== 'speaker-selection', requestingUrl: `${CHAT}/`, mediaTypes: ['audio'] }), name)
+        .resolves.toBe(false)
+    }
+    expect(g.host.ask).toHaveBeenCalledOnce()
   })
 
   it('refuses other permissions, frames, documents and guests without asking', async () => {
@@ -881,6 +951,19 @@ describe('downloads and partition data', () => {
       .resolves.toEqual({ requestHeaders: { Cookie: 'im=1' } })
     // Other sites keep their cookies untouched.
     await expect(f.send({ url: `${CHAT}/config.json`, webContents: guest, requestHeaders: { Cookie: 'account=a1' } })).resolves.toEqual({})
+  })
+
+  it('removes parent-domain cookies on every leg of a redirect within the integrations site', async () => {
+    const f = fixture()
+    const { guest } = f.add(1)
+    f.partition.cookies.get.mockResolvedValue([{ name: 'account', value: 'a1', domain: '.example.org', hostOnly: false },
+      { name: 'im', value: '1', domain: 'integrations.example.org', hostOnly: true }] as Electron.Cookie[])
+    // The network stack computes the Cookie header again for every leg and the listener answers each one on its own,
+    // so no leg keeps a parent-domain cookie, whatever Electron does with a header removed on an earlier leg.
+    for (const leg of ['https://integrations.example.org/start', 'https://integrations.example.org/next', 'https://integrations.example.org/landing']) {
+      await expect(f.send({ url: leg, webContents: guest, requestHeaders: { Cookie: 'account=a1; im=1' } }), leg)
+        .resolves.toEqual({ requestHeaders: { Cookie: 'im=1' } })
+    }
   })
 
   it('reads whoami answers without trusting anything but a user id', async () => {

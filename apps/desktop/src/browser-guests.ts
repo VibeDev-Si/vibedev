@@ -47,6 +47,9 @@ function initiatorUrl(initiator: Electron.WebFrameMain | null | undefined, guest
 }
 
 /** Owns workspace storage partitions independently from individual tab guests. */
+/** Window dispositions a feature-owned guest's policy is asked to open: a new tab, in front or behind, or a new window. */
+const FEATURE_OPEN_DISPOSITIONS: ReadonlySet<string> = new Set(['foreground-tab', 'background-tab', 'new-window'])
+
 export class DesktopBrowserGuests {
   private readonly partitions = new Map<string, string>()
   private readonly leases = new Map<DesktopBrowserLeaseId, GuestLease>()
@@ -188,10 +191,14 @@ export class DesktopBrowserGuests {
         const lease = attachedLease === undefined ? undefined : this.leases.get(attachedLease)
         return lease?.guest === guest && attachedPolicy.navigate(guest, url, source)
       }
-      guest.setWindowOpenHandler(({ url, postBody }) => {
+      guest.setWindowOpenHandler(({ url, postBody, disposition }) => {
         const lease = attachedLease === undefined ? undefined : this.leases.get(attachedLease)
         if (attachedPolicy !== undefined) {
-          if (lease?.guest === guest && postBody === undefined) attachedPolicy.open(guest, url)
+          // VibeDev: only a request for a new tab or a new window goes to the feature's policy. Electron reports every
+          // disposition other than the current tab here, save-to-disk and other included; those open nothing.
+          if (lease?.guest === guest && postBody === undefined && FEATURE_OPEN_DISPOSITIONS.has(disposition)) {
+            attachedPolicy.open(guest, url)
+          }
           return { action: 'deny' }
         }
         if (attachedLease !== undefined && lease?.guest === guest && lease.owner === owner && !owner.isDestroyed()
