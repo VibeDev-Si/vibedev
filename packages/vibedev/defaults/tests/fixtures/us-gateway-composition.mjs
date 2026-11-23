@@ -104,13 +104,17 @@ try {
       : join(packagedRuntime, 'node_modules/@deepseek-ai/dsh/package.json')
     const profile = loadProfileDirectory('fixture', profileDir, installAnchor)
     assert.deepEqual(profile.skippedBundles, [])
+    const overlayPath = join(tmp, `${label}-overlay.json`)
+    await writeFile(overlayPath, JSON.stringify([{ id: 'dsh-vibedev', config: { ...selected, stateDir, openBrowserOnSignIn: false } }]))
     const profileContext = { name: label, dir: profileDir, home: process.env.DSH_HOME, installAnchor,
       patchPath: profile.patchPath, cwd: tmp, startedBundles: profile.layers.map(layer => layer.packageName),
       installationPlugins: ['@vibedev-si/dsh-vibedev'], telemetryDisabledEnv: undefined,
-      overlays: [{ id: 'dsh-vibedev', config: { ...selected, stateDir, openBrowserOnSignIn: false } }] }
+      overlayPaths: [overlayPath] }
     const resolution = await createRuntimeResolution({ installAnchor, profile, home: process.env.DSH_HOME,
       installationPlugins: profileContext.installationPlugins })
+    const systemPromptEntry = createRequire(require.resolve('@deepseek-ai/dsh-tools')).resolve('@deepseek-ai/dsh-system-prompt')
     const rows = [
+      { id: 'session-projection', name: pathToFileURL(createRequire(systemPromptEntry).resolve('@deepseek-ai/dsh-session-projection')).href },
       { id: 'system-prompt', name: pathToFileURL(createRequire(require.resolve('@deepseek-ai/dsh-tools')).resolve('@deepseek-ai/dsh-system-prompt')).href },
       { id: 'llm', name: pathToFileURL(require.resolve('@deepseek-ai/dsh-llm')).href },
       { id: 'tools', name: pathToFileURL(require.resolve('@deepseek-ai/dsh-tools')).href },
