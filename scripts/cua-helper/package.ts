@@ -55,7 +55,9 @@ async function main(): Promise<void> {
   }
   const verify = async (application: string, architecture: 'arm64' | 'x64'): Promise<void> => {
     verifyMacOSRuntimeCode(application, signing)
-    await run('/usr/bin/lipo', ['-verify_arch', architecture === 'x64' ? 'x86_64' : 'arm64', join(application, 'Contents/MacOS/dsh-cua-native')])
+    // VibeDev: lipo takes its input file first and -verify_arch last; Xcode 26's lipo reads every argument after
+    // -verify_arch as an architecture and rejected the binary's path.
+    await run('/usr/bin/lipo', [join(application, 'Contents/MacOS/dsh-cua-native'), '-verify_arch', architecture === 'x64' ? 'x86_64' : 'arm64'])
     await run('/usr/bin/xcrun', ['stapler', 'validate', application])
     await run('/usr/sbin/spctl', ['--assess', '--type', 'execute', '--verbose=4', application])
   }
