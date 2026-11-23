@@ -141,13 +141,15 @@ describe('the windows job', () => {
     expect(setup.with).toEqual({ 'dotnet-version': '10.0.x' })
   })
 
-  it('restores, tests and publishes exactly as upstream cua-helper-package-windows.yml, then records and stages the output', () => {
+  it('restores, tests and publishes as upstream cua-helper-package-windows.yml plus CETCompat=false, then records and stages the output', () => {
     const script = run(at(isBuild, 'helper step'))
     const lines = script.split('\n').map(line => line.trim())
     const order = [
       'dotnet restore "$native/cua-windows.slnx" --locked-mode',
       'dotnet run --project "$native/tests/Protocol.Tests.csproj" --configuration Release --no-restore',
-      'dotnet publish "$native/entry/CuaWindows.csproj" --configuration Release --runtime win-x64 --self-contained true --no-restore --output $publish',
+      // Upstream's arguments, and the apphost left unmarked for CET: an unpatched Windows 10 stopped the marked helper
+      // at startup ("Your Windows doesn't fully support CET", desktop-v0.2.3-alpha.2.20261123.6).
+      'dotnet publish "$native/entry/CuaWindows.csproj" --configuration Release --runtime win-x64 --self-contained true --no-restore --output $publish -p:CETCompat=false',
       'pnpm exec tsx scripts/vibedev/windows-cua-helper.ts write $publish --commit $commit --sdk $sdk',
       'Copy-Item -LiteralPath $publish -Destination $destination -Recurse',
       '$summary = pnpm exec tsx scripts/vibedev/windows-cua-helper.ts check $destination --commit $commit --probe',
