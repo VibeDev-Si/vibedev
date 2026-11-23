@@ -370,7 +370,7 @@ describe('Chat inject API', () => {
 
   it.each([
     ['C:\\WorkSpace', 'E:/WorkSpace/AI漫剧/Opus-剧本/02_剧本/第01集_人脸不符.md'],
-    ['E:\\WorkSpace', 'AI漫剧/Opus-剧本/02_剧本/第01集_人脸不符.md'],
+    ['E:\\WorkSpace', 'E:/WorkSpace/AI漫剧/Opus-剧本/02_剧本/第01集_人脸不符.md'],
     ['\\\\host\\share', 'E:/WorkSpace/AI漫剧/Opus-剧本/02_剧本/第01集_人脸不符.md'],
     ['/proj', '/E:/WorkSpace/AI漫剧/Opus-剧本/02_剧本/第01集_人脸不符.md'],
   ])('opens the encoded Markdown drive link under Session cwd %s', async (cwd, path) => {

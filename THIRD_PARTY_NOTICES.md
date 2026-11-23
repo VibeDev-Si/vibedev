@@ -73,6 +73,8 @@ External packages installed for runtime use or embedded in distributed Host or b
 | [`@tencentcloud/tmeet`](https://github.com/TencentCloud/tencentmeeting-cli) | MIT |
 | [`@trycua/cua-driver`](https://github.com/trycua/cua) | MIT |
 | [`@vibedev-si/dsh-vibedev`](https://github.com/VibeDev-Si/dsh-vibedev) | MIT |
+| [`@vibedev-si/dsh-vibedev-messages`](https://github.com/VibeDev-Si/dsh-vibedev-messages) | MIT |
+| [`@vibedev-si/dsh-vibedev-super`](https://github.com/VibeDev-Si/dsh-vibedev-super) | MIT |
 | [`@vscode/ripgrep`](https://github.com/microsoft/vscode-ripgrep) | MIT |
 | [`@wecom/cli`](https://github.com/WecomTeam/wecom-cli) | MIT |
 | [`@xterm/addon-fit`](https://github.com/xtermjs/xterm.js/tree/master/addons/addon-fit) | MIT |
