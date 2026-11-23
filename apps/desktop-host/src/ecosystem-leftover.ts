@@ -39,13 +39,15 @@ async function recorded(profileDir: string): Promise<readonly string[] | undefin
   } catch (error) {
     return (error as NodeJS.ErrnoException).code === 'ENOENT' ? undefined : 'unreadable'
   }
+  let record: { version?: unknown; done?: unknown }
   try {
-    const record = JSON.parse(text) as { version?: unknown; done?: unknown }
-    if (record.version === 1 && Array.isArray(record.done) && record.done.every(name => typeof name === 'string')) {
-      return record.done
-    }
-  } catch (_error) {
+    record = JSON.parse(text) as { version?: unknown; done?: unknown }
+  } catch (_notJson) {
     // Not JSON: not a record this version writes.
+    return 'unreadable'
+  }
+  if (record.version === 1 && Array.isArray(record.done) && record.done.every(name => typeof name === 'string')) {
+    return record.done
   }
   return 'unreadable'
 }
@@ -56,8 +58,13 @@ async function settle(profileDir: string, done: readonly string[] | undefined): 
   const next = `${path}.${String(process.pid)}.tmp`
   try {
     await writeFile(next, `${JSON.stringify({ version: 1, done: [...done ?? [], PASS] }, undefined, 2)}\n`, { mode: 0o600 })
+  } catch (_writeFailed) {
+    // The next start examines the profile again.
+    return
+  }
+  try {
     await rename(next, path)
-  } catch (_error) {
+  } catch (_renameFailed) {
     // The next start examines the profile again.
   }
 }

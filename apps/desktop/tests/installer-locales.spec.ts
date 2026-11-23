@@ -24,10 +24,9 @@ it('generates Japanese NSIS strings from the same files that select packaged lan
   expect(source).toContain('LangString INSTALLER_NATIVE_PROGRESS ${LANG_JAPANESE} "インストールを準備しています… %d%%"')
   expect(source).toContain('!ifdef LANG_JAPANESE\n')
   expect(source.match(/^LangString INSTALLER_UPDATE_WAIT /gmu)).toHaveLength(8)
-  // 248 at upstream rc.1, plus one string per locale from each side: upstream's INSTALLER_UPDATE_WAIT and the VibeDev
-  // fork's INSTALLER_LEGACY_STUDIO.
+  // VibeDev fork: the INSTALLER_LEGACY_STUDIO notice exists in every packaged language (FORK-DELTA, installer locales).
   expect(source.match(/^LangString INSTALLER_LEGACY_STUDIO /gmu)).toHaveLength(8)
-  expect(source.match(/^LangString /gmu)).toHaveLength(264)
+  expect(source.match(/^LangString /gmu)).toHaveLength(locales.reduce((count, locale) => count + Object.keys(locale.strings).length, 0))
   const japanese = locales.filter(locale => locale.id === 'ja_JP')
   expect(renderInstallerStrings(japanese)).not.toContain('${LANG_ENGLISH}')
 })
@@ -37,6 +36,15 @@ it('carries the VibeDev Studio notice and no DeepSeek product name in every lang
   for (const locale of readInstallerLocales()) {
     expect(locale.strings.INSTALLER_LEGACY_STUDIO, locale.id).toContain('VibeDev Studio')
     expect(Object.values(locale.strings).join('\n'), locale.id).not.toContain('DeepSeek')
+  }
+})
+
+// VibeDev fork: the native windows (restart banner and status) and the reports the installer writes name VibeDev too.
+it('names no DeepSeek product in the text of the native installer windows and reports', () => {
+  for (const name of ['restart-banner.h', 'restart-status.h', 'uninstall-report.h', 'extract-report.h']) {
+    const literals = readFileSync(new URL(`../installer/${name}`, import.meta.url), 'utf8').match(/L"(?:[^"\\]|\\.)*"/gu) ?? []
+    expect(literals.join('\n'), name).not.toMatch(/DeepSeek|Harness"|Harness /u)
+    expect(literals.join('\n'), name).toContain('VibeDev')
   }
 })
 

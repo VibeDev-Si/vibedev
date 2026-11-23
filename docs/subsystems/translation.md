@@ -75,6 +75,13 @@ One Host service with explicit routing, cancellation and quiescent unload.
 
 ```ts cordis-catalog
 /**
+ * VibeDev fork: lets a consumer that restricts where text goes check the route without reading the configuration.
+ * @param provider - an anonymous route.
+ * @returns the endpoint its requests go to, as validated.
+ */
+endpoint(provider: AnonymousTranslationProvider): string
+
+/**
  * Inspect eligible native routes without inference; saved results remain readable for unavailable routes.
  * @param signal - optional caller cancellation, combined with service disposal.
  * @returns anonymous choices followed by eligible explicitly selected paid routes.

@@ -1,7 +1,7 @@
 /**
  * VibeDev: guard a guest WebContents against the document that embeds it. A `<webview>` element reaches its guest only
- * through Electron's guest-view IPC (Electron 44.7.0, `lib/browser/guest-view-manager.ts`): an element method is looked
- * up on the guest object when the call arrives, a history method on the guest's `navigationHistory` object, and an
+ * through Electron's guest-view IPC (Electron 44.11.5, `lib/browser/guest-view-manager.ts`, identical to 44.7.0's): an
+ * element method is looked up on the guest object when the call arrives, a history method on the guest's `navigationHistory` object, and an
  * element property goes through the guest's own accessors, which call the guest's methods (`lib/browser/api/
  * web-contents.ts`). Native events reach JavaScript through the guest object's `emit` (`shell/common/gin_helper/
  * event_emitter_caller.cc`), which is also how the element learns of them. Own properties on those two objects

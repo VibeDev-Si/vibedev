@@ -60,7 +60,7 @@ async function fixture(options: { owned: boolean; local?: string; bundles?: stri
   const profile: ProfileContext = {
     name: 'test', startedBundles: loadProfileDirectory('test', dir, anchor).layers.map(layer => layer.packageName),
     dir, patchPath: join(dir, 'cordis.patch.yml'), installAnchor: anchor, cwd: home, home,
-    ...options.owned ? { installationPlugins: [OWNED] } : {}, overlays: [], telemetryDisabledEnv: undefined,
+    ...options.owned ? { installationPlugins: [OWNED] } : {}, overlayPaths: [], telemetryDisabledEnv: undefined,
   }
   const ctx = await boot('test', join(dir, 'cordis.yml'), readProfilePatches('test', profile), (ctx) => {
     owner = ctx

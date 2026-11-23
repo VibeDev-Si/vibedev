@@ -21,7 +21,7 @@ import {
   resolveWindowsUpdatePublisher,
   scrubWindowsSigningEnvironment,
 } from './windows-sign.mjs'
-import { resolveDesktopAutoUpdateConfig } from './desktop-auto-update-environment.mjs'
+import { resolveDesktopAutoUpdateConfig } from '@deepseek-ai/dsh-desktop-publisher/desktop-auto-update-environment.mjs'
 import { resolveDesktopBuildCommit } from './desktop-build-commit.mjs'
 import { resolveDesktopBuildVersion } from './desktop-build-version.mjs'
 import { resolveDesktopPolicyEnvironment } from './desktop-policy-environment.mjs'
@@ -83,7 +83,7 @@ export function createElectronBuilderConfig(
     `**/node_modules/@deepseek-ai/libreoffice-kit-${resolvedPlatform}-${resolvedArch}/**/*`,
     // LaunchServices opens the Computer Use helper as an application, so every file of its bundles stays on disk.
     // Both architectures ship: they form one notarized payload whose manifest staging verifies as a whole.
-    '**/node_modules/@deepseek-ai/dsh-experimental-cua-macos/native/bin/**/*']
+    '**/node_modules/@deepseek-ai/dsh-cua-macos/native/bin/**/*']
   // VibeDev fork: DSH_DESKTOP_WINDOWS_SIGNING=off packages the release without a signer (see desktop-release-environment.mjs).
   const windowsSigningOff = packagesWindows && !unsigned && windowsSigningDisabled(env)
   const windowsSigner = packagesWindows && !unsigned && !windowsSigningOff

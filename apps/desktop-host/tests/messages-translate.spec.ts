@@ -147,6 +147,33 @@ describe('control', () => {
     await control.settle()
   })
 
+  it('takes no part in the desktop-auth handoff and translates after it', async () => {
+    const send = vi.fn(async (_message: object) => {})
+    const translator = { ...DEFAULTS, resolve: (request: object) => request, translate: vi.fn(async () => '明天见') }
+    const control = new MessagesTranslateControl({ context: async () => ({ get: () => translator }), stopping: () => false, send })
+    const handoff = { type: 'desktop-auth', secret: 'A'.repeat(43) }
+    expect(control.handle(handoff)).toBe(false)
+    control.handle(message({ requestId: 15, ...REQUEST }))
+    await control.settle()
+    expect(send).toHaveBeenCalledExactlyOnceWith({ type: 'messages-translate', requestId: 15, result: { status: 'translated', text: '明天见' } })
+  })
+
+  it('settles when the authentication ends while a translation runs and the channel is gone', async () => {
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const lost = new Error('channel closed')
+    const send = vi.fn(async (_message: object) => { throw lost })
+    const done = Promise.withResolvers<string>()
+    const translator = { ...DEFAULTS, resolve: (request: object) => request, translate: vi.fn(async () => await done.promise) }
+    const control = new MessagesTranslateControl({ context: async () => ({ get: () => translator }), stopping: () => false, send })
+    control.handle(message({ requestId: 16, ...REQUEST }))
+    await vi.waitFor(() => { expect(translator.translate).toHaveBeenCalledOnce() })
+    const settling = control.settle()
+    done.resolve('明天见')
+    await expect(settling).resolves.toBeUndefined()
+    expect(logged).toHaveBeenCalledWith('desktop messages: a translation reply was not sent', lost)
+    logged.mockRestore()
+  })
+
   it('answers without translating while the Host stops', async () => {
     const send = vi.fn(async (_message: object) => {})
     const context = vi.fn(async () => ({ get: () => undefined }))

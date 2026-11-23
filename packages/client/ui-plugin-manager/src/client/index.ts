@@ -8,6 +8,8 @@
  */
 import type {} from '@deepseek-ai/dsh-client-product-analytics/client'
 import type {} from '@deepseek-ai/dsh-client-locale/client'
+// Type-only: the ctx.modules Context merge.
+import type {} from '@deepseek-ai/dsh-client-modules/client'
 import type { Context as ClientContext } from '@deepseek-ai/cordis'
 // Type-only: the root `main` keyed slot the page registers into, declared by
 // ui-layout with the panel id brand, and the `sidebar.panellist` list the
@@ -27,6 +29,7 @@ import { PluginManagerPage } from './PluginManagerPage.tsx'
 import { createPluginHeaderRef } from './header-scroll.ts'
 import { PluginRefreshToast, type PluginRefreshToastFace } from './PluginRefreshToast.tsx'
 import { PluginsPanelIcon, type PluginsPanelIconFace } from './PluginsPanelIcon.tsx'
+import { PluginsSettingsLink, type PluginsSettingsLinkInjected } from './PluginsSettingsLink.tsx'
 import { configLedgerSource } from './config-ledger.ts'
 import { tabLedgerSource } from './tab-ledger.ts'
 import { PluginManagerController } from './manager-store.ts'
@@ -67,7 +70,7 @@ declare module '@deepseek-ai/cordis' {
 }
 
 export type { PluginManagerPageProps } from './PluginManagerPage.tsx'
-export type { ConfigLedger, OfficialItem } from './config-ledger.ts'
+export type { ConfigLedger, OfficialItem, SettingsSectionItem } from './config-ledger.ts'
 export type { PluginManagerFace } from './manager-store.ts'
 export type { PluginManagerLocaleKey } from './locales.ts'
 export type {
@@ -104,7 +107,7 @@ export const UPDATE_CHECK_RETRY_MS = 5 * 60_000
 export const UPDATE_CHECK_ATTEMPTS = 3
 
 /** Services required by the sidebar registration, the Remote methods, and access; the inventory says whether the Host manages a profile. */
-export const inject = ['slots', 'locale', 'remote', 'remote.pluginManager', 'remote.pluginInventory', 'remote.pluginRegistryProbe', 'configForms', 'layout', 'remoteAccess']
+export const inject = ['slots', 'locale', 'remote', 'remote.pluginManager', 'remote.pluginInventory', 'remote.pluginRegistryProbe', 'configForms', 'layout', 'remoteAccess', 'modules']
 
 /**
  * Contribute the Plugins entry to the sidebar with the management page it
@@ -155,7 +158,12 @@ export function apply(ctx: ClientContext): void {
         key: PANEL_ID,
         locale: NS,
         store,
-        inject: () => ({ ...face, createHeaderRef: createPluginHeaderRef }),
+        inject: () => ({
+          ...face,
+          createHeaderRef: createPluginHeaderRef,
+          hooks: { ...face.hooks, clientSync: ctx.modules.entries.state },
+          retryClient: () => { void ctx.modules.entries.retry().catch((error: unknown) => { ctx.logger.error(error) }) },
+        }),
         children: {
           'plugins.add.actions': { kind: 'list', scope: 'root' },
           'plugins.tab': { kind: 'list', scope: 'root' },
@@ -171,12 +179,13 @@ export function apply(ctx: ClientContext): void {
       yield ctx.layout.panelInfo.subscribe(() => {
         if (ctx.layout.panelInfo.getSnapshot().activePanelId !== PANEL_ID) instance.actions.setView({ kind: 'list' })
       })
+      const openList = (): void => {
+        ctx.layout.selectPanel(PANEL_ID)
+        instance.actions.setTab('installed')
+        instance.actions.setView({ kind: 'list' })
+      }
       const disposeNavigation = ctx.reflect.provide('pluginNavigation', {
-        openList: () => {
-          ctx.layout.selectPanel(PANEL_ID)
-          instance.actions.setTab('installed')
-          instance.actions.setView({ kind: 'list' })
-        },
+        openList,
         openBundle: (packageName: string) => {
           ctx.layout.selectPanel(PANEL_ID)
           instance.actions.setTab('installed')
@@ -192,6 +201,14 @@ export function apply(ctx: ClientContext): void {
         },
       })
       yield () => { void disposeNavigation() }
+      // Settings lists one entry that leads here.
+      yield ctx.slots.inject('settings.section', () => ctx.slots.register({
+        name: 'settings.section',
+        id: PANEL_ID,
+        order: 15,
+        label: () => t('settingsEntry'),
+        inject: (): PluginsSettingsLinkInjected => ({ openPlugins: openList }),
+      }, PluginsSettingsLink))
     })
     // VibeDev fork: the entry marks available updates, so someone who never opens the page still learns of one. One
     // check runs a while after the entry appears, and again a few times while it cannot finish; the page's own checks

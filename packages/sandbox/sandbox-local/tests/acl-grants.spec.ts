@@ -11,10 +11,11 @@ import { basename, join } from 'node:path'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
 import type { SandboxPolicy } from '@deepseek-ai/dsh-sandbox'
-import { SessionId } from '@deepseek-ai/dsh-session'
+import type { SessionId } from '@deepseek-ai/dsh-session'
 import { AclGrantDeniedError, aclGrantDeniedGuidance } from '@deepseek-ai/dsh-sandbox-windows-acl'
 import { LocalSandboxProvider, SandboxGrantDeniedError } from '@deepseek-ai/dsh-sandbox-local'
 import { SANDBOX_GRANT_DENIED } from '../src/grant-denied.ts'
+import { brandString } from '@deepseek-ai/dsh-brand'
 
 /** Cross-file state shared with the vi.mock factory (hoisting contract). */
 const mockState = vi.hoisted(() => ({
@@ -118,7 +119,7 @@ describe('windows-acl write grants (LocalSandboxProvider)', () => {
       scratch.push(ws)
       const reason = new Error('cancel before grant creation')
       await expect(sandbox.confine(['true'], {
-        mode: 'workspace-write', workspaceRoot: ws, sessionId: SessionId('cancelled'),
+        mode: 'workspace-write', workspaceRoot: ws, sessionId: brandString<SessionId>('cancelled'),
       }, AbortSignal.abort(reason))).rejects.toBe(reason)
       expect(mockState.grants).toEqual([])
     } finally { await fiber.dispose(); cleanup() }
@@ -129,7 +130,7 @@ describe('windows-acl write grants (LocalSandboxProvider)', () => {
       const { sandbox, fiber } = await setup()
       const ws = workspaceRoot()
       scratch.push(ws)
-      const policy: SandboxPolicy = { mode: 'workspace-write', workspaceRoot: ws, sessionId: SessionId('sess-1') }
+      const policy: SandboxPolicy = { mode: 'workspace-write', workspaceRoot: ws, sessionId: brandString<SessionId>('sess-1') }
 
       const confined = await sandbox.confine(['pwsh', '/Command', 'x'], policy)
       const tempDir = flag(confined.argv, '--temp')
@@ -175,8 +176,8 @@ describe('windows-acl write grants (LocalSandboxProvider)', () => {
       const { sandbox, fiber } = await setup()
       const ws = workspaceRoot()
       scratch.push(ws)
-      const readOnly: SandboxPolicy = { mode: 'read-only', workspaceRoot: ws, sessionId: SessionId('switch') }
-      const workspaceWrite: SandboxPolicy = { mode: 'workspace-write', workspaceRoot: ws, sessionId: SessionId('switch') }
+      const readOnly: SandboxPolicy = { mode: 'read-only', workspaceRoot: ws, sessionId: brandString<SessionId>('switch') }
+      const workspaceWrite: SandboxPolicy = { mode: 'workspace-write', workspaceRoot: ws, sessionId: brandString<SessionId>('switch') }
 
       expect((await sandbox.confine(['true'], readOnly)).argv).toEqual([
         'node', 'windows-acl-runner.js',
@@ -206,7 +207,7 @@ describe('windows-acl write grants (LocalSandboxProvider)', () => {
     try {
       const ws = workspaceRoot()
       scratch.push(ws)
-      const policy: SandboxPolicy = { mode: 'workspace-write', workspaceRoot: ws, sessionId: SessionId('resumed') }
+      const policy: SandboxPolicy = { mode: 'workspace-write', workspaceRoot: ws, sessionId: brandString<SessionId>('resumed') }
       const first = await setup()
       const firstConfined = await first.sandbox.confine(['true'], policy)
       const firstTemp = flag(firstConfined.argv, '--temp') ?? ''
@@ -234,9 +235,9 @@ describe('windows-acl write grants (LocalSandboxProvider)', () => {
       const wsA = workspaceRoot()
       const wsB = workspaceRoot()
       scratch.push(wsA, wsB)
-      const parent = await sandbox.confine(['true'], { mode: 'workspace-write', workspaceRoot: wsA, sessionId: SessionId('parent') })
-      const child = await sandbox.confine(['true'], { mode: 'workspace-write', workspaceRoot: wsA, sessionId: SessionId('child') })
-      const moved = await sandbox.confine(['true'], { mode: 'workspace-write', workspaceRoot: wsB, sessionId: SessionId('parent') })
+      const parent = await sandbox.confine(['true'], { mode: 'workspace-write', workspaceRoot: wsA, sessionId: brandString<SessionId>('parent') })
+      const child = await sandbox.confine(['true'], { mode: 'workspace-write', workspaceRoot: wsA, sessionId: brandString<SessionId>('child') })
+      const moved = await sandbox.confine(['true'], { mode: 'workspace-write', workspaceRoot: wsB, sessionId: brandString<SessionId>('parent') })
 
       expect(flag(child.argv, '--temp')).not.toBe(flag(parent.argv, '--temp'))
       expect(flag(child.argv, '--temp-write-sid')).not.toBe(flag(parent.argv, '--temp-write-sid'))
@@ -257,7 +258,7 @@ describe('windows-acl write grants (LocalSandboxProvider)', () => {
       mockState.addFailureStanding = true
       mockState.addFailure = new Error('workspace grant exploded')
       await expect(sandbox.confine(['true'], {
-        mode: 'workspace-write', workspaceRoot: ws, sessionId: SessionId('workspace-fail'),
+        mode: 'workspace-write', workspaceRoot: ws, sessionId: brandString<SessionId>('workspace-fail'),
       })).rejects.toMatchObject({
         name: 'SandboxPreparationError',
         code: 'SANDBOX_PREPARATION_FAILED',
@@ -269,7 +270,7 @@ describe('windows-acl write grants (LocalSandboxProvider)', () => {
 
       mockState.disposeFailure = new Error('workspace cleanup exploded')
       await expect(sandbox.confine(['true'], {
-        mode: 'workspace-write', workspaceRoot: ws, sessionId: SessionId('workspace-cleanup-fail'),
+        mode: 'workspace-write', workspaceRoot: ws, sessionId: brandString<SessionId>('workspace-cleanup-fail'),
       })).rejects.toMatchObject({
         name: 'SandboxPreparationError',
         code: 'SANDBOX_PREPARATION_FAILED',
@@ -287,7 +288,7 @@ describe('windows-acl write grants (LocalSandboxProvider)', () => {
       const { sandbox, fiber } = await setup()
       const ws = workspaceRoot()
       scratch.push(ws)
-      const policy: SandboxPolicy = { mode: 'workspace-write', workspaceRoot: ws, sessionId: SessionId('denied') }
+      const policy: SandboxPolicy = { mode: 'workspace-write', workspaceRoot: ws, sessionId: brandString<SessionId>('denied') }
       const refusal = new AclGrantDeniedError(ws)
       mockState.addFailureStanding = true
       mockState.addFailure = refusal
@@ -318,7 +319,7 @@ describe('windows-acl write grants (LocalSandboxProvider)', () => {
       mockState.addFailureStanding = false
       mockState.addFailure = path => new AclGrantDeniedError(path)
       const error = await sandbox.confine(['true'], {
-        mode: 'workspace-write', workspaceRoot: ws, sessionId: SessionId('temp-denied'),
+        mode: 'workspace-write', workspaceRoot: ws, sessionId: brandString<SessionId>('temp-denied'),
       }).then(() => undefined, (failure: unknown) => failure)
       const tempDir = mockState.grants.at(-1)?.added[0]?.path ?? ''
       const target = { kind: 'temp', path: tempDir, root: tmpdir() } as const
@@ -340,7 +341,7 @@ describe('windows-acl write grants (LocalSandboxProvider)', () => {
       const failure = Object.assign(new Error('SetNamedSecurityInfoW failed (Win32 1307): grantWrite(x)'), { api: 'SetNamedSecurityInfoW', win32Code: 1307 })
       mockState.addFailure = failure
       await expect(sandbox.confine(['true'], {
-        mode: 'workspace-write', workspaceRoot: ws, sessionId: SessionId('other-failure'),
+        mode: 'workspace-write', workspaceRoot: ws, sessionId: brandString<SessionId>('other-failure'),
       })).rejects.toMatchObject({ name: 'SandboxPreparationError', code: 'SANDBOX_PREPARATION_FAILED', cause: failure })
       await fiber.dispose()
     } finally {
@@ -355,10 +356,10 @@ describe('windows-acl write grants (LocalSandboxProvider)', () => {
       scratch.push(ws)
       mockState.createWorkspaceFailure = new Error('ConvertStringSidToSidW failed (Win32 1337)')
       await expect(sandbox.confine(['true'], {
-        mode: 'workspace-write', workspaceRoot: ws, sessionId: SessionId('sid-fail'),
+        mode: 'workspace-write', workspaceRoot: ws, sessionId: brandString<SessionId>('sid-fail'),
       })).rejects.toMatchObject({ name: 'SandboxPreparationError', code: 'SANDBOX_PREPARATION_FAILED', cause: mockState.createWorkspaceFailure })
       await expect(sandbox.confine(['true'], {
-        mode: 'workspace-write', workspaceRoot: join(ws, 'missing'), sessionId: SessionId('missing'),
+        mode: 'workspace-write', workspaceRoot: join(ws, 'missing'), sessionId: brandString<SessionId>('missing'),
       })).rejects.toMatchObject({
         name: 'SandboxPreparationError',
         code: 'SANDBOX_PREPARATION_FAILED',
@@ -381,7 +382,7 @@ describe('windows-acl write grants (LocalSandboxProvider)', () => {
     process.env.TMPDIR = lockedTemp
     try {
       await expect(sandbox.confine(['true'], {
-        mode: 'workspace-write', workspaceRoot: ws, sessionId: SessionId('mkdtemp-fail'),
+        mode: 'workspace-write', workspaceRoot: ws, sessionId: brandString<SessionId>('mkdtemp-fail'),
       })).rejects.toMatchObject({
         name: 'SandboxPreparationError',
         code: 'SANDBOX_PREPARATION_FAILED',
@@ -399,7 +400,7 @@ describe('windows-acl write grants (LocalSandboxProvider)', () => {
   it('rejects a workspace containing the ambient temp root before any ACL mutation', async () => {
     const { sandbox } = await setup()
     await expect(sandbox.confine(['true'], {
-      mode: 'workspace-write', workspaceRoot: realpathSync.native(tmpdir()), sessionId: SessionId('overlap'),
+      mode: 'workspace-write', workspaceRoot: realpathSync.native(tmpdir()), sessionId: brandString<SessionId>('overlap'),
     })).rejects.toMatchObject({
       name: 'SandboxPreparationError',
       code: 'SANDBOX_INVALID_TEMP_ROOT',
@@ -416,7 +417,7 @@ describe('windows-acl write grants (LocalSandboxProvider)', () => {
 
       mockState.createTempFailure = new Error('temp SID creation exploded')
       await expect(sandbox.confine(['true'], {
-        mode: 'workspace-write', workspaceRoot: ws, sessionId: SessionId('create-fail'),
+        mode: 'workspace-write', workspaceRoot: ws, sessionId: brandString<SessionId>('create-fail'),
       })).rejects.toMatchObject({ code: 'SANDBOX_PREPARATION_FAILED', cause: mockState.createTempFailure })
       expect(mockState.grants).toHaveLength(1) // workspace only; random temp was removed
 
@@ -424,7 +425,7 @@ describe('windows-acl write grants (LocalSandboxProvider)', () => {
       mockState.addFailureStanding = false
       mockState.addFailure = new Error('temp add exploded')
       await expect(sandbox.confine(['true'], {
-        mode: 'workspace-write', workspaceRoot: ws, sessionId: SessionId('add-fail'),
+        mode: 'workspace-write', workspaceRoot: ws, sessionId: brandString<SessionId>('add-fail'),
       })).rejects.toMatchObject({ name: 'SandboxPreparationError', code: 'SANDBOX_PREPARATION_FAILED', cause: mockState.addFailure })
       const failedTempGrant = mockState.grants.at(-1)
       expect(failedTempGrant?.disposed).toBe(true)
@@ -435,7 +436,7 @@ describe('windows-acl write grants (LocalSandboxProvider)', () => {
       mockState.addFailure = new Error('temp add exploded')
       sandbox.internals.rmTempDir = () => { throw new Error('temp rm exploded') }
       await expect(sandbox.confine(['true'], {
-        mode: 'workspace-write', workspaceRoot: ws, sessionId: SessionId('rm-fail'),
+        mode: 'workspace-write', workspaceRoot: ws, sessionId: brandString<SessionId>('rm-fail'),
       })).rejects.toThrow(/temp grant materialization failed and its cleanup also failed/u)
       delete sandbox.internals.rmTempDir
 
@@ -443,7 +444,7 @@ describe('windows-acl write grants (LocalSandboxProvider)', () => {
       mockState.addFailure = new Error('temp add exploded')
       mockState.disposeFailure = new Error('temp cleanup exploded')
       await expect(sandbox.confine(['true'], {
-        mode: 'workspace-write', workspaceRoot: ws, sessionId: SessionId('aggregate-fail'),
+        mode: 'workspace-write', workspaceRoot: ws, sessionId: brandString<SessionId>('aggregate-fail'),
       })).rejects.toThrow(/temp grant materialization failed and its cleanup also failed/u)
     } finally {
       cleanup()
@@ -475,7 +476,7 @@ describe('windows-acl write grants (LocalSandboxProvider)', () => {
       const ws = workspaceRoot()
       scratch.push(ws)
       const confined = await sandbox.confine(['true'], {
-        mode: 'workspace-write', workspaceRoot: ws, sessionId: SessionId('dispose'),
+        mode: 'workspace-write', workspaceRoot: ws, sessionId: brandString<SessionId>('dispose'),
       })
       const tempDir = flag(confined.argv, '--temp') ?? ''
       mockState.disposeFailure = new Error('revoke exploded')

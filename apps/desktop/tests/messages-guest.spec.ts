@@ -92,7 +92,8 @@ function guarded() {
 
 describe('Electron release the guard was audited against', () => {
   // A new Electron can add element methods, change how the guest-view IPC reaches the guest, or change when the
-  // display-media handler runs (messages-session.ts). Update MESSAGES_GUEST_ELECTRON only after auditing all three.
+  // display-media handler runs (messages-session.ts). Update MESSAGES_GUEST_ELECTRON only after auditing all three; the
+  // 44.11.5 audit compared the sources of both releases (FORK-DELTA.md, the MESSAGES_GUEST_ELECTRON row).
   const electron = dirname(createRequire(import.meta.url).resolve('electron/package.json'))
 
   it('is the installed Electron', () => {

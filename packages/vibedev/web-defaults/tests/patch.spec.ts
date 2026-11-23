@@ -4,8 +4,7 @@ import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
-import * as yaml from 'js-yaml'
-import { entryListSchema } from '@deepseek-ai/cordis-plugin-include'
+import { applyEntryPatches, parseEntryYaml, type PatchOptions } from '@deepseek-ai/cordis-plugin-include'
 import { ContactConfig } from '@deepseek-ai/dsh-client-ui-settings-account/src/contact-config.ts'
 
 const root = fileURLToPath(new URL('..', import.meta.url))
@@ -40,7 +39,7 @@ function rows(entries: unknown): Row[] {
 }
 
 function load(path: string): unknown {
-  return yaml.load(readFileSync(path, 'utf8'), { schema: entryListSchema })
+  return parseEntryYaml(readFileSync(path, 'utf8'))
 }
 
 /** Every patch file of the dsh-web-app bundle, in its declared order. */
@@ -69,7 +68,22 @@ describe('VibeDev Web defaults bundle', () => {
       'desktop-product-telemetry', 'product-analytics', 'ui-settings-session-log', 'ui-brand-official',
       // DeepSeek's notice channel carries its own product announcements and reports what a person does with them.
       'ui-account-notifications',
+      // An agent must never send messages into other sessions (product requirement).
+      'tool-session-control',
     ])
+  })
+
+  it('keeps session control off in the composition, even if dsh-web-app turned its row on', () => {
+    const compose = (...layers: unknown[]) => applyEntryPatches([], layers.flatMap(layer => layer as PatchOptions[]), () => {}).data
+    const sessionControl = (entries: Array<{ id?: string; disabled?: boolean }>) => entries.filter(entry => entry.id === 'tool-session-control')
+    const webApp = webAppPatches().map(path => load(path))
+    expect(sessionControl(compose(...webApp, parsed) as Array<{ id?: string; disabled?: boolean }>))
+      .toEqual([expect.objectContaining({ id: 'tool-session-control', disabled: true })])
+    // An upstream default that switched it on is still overridden by this layer.
+    const enabled = webApp.map(layer => JSON.parse(JSON.stringify(layer, (key, value: unknown) =>
+      key === 'disabled' && value === true ? undefined : value)) as unknown)
+    expect(sessionControl(compose(...enabled, parsed) as Array<{ id?: string; disabled?: boolean }>))
+      .toEqual([expect.objectContaining({ id: 'tool-session-control', disabled: true })])
   })
 
   it('inserts the VibeDev brand, the webRuntime compatibility row and Discover', () => {

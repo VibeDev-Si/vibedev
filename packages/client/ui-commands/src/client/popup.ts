@@ -12,8 +12,8 @@
 import { createSnapshotStore } from '@deepseek-ai/dsh-client-store'
 import type { SnapshotStore } from '@deepseek-ai/dsh-client-store'
 import type { TokenSpan } from '@deepseek-ai/dsh-client-ui-input-trigger/client'
-import type { PopupSearchLabels, PopupSearchMode, PopupSelectSpec, SelectOption } from './contract.ts'
-import { rankByName } from '@deepseek-ai/dsh-client-ui-primitives'
+import { TextSearchIndex } from '@deepseek-ai/dsh-util-text-search'
+import type { PopupSearchLabels, PopupSelectSpec, SelectOption } from './contract.ts'
 import { groupOptions } from './option-groups.ts'
 
 /**
@@ -33,7 +33,7 @@ export type TokenSegment =
  * session wiring passes its session projection; the controller only carries
  * it from open() to the callbacks).
  */
-export interface PopupSpec<TCtx> extends Pick<PopupSelectSpec, 'searchLabels' | 'searchMode'> {
+export interface PopupSpec<TCtx> extends Pick<PopupSelectSpec, 'searchLabels'> {
   /** Load the option rows once per open (retry after failure reuses the same signal). */
   options(context: TCtx, signal: AbortSignal): Promise<readonly SelectOption[]>
   /** Settle the picked option against the open-time context. */
@@ -67,8 +67,6 @@ export interface PopupState {
   readonly search: string
   /** Command-owned copy for this opening; null uses generic shell labels. */
   readonly searchLabels: PopupSearchLabels | null
-  /** Search policy resolved from the command spec at opening. */
-  readonly searchMode: PopupSearchMode
   /**
    * Highlight index into the filtered row list: 0 until options land; afterwards
    * the row the loaded list marks as the current value
@@ -87,33 +85,22 @@ export interface PopupState {
 }
 
 const CLOSED: PopupState = {
-  open: false, command: null, status: 'pending', options: [], search: '', searchLabels: null, searchMode: 'substring', active: 0,
+  open: false, command: null, status: 'pending', options: [], search: '', searchLabels: null, active: 0,
   submitting: false, confirming: null, acknowledged: false, error: null,
 }
 
 /**
- * Filter rows using substring matching, or rank labels fuzzily within each group.
- * Blank search keeps every row; fuzzy matching preserves group order.
+ * Filter and rank rows within each group: labels match fuzzily, details as substrings.
+ * Blank search keeps every row; groups keep their order.
  * @param options - the loaded rows.
  * @param search - the shell's search text.
- * @param mode - the command's policy; defaults to substring over label and detail.
  * @returns the original option objects in the order shown and used for selection.
  */
-export function filterOptions(
-  options: readonly SelectOption[], search: string, mode: PopupSearchMode = 'substring',
-): readonly SelectOption[] {
-  const query = search.trim().toLowerCase()
-  const groups = groupOptions(options)
-  const ordered = groups.some(group => group.group !== undefined) ? groups.flatMap(group => group.rows) : options
-  if (query === '') return ordered
-  if (mode === 'fuzzy-label') {
-    return groups.flatMap(group => rankByName(
-      group.rows.map(option => ({
-        name: option.label, ...option.searchKey === undefined ? {} : { label: option.searchKey }, option,
-      })), query,
-    ).map(row => row.option))
-  }
-  return ordered.filter(o => o.label.toLowerCase().includes(query) || (o.detail?.toLowerCase().includes(query) ?? false))
+export function filterOptions(options: readonly SelectOption[], search: string): readonly SelectOption[] {
+  // VibeDev fork: an option's optional `searchKey` (the model id on /model) matches like its label.
+  return groupOptions(options).flatMap(group => new TextSearchIndex(group.rows, option => ({
+    fuzzy: [option.label, option.searchKey], substring: [option.detail],
+  })).search(search))
 }
 
 /**
@@ -123,19 +110,19 @@ export function filterOptions(
  * made without looking confirms that value instead of the topmost row.
  * @param options - the loaded rows.
  * @param search - the shell's live filter text (non-empty after a retry).
- * @param mode - the command's search policy.
  * @returns index into the filtered rows.
  */
-type OptionList = Pick<PopupState, 'options' | 'search' | 'searchMode'>
+type OptionList = Pick<PopupState, 'options' | 'search'>
 
 /**
- * List the rows a highlight or selection gesture can address.
- * @param state - Current options, search text, and search mode.
+ * List the rows a highlight or selection gesture can address. VibeDev fork: a blank search leaves out the rows of a
+ * collapsed group; a search reaches every row.
+ * @param state - Current options and search text.
  * @returns Rows visible to keyboard and pointer selection.
  */
 export function visibleOptions(state: OptionList): readonly SelectOption[] {
-  const { options, search, searchMode } = state
-  const matches = filterOptions(options, search, searchMode)
+  const { options, search } = state
+  const matches = filterOptions(options, search)
   return search.trim() === '' ? matches.filter(option => option.group?.disclosure?.expanded !== false) : matches
 }
 
@@ -188,7 +175,7 @@ export class PopupSelectController<TCtx = unknown> {
     this.binding?.abort.abort()
     const binding: OpenBinding<TCtx> = { command, spec, context, segment, abort: new AbortController() }
     this.binding = binding
-    this.state.set({ ...CLOSED, open: true, command, searchLabels, searchMode: spec.searchMode ?? 'substring' })
+    this.state.set({ ...CLOSED, open: true, command, searchLabels })
     this.load(binding)
   }
 

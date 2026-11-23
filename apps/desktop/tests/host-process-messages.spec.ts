@@ -21,7 +21,12 @@ const answers = {
 const available = [true, 'yes', false, 'silent']
 const waiting = []
 const cancelled = []
-process.send({ type: 'ready', url: 'http://127.0.0.1:9/' })
+// The Host is ready only after the main process delivered its credential (dsh 0.2.3, protocol 5).
+process.once('message', message => {
+  if (message.type !== 'desktop-auth') throw new Error('expected authentication')
+  process.send({ type: 'ready', url: 'http://127.0.0.1:9/' })
+})
+process.send({ type: 'starting', runId: 'c254ab28-97c9-4382-95e6-2db9c66f98c8' })
 process.on('message', message => {
   if (message.type === 'messages-consent-status') {
     const answer = available.shift()

@@ -26,6 +26,11 @@
 - id: ui-account-notifications
   disabled: true
 
+# Session control stays off (product requirement): its session_send_message tool lets an agent send messages into any
+# session. dsh-web-app ships the row disabled; this layer keeps it off whatever that default becomes.
+- id: tool-session-control
+  disabled: true
+
 # The DeepSeek account is the second account (the VibeDev account plugin, inserted by
 # @vibedev/dsh-defaults, is the main one): its entry moves up into the sidebar
 # foot's action row, leaving the bottom row to the VibeDev account, and the
@@ -226,6 +231,8 @@
             - !!js process.getBuiltinModule('node:path').join(process.getBuiltinModule('node:path').dirname(process.getBuiltinModule('node:module').createRequire(baseUrl).resolve('@deepseek-ai/dsh-agent-preset/package.json')), 'skills')
       - id: tool-skill
         name: '@deepseek-ai/dsh-tool-skill'
+        config:
+          excludedSkills: [official-plugins, personalized-pages]
       - id: present
         name: '@deepseek-ai/dsh-tool-present'
       - id: tool-plugin-manager

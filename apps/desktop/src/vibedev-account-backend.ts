@@ -156,7 +156,8 @@ const attemptId = (expiresAt: number): SignInAttemptId => `vibedev-${expiresAt}`
  * explicitly, as the welcome RPC client does; no cookie jar is used (a jar kept one Host cookie per launch, and their
  * header outgrew the Host's limit).
  * @param origin - Host Web origin.
- * @param cookie - Cookie header returned by `authenticateWebHost` for this Host.
+ * @param cookie - the owned Host's credential, `dsh-desktop-session=<secret>` (Host authentication v5:
+ *   `DesktopHostProcess` ready, `authenticationCookie`).
  * @param send - HTTP client for Host requests.
  * @param options - poll intervals and clock, for tests.
  * @returns the backend, or undefined when the plugin does not serve the main account (absent, disabled, or not primary).

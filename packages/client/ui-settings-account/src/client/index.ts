@@ -21,6 +21,7 @@ import { BrowserLogin } from './browser-login.ts'
 import { AccountOnboarding } from './AccountOnboarding.tsx'
 import { AccountPlatformHost, type AccountPlatformHostInjected } from './AccountPlatformHost.tsx'
 import { AccountMenu, SecondaryAccountMenu } from './AccountMenu.tsx'
+import { AccountNotices } from './AccountNotices.tsx'
 import { createPlatformPages, type PlatformPages } from './platform-pages.ts'
 import { AccountSection, type AccountSnapshot, type AccountSectionInjected } from './AccountSection.tsx'
 import { accountClientMetadata } from './client-metadata.ts'
@@ -314,20 +315,21 @@ export function apply(ctx: Context): void {
       }),
     }, AccountPlatformHost))
   }
-  // Either placement declares the notifications slot, so the account's notices sit above whichever entry it has. The
-  // table is written out in each registration: the slot catalog reads child keys from a literal only.
   if (config.secondary) {
     // VibeDev: the DeepSeek account is the second account, an entry in the foot's action row; the VibeDev account
-    // plugin's launcher holds the bottom row (`settings.launcher`).
+    // plugin's launcher holds the bottom row (`settings.launcher`). The settings shell's `settings.notice` row above
+    // that launcher belongs to the main account, so this placement registers no notices there.
     ctx.remoteAccess.whenAccess('account/watch', () => ctx.slots.inject('sidebar.footer.action', () => ctx.slots.register({
       name: 'sidebar.footer.action', id: 'deepseek-account', locale: 'settings.account', inject: () => operations,
-      children: { 'settings.launcher.notifications': { kind: 'single', scope: 'root' } },
     }, SecondaryAccountMenu)))
   } else {
     ctx.remoteAccess.whenAccess('account/watch', () => ctx.slots.inject('settings.launcher', () => ctx.slots.register({
       name: 'settings.launcher', locale: 'settings.account', inject: () => operations,
-      children: { 'settings.launcher.notifications': { kind: 'single', scope: 'root' } },
     }, AccountMenu)))
+    ctx.remoteAccess.whenAccess('account/watch', () => ctx.slots.inject('settings.notice', () => ctx.slots.register({
+      name: 'settings.notice', inject: () => operations,
+      children: { 'settings.launcher.notifications': { kind: 'single', scope: 'root' } },
+    }, AccountNotices)))
   }
   ctx.remoteAccess.whenAccess('account/watch', () => ctx.slots.inject('settings.section', () => {
     let unregister: (() => void) | undefined

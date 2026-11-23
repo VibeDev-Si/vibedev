@@ -4,8 +4,8 @@ import type { AccountView } from '@deepseek-ai/dsh-deepseek-account/types'
 import { accountViewOf, connectVibeDevAccount, pluginAccountView, VIBEDEV_ACCOUNT_ROUTE } from '../src/vibedev-account-backend.ts'
 
 const ORIGIN = 'http://127.0.0.1:19387'
-/** The Host cookie `authenticateWebHost` returned; the native client keeps no cookie jar, so each request carries it. */
-const COOKIE = 'dsh-auth-fixture=signed'
+/** The owned Host's v5 credential; the native client keeps no cookie jar, so each request carries it. */
+const COOKIE = `dsh-desktop-session=${'Ab9_-'.repeat(8)}xyz`
 const LINKS = { topUp: 'https://vibedev.example/purchase', usage: 'https://vibedev.example/usage', register: 'https://vibedev.example' }
 
 /** A request body as the Host route receives it. */

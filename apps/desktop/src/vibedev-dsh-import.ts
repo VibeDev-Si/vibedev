@@ -207,11 +207,16 @@ function checkpointPath(home: string, dir: string): string | undefined {
 async function copyCheckpoint(to: string, dir: string, document: string): Promise<void> {
   const target = checkpointPath(to, dir)
   if (target === undefined) return
+  if (await exists(target)) return
   try {
-    if (await exists(target)) return
     await mkdir(dirname(target), { recursive: true, mode: 0o700 })
+  } catch (_mkdirFailed) {
+    // Without a checkpoint the title appears once the session is first opened.
+    return
+  }
+  try {
     await writeText(target, document)
-  } catch {
+  } catch (_writeFailed) {
     // Without a checkpoint the title appears once the session is first opened.
   }
 }

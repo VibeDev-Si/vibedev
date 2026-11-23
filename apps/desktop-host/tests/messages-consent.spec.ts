@@ -155,6 +155,33 @@ describe('the consent control of the Host process', () => {
     expect(logged).toHaveBeenCalledWith('desktop messages: answering a consent request failed', 'Error')
   })
 
+  it('takes no part in the desktop-auth handoff and answers consent requests after it', async () => {
+    const resolve = vi.fn(async () => ({ status: 'redirect', url: APPROVED }))
+    const f = control({ vibedevDesktopChatConsent: { version: 1, resolve } })
+    // Host authentication v5: the secret arrives on the same channel before the Host creates this control; one that came
+    // later is not the control's to take.
+    expect(f.control.handle(message({ type: 'desktop-auth', secret: 'A'.repeat(43) }))).toBe(false)
+    expect(f.control.handle(message({ type: 'messages-consent', requestId: 31, ...REQUEST }))).toBe(true)
+    await f.control.settle()
+    expect(f.sent).toEqual([{ type: 'messages-consent', requestId: 31, result: { status: 'redirect', url: APPROVED } }])
+  })
+
+  it('settles when the authentication ends while an answer is in preparation and the channel is gone', async () => {
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const answer = Promise.withResolvers<unknown>()
+    const f = control({ vibedevDesktopChatConsent: { version: 1, resolve: () => answer.promise } })
+    f.control.handle(message({ type: 'messages-consent', requestId: 41, ...REQUEST }))
+    await vi.waitFor(() => { expect(f.get).toHaveBeenCalledOnce() })
+    // The authentication ends: the Host stops, and its channel to the shell is gone.
+    f.state.stopping = true
+    const lost = new Error('channel closed')
+    f.host.send.mockRejectedValue(lost)
+    const settling = f.control.settle()
+    answer.resolve({ status: 'rejected' })
+    await expect(settling).resolves.toBeUndefined()
+    expect(logged).toHaveBeenCalledWith('desktop messages: a consent reply was not sent', lost)
+  })
+
   it('logs a reply the channel could not carry', async () => {
     const logged = vi.spyOn(console, 'error').mockImplementation(() => {})
     const f = control()

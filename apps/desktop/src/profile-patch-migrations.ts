@@ -87,6 +87,19 @@ function holdsAnchor(node: unknown): boolean {
   return anchored
 }
 
+/**
+ * Whether every alias names an anchor set before it. The parser reports no error for one that does not and only fails
+ * when a value is read through it; dsh 0.2.3's stricter loader refuses such a patch.
+ */
+function aliasesResolve(document: Document): boolean {
+  try {
+    document.toJS()
+    return true
+  } catch {
+    return false
+  }
+}
+
 /** Delete one row, keeping the comment written above it: on the following row, above an emptied list, or at the end. */
 function deleteRow(document: Document, rows: YAMLSeq, index: number): void {
   const row = rows.items[index]
@@ -113,7 +126,7 @@ async function editPatch(
       customTags: [{ tag: 'tag:yaml.org,2002:js', resolve: (value: string) => value }],
     })
     const rows = document.contents
-    if (document.errors.length > 0 || !isSeq(rows)) return undefined
+    if (document.errors.length > 0 || !isSeq(rows) || !aliasesResolve(document)) return undefined
     const removed = new Set<ConfigFieldRemoval>()
     for (let index = rows.items.length - 1; index >= 0; index--) {
       const row = rows.items[index]
@@ -158,7 +171,8 @@ async function editPatch(
  *
  * A one-time removal is recorded in `vibedev-migrations.json` in the profile directory, creating the directory for a
  * profile not made yet, once it ran on a patch list or on a profile without a patch, whether or not it removed
- * anything; a patch that does not parse as a YAML sequence is left untouched and records nothing. A record that cannot
+ * anything; a patch that does not parse as a YAML sequence, or holds an alias without its anchor, is left untouched and
+ * records nothing. A record that cannot
  * be read skips the one-time removals and is left as it is.
  * @param profileDir - Profile directory holding `cordis.patch.yml` and `package.json`.
  * @param now - Clock that names the backup.

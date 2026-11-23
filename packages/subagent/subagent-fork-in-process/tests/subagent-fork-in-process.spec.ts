@@ -5,7 +5,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
 import Loader from '@deepseek-ai/cordis-plugin-loader'
 import AgentRegistry from '@deepseek-ai/dsh-agent'
-import { SessionId } from '@deepseek-ai/dsh-session'
+import type { SessionId } from '@deepseek-ai/dsh-session'
 import AgentLoop from '@deepseek-ai/dsh-agent-loop'
 import { mountAgentLoopTestDependencies } from '@deepseek-ai/dsh-agent-loop-testkit'
 import SubagentRuntime from '@deepseek-ai/dsh-subagent'
@@ -14,10 +14,11 @@ import { MockAdapter, textResponse, toolCallResponse } from '../../../core/agent
 import type { StreamChunk } from '@deepseek-ai/dsh-llm'
 import * as fork from '../src/index.ts'
 import { STRUCTURED_OUTPUT_TOOL } from '@deepseek-ai/dsh-subagent'
+import { brandString } from '@deepseek-ai/dsh-brand'
 
 type Script = ConstructorParameters<typeof MockAdapter>[0]
 
-/** A bare `stop` finish that streams no content → the turn ends `completed`
+/** A bare `stop` finish that streams no content 鈫?the turn ends `completed`
  * with NO `assistant/message` of its own. */
 const emptyStop: StreamChunk[] = [{ type: 'finish', reason: { kind: 'stop' } }]
 
@@ -34,7 +35,7 @@ async function setup(script: Script, overrides: Partial<fork.Config> = {}) {
   await ctx.plugin(fork, fork.Config({ providerName: 'fork', ...overrides }))
   const adapter = new MockAdapter(script)
   ctx.llm.registerAdapter(['mock'], adapter)
-  const parent = await ctx.agentLoop.create(SessionId('parent'), { provider: 'mock', model: 'mock' })
+  const parent = await ctx.agentLoop.create(brandString<SessionId>('parent'), { provider: 'mock', model: 'mock' })
   return { ctx, parent, adapter }
 }
 
@@ -61,15 +62,15 @@ describe('dsh-subagent-fork-in-process', () => {
   })
 
   it('forks an UNSEEDED (fresh) child when the parent has no completed turn', async () => {
-    // The parent has never completed a turn → empty prefix → the provider omits
-    // the seed → the child runs fresh. Exercises the `seed.length > 0` false arm.
+    // The parent has never completed a turn 鈫?empty prefix 鈫?the provider omits
+    // the seed 鈫?the child runs fresh. Exercises the `seed.length > 0` false arm.
     const { ctx, parent } = await setup([textResponse('fresh child')])
     const run = await start(ctx, 'fork', { prompt: [{ type: 'text', text: 'child q' }], parent })
     const result = await run.result
     expect(result.stopReason).toBe('completed')
     expect(text(result.output)).toBe('fresh child')
     const child = run.localAgent
-    // Only the child's own turn — no seeded parent turns.
+    // Only the child's own turn 鈥?no seeded parent turns.
     expect(child.session.snapshotEvents().filter(e => e.type === 'turn/end')).toHaveLength(1)
     expect(child.session.header.isSeeded).toBe(false)
     expect(child.session.inheritedEventCount).toBe(0)
@@ -175,7 +176,7 @@ describe('dsh-subagent-fork-in-process', () => {
 
     const run = await start(ctx, 'fork', { prompt: [{ type: 'text', text: 'child question' }], parent })
     const result = await run.result
-    // The child completed its own (empty) turn — completed, but with NO output
+    // The child completed its own (empty) turn 鈥?completed, but with NO output
     // borrowed from the seeded parent prefix.
     expect(result.stopReason).toBe('completed')
     expect(result.output).toEqual([])
@@ -214,7 +215,7 @@ describe('dsh-subagent-fork-in-process', () => {
     // child starts fresh rather than carrying an empty seed.
     const fresh = await provider.prepareContinuable!({
       cwd: process.cwd(),
-      sessionId: SessionId('continuable-fresh'),
+      sessionId: brandString<SessionId>('continuable-fresh'),
       parent,
       signal,
     })
@@ -225,7 +226,7 @@ describe('dsh-subagent-fork-in-process', () => {
     await parent.whenIdle()
     const seeded = await provider.prepareContinuable!({
       cwd: process.cwd(),
-      sessionId: SessionId('continuable-seeded'),
+      sessionId: brandString<SessionId>('continuable-seeded'),
       parent,
       signal,
     })

@@ -44,11 +44,13 @@ function contents(id: number, url = `${CHAT}/#/home`) {
   // The main frame and its direct child frames, as WebFrameMain reports them; frame tree node ids are unique.
   const frame = withSubtree(({ detached: false, parent: null, url, origin: new URL(url).origin, frameTreeNodeId: id * 1000,
     frames: [] as WebFrameMain[] }) as Partial<WebFrameMain> as WebFrameMain)
-  // `crashed` stands for what isCrashed() reports; Electron updates it only after the renderer's end is noticed.
-  const state = { crashed: false }
+  // `crashed` stands for what isCrashed() reports; Electron updates it only after the renderer's end is noticed. A
+  // destroyed guest throws on getURL(), as Electron's does.
+  const state = { crashed: false, destroyed: false }
   const crash = vi.fn()
   const close = vi.fn()
-  const guest = { id, isDestroyed: () => false, getURL: () => url, forcefullyCrashRenderer: crash,
+  const guest = { id, isDestroyed: () => state.destroyed,
+    getURL: () => { if (state.destroyed) throw new Error('Object has been destroyed'); return url }, forcefullyCrashRenderer: crash,
     isCrashed: () => state.crashed, close, mainFrame: frame } as Partial<WebContents> as WebContents
   return { id, frame, guest, crash, close, state }
 }
@@ -58,7 +60,24 @@ interface FixtureOptions {
   readonly embeds?: readonly string[]
   readonly answers?: Array<number | undefined>
   readonly platform?: NodeJS.Platform
+  /** The shell's dialog, in place of one that answers from `answers` at once. */
+  readonly ask?: (options: MessagesDialogOptions) => Promise<number | undefined>
+  readonly dialogOpen?: () => boolean
 }
+
+/** The shell's dialog as main.ts shows it: a new question replaces the open one, which then answers undefined. */
+function shellDialog() {
+  let open: { readonly resolve: (value: number | undefined) => void } | undefined
+  const asked: string[] = []
+  const ask = async (options: MessagesDialogOptions): Promise<number | undefined> => await new Promise<number | undefined>((resolve) => {
+    open?.resolve(undefined)
+    asked.push(options.message)
+    open = { resolve }
+  })
+  const answer = (value: number | undefined): void => { const current = open; open = undefined; current?.resolve(value) }
+  return { ask, answer, asked, isOpen: () => open !== undefined }
+}
+const sleep = (ms: number) => new Promise((resolve) => { setTimeout(resolve, ms) })
 
 function fixture(options: FixtureOptions = {}) {
   const partition = {
@@ -72,7 +91,7 @@ function fixture(options: FixtureOptions = {}) {
     setDisplayMediaRequestHandler: vi.fn<Session['setDisplayMediaRequestHandler']>(),
     on: vi.fn<MessagesPartitionSession['on']>(),
     protocol: { handle: vi.fn<MessagesPartitionSession['protocol']['handle']>() },
-    getUserAgent: vi.fn(() => 'Mozilla/5.0 app-desktop/0.2.3 Electron/44.7.0'),
+    getUserAgent: vi.fn(() => 'Mozilla/5.0 app-desktop/0.2.3 Electron/44.11.5'),
     setUserAgent: vi.fn<Session['setUserAgent']>(),
     registerPreloadScript: vi.fn<Session['registerPreloadScript']>(() => 'preload-1'),
     cookies: { get: vi.fn(async (_filter: Electron.CookiesGetFilter): Promise<Electron.Cookie[]> => []) },
@@ -87,7 +106,8 @@ function fixture(options: FixtureOptions = {}) {
     platform: options.platform ?? 'win32',
     whoami: vi.fn(options.whoami ?? (async () => ({ kind: 'user' as const, userId: '@example_8451:example.org' }))),
     // An undefined answer is a question nobody answered (replaced, closed by an update, no window); it stays undefined.
-    ask: vi.fn(async (_options: MessagesDialogOptions) => answers.length > 0 ? answers.shift() : 1),
+    ask: vi.fn(options.ask ?? (async (_options: MessagesDialogOptions) => answers.length > 0 ? answers.shift() : 1)),
+    dialogOpen: vi.fn(options.dialogOpen ?? (() => false)),
     locale: () => resolveDesktopLocale('en'),
     sources: vi.fn(async () => [{ id: 'screen:0:0', name: 'Entire screen' }, { id: 'window:7:0', name: 'Editor\nwindow' }]),
     systemAccess: vi.fn(async () => true),
@@ -149,10 +169,12 @@ function fixture(options: FixtureOptions = {}) {
 }
 
 describe('partition setup', () => {
-  it('marks the user agent and registers the guest preload for main frames', () => {
+  it('marks the user agent and registers the guest preload for the chat site\'s main frames only', () => {
     const f = fixture()
-    expect(f.partition.setUserAgent).toHaveBeenCalledExactlyOnceWith('Mozilla/5.0 app-desktop/0.2.3 Electron/44.7.0 VibeDevMessages/1')
-    expect(f.partition.registerPreloadScript).toHaveBeenCalledExactlyOnceWith({ type: 'frame', filePath: 'C:/app/lib/preload-messages-guest.cjs' })
+    expect(f.partition.setUserAgent).toHaveBeenCalledExactlyOnceWith('Mozilla/5.0 app-desktop/0.2.3 Electron/44.11.5 VibeDevMessages/1')
+    // Not the blank lease page, the homeserver's sign-in pages or an account page (matchOriginAsFallback stays off).
+    expect(f.partition.registerPreloadScript).toHaveBeenCalledExactlyOnceWith({ type: 'frame', filePath: 'C:/app/lib/preload-messages-guest.cjs',
+      matches: ['https://chat.example.org/*'] })
   })
 })
 
@@ -169,6 +191,43 @@ describe('requests', () => {
       expect(cancel('https://tracker.example.net/', 'mainFrame')).resolves.toBe(true),
       expect(cancel(`${CHAT}/usercontent/`, 'subFrame')).resolves.toBe(false),
     ])
+  })
+
+  it('cancels a worker\'s frameless requests for the explanation scheme, files and other origins, and admits same-origin blobs', async () => {
+    const f = fixture()
+    // A worker's requests reach the request filter without a frame; they get no exemption for it.
+    const worker = (url: string) => new Promise<Electron.CallbackResponse>((resolve) => {
+      f.beforeRequest({ url, resourceType: 'other', frame: null } as unknown as Electron.OnBeforeRequestListenerDetails, resolve)
+    })
+    for (const url of ['vibedev-embed://blocked/1', 'file:///C:/Windows/win.ini', 'blob:https://evil.example/5d0c3b9e-1f9a-4e9b-8a7c-0e6f1b2c3d4e',
+      'https://matrix.example.org/livekit/jwt/sfu/get', 'wss://matrix.example.org/livekit/sfu/rtc/v1', 'http://127.0.0.1:3080/api/session']) {
+      expect(await worker(url), url).toEqual({ cancel: true })
+    }
+    expect(await worker(`blob:${CHAT}/5d0c3b9e-1f9a-4e9b-8a7c-0e6f1b2c3d4e`)).toEqual({ cancel: false })
+  })
+
+  it('never adds the desktop Host\'s session cookie, which belongs to the application window, and cancels the Host itself', async () => {
+    const f = fixture()
+    const { guest } = f.add(1)
+    const call = await f.subframe(guest, CALL)
+    // Host authentication v5: the shell sends dsh-desktop-session only from the default session's own handlers.
+    const answers = await Promise.all([
+      f.send({ url: `${CHAT}/config.json`, webContents: guest }),
+      f.send({ url: `${MATRIX}/_matrix/client/versions`, webContents: guest }),
+      f.send({ url: 'https://integrations.example.org/api', webContents: guest, requestHeaders: { Cookie: 'im=1' } }),
+      f.send({ url: 'https://account.example.org/chat-consent', webContents: guest }),
+      f.send({ url: 'https://matrix.example.org/livekit/sfu/rtc/validate?access_token=lk', webContents: guest, frame: call }),
+      f.send({ url: 'http://127.0.0.1:3080/api/session', webContents: guest }),
+    ])
+    for (const answer of answers) expect(JSON.stringify(answer)).not.toContain('dsh-desktop-session')
+    for (const [url, type] of [['http://127.0.0.1:3080/', 'mainFrame'], ['http://127.0.0.1:3080/', 'subFrame'],
+      ['ws://127.0.0.1:3080/api/remote.mux', 'webSocket'], ['http://127.0.0.1:3080/api/session', 'xhr']] as const) {
+      const answer = await f.answer(url, type)
+      expect(answer, `${type} ${url}`).not.toEqual({ cancel: false })
+      expect(answer, `${type} ${url}`).not.toHaveProperty('requestHeaders')
+    }
+    // The partition only reads its cookie jar, for the integrations site; it has no way to write one.
+    expect(Object.keys(f.partition.cookies)).toEqual(['get'])
   })
 
   it('shows the explanation page in a frame that asks for another site, an account page included', async () => {
@@ -286,6 +345,35 @@ describe('media permissions', () => {
     await expect(f.permission(guest, 'media', media(['audio', 'video']))).resolves.toBe(false)
     await expect(f.permission(guest, 'media', media(['audio', 'video']))).resolves.toBe(true)
     expect(f.host.ask).toHaveBeenCalledTimes(3)
+  })
+
+  it('answers no to a guest destroyed while its question was open, and refuses at once what a destroyed guest asks', async () => {
+    const f = fixture()
+    const chat = f.add(1)
+    const question = Promise.withResolvers<number>()
+    f.host.ask.mockImplementationOnce(async () => await question.promise)
+    const asked = f.permission(chat.guest, 'media', { isMainFrame: true, requestingUrl: `${CHAT}/#/room/x`, mediaTypes: ['audio'] })
+    await vi.waitFor(() => { expect(f.host.ask).toHaveBeenCalledOnce() })
+    chat.state.destroyed = true
+    question.resolve(0)
+    await expect(asked).resolves.toBe(false)
+    // The call page alike.
+    const g = fixture()
+    const other = g.add(2)
+    await g.subframe(other.guest, CALL)
+    const callQuestion = Promise.withResolvers<number>()
+    g.host.ask.mockImplementationOnce(async () => await callQuestion.promise)
+    const callAsked = g.permission(other.guest, 'media', { isMainFrame: false, requestingUrl: CALL, mediaTypes: ['video'] })
+    await vi.waitFor(() => { expect(g.host.ask).toHaveBeenCalledOnce() })
+    other.state.destroyed = true
+    callQuestion.resolve(0)
+    await expect(callAsked).resolves.toBe(false)
+    // A pointer lock or any other request of a destroyed guest is refused without a question.
+    for (const name of ['pointerLock', 'media', 'notifications', 'speaker-selection'] as const) {
+      await expect(g.permission(other.guest, name, { isMainFrame: name !== 'speaker-selection', requestingUrl: `${CHAT}/`, mediaTypes: ['audio'] }), name)
+        .resolves.toBe(false)
+    }
+    expect(g.host.ask).toHaveBeenCalledOnce()
   })
 
   it('refuses other permissions, frames, documents and guests without asking', async () => {
@@ -514,14 +602,100 @@ describe('Element Call', () => {
     await expect(f.permission(guest, 'media', media(['audio', 'video']))).resolves.toBe(true)
     expect(f.host.ask.mock.calls.map(([options]) => options.message))
       .toEqual(['Allow Messages to use your microphone?', 'Allow Messages to use your camera?'])
-    // Two requests at once: the second asks only for the device the first does not.
-    const g = fixture({ answers: [0, 0] })
+    // Two requests at once, as Element Call's microphone and its microphone and camera: one question for both devices.
+    const g = fixture({ answers: [0] })
     const other = g.add(2).guest
     await g.subframe(other, CALL)
     await expect(Promise.all([g.permission(other, 'media', media(['audio'])), g.permission(other, 'media', media(['audio', 'video']))]))
       .resolves.toEqual([true, true])
-    expect(g.host.ask.mock.calls.map(([options]) => options.message))
-      .toEqual(['Allow Messages to use your microphone?', 'Allow Messages to use your camera?'])
+    expect(g.host.ask.mock.calls.map(([options]) => options.message)).toEqual(['Allow Messages to use your microphone and camera?'])
+  })
+
+  it('lets no device question replace another: a request made while one is open waits for its answer', async () => {
+    const dialog = shellDialog()
+    const f = fixture({ ask: dialog.ask, dialogOpen: dialog.isOpen })
+    const { guest } = f.add(1)
+    await f.subframe(guest, CALL)
+    const microphone = f.permission(guest, 'media', media(['audio']))
+    await vi.waitFor(() => { expect(dialog.asked).toEqual(['Allow Messages to use your microphone?']) })
+    // Element Call asks for both while the microphone's question is open; that question stays up.
+    const both = f.permission(guest, 'media', media(['audio', 'video']))
+    await sleep(400)
+    expect(dialog.asked).toEqual(['Allow Messages to use your microphone?'])
+    dialog.answer(0)
+    await expect(microphone).resolves.toBe(true)
+    // Then the camera, which the microphone's answer did not cover.
+    await vi.waitFor(() => { expect(dialog.asked).toEqual(['Allow Messages to use your microphone?', 'Allow Messages to use your camera?']) })
+    dialog.answer(0)
+    await expect(both).resolves.toBe(true)
+  })
+
+  it('shows a device question only once no other shell dialog is open', async () => {
+    let open = true
+    const f = fixture({ answers: [0], dialogOpen: () => open })
+    const { guest } = f.add(1)
+    await f.subframe(guest, CALL)
+    const camera = f.permission(guest, 'media', media(['video']))
+    await sleep(600)
+    expect(f.host.ask).not.toHaveBeenCalled()
+    open = false
+    await expect(camera).resolves.toBe(true)
+    expect(f.host.ask).toHaveBeenCalledOnce()
+  })
+
+  it('drops a question that waited behind another dialog while the chat page reloaded, instead of showing it stale', async () => {
+    let open = true
+    const asked: string[] = []
+    const f = fixture({ ask: async (options: MessagesDialogOptions) => { asked.push(options.message); return 0 }, dialogOpen: () => open })
+    const { guest } = f.add(1)
+    await f.subframe(guest, CALL)
+    const camera = f.permission(guest, 'media', media(['video']))
+    await sleep(300)
+    expect(asked).toEqual([])
+    // The chat page reloads while the question waits for the other dialog: the guest's call approvals are dropped.
+    await new Promise((resolve) => {
+      f.beforeRequest({ url: `${CHAT}/#/home`, resourceType: 'mainFrame', webContents: guest } as unknown as Electron.OnBeforeRequestListenerDetails, resolve)
+    })
+    open = false
+    // The old call page's request ends without a question; the new call page asks for itself.
+    await expect(camera).resolves.toBe(false)
+    await sleep(400)
+    expect(asked).toEqual([])
+    await f.subframe(guest, CALL)
+    await expect(f.permission(guest, 'media', media(['video']))).resolves.toBe(true)
+    expect(asked).toEqual(['Allow Messages to use your camera?'])
+  })
+
+  it('stops asking a call page whose questions nobody answered three times in a row, until it loads anew', async () => {
+    const f = fixture({ answers: [undefined, undefined, undefined, 0] })
+    const { guest } = f.add(1)
+    const call = await f.subframe(guest, CALL)
+    await expect(f.permission(guest, 'media', media(['video']))).resolves.toBe(false)
+    expect(f.host.ask).toHaveBeenCalledTimes(3)
+    await expect(f.permission(guest, 'media', media(['audio']))).resolves.toBe(false)
+    expect(f.host.ask).toHaveBeenCalledTimes(3)
+    await new Promise<Electron.CallbackResponse>((resolve) => {
+      f.beforeRequest({ url: CALL, resourceType: 'subFrame', frame: call } as unknown as Electron.OnBeforeRequestListenerDetails, resolve)
+    })
+    await expect(f.permission(guest, 'media', media(['video']))).resolves.toBe(true)
+    expect(f.host.ask).toHaveBeenCalledTimes(4)
+  })
+
+  it('keeps the Element document\'s device question from replacing the call page\'s', async () => {
+    const dialog = shellDialog()
+    const f = fixture({ ask: dialog.ask, dialogOpen: dialog.isOpen })
+    const { guest } = f.add(1)
+    await f.subframe(guest, CALL)
+    const call = f.permission(guest, 'media', media(['video']))
+    await vi.waitFor(() => { expect(dialog.asked).toEqual(['Allow Messages to use your camera?']) })
+    const recording = f.permission(guest, 'media', { isMainFrame: true, requestingUrl: `${CHAT}/#/room/x`, mediaTypes: ['audio'] })
+    await sleep(400)
+    expect(dialog.asked).toEqual(['Allow Messages to use your camera?'])
+    dialog.answer(0)
+    await expect(call).resolves.toBe(true)
+    await vi.waitFor(() => { expect(dialog.asked).toHaveLength(2) })
+    dialog.answer(0)
+    await expect(recording).resolves.toBe(true)
   })
 
   it('does not ask again in the same call page for a refused device, until a call page loads anew', async () => {
@@ -554,8 +728,7 @@ describe('Element Call', () => {
     const f = fixture({ answers: [undefined, 0, 1] })
     const { guest } = f.add(1)
     await f.subframe(guest, CALL)
-    // Replaced by another shell dialog: this request is refused, the next one asks again.
-    await expect(f.permission(guest, 'media', media(['video']))).resolves.toBe(false)
+    // Replaced by another shell dialog: asked again for the same request, whose answer then counts.
     await expect(f.permission(guest, 'media', media(['video']))).resolves.toBe(true)
     // The person's Cancel holds for the call page.
     await expect(f.permission(guest, 'media', media(['audio']))).resolves.toBe(false)
@@ -895,6 +1068,19 @@ describe('downloads and partition data', () => {
       .resolves.toEqual({ requestHeaders: { Cookie: 'im=1' } })
     // Other sites keep their cookies untouched.
     await expect(f.send({ url: `${CHAT}/config.json`, webContents: guest, requestHeaders: { Cookie: 'account=a1' } })).resolves.toEqual({})
+  })
+
+  it('removes parent-domain cookies on every leg of a redirect within the integrations site', async () => {
+    const f = fixture()
+    const { guest } = f.add(1)
+    f.partition.cookies.get.mockResolvedValue([{ name: 'account', value: 'a1', domain: '.example.org', hostOnly: false },
+      { name: 'im', value: '1', domain: 'integrations.example.org', hostOnly: true }] as Electron.Cookie[])
+    // The network stack computes the Cookie header again for every leg and the listener answers each one on its own,
+    // so no leg keeps a parent-domain cookie, whatever Electron does with a header removed on an earlier leg.
+    for (const leg of ['https://integrations.example.org/start', 'https://integrations.example.org/next', 'https://integrations.example.org/landing']) {
+      await expect(f.send({ url: leg, webContents: guest, requestHeaders: { Cookie: 'account=a1; im=1' } }), leg)
+        .resolves.toEqual({ requestHeaders: { Cookie: 'im=1' } })
+    }
   })
 
   it('reads whoami answers without trusting anything but a user id', async () => {

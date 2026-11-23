@@ -39,14 +39,17 @@ function contents() {
     close: () => { state.destroyed = true; fake.emit('destroyed') },
     send,
   })
-  const open = (url: string) => state.opened?.({ url } as Electron.HandlerDetails)
+  /** A window request; Electron also reports save-to-disk, a disposition its typings omit. */
+  const open = (url: string, disposition: Electron.HandlerDetails['disposition'] | 'save-to-disk' = 'foreground-tab', postBody?: Electron.PostBody) =>
+    state.opened?.({ url, disposition, postBody } as Electron.HandlerDetails)
   return { fake, state, send, open }
 }
 
 function attach(owner: ContentsFixture, lease: string, partition: string) {
   const event = { preventDefault: vi.fn() }
   const preferences: Record<string, unknown> = { preload: '/guest-preload.js', nodeIntegration: true, disablePopups: false }
-  // The element's attributes as Electron 44.7.0 passes them; it loads src with httpreferrer and useragent as options.
+  // The element's attributes as Electron 44.11.5 passes them (unchanged since 44.7.0); it loads src with httpreferrer and
+  // useragent as options.
   const params: Record<string, unknown> = { src: `about:blank#${lease}`, partition, httpreferrer: 'https://evil.example/', useragent: 'Other/1.0' }
   owner.emit('will-attach-webview', event, preferences, params)
   const guest = contents()
@@ -103,6 +106,26 @@ describe('feature-owned guests', () => {
     expect(f.policy.navigate).toHaveBeenCalledTimes(2)
     expect(guest.open('https://docs.example.net/')).toEqual({ action: 'deny' })
     expect(f.policy.open).toHaveBeenCalledExactlyOnceWith(guest.fake, 'https://docs.example.net/')
+    expect(f.owner.send).not.toHaveBeenCalled()
+  })
+
+  it('hand only tab and window requests to their policy, never a save-to-disk, a form POST or another disposition', () => {
+    const f = fixture()
+    const lease = f.guests.reserve(f.owner.fake, 'persist:vdm-test', f.policy)
+    const { guest } = attach(f.owner.fake, lease, 'persist:vdm-test')
+    // A target=_blank link or window.open(), a middle-click or Ctrl+click, and a Shift+click or a popup with features.
+    for (const disposition of ['foreground-tab', 'background-tab', 'new-window'] as const) {
+      expect(guest.open(`https://docs.example.net/${disposition}`, disposition)).toEqual({ action: 'deny' })
+    }
+    expect(f.policy.open.mock.calls.map(([, url]) => url)).toEqual(['https://docs.example.net/foreground-tab',
+      'https://docs.example.net/background-tab', 'https://docs.example.net/new-window'])
+    // Every other disposition Electron reports, and a form POST, open nothing.
+    for (const disposition of ['save-to-disk', 'other', 'default'] as const) {
+      expect(guest.open('https://docs.example.net/file.zip', disposition)).toEqual({ action: 'deny' })
+    }
+    const form = { contentType: 'application/x-www-form-urlencoded', data: [] } as Electron.PostBody
+    expect(guest.open('https://docs.example.net/form', 'foreground-tab', form)).toEqual({ action: 'deny' })
+    expect(f.policy.open).toHaveBeenCalledTimes(3)
     expect(f.owner.send).not.toHaveBeenCalled()
   })
 

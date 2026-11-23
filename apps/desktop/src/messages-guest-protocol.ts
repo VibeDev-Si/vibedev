@@ -1,7 +1,8 @@
 /**
- * VibeDev Messages: what the chat guest's preload (preload-messages-guest.ts) reports to the shell besides clicked
- * notifications. It runs in the preload's isolated world of the Element document and imports nothing but the DOM, so
- * the sandboxed preload can bundle it.
+ * VibeDev Messages: what the chat guest's preload (preload-messages-guest.ts) does in the Element document besides
+ * reporting clicked notifications: it reports the person's clicks, and lets the browser's menu open for a right-click on
+ * the person's selection. It runs in the preload's isolated world and imports nothing but the DOM, so the sandboxed
+ * preload can bundle it.
  */
 
 /** IPC channel of the guest preload: the person clicked a link in the Element document. */
@@ -42,4 +43,49 @@ export function watchChatClicks(target: Pick<EventTarget, 'addEventListener'>, r
   target.addEventListener('click', handle, true)
   target.addEventListener('auxclick', handle, true)
 
+}
+
+/** A right-click on these keeps the page's own handling: Element leaves links and images to the browser already, and a
+ * frame or plugin element is aimed at its content. */
+const PAGE_MENU_TARGETS = 'a, img, iframe, frame, object, embed'
+/** Editable fields, where the browser's menu already opens. */
+const EDITABLE = 'input, textarea, select, [contenteditable]:not([contenteditable="false"])'
+
+/**
+ * Let the browser's own menu open for a right-click on the person's text selection, so the shell's menu (「复制」,
+ * 「翻译」, messages.ts) gets the selection from Electron's `context-menu` event. Element Web 1.12 opens its own message
+ * menu for every right-click on a message that is not on a link or an image, with or without a selection, and that menu
+ * cannot translate. Registered in the preload's isolated world before any page script, the listener runs first in the
+ * window's capture phase, where the page cannot replace the selection, range or event methods it uses, and stops a
+ * trusted event whose point lies on a client rect of a selected range, so no page listener sees it. The browser's menu
+ * is left to open (nothing calls `preventDefault`); only the selection's geometry is read, never its text, and nothing is
+ * sent.
+ * Left alone: events a script dispatches, an empty selection, a point outside it, links, images, frames, editable
+ * fields, and a click inside a shadow tree, whose text the document's selection ranges do not locate.
+ * @param target - the document's window.
+ */
+export function yieldSelectionMenus(target: Pick<Window, 'addEventListener' | 'getSelection'>): void {
+  target.addEventListener('contextmenu', (event: Event) => {
+    if (!event.isTrusted) return
+    const { clientX, clientY } = event as MouseEvent
+    if (typeof clientX !== 'number' || typeof clientY !== 'number') return
+    const origin = event.composedPath()[0] ?? event.target
+    const element = origin instanceof Element ? origin : origin instanceof Node ? origin.parentElement : null
+    if (element === null || element.getRootNode() !== element.ownerDocument) return
+    if (element.closest(PAGE_MENU_TARGETS) !== null || element.closest(EDITABLE) !== null) return
+    if (element instanceof HTMLElement && element.isContentEditable) return
+    const selection = target.getSelection()
+    if (selection === null || selection.isCollapsed) return
+    for (let index = 0; index < selection.rangeCount; index++) {
+      const rects = selection.getRangeAt(index).getClientRects()
+      for (let item = 0; item < rects.length; item++) {
+        const rect = rects[item]
+        if (rect !== undefined && rect.width > 0 && rect.height > 0
+          && clientX >= rect.left && clientX <= rect.right && clientY >= rect.top && clientY <= rect.bottom) {
+          event.stopImmediatePropagation()
+          return
+        }
+      }
+    }
+  }, true)
 }
