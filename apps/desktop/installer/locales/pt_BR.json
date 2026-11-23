@@ -34,7 +34,7 @@
     "INSTALLER_EXTRACT_SAVED": "O relatório completo foi salvo em %s",
     "INSTALLER_EXTRACT_UNSAVED": "Não foi possível salvar o relatório completo. Use Copiar detalhes do erro para mantê-lo.",
     "INSTALLER_EXTRACT_COPIED": "Os detalhes do erro foram copiados para a área de transferência.",
-    "INSTALLER_UNINSTALL_OWNER": "O DeepSeek Harness está instalado em vários locais",
+    "INSTALLER_UNINSTALL_OWNER": "O VibeDev está instalado em vários locais",
     "INSTALLER_UNINSTALL_REGISTRATION": "Não foi possível limpar alguns itens. Salve o relatório para ver os detalhes.",
     "INSTALLER_UNINSTALL_REGISTERED": "Local de instalação registrado:",
     "INSTALLER_UNINSTALL_SCOPE": "Continuar remove este diretório e os comandos, atalhos e registros que apontam para ele:",

@@ -435,7 +435,8 @@ export function configureMessagesSession(
   }
   const deviceGrants = new WeakMap<WebContents, Map<string, Promise<boolean>>>()
   /**
-   * Answer a call page's microphone or camera request: no for a device refused in that call page, without asking; yes
+   * Answer a call page's microphone or camera request: no for a device the person refused (chose Cancel) in that call
+   * page, without asking; yes
    * once each device is allowed for the guest, asking only for those not allowed yet (an ask under way for a device is
    * shared). macOS also needs the system authorization.
    * @param contents - the guest.
@@ -464,14 +465,17 @@ export function configureMessagesSession(
         detail: formatDesktopMessage(messages.messagesMediaDetail, { site: requester }),
         buttons: [messages.messagesAllow, messages.messagesCancel],
         cancelId: 1,
-      }).then(response => response === 0, (error: unknown) => {
+      }).then((response): number | undefined => response, (error: unknown) => {
         console.error('desktop messages: media permission dialog failed', error)
-        return false
-      }).then((allowed) => {
+        return undefined
+      }).then((response) => {
+        // Only the person's own Cancel is a refusal. A question nobody answered (another shell dialog replaced it, a
+        // mandatory update closed it, or no window could show it) refuses this request and is asked again next time.
+        const allowed = response === 0
         for (const device of fresh) {
           state.asking.delete(device)
           if (allowed) state.allowed.add(device)
-          else for (const node of nodes) callRefusals.set(node, new Set([...callRefusals.get(node) ?? [], device]))
+          else if (response === 1) for (const node of nodes) callRefusals.set(node, new Set([...callRefusals.get(node) ?? [], device]))
         }
         return allowed
       })
