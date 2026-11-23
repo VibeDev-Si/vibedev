@@ -56,7 +56,7 @@ function contents(id: number, url = `${CHAT}/#/home`) {
 interface FixtureOptions {
   readonly whoami?: (authorization: string) => Promise<MessagesWhoami>
   readonly embeds?: readonly string[]
-  readonly answers?: number[]
+  readonly answers?: Array<number | undefined>
   readonly platform?: NodeJS.Platform
 }
 
@@ -86,7 +86,8 @@ function fixture(options: FixtureOptions = {}) {
     deployment,
     platform: options.platform ?? 'win32',
     whoami: vi.fn(options.whoami ?? (async () => ({ kind: 'user' as const, userId: '@example_8451:example.org' }))),
-    ask: vi.fn(async (_options: MessagesDialogOptions) => answers.shift() ?? 1),
+    // An undefined answer is a question nobody answered (replaced, closed by an update, no window); it stays undefined.
+    ask: vi.fn(async (_options: MessagesDialogOptions) => answers.length > 0 ? answers.shift() : 1),
     locale: () => resolveDesktopLocale('en'),
     sources: vi.fn(async () => [{ id: 'screen:0:0', name: 'Entire screen' }, { id: 'window:7:0', name: 'Editor\nwindow' }]),
     systemAccess: vi.fn(async () => true),
@@ -547,6 +548,19 @@ describe('Element Call', () => {
     await g.subframe(other, CALL)
     await expect(g.permission(other, 'media', media(['audio']))).resolves.toBe(true)
     expect(g.host.ask).toHaveBeenCalledTimes(2)
+  })
+
+  it('asks again for a device whose question nobody answered; only the person\'s Cancel is a refusal', async () => {
+    const f = fixture({ answers: [undefined, 0, 1] })
+    const { guest } = f.add(1)
+    await f.subframe(guest, CALL)
+    // Replaced by another shell dialog: this request is refused, the next one asks again.
+    await expect(f.permission(guest, 'media', media(['video']))).resolves.toBe(false)
+    await expect(f.permission(guest, 'media', media(['video']))).resolves.toBe(true)
+    // The person's Cancel holds for the call page.
+    await expect(f.permission(guest, 'media', media(['audio']))).resolves.toBe(false)
+    await expect(f.permission(guest, 'media', media(['audio']))).resolves.toBe(false)
+    expect(f.host.ask).toHaveBeenCalledTimes(3)
   })
 
   it('keeps the call page\'s approvals apart from the Element document\'s, and forgets them when the chat page reloads', async () => {

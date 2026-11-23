@@ -99,7 +99,7 @@
     "@vibedev/dsh-defaults": "workspace:*",
     "@vibedev/dsh-web-defaults": "workspace:*",
     "@vibedev-si/dsh-vibedev": "0.11.0",
-    "@vibedev-si/dsh-vibedev-messages": "0.2.2",
+    "@vibedev-si/dsh-vibedev-messages": "0.2.3",
     "@vibedev-si/dsh-vibedev-super": "0.1.9",
     "@deepseek-ai/schemastery": "workspace:~",
     "commander": "^15.0.0",

@@ -567,3 +567,46 @@ describe('#41 review: rtc validation', () => {
       .toThrow(/rtc\.jwtServiceUrl must be on the homeserver origin/u)
   })
 })
+
+// Second review of #41: a camera question nobody answered counted as the person's refusal in that call page.
+describe('#41 review: unanswered device questions', () => {
+  it('asks again for the camera after a question nobody answered (another shell dialog, a mandatory update)', async () => {
+    const calls = parseMessagesDeployment({ ...deployment, rtc: { jwtServiceUrl: 'https://matrix.example.org/livekit/jwt',
+      sfuUrl: 'wss://matrix.example.org/livekit/sfu' } })
+    const CALL = 'https://chat.example.org/widgets/element-call/#?roomId=!r:example.org'
+    const partition = {
+      webRequest: { onBeforeRequest: vi.fn<MessagesPartitionSession['webRequest']['onBeforeRequest']>(), onBeforeSendHeaders: vi.fn() },
+      setPermissionRequestHandler: vi.fn<Session['setPermissionRequestHandler']>(),
+      setPermissionCheckHandler: vi.fn<Session['setPermissionCheckHandler']>(),
+      setDevicePermissionHandler: vi.fn<Session['setDevicePermissionHandler']>(),
+      setDisplayMediaRequestHandler: vi.fn<Session['setDisplayMediaRequestHandler']>(),
+      on: vi.fn<MessagesPartitionSession['on']>(),
+      protocol: { handle: vi.fn<MessagesPartitionSession['protocol']['handle']>() },
+      getUserAgent: vi.fn(() => 'Electron'), setUserAgent: vi.fn<Session['setUserAgent']>(),
+      registerPreloadScript: vi.fn<Session['registerPreloadScript']>(() => 'p'),
+      cookies: { get: vi.fn(async () => []) },
+    } satisfies MessagesPartitionSession
+    const main = { detached: false, parent: null, url: 'https://chat.example.org/#/home', origin: 'https://chat.example.org',
+      frameTreeNodeId: 1, frames: [] as WebFrameMain[] }
+    const call = { detached: false, parent: main, url: CALL, origin: 'https://chat.example.org', frameTreeNodeId: 2, frames: [] as WebFrameMain[] }
+    Object.defineProperty(main, 'framesInSubtree', { get: () => [main, ...main.frames] })
+    Object.defineProperty(call, 'framesInSubtree', { get: () => [call] })
+    const guest = { id: 7, isDestroyed: () => false, getURL: () => main.url, mainFrame: main } as unknown as WebContents
+    const queue: Array<number | undefined> = [undefined, 0]
+    const ask = vi.fn(async () => queue.length > 0 ? queue.shift() : 1)
+    configureMessagesSession(partition, '8451', { approved: () => true, mismatch: vi.fn(), download: () => false, downloadDismissed: vi.fn() }, {
+      deployment: calls, platform: 'win32', whoami: vi.fn(async () => ({ kind: 'unavailable' as const })), ask,
+      locale: () => resolveDesktopLocale('en'), sources: vi.fn(async () => []), systemAccess: vi.fn(async () => true),
+      contentsOf: () => guest, contentsById: () => guest, embeds: () => new Set(), guestPreload: 'p.cjs',
+    })
+    main.frames.push(call as unknown as WebFrameMain)
+    partition.webRequest.onBeforeRequest.mock.calls[0]![0]({ url: CALL, resourceType: 'subFrame', frame: call } as unknown as Electron.OnBeforeRequestListenerDetails, () => {})
+    const request = partition.setPermissionRequestHandler.mock.calls[0]![0]!
+    const camera = () => new Promise<boolean>((resolve) => {
+      request(guest, 'media', resolve, { isMainFrame: false, requestingUrl: CALL, securityOrigin: 'https://chat.example.org', mediaTypes: ['video'] } as never)
+    })
+    await expect(camera()).resolves.toBe(false)
+    await expect(camera()).resolves.toBe(true)
+    expect(ask).toHaveBeenCalledTimes(2)
+  })
+})
