@@ -14,11 +14,11 @@ import { isMessagesChatRoute, isMessagesLeaseDocument } from './messages-policy.
  * preloads run in main frames only while `nodeIntegrationInSubFrames` is false (preload-messages-guest.ts, registered in
  * messages-session.ts) must then be audited again.
  */
-export const MESSAGES_GUEST_ELECTRON = '44.7.0'
+export const MESSAGES_GUEST_ELECTRON = '44.11.5'
 
 /**
- * Electron 44.7.0 `lib/common/web-view-methods.ts`: `syncMethods` without the history methods, then `asyncMethods`.
- * The element calls each of them on the guest object.
+ * Electron 44.11.5 `lib/common/web-view-methods.ts` (identical to 44.7.0's): `syncMethods` without the history methods,
+ * then `asyncMethods`. The element calls each of them on the guest object.
  */
 export const ELECTRON_WEBVIEW_METHODS = [
   'getURL', 'getTitle', 'isLoading', 'isLoadingMainFrame', 'isWaitingForResponse', 'stop', 'reload', 'reloadIgnoringCache',
@@ -33,7 +33,7 @@ export const ELECTRON_WEBVIEW_METHODS = [
 ] as const
 
 /**
- * Electron 44.7.0 `navigationHistorySyncMethods`, as the element names them; the guest-view IPC calls them on the
+ * Electron 44.11.5 `navigationHistorySyncMethods`, as the element names them; the guest-view IPC calls them on the
  * guest's `navigationHistory`, where `clearHistory` is `clear`.
  */
 export const ELECTRON_WEBVIEW_HISTORY_METHODS = {
@@ -42,7 +42,7 @@ export const ELECTRON_WEBVIEW_HISTORY_METHODS = {
 } as const
 
 /**
- * Electron 44.7.0 `properties`. Each is an accessor of the guest that calls the guest's own method, so the method
+ * Electron 44.11.5 `properties`. Each is an accessor of the guest that calls the guest's own method, so the method
  * rules decide them: `userAgent` reads through `getUserAgent` and writes through the refused `setUserAgent`;
  * `audioMuted`, `zoomLevel`, `zoomFactor`, `zoomMode` and `frameRate` stay available.
  */
@@ -101,7 +101,7 @@ export function messagesGuestLoadable(deployment: MessagesDeployment, url: strin
 
 /**
  * @param deployment - Validated deployment.
- * @returns the rules of a chat guest: every method of Electron 44.7.0's lists classified, unclassified ones refused.
+ * @returns the rules of a chat guest: every method of Electron 44.11.5's lists classified, unclassified ones refused.
  */
 export function messagesGuestRules(deployment: MessagesDeployment): GuestGuardRules {
   const methods: Record<string, GuestMethodRule> = {}

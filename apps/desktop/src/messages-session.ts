@@ -413,7 +413,7 @@ export function configureMessagesSession(
   // Electron 44 reports getDisplayMedia() and the legacy getUserMedia() desktop and tab sources alike: permission
   // `media` with no device types (later releases: `display-capture`). Only getDisplayMedia() continues into the
   // display-media handler below, synchronously inside the grant; a grant that never reached it captured a screen
-  // without the picker, and its renderer is ended before it receives the stream. This rests on how Electron 44.7.0
+  // without the picker, and its renderer is ended before it receives the stream. This rests on how Electron 44.11.5
   // orders the two callbacks: MESSAGES_GUEST_ELECTRON (messages-guest.ts) pins that release, and a test fails on any
   // other one until this rule is audited again.
   let picking = false
@@ -602,7 +602,7 @@ export function configureMessagesSession(
         console.error('desktop messages: ended a guest whose screen capture bypassed the picker')
         // Windows and macOS terminate the renderer here; Linux only sends it a crash message, and a guest without a
         // widget view is not touched at all. Electron reports the crash later, so the guest is closed as well, at once:
-        // Electron 44.7.0 destroys a guest synchronously in close(), inside this handler, and the permission manager
+        // Electron 44.11.5 destroys a guest synchronously in close(), inside this handler, and the permission manager
         // and WebContentsPermissionHelper frames below it return without touching the guest again. Closing on a later
         // turn would leave Linux a window in which the stream could still arrive. Part of the Electron upgrade audit.
         contents.forcefullyCrashRenderer()
