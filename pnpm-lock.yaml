@@ -553,8 +553,8 @@ importers:
         specifier: 0.11.0
         version: 0.11.0(@deepseek-ai/cordis@vendor+cordis)(@deepseek-ai/dsh-attachment@packages+attachment+attachment)(@deepseek-ai/dsh-brand@packages+util+brand)(@deepseek-ai/dsh-credentials@packages+credentials+credentials)(@deepseek-ai/dsh-llm@packages+llm+llm)(@deepseek-ai/dsh-timeout@packages+util+timeout)(@deepseek-ai/dsh-tools@packages+core+tools)(@deepseek-ai/dsh-web-fetch-http@packages+web+web-fetch-http)(@deepseek-ai/dsh-web@packages+web+web)(@deepseek-ai/schemastery@vendor+schemastery)
       '@vibedev-si/dsh-vibedev-messages':
-        specifier: 0.2.2
-        version: 0.2.2(@deepseek-ai/schemastery@vendor+schemastery)
+        specifier: 0.2.3
+        version: 0.2.3(@deepseek-ai/schemastery@vendor+schemastery)
       '@vibedev-si/dsh-vibedev-super':
         specifier: 0.1.9
         version: 0.1.9(@deepseek-ai/schemastery@vendor+schemastery)
@@ -18192,8 +18192,8 @@ importers:
         specifier: 0.11.0
         version: 0.11.0(@deepseek-ai/cordis@vendor+cordis)(@deepseek-ai/dsh-attachment@packages+attachment+attachment)(@deepseek-ai/dsh-brand@packages+util+brand)(@deepseek-ai/dsh-credentials@packages+credentials+credentials)(@deepseek-ai/dsh-llm@packages+llm+llm)(@deepseek-ai/dsh-timeout@packages+util+timeout)(@deepseek-ai/dsh-tools@packages+core+tools)(@deepseek-ai/dsh-web-fetch-http@packages+web+web-fetch-http)(@deepseek-ai/dsh-web@packages+web+web)(@deepseek-ai/schemastery@vendor+schemastery)
       '@vibedev-si/dsh-vibedev-messages':
-        specifier: 0.2.2
-        version: 0.2.2(@deepseek-ai/schemastery@vendor+schemastery)
+        specifier: 0.2.3
+        version: 0.2.3(@deepseek-ai/schemastery@vendor+schemastery)
       '@vibedev-si/dsh-vibedev-super':
         specifier: 0.1.9
         version: 0.1.9(@deepseek-ai/schemastery@vendor+schemastery)
@@ -22454,8 +22454,8 @@ packages:
   '@upsetjs/venn.js@2.0.0':
     resolution: {integrity: sha512-WbBhLrooyePuQ1VZxrJjtLvTc4NVfpOyKx0sKqioq9bX1C1m7Jgykkn8gLrtwumBioXIqam8DLxp88Adbue6Hw==}
 
-  '@vibedev-si/dsh-vibedev-messages@0.2.2':
-    resolution: {integrity: sha512-YjdeyZ4T5VOrrR9dZbCQ3m7kvMcbYiVfWhRp7cvvdW+TGdQ3rweIM+AzTRl6B+MfEHeVi+QN5DrM/X+lxfGUuA==}
+  '@vibedev-si/dsh-vibedev-messages@0.2.3':
+    resolution: {integrity: sha512-QUdf/OLh2awCr3mIh0JONMQGmIcW9Z2gBjBdRLk7YGj4Vre0/2T0kapc+dKhE4V647LWcCUD9JlrS3mrCciDdQ==}
     engines: {dsh: '>=0.2.2-rc.2 <0.3.0-0', node: '>=22.12'}
     peerDependencies:
       '@deepseek-ai/schemastery': ^3.19.0
@@ -29931,7 +29931,7 @@ snapshots:
       d3-selection: 3.0.0
       d3-transition: 3.0.1(d3-selection@3.0.0)
 
-  '@vibedev-si/dsh-vibedev-messages@0.2.2(@deepseek-ai/schemastery@vendor+schemastery)':
+  '@vibedev-si/dsh-vibedev-messages@0.2.3(@deepseek-ai/schemastery@vendor+schemastery)':
     dependencies:
       '@deepseek-ai/schemastery': link:vendor/schemastery
 

@@ -1,7 +1,7 @@
 /** Node-half composition diagnostics for package metadata and built client bundles. */
 
 import { Hash } from 'node:crypto'
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs'
+import { linkSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs'
 import { SourceMap } from 'node:module'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
@@ -965,6 +965,55 @@ describe('client bundle activation', () => {
 
     expect(service.rebuilt(packageName)).not.toBe(first.entries[0]!.rev)
     expect(construct([packageName]).graph()).toEqual(service.graph())
+  })
+
+  // VibeDev fork: another hard link to a store file moved ctime alone and hot-reloaded running plugins.
+  it('keeps the revision when only ctime changes over unchanged bytes, as another hard link does', async () => {
+    const packageName = '@fixture/hard-linked'
+    const clientPath = writePackage(packageName)
+    mkdirSync(dirname(clientPath), { recursive: true })
+    writeFileSync(clientPath, 'module.exports = { linked: true }\n')
+    const service = construct([packageName])
+    const graph = service.graph()
+    const before = service.artifactBaseline(packageName)!
+    const onRebuilt = vi.fn()
+    const onGraphChanged = vi.fn()
+    service.onRebuilt(onRebuilt)
+    service.onGraphChanged(onGraphChanged)
+    let links = 0
+    // Filesystem ctime can advance more coarsely than the link; link again until it moves.
+    await expect.poll(() => {
+      linkSync(clientPath, `${clientPath}.${String(++links)}.link`)
+      return statSync(clientPath).ctimeMs
+    }).not.toBe(before.ctimeMs)
+    expect(statSync(clientPath)).toMatchObject({ mtimeMs: before.mtimeMs, size: before.size })
+
+    expect(service.rebuilt(packageName)).toBe(graph.entries[0]!.rev)
+    expect(service.graph()).toBe(graph)
+    expect(onRebuilt).not.toHaveBeenCalled()
+    expect(onGraphChanged).not.toHaveBeenCalled()
+    expect(service.artifactBaseline(packageName)!.ctimeMs).toBe(statSync(clientPath).ctimeMs)
+    // Changed bytes behind an unchanged mtime and size still reload ('changes revisions when a same-size rewrite
+    // preserves mtime'), and so does a build stamp ('agrees with a fresh registry after rebuilding changed build stamp').
+  })
+
+  it('publishes a new revision when the plugin is updated to another version', () => {
+    const packageName = '@fixture/updated-plugin'
+    const clientPath = writePackage(packageName, { version: '1.0.0', dsh: { client: { platform: 'web' } } })
+    mkdirSync(dirname(clientPath), { recursive: true })
+    writeFileSync(clientPath, 'module.exports = { version: 1 }\n')
+    const timestamp = new Date(1_700_000_000_000)
+    utimesSync(clientPath, timestamp, timestamp)
+    const service = construct([packageName])
+    const first = service.graph().entries[0]!.rev
+    const onRebuilt = vi.fn()
+    service.onRebuilt(onRebuilt)
+    writePackage(packageName, { version: '1.1.0', dsh: { client: { platform: 'web' } } })
+    writeFileSync(clientPath, 'module.exports = { version: 2, more: true }\n')
+
+    const rev = service.rebuilt(packageName)
+    expect(rev).not.toBe(first)
+    expect(onRebuilt).toHaveBeenCalledExactlyOnceWith(packageName, rev)
   })
 
   it('splits startup combos before the map-form URL exceeds 3 KiB', async () => {
