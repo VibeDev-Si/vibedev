@@ -66,6 +66,7 @@ Bundle 补丁插入 `translator` 和 `cot-translation`，选择 Bing 与界面�
 <a id="known-limitations-and-deferred-work"></a>
 
 - 折叠摘要保留原始语言。读者展开思考内容后才开始翻译；译文可能改变 Markdown 或代码格式。原文始终可访问。
+- VibeDev 分支：本补丁不再插入 `translator`，改由 `@vibedev/dsh-defaults` 插入。没有 defaults 的配置（只有 dsh-base，例如 `dsh plugin --profile` 新建的配置或 `sdk-minimal` 模板）启用本 Bundle 后只有界面，背后没有翻译服务；要运行服务，需在该配置的补丁里加上 `- id: translator` 和 `name: '@deepseek-ai/dsh-experimental-translator'`。
 - 免登录 Google 和 Bing 浏览器端点可能失败、限制请求或更改响应格式。中国大陆连通性取决于部署的网络与代理配置。成功译文在折叠、移除 Bundle 或重启后仍保留在 Session 中。实验性记录在未来 Session 格式迁移中仅提供尽力保留。
 
 -----

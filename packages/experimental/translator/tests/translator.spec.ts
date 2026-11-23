@@ -73,6 +73,13 @@ describe('anonymous translator', () => {
     expect(request.headers.authorization).toBeUndefined()
   })
 
+  it('reports the endpoint each anonymous route uses, as validated', async () => {
+    const { translator, config } = await fixture((_req, res) => { json(res, googlePayload) })
+    expect(translator.endpoint('google')).toBe(config.googleEndpoint)
+    expect(translator.endpoint('bing')).toBe(config.bingEndpoint)
+    expect(config.bingEndpoint).toMatch(/^http:\/\/127\.0\.0\.1:\d+\/bing\?from=fr$/u)
+  })
+
   it('uses Bing by default and lets an explicit provider override it', async () => {
     const { translator, requests } = await fixture((req, res) => {
       json(res, req.url?.startsWith('/bing') ? bingPayload : googlePayload)

@@ -7,5 +7,9 @@
   "authorizePath": "/api/v1/vibedev/chat-oidc/authorize",
   "matrixUserIdTemplate": "@vibedev_{sub}:matrix-test.vibedev.studio",
   "communityRoomAlias": "#vibedev-community-test:matrix-test.vibedev.studio",
-  "supportPath": "/api/support/room"
+  "supportPath": "/api/support/room",
+  "rtc": {
+    "jwtServiceUrl": "https://matrix-test.vibedev.studio/livekit/jwt",
+    "sfuUrl": "wss://matrix-test.vibedev.studio/livekit/sfu"
+  }
 }

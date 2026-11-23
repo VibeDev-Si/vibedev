@@ -38,10 +38,30 @@ export interface MessagesDeployment {
    * document, receives no device permission and none of the chat's credentials. Absent: no such site.
    */
   readonly integrationsOrigin?: string
+  /**
+   * The LiveKit services of Element Call. Every call, a direct chat's too, runs in Element Web's bundled Element Call page,
+   * a frame of the chat at `<chat origin>/widgets/element-call/` (messages-policy.ts); with this field that page alone
+   * receives the microphone, the camera, speaker selection, a screen wake lock, screen sharing, clipboard writes and the
+   * connections below. Absent: no frame of the chat gets any of them.
+   */
+  readonly rtc?: MessagesRtc
+}
+
+/** The LiveKit services Element Call connects to. */
+export interface MessagesRtc {
+  /** The LiveKit JWT service, an HTTPS URL; requests to it and below it are allowed, for example `https://matrix.vibedev.studio/livekit/jwt`. */
+  readonly jwtServiceUrl: string
+  /**
+   * The LiveKit SFU, a WSS URL prefix such as `wss://matrix.vibedev.studio/livekit/sfu`: the only WebSocket of the
+   * partition. Its HTTPS twin, which answers LiveKit's `/rtc/validate`, is allowed too.
+   */
+  readonly sfuUrl: string
+  /** HTTPS origins the call page may load media from besides the chat and homeserver origins; at most eight. */
+  readonly mediaOrigins?: readonly string[]
 }
 
 const FIELDS = new Set(['chatUrl', 'homeserverUrl', 'idpId', 'accountOrigins', 'consentPageUrl', 'authorizePath',
-  'matrixUserIdTemplate', 'communityRoomAlias', 'supportPath', 'integrationsOrigin'])
+  'matrixUserIdTemplate', 'communityRoomAlias', 'supportPath', 'integrationsOrigin', 'rtc'])
 const PATH = /^(?:\/[A-Za-z0-9._~-]+)+$/u
 const IDP = /^[A-Za-z0-9._~-]{1,255}$/u
 const USER_ID_TEMPLATE = /^@([a-z0-9._=/+-]*)\{sub\}([a-z0-9._=/+-]*):([A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*(?::[0-9]{1,5})?)$/u
@@ -71,6 +91,47 @@ function https(field: string, value: string): URL {
     fail(field, 'must be an HTTPS URL without credentials, query or fragment')
   }
   return url
+}
+
+function plainUrl(field: string, value: unknown, protocol: 'https:' | 'wss:'): URL {
+  if (typeof value !== 'string' || value === '' || value.length > 1024 || /\s/u.test(value) || !URL.canParse(value)) {
+    fail(field, `must be a ${protocol === 'https:' ? 'HTTPS' : 'WSS'} URL`)
+  }
+  const url = new URL(value)
+  // A bare origin may omit the "/" that its canonical form ends with.
+  if (url.protocol !== protocol || url.username !== '' || url.password !== '' || url.search !== '' || url.hash !== ''
+    || (url.href !== value && url.href !== `${value}/`)) {
+    fail(field, `must be a ${protocol === 'https:' ? 'HTTPS' : 'WSS'} URL in canonical form, without credentials, query or fragment`)
+  }
+  return url
+}
+
+/**
+ * @param value - the `rtc` field.
+ * @param homeserverUrl - the validated homeserver origin, the only place the LiveKit services may live.
+ * @param reserved - the deployment's own origins (chat, homeserver, integrations, accounts), which no media origin may be.
+ */
+function rtcSettings(value: unknown, homeserverUrl: string, reserved: readonly string[]): MessagesRtc {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) fail('rtc', 'must be an object')
+  const record = value as Readonly<Record<string, unknown>>
+  const extra = Object.keys(record).find(key => !['jwtServiceUrl', 'sfuUrl', 'mediaOrigins'].includes(key))
+  if (extra !== undefined) fail(`rtc.${extra}`, 'is not an rtc field')
+  const jwt = plainUrl('rtc.jwtServiceUrl', record.jwtServiceUrl, 'https:')
+  if (jwt.origin !== homeserverUrl) fail('rtc.jwtServiceUrl', 'must be on the homeserver origin')
+  const sfu = plainUrl('rtc.sfuUrl', record.sfuUrl, 'wss:')
+  if (sfu.host !== new URL(homeserverUrl).host) fail('rtc.sfuUrl', "must be on the homeserver's host")
+  for (const [field, url] of [['rtc.jwtServiceUrl', jwt], ['rtc.sfuUrl', sfu]] as const) {
+    if (/[%;\\]/u.test(url.pathname)) fail(field, 'must not hold "%", ";" or a backslash in its path')
+  }
+  const media = record.mediaOrigins
+  if (media !== undefined && (!Array.isArray(media) || media.length > 8)) fail('rtc.mediaOrigins', 'must list at most eight origins')
+  const mediaOrigins = media?.map((entry: unknown) => origin('rtc.mediaOrigins', entry))
+  if (mediaOrigins !== undefined && new Set(mediaOrigins).size !== mediaOrigins.length) fail('rtc.mediaOrigins', 'must not repeat an origin')
+  if (mediaOrigins?.some(entry => reserved.includes(entry)) === true) {
+    fail('rtc.mediaOrigins', 'must not include the chat, homeserver, integrations or an account origin')
+  }
+  return Object.freeze({ jwtServiceUrl: jwt.href, sfuUrl: sfu.href,
+    ...mediaOrigins === undefined ? {} : { mediaOrigins: Object.freeze(mediaOrigins) } })
 }
 
 function origin(field: string, value: unknown): string {
@@ -123,12 +184,15 @@ export function parseMessagesDeployment(value: unknown): MessagesDeployment {
     && [chatOrigin, homeserverUrl, ...accountOrigins].includes(integrationsOrigin)) {
     fail('integrationsOrigin', 'must not be the chat, homeserver or an account origin')
   }
+  const rtc = record.rtc === undefined ? undefined : rtcSettings(record.rtc, homeserverUrl,
+    [chatOrigin, homeserverUrl, ...accountOrigins, ...integrationsOrigin === undefined ? [] : [integrationsOrigin]])
   return Object.freeze({
     chatUrl, homeserverUrl, idpId, accountOrigins: Object.freeze(accountOrigins), consentPageUrl, authorizePath,
     matrixUserIdTemplate,
     ...communityRoomAlias === undefined ? {} : { communityRoomAlias },
     ...supportPath === undefined ? {} : { supportPath },
     ...integrationsOrigin === undefined ? {} : { integrationsOrigin },
+    ...rtc === undefined ? {} : { rtc },
   })
 }
 

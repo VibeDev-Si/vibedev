@@ -38,6 +38,8 @@ export type MessagesTranslateReply =
 
 interface TranslatorService {
   readonly maxTextChars?: unknown
+  /** `endpoint(provider)`: where a provider's requests go (VibeDev fork of the translator). */
+  readonly endpoint?: unknown
   resolve(request: { readonly text: string; readonly targetLanguage: string; readonly provider: string }): unknown
   translate(spec: unknown, signal?: AbortSignal): Promise<unknown>
 }
@@ -47,6 +49,22 @@ function limit(text: string, max: number): string {
   const cut = text.slice(0, max)
   const last = cut.charCodeAt(cut.length - 1)
   return last >= 0xd800 && last <= 0xdbff ? cut.slice(0, -1) : cut
+}
+
+/**
+ * @param found - the translator.
+ * @param provider - an anonymous provider.
+ * @returns where the translator sends that provider's requests, or undefined when it does not say: its
+ * `endpoint(provider)`, or for a translator without it, the endpoint field of the configuration it keeps on the instance.
+ */
+function endpointOf(found: TranslatorService, provider: MessagesTranslateRequest['provider']): string | undefined {
+  try {
+    const reported: unknown = typeof found.endpoint === 'function' ? Reflect.apply(found.endpoint, found, [provider])
+      : Reflect.get(Reflect.get(found, 'config') ?? {}, `${provider}Endpoint`)
+    return typeof reported === 'string' ? reported : undefined
+  } catch (_error) {
+    return undefined
+  }
 }
 
 function translator(value: unknown): TranslatorService | undefined {
@@ -82,14 +100,14 @@ export async function messagesTranslate(
 ): Promise<MessagesTranslateReply> {
   const found = translator(service)
   if (found === undefined) return { status: 'unavailable' }
-  // A profile may point the translator at another endpoint; chat text goes only to the default HTTPS ones. The translator
-  // keeps its configuration on the instance, which this reads when it can.
-  const config: unknown = Reflect.get(found, 'config')
-  if (typeof config === 'object' && config !== null) {
-    const endpoint: unknown = Reflect.get(config, `${request.provider}Endpoint`)
-    if (endpoint !== undefined && endpoint !== DEFAULT_ENDPOINTS[request.provider]) {
-      return { status: 'failed', reason: `The translator sends ${request.provider} requests to a custom endpoint, which chat translation does not use.` }
-    }
+  // A profile may point the translator at another endpoint; chat text goes only to the default HTTPS ones, and to none
+  // when the translator does not say where it sends it.
+  const endpoint = endpointOf(found, request.provider)
+  if (endpoint === undefined) {
+    return { status: 'failed', reason: `The translator does not say where it sends ${request.provider} requests, so chat translation does not use it.` }
+  }
+  if (endpoint !== DEFAULT_ENDPOINTS[request.provider]) {
+    return { status: 'failed', reason: `The translator sends ${request.provider} requests to a custom endpoint, which chat translation does not use.` }
   }
   try {
     // The smaller of the shell's limit and the translator's own, cut without splitting a surrogate pair.

@@ -38,7 +38,7 @@ Mount the package as a Cordis service. Call `resolve({ text, targetLanguage, sou
 | `deepseekTimeoutMs` | `60000` | Deadline for native admission/output and `availableProviders()` discovery |
 | `deepseekMaxOutputTokens` | `8192` | Requested output-token cap for independent Flash translation |
 
-Endpoints accept HTTP(S) URLs without credentials or fragments. Native `fetch` uses the Host's global dispatcher and the HTTP proxy policy installed by the `dsh` launcher. No new translation library is required.
+Endpoints accept HTTP(S) URLs without credentials or fragments. Native `fetch` uses the Host's global dispatcher and the HTTP proxy policy installed by the `dsh` launcher. No new translation library is required. `endpoint(provider)` returns the endpoint of the `google` or `bing` route as validated (VibeDev fork: the desktop's chat translation sends text only when it is the default).
 
 Supply an existing `sessionId` to retain translation requests and successful results in its Session log. A successful result is durably flushed before `translate()` returns and is reused after remounts or process restarts when the exact source text, source and target languages, provider, and translation recipe match. Saved results need only durable Session storage. A cache miss requires an active Session; consumers own its activation. Anonymous calls without `sessionId` remain stateless. Paid routes require `sessionId`; saved results are read before native admission and remain reusable when credentials or the native provider are unavailable. Only a cache miss can start a paid query. `availableProviders(signal?)` inspects native eligibility without inference.
 
