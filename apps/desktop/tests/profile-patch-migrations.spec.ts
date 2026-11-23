@@ -325,3 +325,42 @@ it('leaves patches without a value to remove untouched', async () => {
     expect(backups(root)).toEqual([])
   }
 })
+
+// Review of #43: dsh 0.2.3 loads profile patches with a stricter YAML reader (an unknown tag or an alias without its
+// anchor fails the load, and `<<` no longer merges). Whatever the Host then does with such a patch, this migration
+// neither fails nor makes it worse.
+describe('patches the stricter YAML loading of dsh 0.2.3 refuses or reads differently', () => {
+  it('leaves a patch with an alias to a missing anchor exactly as written, records nothing and does not throw', async () => {
+    const patch = '- id: plugin-market\n  config:\n    indexes: []\n- id: ui-theme\n  config: *missing\n'
+    const root = profile(patch)
+    await expect(migrateProfilePatch(root, () => 1)).resolves.toEqual({ changed: false })
+    expect(patchOf(root)).toBe(patch)
+    expect(backups(root)).toEqual([])
+    expect(recordOf(root)).toBeUndefined()
+  })
+
+  it('keeps a value with an unknown tag verbatim while it removes what it removes elsewhere', async () => {
+    const patch = '- id: plugin-market\n  config:\n    indexes: []\n- id: ui-theme\n  config:\n    preference: !custom dark\n'
+    const root = profile(patch)
+    const result = await migrateProfilePatch(root, () => 1)
+    expect(patchOf(root)).toContain('preference: !custom dark')
+    expect(result.changed ? patchOf(root) : patch).not.toContain('indexes: []')
+  })
+
+  it('reads a merge key as written: it neither follows nor drops it, and never removes a row an alias refers to', async () => {
+    const patch = [
+      '- &market',
+      '  id: plugin-market',
+      '  config:',
+      '    indexes: []',
+      '- id: ui-theme',
+      '  config:',
+      '    <<: *market',
+      '    preference: system',
+      '',
+    ].join('\n')
+    const root = profile(patch)
+    await expect(migrateProfilePatch(root, () => 1)).resolves.toMatchObject({ changed: false })
+    expect(patchOf(root)).toBe(patch)
+  })
+})
