@@ -213,6 +213,18 @@ describe.each(['windows', 'macos', 'macos-x64'])('the %s job', (job) => {
   })
 })
 
+it('braces every shell variable that a non-ASCII character follows in the bash steps', () => {
+  // macOS runners run steps with bash 3.2, which reads the bytes of a following multibyte character as part of the name:
+  // `"darwin-$arch：$app"` failed with "arch\xef: unbound variable" under `set -u` (desktop-v0.2.3-alpha.2.20261123.5).
+  for (const job of ['prepare', 'macos', 'macos-x64']) {
+    for (const step of steps(job)) {
+      for (const line of (step.run ?? '').split('\n')) {
+        expect(line, `${job}: ${step.name ?? step.uses ?? ''}`).not.toMatch(/\$[A-Za-z_][A-Za-z0-9_]*[^\x00-\x7F]/u)
+      }
+    }
+  }
+})
+
 it('runs each platform independently of the others once the draft exists', () => {
   // A failure in one platform must not stop the others: no matrix fail-fast, no job-level conditions, only `prepare` needed.
   for (const job of ['windows', 'macos', 'macos-x64']) {

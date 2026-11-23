@@ -81,7 +81,7 @@ jobs:
           esac
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
           echo "version=$version" >> "$GITHUB_OUTPUT"
-          echo "本次发布版本：$version（来自 $tag）"
+          echo "本次发布版本：${version}（来自 ${tag}）"
 
       - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
         with:
@@ -454,7 +454,7 @@ jobs:
             codesign --verify --deep --strict "$app"
             xcrun stapler validate "$app"
             spctl --assess --type execute --verbose=4 "$app"
-            echo "已放入 darwin-$arch：$app"
+            echo "已放入 darwin-${arch}：${app}"
           done
 
       - name: 打包（签名 + 公证 + 装订）
@@ -684,7 +684,7 @@ jobs:
             codesign --verify --deep --strict "$app"
             xcrun stapler validate "$app"
             spctl --assess --type execute --verbose=4 "$app"
-            echo "已放入 darwin-$arch：$app"
+            echo "已放入 darwin-${arch}：${app}"
           done
 
       - name: 打包（签名 + 公证 + 装订）
