@@ -49,6 +49,14 @@ it.each([['release', `${RELEASE_NAME}.app`], ['dev', `${RELEASE_NAME} Dev.app`]]
   },
 )
 
+it('copies a nested helper into a VibeDev directory of its own, not DeepSeek Harness\'s', () => {
+  const swift = read('../native/Sources/CuaNative/StandaloneApplication.swift')
+  expect(swift).toContain('static let storageDirectory = "VibeDev/Computer Use"')
+  expect(swift).toContain('support.appendingPathComponent(storageDirectory)')
+  expect(swift).not.toContain('DeepSeek Harness/Computer Use')
+  expect(read('../native/tests/nested_application_e2e.py')).toContain("'Library/Application Support/VibeDev/Computer Use'")
+})
+
 it('leaves no upstream helper identity in the sources that build or find the helper', () => {
   for (const path of ['../native/Info.plist', '../native/build_app.py', '../src/native-build.ts', '../../../../scripts/cua-helper/payload.ts']) {
     const text = read(path)

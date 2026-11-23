@@ -453,6 +453,19 @@ it('shows Windows setup above the controls even when the helper is missing', () 
   expect(screen.queryByRole('button', { name: en.request })).toBeNull()
 })
 
+// VibeDev fork: the build steps are for a missing helper only; they leave once the provider reports, and stay hidden while it loads.
+it('hides the Windows helper build steps while loading and once the provider reports its status', () => {
+  const f = fixture()
+  f.publish({ system: { value: null, error: null, busy: true }, windowsProvider: { value: true, error: null, busy: false } })
+  render(<PermissionPanel {...f.props} />)
+  expect(screen.queryByText(/pnpm run build:native:x64/)).toBeNull()
+  f.publish({ system: { value: null, error: 'helper missing', busy: false } })
+  expect(screen.getByText(/pnpm run build:native:x64/)).toBeTruthy()
+  f.publish({ system: { value: { platform: 'windows', sessionLocked: false, captureAvailable: true, elevated: false, helper: {} }, error: null, busy: false } })
+  expect(screen.queryByText(/pnpm run build:native:x64/)).toBeNull()
+  expect(screen.queryByText(/helperPath/)).toBeNull()
+})
+
 it('keeps the provider lookup diagnostic beside the native error until the platform is known', () => {
   const f = fixture()
   f.publish({ system: { value: null, error: 'helper missing', busy: false }, windowsProvider: { value: null, error: 'offline', busy: false } })
@@ -471,7 +484,9 @@ it.each([true, false, null] as const)('shows Windows desktop access for lock sta
     elevated: false, helper: { path: 'C:\\helper.exe' } }, error: null, busy: false } })
   render(<PermissionPanel {...f.props} />)
   expect(screen.getByText(en.previewNotice)).toBeTruthy()
-  expect(screen.getByText(/helperPath/)).toBeTruthy()
+  // VibeDev fork: a running helper (Desktop ships it) needs no build or helperPath steps.
+  expect(screen.queryByText(/helperPath/)).toBeNull()
+  expect(screen.queryByText(/pnpm run build:native:x64/)).toBeNull()
   const desktop = screen.getByRole('group', { name: en.windowsDesktop })
   const capture = screen.getByRole('group', { name: en.windowsCapture })
   expect(within(desktop).getByText(sessionLocked === null ? en.unknown : sessionLocked ? en.locked : en.available)).toBeTruthy()

@@ -189,7 +189,8 @@ export function PermissionPanel(props: PermissionPanelProps) {
     <section className={css.panel} aria-label={t('title')}>
       <div className={css.guidance} data-cua-guidance>
         <p>{t('previewNotice')}</p>
-        {windows && <>
+        {/* VibeDev fork: Desktop ships the Windows helper, so the build steps appear only while the provider cannot report. */}
+        {windows && observed === null && state.system.error !== null && <>
           <p>{t('windowsHelperBuild', {
             directory: 'packages/experimental/cua-windows',
             x64: 'pnpm run build:native:x64', arm64: 'pnpm run build:native:arm64',

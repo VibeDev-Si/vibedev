@@ -24,7 +24,7 @@ import subprocess
 import sys
 import tempfile
 
-COMMON_NAME = "DSH Computer Use Dev (local)"
+COMMON_NAME = "VibeDev Computer Use Dev (local)"
 OWNER_MARKER = ".dsh-cua-macos-signing"
 OWNER_VERSION = "1\n"
 SECURITY = "/usr/bin/security"
