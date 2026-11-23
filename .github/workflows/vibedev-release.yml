@@ -199,8 +199,13 @@ jobs:
           foreach ($path in $publish, $destination) {
             if (Test-Path -LiteralPath $path) { throw "需要干净的检出：$path 已存在" }
           }
+          # 没有 global.json 时 dotnet 选机器上最新的 SDK（.20261123.2 用的是镜像自带的 11.0.100，不是上面装的 10.0）。
+          # 这里临时写一个只接受 10.0 的 global.json，publish 完就删掉；它只影响本步的 dotnet 命令。
+          if (Test-Path -LiteralPath global.json) { throw '仓库根目录已有 global.json，请先确认 .NET SDK 的选择' }
+          Set-Content -LiteralPath global.json -Encoding utf8NoBOM -Value '{ "sdk": { "version": "10.0.100", "rollForward": "latestFeature", "allowPrerelease": false } }'
           $sdk = "$(dotnet --version)".Trim()
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if (-not $sdk.StartsWith('10.0.')) { throw "选中的 .NET SDK 是 $sdk，不是 10.0" }
           "使用 .NET SDK $sdk"
           dotnet restore "$native/cua-windows.slnx" --locked-mode
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
@@ -208,6 +213,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           dotnet publish "$native/entry/CuaWindows.csproj" --configuration Release --runtime win-x64 --self-contained true --no-restore --output $publish
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Remove-Item -LiteralPath global.json
           $commit = "$(git rev-parse HEAD)".Trim()
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           pnpm exec tsx scripts/vibedev/windows-cua-helper.ts write $publish --commit $commit --sdk $sdk
@@ -219,6 +225,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $summary
           Add-Content -LiteralPath $env:GITHUB_STEP_SUMMARY -Value "- 已放入：$summary（.NET SDK $sdk）"
+
       - name: 打包
         env:
           PACKAGE_VERSION: ${{ needs.prepare.outputs.version }}
@@ -413,9 +420,23 @@ jobs:
       # 两个架构都构建：helper 清单要求两者齐全，安装包也两者都带。
       # 没有这一步，Mac 上的 Computer Use 只会报「helper application is missing」（0.2.3-alpha.2.20261123.1 就是这样）。
       # 任何一步失败都让整个 job 失败，不会出一个不带 helper 的安装包。
+      # helper 用 Xcode 26.3（Swift 6.2）编译：runner 默认的 Xcode 16.4（Swift 6.1）在 Swift 6 语言模式下把
+      # AXWorker.swift 的一处闭包捕获判为数据竞争（desktop-v0.2.3-alpha.2.20261123.2 的 Intel job 就停在这里），
+      # Swift 6.2 的 region-based isolation 不再报它。macos-15 和 macos-15-intel 镜像都装了 Xcode_26.3.app（17C529）。
+      # 只有这一步换 Xcode（DEVELOPER_DIR 只对本步生效），主 app 的打包、签名、公证仍用 runner 默认工具链，和以往发版相同；
+      # 之后打包对 helper 的校验（codesign、stapler validate、spctl）与 Xcode 版本无关。
       - name: 构建、签名、公证并放入 Computer Use helper
+        env:
+          DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
         run: |
           set -euo pipefail
+          xcode="$(xcodebuild -version)"
+          echo "$xcode"
+          xcrun swift --version
+          if ! grep -qx 'Xcode 26.3' <<<"$xcode" || ! grep -qx 'Build version 17C529' <<<"$xcode"; then
+            echo "::error::需要 Xcode 26.3（17C529），runner 镜像里没有：$DEVELOPER_DIR"
+            exit 1
+          fi
           rm -rf dist/cua-helper
           mkdir -p dist
           pnpm exec tsx scripts/cua-helper/package.ts --out dist/cua-helper
@@ -629,9 +650,23 @@ jobs:
       # 两个架构都构建：helper 清单要求两者齐全，安装包也两者都带。
       # 没有这一步，Mac 上的 Computer Use 只会报「helper application is missing」（0.2.3-alpha.2.20261123.1 就是这样）。
       # 任何一步失败都让整个 job 失败，不会出一个不带 helper 的安装包。
+      # helper 用 Xcode 26.3（Swift 6.2）编译：runner 默认的 Xcode 16.4（Swift 6.1）在 Swift 6 语言模式下把
+      # AXWorker.swift 的一处闭包捕获判为数据竞争（desktop-v0.2.3-alpha.2.20261123.2 的 Intel job 就停在这里），
+      # Swift 6.2 的 region-based isolation 不再报它。macos-15 和 macos-15-intel 镜像都装了 Xcode_26.3.app（17C529）。
+      # 只有这一步换 Xcode（DEVELOPER_DIR 只对本步生效），主 app 的打包、签名、公证仍用 runner 默认工具链，和以往发版相同；
+      # 之后打包对 helper 的校验（codesign、stapler validate、spctl）与 Xcode 版本无关。
       - name: 构建、签名、公证并放入 Computer Use helper
+        env:
+          DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
         run: |
           set -euo pipefail
+          xcode="$(xcodebuild -version)"
+          echo "$xcode"
+          xcrun swift --version
+          if ! grep -qx 'Xcode 26.3' <<<"$xcode" || ! grep -qx 'Build version 17C529' <<<"$xcode"; then
+            echo "::error::需要 Xcode 26.3（17C529），runner 镜像里没有：$DEVELOPER_DIR"
+            exit 1
+          fi
           rm -rf dist/cua-helper
           mkdir -p dist
           pnpm exec tsx scripts/cua-helper/package.ts --out dist/cua-helper

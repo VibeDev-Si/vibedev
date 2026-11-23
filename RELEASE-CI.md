@@ -123,11 +123,11 @@ git push origin desktop-v0.2.1-alpha.2.20261013.3
 
 Mac 上的 Computer Use 由独立的 helper 应用 `VibeDev Computer Use.app`（bundle id `studio.vibedev.computer-use`）执行，系统设置的「辅助功能」「屏幕录制」里授权的就是它。它不在 git 里，两个 macOS job 都在打包前执行「构建、签名、公证并放入 Computer Use helper」：`scripts/cua-helper/package.ts` 读同一份 `.env.macos`，用主 app 的 Developer ID 证书和公证凭据构建 arm64、x64 两个架构的 helper，逐个公证、装订、`spctl` 评估，打成 `dist/cua-helper/cua-helper.tgz`；`stage.ts` 校验后放进 `packages/experimental/cua-macos/native/bin/darwin-{arm64,x64}`。打包把它整体解包到 `VibeDev.app/Contents/Resources/app.asar.unpacked/dsh/node_modules/@deepseek-ai/dsh-cua-macos/native/bin/`，只校验、不重签。打包后「核对安装包里带了 Computer Use helper」检查更新 ZIP 里两个架构都有签名（`_CodeSignature/CodeResources`）、公证票据（`Contents/CodeResources`）和可执行文件。任何一步失败整个 job 失败，不会出不带 helper 的 Mac 包；0.2.3-alpha.2.20261123.1 及以前的 Mac 包都没有这一步，Computer Use 报「helper application is missing」。
 
-每个 job 多出两次 Swift 编译和两次公证（约 10–20 分钟）。helper 被嵌在 VibeDev.app 里时，第一次启动会把它复制到 `~/Library/Application Support/VibeDev/Computer Use/<runtime-key>/` 再运行（权限引导里「在 Finder 中显示」看到的就是这个目录）。
+每个 job 多出两次 Swift 编译和两次公证（约 10–20 分钟）。helper 用 Xcode 26.3（17C529，Swift 6.2）编译：这一步设 `DEVELOPER_DIR=/Applications/Xcode_26.3.app/Contents/Developer`，先打出 `xcodebuild -version` 和 `swift --version`，不是 26.3 就失败；runner 默认的 Xcode 16.4（Swift 6.1）编不过 `AXWorker.swift`。主 app 的打包、签名、公证仍用 runner 默认工具链。镜像换掉 Xcode 26.3 时，到 actions/runner-images 的 `images/macos/macos-15-Readme.md` 和 `macos-15-arm64-Readme.md` 里另选两边都有的版本，同时改 workflow 和 `apps/desktop/tests/vibedev-release-workflow.spec.ts`。helper 被嵌在 VibeDev.app 里时，第一次启动会把它复制到 `~/Library/Application Support/VibeDev/Computer Use/<runtime-key>/` 再运行（权限引导里「在 Finder 中显示」看到的就是这个目录）。
 
 ### Computer Use helper（Windows）
 
-Windows 上由 `dsh-cua-windows.exe`（.NET 10、WPF/WinForms 的自包含发布，未签名，和主程序一样）执行。Windows job 在打包前：用锁定到 commit 的 `actions/setup-dotnet`（v5.4.0，`dotnet-version: '10.0.x'`，仓库里没有 global.json，SDK 补丁版本取 runner 上最新的 10.0，日志和 `cua-helper.json` 的 `buildKey` 里记录实际版本）装 SDK，然后按上游 `cua-helper-package-windows.yml` 的参数 `dotnet restore … --locked-mode`、跑 `Protocol.Tests`、`dotnet publish … --runtime win-x64 --self-contained true`，用 `scripts/vibedev/windows-cua-helper.ts write` 写上游格式的 `cua-helper.json`（每个文件的 SHA-256），复制到 `packages/experimental/cua-windows/native/bin/win-x64`，再 `check --probe`：核对文件与记录一致，并只读启动两次（错误的和正确的 runtime key、都不带服务模式；不读桌面、不截图、不发输入）。整个目录由 `electron-builder-config.mjs` 解包到 `resources\app.asar.unpacked\dsh\node_modules\@deepseek-ai\dsh-cua-windows\native\bin\win-x64\`。打包后「核对安装包里带了 Windows Computer Use helper」对 `win-unpacked` 里的这份再做一次同样的核对，并把 helper 和安装包的大小写进 job summary；不通过就不上传。
+Windows 上由 `dsh-cua-windows.exe`（.NET 10、WPF/WinForms 的自包含发布，未签名，和主程序一样）执行。Windows job 在打包前：用锁定到 commit 的 `actions/setup-dotnet`（v5.4.0，`dotnet-version: '10.0.x'`，仓库里没有 global.json，SDK 用本步临时写入、publish 后删除的 `global.json`（`10.0.100` + `rollForward: latestFeature`）选 runner 上最新的 10.0；不写它时 dotnet 会选镜像里更新的 SDK，`.20261123.2` 用的就是 11.0.100。选中的版本不是 10.0 就失败，实际版本记在日志、job summary 和 `cua-helper.json` 的 `buildKey` 里）装 SDK，然后按上游 `cua-helper-package-windows.yml` 的参数 `dotnet restore … --locked-mode`、跑 `Protocol.Tests`、`dotnet publish … --runtime win-x64 --self-contained true`，用 `scripts/vibedev/windows-cua-helper.ts write` 写上游格式的 `cua-helper.json`（每个文件的 SHA-256），复制到 `packages/experimental/cua-windows/native/bin/win-x64`，再 `check --probe`：核对文件与记录一致，并只读启动两次（错误的和正确的 runtime key、都不带服务模式；不读桌面、不截图、不发输入）。整个目录由 `electron-builder-config.mjs` 解包到 `resources\app.asar.unpacked\dsh\node_modules\@deepseek-ai\dsh-cua-windows\native\bin\win-x64\`。打包后「核对安装包里带了 Windows Computer Use helper」对 `win-unpacked` 里的这份再做一次同样的核对，并把 helper 和安装包的大小写进 job summary；不通过就不上传。
 
 
 ## 推下载服务器
@@ -216,6 +216,9 @@ corepack pnpm --dir apps/desktop run upload:release:win:x64 \
 |---|---|---|
 | macOS 票据操作失败：退出码 `68` 且包含 `NSURLErrorDomain Code=-1005` | 访问 Apple 票据服务时连接中断 | 脚本在现有产物上对装订或独立票据校验有限重试，签名与 Gatekeeper 验收继续执行，详见[打包说明](apps/desktop/packaging/README.zh.md#macos-release-signing)。预算耗尽仍失败，保留诊断后可运行 `gh run rerun <run-id> --failed`；已完成 job 的产物保留 |
 | 草稿 Release 的说明里 `##` 标题没了 | `git tag -a -F` 默认 cleanup 会把 `#` 开头的行当注释删掉 | 说明里分段用 **加粗**；非要 `#` 就加 `--cleanup=verbatim`（见「日常发版」一节） |
+| helper 编译报 `sending 'enclosing' risks causing data races`（`AXWorker.swift:427`，`.20261123.2` 的 Intel job） | runner 默认的 Xcode 16.4（Swift 6.1）在 Swift 6 语言模式下比 Swift 6.2 严格 | helper 这一步用 Xcode 26.3（见「Computer Use helper（macOS）」） |
+| macOS arm64 job 排队 15 分钟后显示「cancelled」，没有任何步骤日志 | 不是 workflow 取消的：注解是「The job was not acquired by Runner of type hosted even after multiple attempts」和「Due to capacity constraints, jobs targeting macOS arm64 runners may experience longer queue times」，GitHub 托管的 Apple 芯片 runner 没排上。各平台 job 只依赖 `prepare`，没有 matrix 和 fail-fast，一个失败不影响其他 | 等其他 job 结束后 `gh run rerun <run-id> --failed`（失败和取消的 job 都会重跑），已经上传的产物保留 |
+| Windows helper 用了 .NET 11 SDK（`.20261123.2`） | `setup-dotnet` 装好 10.0，但没有 `global.json` 时 dotnet 选机器上最新的 SDK | 步骤里临时写只接受 10.0 的 `global.json` |
 | 两个 mac 架构的更新清单在 Release 里互相覆盖 | 两个架构的清单都叫 `nightly-mac.yml` | 各 job 上传时改名为 `<target>-<清单名>`，发布脚本优先取带目标名的（见「推下载服务器」一节） |
 | Windows 旧装反复下载却装不上 | 换过 appId（见上一节） | 先卸载再安装；feed 在旧装清理干净前不推 |
 
@@ -228,5 +231,6 @@ corepack pnpm --dir apps/desktop run upload:release:win:x64 \
 - **Computer Use helper 步骤**（2026-11-23 加入）还没在托管 runner 上跑过：上游只在自己的 Apple 芯片打包机上跑 `package.ts`。
   `macos-15-intel` 上要交叉编译 arm64 的 helper，并对它做 `spctl` 评估（打包时的 `verifyMacOSNotarizedApplication` 也会评估两个架构）；
   第一次发版要看这一步的日志，并在 Apple 芯片和 Intel 机器上各授权、用一次 Computer Use。
+  `.20261123.2` 在 Intel job 上用 Xcode 16.4 编译失败；改用 Xcode 26.3 之后，在托管 runner 上还没编过。
 - **Windows Computer Use helper**（2026-11-23 加入）的 .NET 构建只在 CI 上做（开发机没有 .NET SDK），合并前一次都没跑过，真机也没有用过：
   第一次发版要看 job summary 里 helper 和安装包的大小，并在一台 Windows 10/11 上开启 Computer Use 用一次。

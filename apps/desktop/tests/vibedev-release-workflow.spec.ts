@@ -13,10 +13,20 @@ interface Step {
   readonly if?: string
   readonly uses?: string
   readonly with?: Readonly<Record<string, unknown>>
+  readonly env?: Readonly<Record<string, unknown>>
   readonly 'continue-on-error'?: unknown
 }
 const LEAKS = /set -x|set -o xtrace|Set-PSDebug|printenv|(?:^|[\s;|&(])env(?:\s|$)|Get-ChildItem\s+env:|\bdir\s+env:|ls\s+env:/imu
-interface Job { readonly 'runs-on'?: string; readonly steps?: readonly Step[] }
+interface Job {
+  readonly 'runs-on'?: string
+  readonly needs?: unknown
+  readonly if?: string
+  readonly strategy?: unknown
+  readonly env?: Readonly<Record<string, unknown>>
+  readonly steps?: readonly Step[]
+}
+/** Xcode both macos-15 images ship (actions/runner-images macos-15-Readme.md and macos-15-arm64-Readme.md). */
+const HELPER_XCODE = '/Applications/Xcode_26.3.app/Contents/Developer'
 
 const workflow = parse(readFileSync(new URL('../../../.github/workflows/vibedev-release.yml', import.meta.url), 'utf8')) as {
   readonly jobs: Readonly<Record<string, Job>>
@@ -67,6 +77,19 @@ describe.each([['macos', 'arm64'], ['macos-x64', 'x64']] as const)('the %s job (
     expect(script).not.toMatch(/exit 0|::warning::|\|\| true/u)
     expect(step.if).toBeUndefined()
     expect(step['continue-on-error']).toBeUndefined()
+  })
+
+  it('compiles the helper with Xcode 26.3 in that step only, leaving the application toolchain unchanged', () => {
+    const step = helper()
+    expect(step.env).toEqual({ DEVELOPER_DIR: HELPER_XCODE })
+    const script = run(step)
+    expect(script).toContain('xcode="$(xcodebuild -version)"')
+    expect(script).toContain('xcrun swift --version')
+    expect(script).toContain("if ! grep -qx 'Xcode 26.3' <<<\"$xcode\" || ! grep -qx 'Build version 17C529' <<<\"$xcode\"; then")
+    expect(script.indexOf('xcodebuild -version')).toBeLessThan(script.indexOf('scripts/cua-helper/package.ts'))
+    expect(workflow.jobs[job]?.env?.DEVELOPER_DIR).toBeUndefined()
+    const others = steps(job).filter(other => other !== step)
+    expect(others.some(other => other.env?.DEVELOPER_DIR !== undefined || /DEVELOPER_DIR|xcode-select/u.test(run(other)))).toBe(false)
   })
 
   it('verifies both staged architectures under the VibeDev identity', () => {
@@ -139,6 +162,25 @@ describe('the windows job', () => {
     }
   })
 
+  it('selects the installed .NET 10 SDK through a temporary global.json, not the newest SDK on the image', () => {
+    const lines = run(at(isBuild, 'helper step')).split('\n').map(line => line.trim())
+    const position = (prefix: string): number => {
+      const found = lines.findIndex(line => line.startsWith(prefix))
+      expect(found, prefix).toBeGreaterThanOrEqual(0)
+      return found
+    }
+    const written = position("Set-Content -LiteralPath global.json -Encoding utf8NoBOM -Value '{ \"sdk\": { \"version\": \"10.0.100\", \"rollForward\": \"latestFeature\", \"allowPrerelease\": false } }'")
+    const selected = position('$sdk = "$(dotnet --version)".Trim()')
+    const required = position("if (-not $sdk.StartsWith('10.0.')) {")
+    const restore = position('dotnet restore ')
+    const publish = position('dotnet publish ')
+    const removed = position('Remove-Item -LiteralPath global.json')
+    expect(position('if (Test-Path -LiteralPath global.json) {')).toBeLessThan(written)
+    const order = [written, selected, required, restore, publish, removed]
+    expect(order).toEqual([...order].sort((a, b) => a - b))
+    expect(removed).toBeLessThan(position('Copy-Item -LiteralPath $publish -Destination $destination -Recurse'))
+  })
+
   it('checks the unpacked helper in win-unpacked, with the read-only starts, before uploading', () => {
     const script = run(at(isCheck, 'package check'))
     expect(script).toContain('$helper = "$artifacts/win-unpacked/resources/app.asar.unpacked/dsh/node_modules/@deepseek-ai/dsh-cua-windows/native/bin/win-x64"')
@@ -169,4 +211,13 @@ describe.each(['windows', 'macos', 'macos-x64'])('the %s job', (job) => {
       expect(script, step.name).not.toMatch(LEAKS)
     }
   })
+})
+
+it('runs each platform independently of the others once the draft exists', () => {
+  // A failure in one platform must not stop the others: no matrix fail-fast, no job-level conditions, only `prepare` needed.
+  for (const job of ['windows', 'macos', 'macos-x64']) {
+    expect(workflow.jobs[job]?.needs, job).toBe('prepare')
+    expect(workflow.jobs[job]?.if, job).toBeUndefined()
+    expect(workflow.jobs[job]?.strategy, job).toBeUndefined()
+  }
 })
