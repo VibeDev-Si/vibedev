@@ -190,7 +190,7 @@ macOS 和 Linux 从图形界面启动的程序只继承会话管理器提供的�
 
 指定了消息部署的 VibeDev 构建会为 `@vibedev-si/dsh-vibedev-messages` 插件嵌入该部署的 Element 聊天。没有部署时，壳不注册消息 IPC，preload 不暴露 `dshDesktop.messages`，也不存在消息分区。
 
-安装包把该插件作为内置插件携带，与 VibeDev 账号插件相同：在 `apps/cli` 和 `@vibedev/dsh-defaults` 中钉定精确的 npm 版本，其 npm 包放在 `resources/bundled-messages`，默认配置包插入 `vibedev-messages` 行，因此新 profile 和升级后的已有 profile 都会显示右下角的「消息」悬浮按钮。Desktop Host 把它声明为应用自带：内置版本是下限，插件页把它列为内置，提供更新和恢复，但从不关闭或移除它；不想使用时，可在它自己的设置里隐藏悬浮按钮。没有部署的构建同样带有该插件，此时它在侧栏浏览器中打开默认的正式聊天站。无作用域的内测包 `dsh-vibedev-messages`（0.1.0-alpha.1，以本地链接安装）插入同一 id 的行：在仍运行它的 profile 中，内测包会接管（显示它的侧栏入口、没有悬浮按钮），插件页列出两个「VibeDev 消息」。请在插件页卸载内测包并重启；Desktop 不会自动移除它。
+安装包把该插件作为内置插件携带，与 VibeDev 账号插件相同：在 `apps/cli` 和 `@vibedev/dsh-defaults` 中钉定精确的 npm 版本，其 npm 包放在 `resources/bundled-messages`，默认配置包插入 `vibedev-messages` 行，因此新 profile 和升级后的已有 profile 都会显示右下角的「消息」悬浮按钮。Desktop Host 把它声明为应用自带：内置版本是下限，插件页把它列为内置，提供更新和恢复，但从不关闭或移除它；不想使用时，可在它自己的设置里隐藏悬浮按钮。内置版本为 0.2.3：应用运行中插件的客户端被重新加载时（插件更新，或 Client HMR 替换了它的包），新的插件实例会接管正在显示的聊天页面，而不是重新打开，进行中的通话不会中断；插件被关闭或卸载时，约 3.5 秒内释放页面；退出登录、更换账号或清除聊天数据仍然立即关闭页面。0.2.3 还修好了 macOS 上聊天一片空白的问题：聊天宿主改为在自己所在的层叠上下文里计算层级。没有部署的构建同样带有该插件，此时它在侧栏浏览器中打开默认的正式聊天站。无作用域的内测包 `dsh-vibedev-messages`（0.1.0-alpha.1，以本地链接安装）插入同一 id 的行：在仍运行它的 profile 中，内测包会接管（显示它的侧栏入口、没有悬浮按钮），插件页列出两个「VibeDev 消息」。请在插件页卸载内测包并重启；Desktop 不会自动移除它。
 
 VibeDev 新手指南（`@vibedev-si/dsh-vibedev-super`）以同样的方式内置，包放在 `resources/bundled-guide`。只有当 profile 的所有会话都为空、且用户既没有开始也没有关闭过指南时，它才会在启动时自动打开，因此已有对话的 profile 升级后不会弹出；指南的社区区块通过消息插件打开「进入 VibeDev 官方交流群」，并在消息插件报告可以联系客服（`canOpenSupport()`，即桌面内嵌聊天）时显示「联系 VibeDev 客服」；QQ 群和企业微信收在「其他联系方式」里，任一入口失败时自动展开（指南 0.1.9）。早先无作用域的包 `dsh-vibedev-super` 使用同一行 id（指南用它保存进度）：仍以本地链接运行旧包的 profile 会由旧包接管内置指南，因此请在升级前卸载它。
 
