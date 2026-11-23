@@ -106,19 +106,30 @@ function plainUrl(field: string, value: unknown, protocol: 'https:' | 'wss:'): U
   return url
 }
 
-function rtcSettings(value: unknown, accountOrigins: readonly string[]): MessagesRtc {
+/**
+ * @param value - the `rtc` field.
+ * @param homeserverUrl - the validated homeserver origin, the only place the LiveKit services may live.
+ * @param reserved - the deployment's own origins (chat, homeserver, integrations, accounts), which no media origin may be.
+ */
+function rtcSettings(value: unknown, homeserverUrl: string, reserved: readonly string[]): MessagesRtc {
   if (typeof value !== 'object' || value === null || Array.isArray(value)) fail('rtc', 'must be an object')
   const record = value as Readonly<Record<string, unknown>>
   const extra = Object.keys(record).find(key => !['jwtServiceUrl', 'sfuUrl', 'mediaOrigins'].includes(key))
   if (extra !== undefined) fail(`rtc.${extra}`, 'is not an rtc field')
   const jwt = plainUrl('rtc.jwtServiceUrl', record.jwtServiceUrl, 'https:')
-  if (accountOrigins.includes(jwt.origin)) fail('rtc.jwtServiceUrl', 'must not be on an account origin')
+  if (jwt.origin !== homeserverUrl) fail('rtc.jwtServiceUrl', 'must be on the homeserver origin')
   const sfu = plainUrl('rtc.sfuUrl', record.sfuUrl, 'wss:')
+  if (sfu.host !== new URL(homeserverUrl).host) fail('rtc.sfuUrl', "must be on the homeserver's host")
+  for (const [field, url] of [['rtc.jwtServiceUrl', jwt], ['rtc.sfuUrl', sfu]] as const) {
+    if (/[%;\\]/u.test(url.pathname)) fail(field, 'must not hold "%", ";" or a backslash in its path')
+  }
   const media = record.mediaOrigins
   if (media !== undefined && (!Array.isArray(media) || media.length > 8)) fail('rtc.mediaOrigins', 'must list at most eight origins')
   const mediaOrigins = media?.map((entry: unknown) => origin('rtc.mediaOrigins', entry))
   if (mediaOrigins !== undefined && new Set(mediaOrigins).size !== mediaOrigins.length) fail('rtc.mediaOrigins', 'must not repeat an origin')
-  if (mediaOrigins?.some(entry => accountOrigins.includes(entry)) === true) fail('rtc.mediaOrigins', 'must not include an account origin')
+  if (mediaOrigins?.some(entry => reserved.includes(entry)) === true) {
+    fail('rtc.mediaOrigins', 'must not include the chat, homeserver, integrations or an account origin')
+  }
   return Object.freeze({ jwtServiceUrl: jwt.href, sfuUrl: sfu.href,
     ...mediaOrigins === undefined ? {} : { mediaOrigins: Object.freeze(mediaOrigins) } })
 }
@@ -173,7 +184,8 @@ export function parseMessagesDeployment(value: unknown): MessagesDeployment {
     && [chatOrigin, homeserverUrl, ...accountOrigins].includes(integrationsOrigin)) {
     fail('integrationsOrigin', 'must not be the chat, homeserver or an account origin')
   }
-  const rtc = record.rtc === undefined ? undefined : rtcSettings(record.rtc, accountOrigins)
+  const rtc = record.rtc === undefined ? undefined : rtcSettings(record.rtc, homeserverUrl,
+    [chatOrigin, homeserverUrl, ...accountOrigins, ...integrationsOrigin === undefined ? [] : [integrationsOrigin]])
   return Object.freeze({
     chatUrl, homeserverUrl, idpId, accountOrigins: Object.freeze(accountOrigins), consentPageUrl, authorizePath,
     matrixUserIdTemplate,

@@ -11,6 +11,7 @@ import { wrapChatNotifications } from '../src/messages-attention.ts'
 import { parseMessagesDeployment } from '../src/messages-deployment.ts'
 import { MESSAGES_EMBED_LIST_MAX_AGE_MS, MessagesEmbedList, messagesEmbedExplanation, parseMessagesEmbedList } from '../src/messages-embeds.ts'
 import { messagesLinkConcern, messagesStripTokens } from '../src/messages-links.ts'
+import { isMessagesCallDocument, isMessagesCallPage, isMessagesCallSfuRequest, messagesCallRequestAllowed } from '../src/messages-policy.ts'
 import type { MessagesDialogOptions } from '../src/messages-consent.ts'
 import { configureMessagesSession, type MessagesPartitionSession, type MessagesSessionGuests } from '../src/messages-session.ts'
 import { MessagesTranslationPanel, type MessagesTranslationView } from '../src/messages-translate.ts'
@@ -127,7 +128,8 @@ const ACCOUNT_COOKIE = { name: 'session', value: 'account', domain: '.example.or
  * @param guests - the opaque-download decisions, normally the controller's.
  */
 function session(embeds: readonly string[], cookies: readonly Electron.Cookie[] | (() => Promise<Electron.Cookie[]>) = [ACCOUNT_COOKIE],
-  guests: Pick<MessagesSessionGuests, 'download' | 'downloadDismissed'> = { download: (_contents, opaque) => !opaque, downloadDismissed: vi.fn() }) {
+  guests: Pick<MessagesSessionGuests, 'download' | 'downloadDismissed'> = { download: (_contents, opaque) => !opaque, downloadDismissed: vi.fn() },
+  settings = deployment) {
   const partition = {
     webRequest: {
       onBeforeRequest: vi.fn<MessagesPartitionSession['webRequest']['onBeforeRequest']>(),
@@ -148,7 +150,7 @@ function session(embeds: readonly string[], cookies: readonly Electron.Cookie[] 
   const guest = { id: 1, isDestroyed: () => false, getURL: () => 'https://chat.example.org/#/home' } as Partial<WebContents> as WebContents
   // The session's guests offer no notification counter: a permission request counts nothing.
   configureMessagesSession(partition, '8451', { approved: () => true, mismatch: vi.fn(), ...guests }, {
-    deployment, platform: 'win32',
+    deployment: settings, platform: 'win32',
     whoami: vi.fn(async () => ({ kind: 'user' as const, userId: '@example_8451:example.org' })),
     ask: vi.fn(async () => 1), locale: () => resolveDesktopLocale('en'), sources: vi.fn(async () => []),
     systemAccess: vi.fn(async () => true), contentsOf: () => guest, contentsById: () => guest,
@@ -530,5 +532,38 @@ describe('fourth review: attachment downloads after slow fetches', () => {
     f.policy.open(f.target, 'https://spam.example/2')
     await settle()
     expect(f.host.ask).toHaveBeenCalledOnce()
+  })
+})
+
+// Review of #41: the auditor's 4 reproductions, now refused. The call page's frame structure (nested in an embed,
+// rewritten by the history API) is covered in messages-session.spec.ts, with frames as Electron reports them.
+describe('#41 review: encoded paths', () => {
+  const calls = parseMessagesDeployment({ ...deployment, rtc: { jwtServiceUrl: 'https://matrix.example.org/livekit/jwt',
+    sfuUrl: 'wss://matrix.example.org/livekit/sfu' } })
+  const PAGE = 'https://chat.example.org/widgets/element-call/#?roomId=!r:example.org'
+
+  it('takes no encoded traversal below the call path for the call page', () => {
+    expect(isMessagesCallPage(calls, 'https://chat.example.org/widgets/element-call/..%2F..%2Fusercontent/')).toBe(false)
+    expect(isMessagesCallDocument(calls, 'https://chat.example.org/widgets/element-call/..%2F..%2Fusercontent/')).toBe(false)
+  })
+
+  it('lets the call page open no WebSocket whose encoded path leaves the SFU path', () => {
+    expect(messagesCallRequestAllowed(calls, 'wss://matrix.example.org/livekit/sfu/..%2F..%2F_synapse/admin/x', PAGE)).toBe(false)
+  })
+
+  it('exempts no Matrix query token on an encoded path below the SFU path from the query-token rule', async () => {
+    expect(isMessagesCallSfuRequest(calls, 'https://matrix.example.org/livekit/sfu/..%2F..%2F_matrix/client/v3/sync?access_token=syt_x', PAGE)).toBe(false)
+    const { send } = session([], [], { download: () => false, downloadDismissed: vi.fn() }, calls)
+    await expect(send('https://matrix.example.org/livekit/sfu/..%2F..%2F_matrix/client/v3/sync?access_token=syt_x', {})).resolves.toEqual({ cancel: true })
+  })
+})
+
+describe('#41 review: rtc validation', () => {
+  it('refuses LiveKit services anywhere but on the homeserver', () => {
+    const base = { ...deployment }
+    expect(() => parseMessagesDeployment({ ...base, rtc: { jwtServiceUrl: 'https://matrix.example.org/livekit/jwt', sfuUrl: 'wss://account.example.org/sfu' } }))
+      .toThrow(/rtc\.sfuUrl must be on the homeserver's host/u)
+    expect(() => parseMessagesDeployment({ ...base, rtc: { jwtServiceUrl: 'https://integrations.example.org/jwt', sfuUrl: 'wss://integrations.example.org/sfu' } }))
+      .toThrow(/rtc\.jwtServiceUrl must be on the homeserver origin/u)
   })
 })

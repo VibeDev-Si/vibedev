@@ -203,47 +203,81 @@ function under(value: string, prefix: string): boolean {
 export const MESSAGES_CALL_PATH = '/widgets/element-call/'
 
 /**
+ * Characters no call path may hold: percent-encoding, path parameters and backslashes, which a proxy or a server could
+ * resolve to another path (`..%2F`) than the one compared here.
+ */
+const UNSAFE_PATH = /[%;\\]/u
+
+/**
  * @param deployment - Validated deployment.
- * @param value - URL of a frame or request.
- * @returns whether it is the Element Call page or one of its resources: the chat origin and a path under
- * {@link MESSAGES_CALL_PATH}, whatever query or fragment follows, in a deployment that configures `rtc`.
+ * @param value - URL a frame navigates to.
+ * @returns whether it loads the Element Call page: the chat origin and exactly {@link MESSAGES_CALL_PATH}, whatever query
+ * or fragment follows, in a deployment that configures `rtc`.
  */
 export function isMessagesCallPage(deployment: MessagesDeployment, value: string): boolean {
-  return deployment.rtc !== undefined && under(value, `${chatOrigin(deployment)}${MESSAGES_CALL_PATH}`)
+  const url = parsed(value)
+  return deployment.rtc !== undefined && url?.origin === chatOrigin(deployment) && url.pathname === MESSAGES_CALL_PATH
 }
 
 /**
- * Requests only the Element Call page may send: to the LiveKit JWT service (HTTPS), to the SFU (WSS, and HTTPS on the
- * same host for LiveKit's connection checks) and to the media origins. Every other WebSocket of the partition stays
- * refused; requests to the chat and homeserver origins need no rule of their own.
+ * @param deployment - Validated deployment.
+ * @param value - The current URL of a frame that loaded the call page; Element Call may route within its path.
+ * @returns whether it lies within {@link MESSAGES_CALL_PATH} on the chat origin, without unsafe characters.
+ */
+export function isMessagesCallDocument(deployment: MessagesDeployment, value: string): boolean {
+  const url = parsed(value)
+  return deployment.rtc !== undefined && url?.origin === chatOrigin(deployment) && url.pathname.startsWith(MESSAGES_CALL_PATH)
+    && !UNSAFE_PATH.test(url.pathname)
+}
+
+/**
+ * What a request of the call page reaches:
+ * - `jwt`: the LiveKit JWT service, at or below `rtc.jwtServiceUrl`;
+ * - `sfu`: the SFU's signalling WebSocket (`{sfuUrl}/rtc`, `{sfuUrl}/rtc/v1`) or LiveKit's HTTPS connection check on the
+ *   same host and path (`/rtc/validate`, `/rtc/v1/validate`), exactly;
+ * - `media`: an HTTPS URL of a media origin.
  * @param deployment - Validated deployment.
  * @param value - Request URL.
- * @param frameUrl - URL of the frame that sends it; undefined for a request without a frame.
- * @returns Whether the request may be sent.
+ * @returns the target, or undefined for any other URL, a path with unsafe characters included.
+ */
+export function messagesCallTarget(deployment: MessagesDeployment, value: string): 'jwt' | 'sfu' | 'media' | undefined {
+  const rtc = deployment.rtc
+  const url = parsed(value)
+  if (rtc === undefined || url === undefined || UNSAFE_PATH.test(url.pathname)) return undefined
+  if (under(value, rtc.jwtServiceUrl)) return 'jwt'
+  const sfu = new URL(rtc.sfuUrl)
+  const base = sfu.pathname.replace(/\/$/u, '')
+  if (url.host === sfu.host && url.protocol === 'wss:' && [`${base}/rtc`, `${base}/rtc/v1`].includes(url.pathname)) return 'sfu'
+  if (url.host === sfu.host && url.protocol === 'https:' && [`${base}/rtc/validate`, `${base}/rtc/v1/validate`].includes(url.pathname)) {
+    return 'sfu'
+  }
+  if (url.protocol === 'https:' && rtc.mediaOrigins?.includes(url.origin) === true) return 'media'
+  return undefined
+}
+
+/**
+ * Requests only the Element Call page may send ({@link messagesCallTarget}); every other WebSocket of the partition stays
+ * refused. The session also requires the sending frame to be one that loaded the call page directly under the Element
+ * document (messages-session.ts).
+ * @param deployment - Validated deployment.
+ * @param value - Request URL.
+ * @param frameUrl - current URL of the frame that sends it; undefined for a request without a frame.
+ * @returns Whether a call page at that URL may send the request.
  */
 export function messagesCallRequestAllowed(deployment: MessagesDeployment, value: string, frameUrl: string | undefined): boolean {
-  const rtc = deployment.rtc
-  if (rtc === undefined || frameUrl === undefined || !isMessagesCallPage(deployment, frameUrl)) return false
-  const sfu = new URL(rtc.sfuUrl)
-  const url = parsed(value)
-  return under(value, rtc.jwtServiceUrl) || under(value, rtc.sfuUrl)
-    || under(value, `https://${sfu.host}${sfu.pathname}`)
-    || (url?.protocol === 'https:' && rtc.mediaOrigins?.includes(url.origin) === true)
+  return frameUrl !== undefined && isMessagesCallDocument(deployment, frameUrl) && messagesCallTarget(deployment, value) !== undefined
 }
 
 /**
  * LiveKit puts its own access token in the query of the SFU's requests (the WebSocket and the HTTPS `/rtc/validate`);
- * the rules for the Matrix access token, which refuse a token in a query, do not concern them.
+ * the rules for the Matrix access token, which refuse a token in a query, do not concern exactly these paths.
  * @param deployment - Validated deployment.
  * @param value - Request URL.
- * @param frameUrl - URL of the frame that sends it; undefined for a request without a frame.
- * @returns whether the Element Call page sends the request to the SFU.
+ * @param frameUrl - current URL of the frame that sends it; undefined for a request without a frame.
+ * @returns whether a call page at that URL sends the request to the SFU.
  */
 export function isMessagesCallSfuRequest(deployment: MessagesDeployment, value: string, frameUrl: string | undefined): boolean {
-  const rtc = deployment.rtc
-  if (rtc === undefined || frameUrl === undefined || !isMessagesCallPage(deployment, frameUrl)) return false
-  const sfu = new URL(rtc.sfuUrl)
-  return under(value, rtc.sfuUrl) || under(value, `https://${sfu.host}${sfu.pathname}`)
+  return frameUrl !== undefined && isMessagesCallDocument(deployment, frameUrl) && messagesCallTarget(deployment, value) === 'sfu'
 }
 
 /** Origins a frame inside the chat may show besides the chat, the homeserver and the integrations site. */

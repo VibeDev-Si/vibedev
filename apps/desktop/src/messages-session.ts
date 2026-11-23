@@ -11,12 +11,13 @@ import type { MessagesDeployment } from './messages-deployment.ts'
 import { messagesUserAgent } from './messages-attention.ts'
 import { messagesEmbedExplanation, MessagesEmbedExplanations } from './messages-embeds.ts'
 import {
+  isMessagesCallDocument,
   isMessagesCallPage,
   isMessagesCallSfuRequest,
   isMessagesChatDocument,
   isMessagesOpaqueDownload,
   MESSAGES_EMBED_SCHEME,
-  messagesCallRequestAllowed,
+  messagesCallTarget,
   messagesDownloadAllowed,
   messagesCredentialUse,
   messagesMatrixUserId,
@@ -214,11 +215,42 @@ export function configureMessagesSession(
   const chatFrame = (contents: WebContents | null, url: string, mainFrame: boolean): contents is WebContents => contents !== null
     && !contents.isDestroyed() && mainFrame && guests.approved(contents) && isMessagesChatDocument(deployment, url)
     && isMessagesChatDocument(deployment, contents.getURL())
-  // The Element Call page (MESSAGES_CALL_PATH): a frame of the chat that is the call page by origin and path, never merely
-  // by origin, in a current guest whose main frame still shows the Element document. Without a URL it is no call page.
-  const callFrame = (contents: WebContents | null, url: string | undefined, mainFrame: boolean): boolean =>
-    contents !== null && !contents.isDestroyed() && !mainFrame && url !== undefined && guests.approved(contents)
-    && isMessagesCallPage(deployment, url) && isMessagesChatDocument(deployment, contents.getURL())
+  const chat = new URL(deployment.chatUrl).origin
+  // The Element Call page: the frames that navigated to MESSAGES_CALL_PATH directly under the Element document of an
+  // approved guest, by frame tree node, which a frame keeps across its navigations. A frame that only claims the path,
+  // nested deeper (inside an embed or a widget) or rewriting its URL with the history API, is none of them.
+  const callFrames = new Set<number>()
+  const elementDocument = (frame: WebFrameMain | null | undefined): boolean => {
+    if (frame === null || frame === undefined || frame.detached || frame.parent !== null) return false
+    const contents = host.contentsOf(frame)
+    return contents !== undefined && !contents.isDestroyed() && guests.approved(contents)
+      && isMessagesChatDocument(deployment, frameUrl(frame) ?? '')
+  }
+  const isCallFrame = (frame: WebFrameMain | null | undefined): boolean => {
+    try {
+      return frame !== null && frame !== undefined && !frame.detached && callFrames.has(frame.frameTreeNodeId)
+        && elementDocument(frame.parent) && isMessagesCallDocument(deployment, frame.url) && frame.origin === chat
+    } catch (_error) {
+      // A frame Electron has disposed of is no call page.
+      return false
+    }
+  }
+  /**
+   * A permission request names no frame, only the requesting URL: it comes from the call page when that URL is the call
+   * page's, its origin the chat's, and every frame of the Element document with that URL loaded the call page. A frame
+   * that rewrote its URL to the call page's makes the request ambiguous, and refused.
+   */
+  const callFrame = (contents: WebContents | null, url: string | undefined, mainFrame: boolean, securityOrigin?: string): boolean => {
+    if (contents === null || contents.isDestroyed() || mainFrame || url === undefined || !guests.approved(contents)) return false
+    if (securityOrigin !== undefined && (!URL.canParse(securityOrigin) || new URL(securityOrigin).origin !== chat)) return false
+    if (!isMessagesCallDocument(deployment, url) || !isMessagesChatDocument(deployment, contents.getURL())) return false
+    try {
+      const matching = contents.mainFrame.frames.filter(frame => frameUrl(frame) === url)
+      return matching.length > 0 && matching.every(frame => isCallFrame(frame))
+    } catch (_error) {
+      return false
+    }
+  }
   const liveGuest = (contents: WebContents): boolean => !contents.isDestroyed() && guests.approved(contents)
     && isMessagesChatDocument(deployment, contents.getURL())
 
@@ -230,9 +262,31 @@ export function configureMessagesSession(
   const explanations = new MessagesEmbedExplanations()
   partition.webRequest.onBeforeRequest((details, proceed) => {
     const kind = details.resourceType === 'mainFrame' || details.resourceType === 'subFrame' ? details.resourceType : 'other'
+    if (kind === 'subFrame' && isMessagesCallPage(deployment, details.url)) {
+      // The call page loads only directly under the Element document; nested deeper, inside an embed, it is cancelled.
+      let node: number | undefined
+      try {
+        if (details.frame !== null && details.frame !== undefined && !details.frame.detached && elementDocument(details.frame.parent)) {
+          node = details.frame.frameTreeNodeId
+        }
+      } catch (_error) {
+        node = undefined
+      }
+      if (node === undefined) { proceed({ cancel: true }); return }
+      callFrames.add(node)
+      proceed({ cancel: false })
+      return
+    }
+    // A frame that navigates anywhere else is no call page any more.
+    if (kind === 'subFrame') {
+      try { if (details.frame) callFrames.delete(details.frame.frameTreeNodeId) } catch (_error) { /* a disposed frame */ }
+    }
+    // LiveKit: the JWT service, the SFU and the media origins, homeserver URLs among them, for the call page only.
+    if (messagesCallTarget(deployment, details.url) !== undefined) {
+      proceed({ cancel: !(kind === 'other' && isCallFrame(details.frame)) })
+      return
+    }
     if (messagesRequestAllowed(deployment, details.url, kind, host.embeds())) { proceed({ cancel: false }); return }
-    // LiveKit: the JWT service and the SFU's WebSocket, for the Element Call page only.
-    if (kind === 'other' && messagesCallRequestAllowed(deployment, details.url, frameUrl(details.frame))) { proceed({ cancel: false }); return }
     // A frame that asks for another site shows the shell's explanation, with a link to open the site in the browser.
     const web = /^https?:/iu.test(details.url)
     proceed(kind === 'subFrame' && web ? { redirectURL: explanations.register(details.url) } : { cancel: true })
@@ -250,7 +304,7 @@ export function configureMessagesSession(
   partition.webRequest.onBeforeSendHeaders((details, proceed) => {
     // The call page's requests to the LiveKit SFU carry LiveKit's token in their query and no Matrix credential.
     if (header(details.requestHeaders, 'authorization') === undefined
-      && isMessagesCallSfuRequest(deployment, details.url, frameUrl(details.frame))) { proceed({}); return }
+      && isMessagesCallSfuRequest(deployment, details.url, frameUrl(details.frame)) && isCallFrame(details.frame)) { proceed({}); return }
     // The integrations site and trusted embeds never receive the Matrix access token, and the integrations site, which
     // shares the account sites' domain, receives no cookie set for a parent domain (an account page's
     // `Domain=vibedev.studio`); its own cookies, host-only or for its own host, stay.
@@ -374,7 +428,7 @@ export function configureMessagesSession(
     }
     // Microphone, camera and screen: the Element document (calls of older Element configurations) and the Element Call
     // page, which runs every call when Element uses Element Call exclusively. No other frame gets a device.
-    const call = callFrame(contents, details.requestingUrl, details.isMainFrame)
+    const call = callFrame(contents, details.requestingUrl, details.isMainFrame, 'securityOrigin' in details ? details.securityOrigin : undefined)
     if ((permission !== 'media' && permission !== 'display-capture') || !(call || chatFrame(contents, details.requestingUrl, details.isMainFrame))) {
       respond(false)
       return
@@ -439,7 +493,7 @@ export function configureMessagesSession(
     ((permission === 'media' || permission === 'clipboard-sanitized-write' || permission === 'notifications')
       && chatFrame(contents, requestingOrigin, details.isMainFrame))
     || (['media', 'speaker-selection', 'screen-wake-lock', 'clipboard-sanitized-write'].includes(permission)
-      && callFrame(contents, details.requestingUrl, details.isMainFrame)))
+      && callFrame(contents, details.requestingUrl, details.isMainFrame, details.securityOrigin ?? requestingOrigin)))
   partition.setDevicePermissionHandler(() => false)
 
   partition.setDisplayMediaRequestHandler((request, respond) => {
@@ -452,7 +506,8 @@ export function configureMessagesSession(
         return chatFrame(contents, contents.getURL(), true) && isMessagesChatDocument(deployment, request.securityOrigin)
       }
       const url = frameUrl(frame)
-      return callFrame(contents, url, false) && url !== undefined && new URL(url).origin === request.securityOrigin
+      return isCallFrame(frame) && url !== undefined && URL.canParse(request.securityOrigin)
+        && new URL(url).origin === new URL(request.securityOrigin).origin
     }
     if (!request.videoRequested || !request.userGesture || picking || !current()) { respond({}); return }
     picking = true

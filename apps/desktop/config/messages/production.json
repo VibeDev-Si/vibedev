@@ -8,5 +8,9 @@
   "matrixUserIdTemplate": "@vibedev_{sub}:matrix.vibedev.studio",
   "communityRoomAlias": "#vibedev-community:matrix.vibedev.studio",
   "supportPath": "/api/support/room",
-  "integrationsOrigin": "https://integrations.vibedev.studio"
+  "integrationsOrigin": "https://integrations.vibedev.studio",
+  "rtc": {
+    "jwtServiceUrl": "https://matrix.vibedev.studio/livekit/jwt",
+    "sfuUrl": "wss://matrix.vibedev.studio/livekit/sfu"
+  }
 }

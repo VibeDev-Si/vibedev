@@ -60,6 +60,9 @@ const PRODUCTION = {
   supportPath: '/api/support/room',
   // Release order: a desktop that admits this origin ships before Element's configuration points at it.
   integrationsOrigin: 'https://integrations.vibedev.studio',
+  // Release order: a desktop with these services ships before Element there uses Element Call exclusively; until then
+  // Element loads no call page and these grant nothing.
+  rtc: { jwtServiceUrl: 'https://matrix.vibedev.studio/livekit/jwt', sfuUrl: 'wss://matrix.vibedev.studio/livekit/sfu' },
 }
 
 const TEST = {
@@ -167,8 +170,8 @@ describe('deployment validation', () => {
     const media = { ...RTC, mediaOrigins: ['https://media-test.vibedev.studio'] }
     expect(parseMessagesDeployment({ ...TEST, rtc: media }).rtc).toEqual(media)
     // A bare origin may leave out its "/"; the parsed deployment holds the canonical form.
-    expect(parseMessagesDeployment({ ...TEST, rtc: { ...RTC, sfuUrl: 'wss://livekit-test.vibedev.studio' } }).rtc?.sfuUrl)
-      .toBe('wss://livekit-test.vibedev.studio/')
+    expect(parseMessagesDeployment({ ...TEST, rtc: { ...RTC, sfuUrl: 'wss://matrix-test.vibedev.studio' } }).rtc?.sfuUrl)
+      .toBe('wss://matrix-test.vibedev.studio/')
     expect(Object.isFrozen(parseMessagesDeployment(TEST))).toBe(true)
   })
 
@@ -205,7 +208,12 @@ describe('deployment validation', () => {
     ['an unknown rtc field', { ...TEST, rtc: { ...RTC, turnUrl: 'turn:x' } }, /rtc\.turnUrl is not an rtc field/u],
     ['a JWT service over HTTP', { ...TEST, rtc: { ...RTC, jwtServiceUrl: 'http://matrix-test.vibedev.studio/livekit/jwt' } }, /rtc\.jwtServiceUrl must be/u],
     ['a JWT service with a query', { ...TEST, rtc: { ...RTC, jwtServiceUrl: 'https://matrix-test.vibedev.studio/livekit/jwt?x=1' } }, /canonical form/u],
-    ['a JWT service on an account origin', { ...TEST, rtc: { ...RTC, jwtServiceUrl: 'https://api.vibedev.studio/livekit/jwt' } }, /rtc\.jwtServiceUrl must not be on an account origin/u],
+    ['a JWT service on an account origin', { ...TEST, rtc: { ...RTC, jwtServiceUrl: 'https://api.vibedev.studio/livekit/jwt' } }, /rtc\.jwtServiceUrl must be on the homeserver origin/u],
+    ['a JWT service on the chat site', { ...TEST, rtc: { ...RTC, jwtServiceUrl: 'https://chat-test.vibedev.studio/jwt' } }, /rtc\.jwtServiceUrl must be on the homeserver origin/u],
+    ['an SFU on an account origin', { ...TEST, rtc: { ...RTC, sfuUrl: 'wss://vibedev.studio/sfu' } }, /rtc\.sfuUrl must be on the homeserver's host/u],
+    ['an SFU on another host', { ...TEST, rtc: { ...RTC, sfuUrl: 'wss://livekit-test.vibedev.studio' } }, /rtc\.sfuUrl must be on the homeserver's host/u],
+    ['an SFU path with an encoded slash', { ...TEST, rtc: { ...RTC, sfuUrl: 'wss://matrix-test.vibedev.studio/livekit/sfu%2Fx' } }, /rtc\.sfuUrl must not hold/u],
+    ['the chat origin among the media origins', { ...TEST, rtc: { ...RTC, mediaOrigins: ['https://chat-test.vibedev.studio'] } }, /rtc\.mediaOrigins must not include/u],
     ['a missing SFU', { ...TEST, rtc: { jwtServiceUrl: RTC.jwtServiceUrl } }, /rtc\.sfuUrl must be a WSS URL/u],
     ['media origins that are not a list', { ...TEST, rtc: { ...RTC, mediaOrigins: 'https://media.vibedev.studio' } }, /rtc\.mediaOrigins must list/u],
     ['a media origin with a path', { ...TEST, rtc: { ...RTC, mediaOrigins: ['https://media.vibedev.studio/a'] } }, /rtc\.mediaOrigins must hold origins/u],

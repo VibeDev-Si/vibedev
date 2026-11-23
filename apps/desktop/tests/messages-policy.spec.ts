@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 import { parseMessagesDeployment } from '../src/messages-deployment.ts'
 import {
+  isMessagesCallDocument,
   isMessagesCallPage,
   isMessagesCallSfuRequest,
   isMessagesChatDocument,
@@ -14,6 +15,7 @@ import {
   messagesConsentHandle,
   messagesCredentialUse,
   messagesCallRequestAllowed,
+  messagesCallTarget,
   messagesDownloadAllowed,
   messagesExternalUrl,
   messagesMatrixUserId,
@@ -138,7 +140,14 @@ describe('requests', () => {
       sfuUrl: `wss://${new URL(MATRIX).host}/livekit/sfu`, mediaOrigins: ['https://media.example.org'] } })
     const page = `${CHAT}/widgets/element-call/#?userId=@a:example.org&roomId=!r:example.org`
     expect(isMessagesCallPage(calls, page)).toBe(true)
-    expect(isMessagesCallPage(calls, `${CHAT}/widgets/element-call/assets/index.js`)).toBe(true)
+    // The page itself is exactly its path; the page's own URL may move within it, never with encoded characters.
+    expect(isMessagesCallPage(calls, `${CHAT}/widgets/element-call/assets/index.js`)).toBe(false)
+    expect(isMessagesCallDocument(calls, `${CHAT}/widgets/element-call/room#?x`)).toBe(true)
+    for (const encoded of [`${CHAT}/widgets/element-call/..%2F..%2Fusercontent/`, `${CHAT}/widgets/element-call/x;y`,
+      `${CHAT}/widgets/element-call/%5C..%5Cusercontent/`]) {
+      expect(isMessagesCallPage(calls, encoded), encoded).toBe(false)
+      expect(isMessagesCallDocument(calls, encoded), encoded).toBe(false)
+    }
     expect(isMessagesCallPage(calls, `${CHAT}/widgets/element-call/?widgetId=w&parentUrl=x#?roomId=!r:example.org`)).toBe(true)
     for (const other of [`${CHAT}/`, `${CHAT}/widgets/element-call-other/`, `${CHAT}/usercontent/`, 'https://other.example.org/widgets/element-call/']) {
       expect(isMessagesCallPage(calls, other), other).toBe(false)
@@ -166,6 +175,15 @@ describe('requests', () => {
     expect(isMessagesCallSfuRequest(calls, `${MATRIX}/livekit/sfu/rtc/validate?access_token=x`, `${CHAT}/`)).toBe(false)
     expect(isMessagesCallSfuRequest(calls, `${MATRIX}/livekit/jwt/sfu/get`, page)).toBe(false)
     expect(isMessagesCallSfuRequest(calls, `${MATRIX}/_matrix/client/v3/sync?access_token=x`, page)).toBe(false)
+    // LiveKit's exact paths only: signalling over WSS, the connection check over HTTPS, nothing else below the SFU's path.
+    expect(messagesCallTarget(calls, `${sfu}/rtc/v1?access_token=x`)).toBe('sfu')
+    expect(messagesCallTarget(calls, `${MATRIX}/livekit/sfu/rtc/v1/validate`)).toBe('sfu')
+    expect(messagesCallTarget(calls, `${MATRIX}/livekit/jwt/sfu/get`)).toBe('jwt')
+    for (const url of [`${sfu}/rtc/validate`, `${MATRIX}/livekit/sfu/rtc`, `${sfu}/rtc/x`, `${sfu}/twirp/livekit.RoomService/ListRooms`,
+      `${sfu}/..%2F..%2F_synapse/admin/x`, `${MATRIX}/livekit/sfu/..%2F..%2F_matrix/client/v3/sync`, `${MATRIX}/livekit/jwt/..%2F..%2F_synapse`,
+      `${MATRIX}/livekit/jwt;x`]) {
+      expect(messagesCallTarget(calls, url), url).toBeUndefined()
+    }
     // Every other WebSocket stays refused, also on the chat and homeserver origins.
     expect(messagesRequestAllowed(calls, `${sfu}/rtc`, 'other')).toBe(false)
     // The JWT service, LiveKit's checks and avatars on the homeserver origin pass by the homeserver rule anyway.
