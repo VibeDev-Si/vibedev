@@ -87,10 +87,12 @@ describe('panel', () => {
     expect(f.host.translate).toHaveBeenCalledTimes(2)
   })
 
-  it('explains a profile without the translator', async () => {
+  it('explains a profile that switched the translator off', async () => {
     const f = fixture([0], [{ status: 'unavailable' }])
     await f.panel.open('hello')
-    expect(f.shown.at(-1)).toEqual(expect.objectContaining({ message: '翻译服务未启用', buttons: ['关闭'] }))
+    expect(f.shown.at(-1)).toEqual(expect.objectContaining({ message: '翻译服务已关闭', buttons: ['关闭'] }))
+    // The service has no Plugins-page entry: the dialog points to the configuration file.
+    expect(f.shown.at(-1)!.detail).toContain('打开配置文件')
   })
 
   it('stops when the person closes the panel while it translates, and limits the text', async () => {

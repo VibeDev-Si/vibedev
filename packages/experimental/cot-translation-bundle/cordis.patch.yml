@@ -1,6 +1,6 @@
+# VibeDev fork: @vibedev/dsh-defaults inserts the `translator` row for every profile (the service is on by default);
+# this bundle adds only the interface, so the service never runs twice.
 - insert:
-    - id: translator
-      name: '@deepseek-ai/dsh-experimental-translator'
     - id: cot-translation
       name: '@deepseek-ai/dsh-experimental-client-ui-cot-translation'
       config:

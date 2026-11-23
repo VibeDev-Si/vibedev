@@ -9,7 +9,7 @@ English | [中文](README.zh.md)
 
 ## Summary
 
-This bundle applies the product layer over `dsh-base`: VibeDev identity, disabled DeepSeek telemetry, the VibeDev account plugin, VibeDev Messages, the VibeDev guide and gateway model/search defaults. Official DeepSeek account rows remain available as the second account.
+This bundle applies the product layer over `dsh-base`: VibeDev identity, disabled DeepSeek telemetry, the VibeDev account plugin, VibeDev Messages, the VibeDev guide, the translation service and gateway model/search defaults. Official DeepSeek account rows remain available as the second account.
 
 ## Table of Contents
 

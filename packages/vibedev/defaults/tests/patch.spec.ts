@@ -5,7 +5,7 @@ import { resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
 import * as yaml from 'js-yaml'
-import { entryListSchema } from '@deepseek-ai/cordis-plugin-include'
+import { applyEntryPatches, entryListSchema, type PatchOptions } from '@deepseek-ai/cordis-plugin-include'
 
 const root = fileURLToPath(new URL('..', import.meta.url))
 const basePatch = resolve(root, '../../bundle/base/cordis.patch.yml')
@@ -86,8 +86,11 @@ describe('VibeDev defaults bundle', () => {
       { id: 'vibedev-messages', name: '@vibedev-si/dsh-vibedev-messages' },
       // The guide under the row id that keeps its progress, with the empty config its own patch sets.
       { id: 'dsh-vibedev-super', name: '@vibedev-si/dsh-vibedev-super', config: {} },
+      // The translation service under its own row id, without config: Bing, the translator's default.
+      { id: 'translator', name: '@deepseek-ai/dsh-experimental-translator' },
     ])
-    expect(Object.keys(manifest.dependencies ?? {})).toEqual(['@vibedev-si/dsh-vibedev', '@vibedev-si/dsh-vibedev-messages', '@vibedev-si/dsh-vibedev-super'])
+    expect(Object.keys(manifest.dependencies ?? {})).toEqual(['@deepseek-ai/dsh-experimental-translator', '@vibedev-si/dsh-vibedev',
+      '@vibedev-si/dsh-vibedev-messages', '@vibedev-si/dsh-vibedev-super'])
   })
 
   it('activates America directly without an obsolete candidate overlay or a shared key', () => {
@@ -146,5 +149,41 @@ describe('VibeDev defaults bundle', () => {
     const parsed = loadPatch(resolve(root, 'cordis.patch.yml'))
     expect(targeted(parsed).map(row => row.id).filter(id => !defined.has(id))).toEqual([])
     expect(inserted(parsed).map(row => row.id).filter(id => defined.has(id))).toEqual([])
+  })
+
+  describe('translation service on by default', () => {
+    const cotBundle = resolve(root, '../../experimental/cot-translation-bundle/cordis.patch.yml')
+    /** The rows a profile runs: dsh-base, these defaults, then optional bundles and the person's own patch. */
+    const compose = (...layers: unknown[]) => applyEntryPatches([], layers.flatMap(layer => layer as PatchOptions[]), () => {})
+    const translators = (entries: Array<{ id?: string; name?: string }>) => entries.filter(entry => entry.id === 'translator'
+      || entry.name === '@deepseek-ai/dsh-experimental-translator')
+
+    it('runs one translator row in a new profile', () => {
+      const entries = compose(loadPatch(basePatch), loadPatch(resolve(root, 'cordis.patch.yml')))
+      expect(translators(entries)).toEqual([{ id: 'translator', name: '@deepseek-ai/dsh-experimental-translator' }])
+      expect(entries.map(entry => entry.id)).not.toContain('cot-translation')
+    })
+
+    it('runs one translator row beside the optional reasoning-translation interface', () => {
+      const cot = loadPatch(cotBundle)
+      expect(rows(cot).map(row => row.id)).toEqual(['cot-translation'])
+      const entries = compose(loadPatch(basePatch), loadPatch(resolve(root, 'cordis.patch.yml')), cot)
+      expect(translators(entries)).toHaveLength(1)
+      expect(entries.filter(entry => entry.id === 'cot-translation')).toHaveLength(1)
+    })
+
+    it('keeps a person\'s own choice: switched off, or another provider', () => {
+      const own = (patch: string) => yaml.load(patch, { schema: entryListSchema })
+      const off = compose(loadPatch(basePatch), loadPatch(resolve(root, 'cordis.patch.yml')), loadPatch(cotBundle), own('- id: translator\n  disabled: true\n'))
+      expect(translators(off)).toEqual([{ id: 'translator', name: '@deepseek-ai/dsh-experimental-translator', disabled: true }])
+      const google = compose(loadPatch(basePatch), loadPatch(resolve(root, 'cordis.patch.yml')), own('- id: translator\n  config:\n    provider: google\n'))
+      expect(translators(google)).toEqual([{ id: 'translator', name: '@deepseek-ai/dsh-experimental-translator', config: { provider: 'google' } }])
+    })
+
+    it('ships the translator from the installation, like the other default rows', () => {
+      const cli = JSON.parse(readFileSync(resolve(root, '../../../apps/cli/package.json'), 'utf8')) as Manifest
+      expect(cli.dependencies?.['@deepseek-ai/dsh-experimental-translator']).toBe('workspace:*')
+      expect(manifest.dependencies?.['@deepseek-ai/dsh-experimental-translator']).toBe('workspace:*')
+    })
   })
 })
