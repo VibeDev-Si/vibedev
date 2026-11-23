@@ -97,6 +97,12 @@ const harness = await vi.hoisted(async () => {
       setIgnoreMenuShortcuts: vi.fn(),
       focus: vi.fn(),
       sendInputEvent: vi.fn(),
+      undo: vi.fn(),
+      redo: vi.fn(),
+      cut: vi.fn(),
+      copy: vi.fn(),
+      paste: vi.fn(),
+      selectAll: vi.fn(),
       send: vi.fn((channel: string, state: { policy?: { blocking: boolean } }) => {
         if (channel === 'dsh-desktop:mandatory-state' && state.policy?.blocking) policyBlocked.resolve()
       }),
@@ -1364,11 +1370,12 @@ describe('desktop main startup', () => {
     listener(event, 'zh-CN', 'rgb(249, 250, 251)', '#0f1115')
     expect(window.setTitleBarOverlay).toHaveBeenCalledWith({ color: 'rgb(249, 250, 251)', symbolColor: '#0f1115' })
     window.webContents.emit('context-menu', {}, { isEditable: false, selectionText: 'text', editFlags: { canCopy: true } })
-    expect(harness.menu.buildFromTemplate).toHaveBeenLastCalledWith([{ role: 'copy', enabled: true, label: '复制', accelerator: '' }])
+    const copyItem = (label: string): unknown[] => [{ label, enabled: true, accelerator: '', click: expect.any(Function) as unknown }]
+    expect(harness.menu.buildFromTemplate).toHaveBeenLastCalledWith(copyItem('复制'))
     harness.ipcOn.mock.calls.find(([channel]) => channel === DESKTOP_IPC.localeChanged)![1](event, 'en')
     listener(event, 'en', '#1b1b1c', '#f9fafb')
     window.webContents.emit('context-menu', {}, { isEditable: false, selectionText: 'text', editFlags: { canCopy: true } })
-    expect(harness.menu.buildFromTemplate).toHaveBeenLastCalledWith([{ role: 'copy', enabled: true, label: 'Copy', accelerator: '' }])
+    expect(harness.menu.buildFromTemplate).toHaveBeenLastCalledWith(copyItem('Copy'))
     window.setTitleBarOverlay.mockClear()
     listener(event, 'en', 'url(file:///bad)', '#fff')
     expect(window.setTitleBarOverlay).not.toHaveBeenCalled()
@@ -1693,6 +1700,39 @@ describe('desktop main startup', () => {
     harness.menu.mockClear()
     window.webContents.emit('context-menu', {}, { isEditable: false, selectionText: '', editFlags })
     expect(harness.menu).not.toHaveBeenCalled()
+  })
+
+  it('runs the editing actions of the page menu on the page itself outside macOS, not on a focused <webview>', async () => {
+    // Electron runs a role on webContents.getFocusedWebContents() outside macOS, which prefers any attached <webview>:
+    // the Messages chat kept in the background would receive Copy, and the page's selection would never be copied.
+    vi.spyOn(process, 'platform', 'get').mockReturnValue('win32')
+    await import('../src/main.ts')
+    await harness.preparing.promise
+    const window = harness.windows[0]!
+    const editFlags = { canUndo: true, canRedo: false, canCut: true, canCopy: true, canPaste: true, canSelectAll: true }
+    harness.menu.mockClear()
+
+    window.webContents.emit('context-menu', {}, { isEditable: true, selectionText: 'text', editFlags })
+    type Item = { role?: string; label?: string; enabled?: boolean; type?: string; click?: () => void }
+    const template = harness.menu.mock.lastCall![0] as Item[]
+    expect(template.some(item => item.role !== undefined)).toBe(false)
+    expect(template.map(item => item.type === 'separator' ? '-' : `${item.label}:${String(item.enabled)}`)).toEqual([
+      'Undo:true', 'Redo:false', '-', 'Cut:true', 'Copy:true', 'Paste:true', '-', 'Select All:true',
+    ])
+    const actions = ['undo', 'redo', 'cut', 'copy', 'paste', 'selectAll'] as const
+    for (const [index, action] of actions.entries()) {
+      template.filter(item => item.type !== 'separator')[index]!.click!()
+      expect(window.webContents[action]).toHaveBeenCalledOnce()
+    }
+    expect(harness.popup).toHaveBeenCalledWith({ window })
+
+    window.webContents.copy.mockClear()
+    window.webContents.emit('context-menu', {}, { isEditable: false, selectionText: 'text', editFlags })
+    const copy = harness.menu.mock.lastCall![0] as Array<{ role?: string; click?: () => void }>
+    expect(copy).toHaveLength(1)
+    expect(copy[0]!.role).toBeUndefined()
+    copy[0]!.click!()
+    expect(window.webContents.copy).toHaveBeenCalledOnce()
   })
 
   it('opens message links externally while retaining same-origin application navigation', async () => {

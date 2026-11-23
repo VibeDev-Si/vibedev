@@ -246,6 +246,11 @@ protocol.registerSchemesAsPrivileged([{
   privileges: { standard: true, secure: true, bypassCSP: true },
 }])
 
+/** An editing action of the application page's context menu: an Electron role and a WebContents method of one name. */
+type PageEditAction = 'undo' | 'redo' | 'cut' | 'copy' | 'paste' | 'selectAll'
+/** An item of that menu: an action and whether the page allows it now, or a separator. */
+type PageMenuEntry = readonly [PageEditAction, boolean] | 'separator'
+
 interface RuntimeResources {
   readonly nodeBin: string
   readonly node: string
@@ -390,31 +395,27 @@ function createWindow(preload: string, show = false, primary = false, preloadArg
     window.on('show', applyBackdrop)
   }
   window.webContents.on('context-menu', (_event, { isEditable, selectionText, editFlags }) => {
-    const items: MenuItemConstructorOptions[] = []
-    if (isEditable) {
-      items.push(
-        { role: 'undo', enabled: editFlags.canUndo },
-        { role: 'redo', enabled: editFlags.canRedo },
-        { type: 'separator' },
-        { role: 'cut', enabled: editFlags.canCut },
-        { role: 'copy', enabled: editFlags.canCopy },
-        { role: 'paste', enabled: editFlags.canPaste },
-        { type: 'separator' },
-        { role: 'selectAll', enabled: editFlags.canSelectAll },
-      )
-    } else if (selectionText.length > 0) {
-      items.push({ role: 'copy', enabled: editFlags.canCopy })
-    }
+    const editing: PageMenuEntry[] = [
+      ['undo', editFlags.canUndo], ['redo', editFlags.canRedo], 'separator',
+      ['cut', editFlags.canCut], ['copy', editFlags.canCopy], ['paste', editFlags.canPaste], 'separator',
+      ['selectAll', editFlags.canSelectAll],
+    ]
+    const entries: PageMenuEntry[] = isEditable ? editing : selectionText.length > 0 ? [['copy', editFlags.canCopy]] : []
+    if (entries.length === 0) return
+    const messages = currentDesktopLocale().messages
+    const contents = window.webContents
     // Empty accelerators suppress Electron's default shortcut labels for native roles.
-    if (items.length > 0) {
-      const messages = currentDesktopLocale().messages
-      Menu.buildFromTemplate(items.map(item => ({
-        ...item,
-        ...(process.platform === 'win32' && item.role !== undefined && item.role in messages
-          ? { label: messages[item.role as keyof typeof messages] } : {}),
-        accelerator: '',
-      }))).popup({ window })
-    }
+    Menu.buildFromTemplate(entries.map((entry): MenuItemConstructorOptions => {
+      if (entry === 'separator') return { type: 'separator', accelerator: '' }
+      const [action, enabled] = entry
+      if (process.platform === 'darwin') return { role: action, enabled, accelerator: '' }
+      // VibeDev: outside macOS Electron runs an editing role on webContents.getFocusedWebContents(), which returns the
+      // first <webview> that reports focus, and in Chromium every attached guest reports its window's focus as its own.
+      // With the Messages chat kept in the background (or any browser tab) attached, Copy and Paste ran in that guest,
+      // and copying text of this page left the clipboard unchanged. macOS sends roles to the first responder instead.
+      // This menu belongs to this page, so its actions call this page's WebContents.
+      return { label: messages[action], enabled, accelerator: '', click: () => { contents[action]() } }
+    })).popup({ window })
   })
   window.webContents.on('will-navigate', (event, url) => {
     const destination = new URL(url)
