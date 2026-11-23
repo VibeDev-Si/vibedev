@@ -1,7 +1,7 @@
 /** Anonymous text translation with optional durable provider-independent Session results. */
 import { Context, Service } from '@deepseek-ai/cordis'
 import z from '@deepseek-ai/schemastery'
-import type { TranslationProvider, TranslationRequest, TranslationSpec } from './types.ts'
+import type { AnonymousTranslationProvider, TranslationProvider, TranslationRequest, TranslationSpec } from './types.ts'
 import { TranslationError } from './error.ts'
 import { anonymousRecipe, translateText } from './provider.ts'
 import { TranslationStorage } from './storage.ts'
@@ -77,6 +77,15 @@ export default class Translator extends Service {
 
   /** Maximum UTF-16 code units accepted by one provider request. */
   get maxTextChars(): number { return this.config.maxTextChars }
+
+  /**
+   * VibeDev fork: lets a consumer that restricts where text goes check the route without reading the configuration.
+   * @param provider - an anonymous route.
+   * @returns the endpoint its requests go to, as validated.
+   */
+  endpoint(provider: AnonymousTranslationProvider): string {
+    return provider === 'google' ? this.config.googleEndpoint : this.config.bingEndpoint
+  }
 
   /**
    * Inspect eligible native routes without inference; saved results remain readable for unavailable routes.

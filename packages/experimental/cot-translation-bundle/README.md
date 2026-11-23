@@ -66,6 +66,7 @@ Translation records leave original reasoning intact; normal Session activation a
 <a id="known-limitations-and-deferred-work"></a>
 
 - Collapsed summaries remain in the original language. Translation starts when the reader expands the reasoning body; it may change Markdown or code formatting. Original always remains accessible.
+- VibeDev fork: this patch no longer inserts `translator`, which `@vibedev/dsh-defaults` inserts. In a profile without the defaults (dsh-base alone, such as one `dsh plugin --profile` creates, or the `sdk-minimal` template), enabling the bundle adds only the interface, with no translator service behind it; add `- id: translator` with `name: '@deepseek-ai/dsh-experimental-translator'` to that profile's patch to run the service.
 - Anonymous Google and Bing browser endpoints may fail, rate-limit requests, or change their response formats. Mainland China connectivity depends on the deployment's network and proxy configuration. Successful translations remain in the Session after collapse, bundle removal, or restart. Experimental records have best-effort retention across future Session-format migrations.
 
 -----
