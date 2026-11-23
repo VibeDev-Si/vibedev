@@ -152,7 +152,7 @@ function session(embeds: readonly string[], cookies: readonly Electron.Cookie[] 
   configureMessagesSession(partition, '8451', { approved: () => true, mismatch: vi.fn(), ...guests }, {
     deployment: settings, platform: 'win32',
     whoami: vi.fn(async () => ({ kind: 'user' as const, userId: '@example_8451:example.org' })),
-    ask: vi.fn(async () => 1), locale: () => resolveDesktopLocale('en'), sources: vi.fn(async () => []),
+    ask: vi.fn(async () => 1), dialogOpen: () => false, locale: () => resolveDesktopLocale('en'), sources: vi.fn(async () => []),
     systemAccess: vi.fn(async () => true), contentsOf: () => guest, contentsById: () => guest,
     embeds: () => new Set(embeds), guestPreload: 'preload.cjs',
   })
@@ -571,6 +571,7 @@ describe('#41 review: rtc validation', () => {
 // Second review of #41: a camera question nobody answered counted as the person's refusal in that call page.
 describe('#41 review: unanswered device questions', () => {
   it('asks again for the camera after a question nobody answered (another shell dialog, a mandatory update)', async () => {
+    // Since the review of #42 the same request asks again; the answer then decides it.
     const calls = parseMessagesDeployment({ ...deployment, rtc: { jwtServiceUrl: 'https://matrix.example.org/livekit/jwt',
       sfuUrl: 'wss://matrix.example.org/livekit/sfu' } })
     const CALL = 'https://chat.example.org/widgets/element-call/#?roomId=!r:example.org'
@@ -595,7 +596,7 @@ describe('#41 review: unanswered device questions', () => {
     const queue: Array<number | undefined> = [undefined, 0]
     const ask = vi.fn(async () => queue.length > 0 ? queue.shift() : 1)
     configureMessagesSession(partition, '8451', { approved: () => true, mismatch: vi.fn(), download: () => false, downloadDismissed: vi.fn() }, {
-      deployment: calls, platform: 'win32', whoami: vi.fn(async () => ({ kind: 'unavailable' as const })), ask,
+      deployment: calls, platform: 'win32', whoami: vi.fn(async () => ({ kind: 'unavailable' as const })), ask, dialogOpen: () => false,
       locale: () => resolveDesktopLocale('en'), sources: vi.fn(async () => []), systemAccess: vi.fn(async () => true),
       contentsOf: () => guest, contentsById: () => guest, embeds: () => new Set(), guestPreload: 'p.cjs',
     })
@@ -605,8 +606,81 @@ describe('#41 review: unanswered device questions', () => {
     const camera = () => new Promise<boolean>((resolve) => {
       request(guest, 'media', resolve, { isMainFrame: false, requestingUrl: CALL, securityOrigin: 'https://chat.example.org', mediaTypes: ['video'] } as never)
     })
-    await expect(camera()).resolves.toBe(false)
     await expect(camera()).resolves.toBe(true)
     expect(ask).toHaveBeenCalledTimes(2)
+    await expect(camera()).resolves.toBe(true)
+    expect(ask).toHaveBeenCalledTimes(2)
+  })
+})
+
+// Review of #42: a device question replaced another of the same guest, so Element Call's microphone request and its
+// microphone and camera request both failed although the person allowed the camera.
+describe('#42 review: device questions of one guest', () => {
+  /** A guest with its Element Call page, and the shell's dialog as main.ts shows it: a new question replaces the open one. */
+  function setup() {
+    const calls = parseMessagesDeployment({ ...deployment, rtc: { jwtServiceUrl: 'https://matrix.example.org/livekit/jwt',
+      sfuUrl: 'wss://matrix.example.org/livekit/sfu' } })
+    const CALL = 'https://chat.example.org/widgets/element-call/#?roomId=!r:example.org'
+    const partition = {
+      webRequest: { onBeforeRequest: vi.fn<MessagesPartitionSession['webRequest']['onBeforeRequest']>(), onBeforeSendHeaders: vi.fn() },
+      setPermissionRequestHandler: vi.fn<Session['setPermissionRequestHandler']>(),
+      setPermissionCheckHandler: vi.fn<Session['setPermissionCheckHandler']>(),
+      setDevicePermissionHandler: vi.fn<Session['setDevicePermissionHandler']>(),
+      setDisplayMediaRequestHandler: vi.fn<Session['setDisplayMediaRequestHandler']>(),
+      on: vi.fn<MessagesPartitionSession['on']>(),
+      protocol: { handle: vi.fn<MessagesPartitionSession['protocol']['handle']>() },
+      getUserAgent: vi.fn(() => 'Electron'), setUserAgent: vi.fn<Session['setUserAgent']>(),
+      registerPreloadScript: vi.fn<Session['registerPreloadScript']>(() => 'p'),
+      cookies: { get: vi.fn(async () => []) },
+    } satisfies MessagesPartitionSession
+    const main = { detached: false, parent: null, url: 'https://chat.example.org/#/home', origin: 'https://chat.example.org',
+      frameTreeNodeId: 1, frames: [] as WebFrameMain[] }
+    const call = { detached: false, parent: main, url: CALL, origin: 'https://chat.example.org', frameTreeNodeId: 2, frames: [] as WebFrameMain[] }
+    Object.defineProperty(main, 'framesInSubtree', { get: () => [main, ...main.frames] })
+    Object.defineProperty(call, 'framesInSubtree', { get: () => [call] })
+    const guest = { id: 7, isDestroyed: () => false, getURL: () => main.url, mainFrame: main } as unknown as WebContents
+    let open: { readonly resolve: (value: number | undefined) => void } | undefined
+    const asked: string[] = []
+    const ask = vi.fn(async (options: { readonly message: string }) => await new Promise<number | undefined>((resolve) => {
+      open?.resolve(undefined)
+      asked.push(options.message)
+      open = { resolve }
+    }))
+    const answer = (value: number): void => { const current = open; open = undefined; current?.resolve(value) }
+    configureMessagesSession(partition, '8451', { approved: () => true, mismatch: vi.fn(), download: () => false, downloadDismissed: vi.fn() }, {
+      deployment: calls, platform: 'win32', whoami: vi.fn(async () => ({ kind: 'unavailable' as const })), ask, dialogOpen: () => open !== undefined,
+      locale: () => resolveDesktopLocale('en'), sources: vi.fn(async () => []), systemAccess: vi.fn(async () => true),
+      contentsOf: () => guest, contentsById: () => guest, embeds: () => new Set(), guestPreload: 'p.cjs',
+    })
+    main.frames.push(call as unknown as WebFrameMain)
+    partition.webRequest.onBeforeRequest.mock.calls[0]![0]({ url: CALL, resourceType: 'subFrame', frame: call } as unknown as Electron.OnBeforeRequestListenerDetails, () => {})
+    const request = partition.setPermissionRequestHandler.mock.calls[0]![0]!
+    const media = (mediaTypes: Array<'audio' | 'video'>) => new Promise<boolean>((resolve) => {
+      request(guest, 'media', resolve, { isMainFrame: false, requestingUrl: CALL, securityOrigin: 'https://chat.example.org', mediaTypes } as never)
+    })
+    return { asked, answer, media, ask }
+  }
+  const settle = () => new Promise((resolve) => { setTimeout(resolve, 0) })
+
+  it('asks once for the microphone and the microphone and camera requested together, and grants both after Allow', async () => {
+    const f = setup()
+    const first = f.media(['audio'])
+    await settle()
+    const second = f.media(['audio', 'video'])
+    await vi.waitFor(() => { expect(f.asked).toEqual(['Allow Messages to use your microphone and camera?']) })
+    f.answer(0)
+    await expect(first).resolves.toBe(true)
+    await expect(second).resolves.toBe(true)
+    expect(f.ask).toHaveBeenCalledOnce()
+  })
+
+  it('refuses without asking once the person chose Cancel, however the page alternates its requests', async () => {
+    const f = setup()
+    const one = f.media(['video'])
+    await vi.waitFor(() => { expect(f.asked).toHaveLength(1) })
+    f.answer(1)
+    await expect(one).resolves.toBe(false)
+    for (let round = 0; round < 3; round++) await expect(f.media(['video'])).resolves.toBe(false)
+    expect(f.asked).toEqual(['Allow Messages to use your camera?'])
   })
 })

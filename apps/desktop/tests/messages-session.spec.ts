@@ -60,7 +60,24 @@ interface FixtureOptions {
   readonly embeds?: readonly string[]
   readonly answers?: Array<number | undefined>
   readonly platform?: NodeJS.Platform
+  /** The shell's dialog, in place of one that answers from `answers` at once. */
+  readonly ask?: (options: MessagesDialogOptions) => Promise<number | undefined>
+  readonly dialogOpen?: () => boolean
 }
+
+/** The shell's dialog as main.ts shows it: a new question replaces the open one, which then answers undefined. */
+function shellDialog() {
+  let open: { readonly resolve: (value: number | undefined) => void } | undefined
+  const asked: string[] = []
+  const ask = async (options: MessagesDialogOptions): Promise<number | undefined> => await new Promise<number | undefined>((resolve) => {
+    open?.resolve(undefined)
+    asked.push(options.message)
+    open = { resolve }
+  })
+  const answer = (value: number | undefined): void => { const current = open; open = undefined; current?.resolve(value) }
+  return { ask, answer, asked, isOpen: () => open !== undefined }
+}
+const sleep = (ms: number) => new Promise((resolve) => { setTimeout(resolve, ms) })
 
 function fixture(options: FixtureOptions = {}) {
   const partition = {
@@ -89,7 +106,8 @@ function fixture(options: FixtureOptions = {}) {
     platform: options.platform ?? 'win32',
     whoami: vi.fn(options.whoami ?? (async () => ({ kind: 'user' as const, userId: '@example_8451:example.org' }))),
     // An undefined answer is a question nobody answered (replaced, closed by an update, no window); it stays undefined.
-    ask: vi.fn(async (_options: MessagesDialogOptions) => answers.length > 0 ? answers.shift() : 1),
+    ask: vi.fn(options.ask ?? (async (_options: MessagesDialogOptions) => answers.length > 0 ? answers.shift() : 1)),
+    dialogOpen: vi.fn(options.dialogOpen ?? (() => false)),
     locale: () => resolveDesktopLocale('en'),
     sources: vi.fn(async () => [{ id: 'screen:0:0', name: 'Entire screen' }, { id: 'window:7:0', name: 'Editor\nwindow' }]),
     systemAccess: vi.fn(async () => true),
@@ -584,14 +602,77 @@ describe('Element Call', () => {
     await expect(f.permission(guest, 'media', media(['audio', 'video']))).resolves.toBe(true)
     expect(f.host.ask.mock.calls.map(([options]) => options.message))
       .toEqual(['Allow Messages to use your microphone?', 'Allow Messages to use your camera?'])
-    // Two requests at once: the second asks only for the device the first does not.
-    const g = fixture({ answers: [0, 0] })
+    // Two requests at once, as Element Call's microphone and its microphone and camera: one question for both devices.
+    const g = fixture({ answers: [0] })
     const other = g.add(2).guest
     await g.subframe(other, CALL)
     await expect(Promise.all([g.permission(other, 'media', media(['audio'])), g.permission(other, 'media', media(['audio', 'video']))]))
       .resolves.toEqual([true, true])
-    expect(g.host.ask.mock.calls.map(([options]) => options.message))
-      .toEqual(['Allow Messages to use your microphone?', 'Allow Messages to use your camera?'])
+    expect(g.host.ask.mock.calls.map(([options]) => options.message)).toEqual(['Allow Messages to use your microphone and camera?'])
+  })
+
+  it('lets no device question replace another: a request made while one is open waits for its answer', async () => {
+    const dialog = shellDialog()
+    const f = fixture({ ask: dialog.ask, dialogOpen: dialog.isOpen })
+    const { guest } = f.add(1)
+    await f.subframe(guest, CALL)
+    const microphone = f.permission(guest, 'media', media(['audio']))
+    await vi.waitFor(() => { expect(dialog.asked).toEqual(['Allow Messages to use your microphone?']) })
+    // Element Call asks for both while the microphone's question is open; that question stays up.
+    const both = f.permission(guest, 'media', media(['audio', 'video']))
+    await sleep(400)
+    expect(dialog.asked).toEqual(['Allow Messages to use your microphone?'])
+    dialog.answer(0)
+    await expect(microphone).resolves.toBe(true)
+    // Then the camera, which the microphone's answer did not cover.
+    await vi.waitFor(() => { expect(dialog.asked).toEqual(['Allow Messages to use your microphone?', 'Allow Messages to use your camera?']) })
+    dialog.answer(0)
+    await expect(both).resolves.toBe(true)
+  })
+
+  it('shows a device question only once no other shell dialog is open', async () => {
+    let open = true
+    const f = fixture({ answers: [0], dialogOpen: () => open })
+    const { guest } = f.add(1)
+    await f.subframe(guest, CALL)
+    const camera = f.permission(guest, 'media', media(['video']))
+    await sleep(600)
+    expect(f.host.ask).not.toHaveBeenCalled()
+    open = false
+    await expect(camera).resolves.toBe(true)
+    expect(f.host.ask).toHaveBeenCalledOnce()
+  })
+
+  it('stops asking a call page whose questions nobody answered three times in a row, until it loads anew', async () => {
+    const f = fixture({ answers: [undefined, undefined, undefined, 0] })
+    const { guest } = f.add(1)
+    const call = await f.subframe(guest, CALL)
+    await expect(f.permission(guest, 'media', media(['video']))).resolves.toBe(false)
+    expect(f.host.ask).toHaveBeenCalledTimes(3)
+    await expect(f.permission(guest, 'media', media(['audio']))).resolves.toBe(false)
+    expect(f.host.ask).toHaveBeenCalledTimes(3)
+    await new Promise<Electron.CallbackResponse>((resolve) => {
+      f.beforeRequest({ url: CALL, resourceType: 'subFrame', frame: call } as unknown as Electron.OnBeforeRequestListenerDetails, resolve)
+    })
+    await expect(f.permission(guest, 'media', media(['video']))).resolves.toBe(true)
+    expect(f.host.ask).toHaveBeenCalledTimes(4)
+  })
+
+  it('keeps the Element document\'s device question from replacing the call page\'s', async () => {
+    const dialog = shellDialog()
+    const f = fixture({ ask: dialog.ask, dialogOpen: dialog.isOpen })
+    const { guest } = f.add(1)
+    await f.subframe(guest, CALL)
+    const call = f.permission(guest, 'media', media(['video']))
+    await vi.waitFor(() => { expect(dialog.asked).toEqual(['Allow Messages to use your camera?']) })
+    const recording = f.permission(guest, 'media', { isMainFrame: true, requestingUrl: `${CHAT}/#/room/x`, mediaTypes: ['audio'] })
+    await sleep(400)
+    expect(dialog.asked).toEqual(['Allow Messages to use your camera?'])
+    dialog.answer(0)
+    await expect(call).resolves.toBe(true)
+    await vi.waitFor(() => { expect(dialog.asked).toHaveLength(2) })
+    dialog.answer(0)
+    await expect(recording).resolves.toBe(true)
   })
 
   it('does not ask again in the same call page for a refused device, until a call page loads anew', async () => {
@@ -624,8 +705,7 @@ describe('Element Call', () => {
     const f = fixture({ answers: [undefined, 0, 1] })
     const { guest } = f.add(1)
     await f.subframe(guest, CALL)
-    // Replaced by another shell dialog: this request is refused, the next one asks again.
-    await expect(f.permission(guest, 'media', media(['video']))).resolves.toBe(false)
+    // Replaced by another shell dialog: asked again for the same request, whose answer then counts.
     await expect(f.permission(guest, 'media', media(['video']))).resolves.toBe(true)
     // The person's Cancel holds for the call page.
     await expect(f.permission(guest, 'media', media(['audio']))).resolves.toBe(false)

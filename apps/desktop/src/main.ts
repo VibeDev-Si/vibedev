@@ -658,6 +658,7 @@ async function main(): Promise<void> {
           whoami: authorization => messagesWhoami((input, init) => verification.fetch(input, init),
             deployment.homeserverUrl, authorization),
           ask,
+          dialogOpen: () => updateDialog.isOpen,
           locale: () => locale,
           sources: async () => {
             const sources = await desktopCapturer.getSources({ types: ['screen', 'window'], thumbnailSize: { width: 0, height: 0 } })
