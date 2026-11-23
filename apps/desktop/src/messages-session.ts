@@ -187,6 +187,9 @@ export async function clearMessagesPartition(
   if (failures.length > 0) throw new AggregateError(failures.map((result): unknown => result.reason), 'Messages storage cleanup failed')
 }
 
+/** A device of the call page's media requests. */
+type CallDevice = 'audio' | 'video'
+
 /**
  * @param frame - a request's or permission's frame.
  * @returns its URL, or undefined without a frame or for one Electron has disposed of.
@@ -237,20 +240,33 @@ export function configureMessagesSession(
   }
   /**
    * A permission request names no frame, only the requesting URL: it comes from the call page when that URL is the call
-   * page's, its origin the chat's, and every frame of the Element document with that URL loaded the call page. A frame
-   * that rewrote its URL to the call page's makes the request ambiguous, and refused.
+   * page's, its origin the chat's, and every frame of the guest with that URL loaded the call page. A frame that rewrote
+   * its URL to the call page's makes the request ambiguous, and refused.
+   * @returns the frame tree nodes of those frames, or undefined for a request that is not the call page's.
    */
-  const callFrame = (contents: WebContents | null, url: string | undefined, mainFrame: boolean, securityOrigin?: string): boolean => {
-    if (contents === null || contents.isDestroyed() || mainFrame || url === undefined || !guests.approved(contents)) return false
-    if (securityOrigin !== undefined && (!URL.canParse(securityOrigin) || new URL(securityOrigin).origin !== chat)) return false
-    if (!isMessagesCallDocument(deployment, url) || !isMessagesChatDocument(deployment, contents.getURL())) return false
+  const callFrameNodes = (contents: WebContents | null, url: string | undefined, mainFrame: boolean,
+    securityOrigin?: string): readonly number[] | undefined => {
+    if (contents === null || contents.isDestroyed() || mainFrame || url === undefined || !guests.approved(contents)) return undefined
+    if (securityOrigin !== undefined && (!URL.canParse(securityOrigin) || new URL(securityOrigin).origin !== chat)) return undefined
+    if (!isMessagesCallDocument(deployment, url) || !isMessagesChatDocument(deployment, contents.getURL())) return undefined
     try {
-      const matching = contents.mainFrame.frames.filter(frame => frameUrl(frame) === url)
-      return matching.length > 0 && matching.every(frame => isCallFrame(frame))
+      // Every frame of the guest with that URL, at any depth: a nested same-origin frame could rewrite its URL too.
+      const matching = contents.mainFrame.framesInSubtree.filter(frame => frameUrl(frame) === url)
+      return matching.length > 0 && matching.every(frame => isCallFrame(frame)) ? matching.map(frame => frame.frameTreeNodeId) : undefined
     } catch (_error) {
-      return false
+      return undefined
     }
   }
+  const callFrame = (contents: WebContents | null, url: string | undefined, mainFrame: boolean, securityOrigin?: string): boolean =>
+    callFrameNodes(contents, url, mainFrame, securityOrigin) !== undefined
+  /**
+   * The call page's microphone and camera, by device: what the person allowed holds for the guest's call pages until
+   * the chat page reloads, apart from the Element document's approvals; what the person refused is not asked again in
+   * the same call page (frame tree node) until a call page loads anew. Only memory, never stored.
+   */
+  const callApprovals = new WeakMap<WebContents,
+    { readonly allowed: Set<CallDevice>; readonly asking: Map<CallDevice, Promise<boolean>> }>()
+  const callRefusals = new Map<number, Set<CallDevice>>()
   const liveGuest = (contents: WebContents): boolean => !contents.isDestroyed() && guests.approved(contents)
     && isMessagesChatDocument(deployment, contents.getURL())
 
@@ -262,6 +278,8 @@ export function configureMessagesSession(
   const explanations = new MessagesEmbedExplanations()
   partition.webRequest.onBeforeRequest((details, proceed) => {
     const kind = details.resourceType === 'mainFrame' || details.resourceType === 'subFrame' ? details.resourceType : 'other'
+    // The chat page (re)loading forgets the devices allowed for its call pages.
+    if (kind === 'mainFrame' && details.webContents) callApprovals.delete(details.webContents)
     if (kind === 'subFrame' && isMessagesCallPage(deployment, details.url)) {
       // The call page loads only directly under the Element document; nested deeper, inside an embed, it is cancelled.
       let node: number | undefined
@@ -274,12 +292,19 @@ export function configureMessagesSession(
       }
       if (node === undefined) { proceed({ cancel: true }); return }
       callFrames.add(node)
+      // A call page loading anew may ask again for devices refused in the frame before.
+      callRefusals.delete(node)
       proceed({ cancel: false })
       return
     }
     // A frame that navigates anywhere else is no call page any more.
     if (kind === 'subFrame') {
-      try { if (details.frame) callFrames.delete(details.frame.frameTreeNodeId) } catch (_error) { /* a disposed frame */ }
+      try {
+        if (details.frame) {
+          callFrames.delete(details.frame.frameTreeNodeId)
+          callRefusals.delete(details.frame.frameTreeNodeId)
+        }
+      } catch (_error) { /* a disposed frame */ }
     }
     // LiveKit: the JWT service, the SFU and the media origins, homeserver URLs among them, for the call page only.
     if (messagesCallTarget(deployment, details.url) !== undefined) {
@@ -407,6 +432,58 @@ export function configureMessagesSession(
     return undefined
   }
   const deviceGrants = new WeakMap<WebContents, Map<string, Promise<boolean>>>()
+  /**
+   * Answer a call page's microphone or camera request: no for a device refused in that call page, without asking; yes
+   * once each device is allowed for the guest, asking only for those not allowed yet (an ask under way for a device is
+   * shared). macOS also needs the system authorization.
+   * @param contents - the guest.
+   * @param nodes - frame tree nodes of the call page that asks.
+   * @param wanted - the devices it asks for.
+   * @param requester - host named in the question.
+   * @param respond - Electron's answer callback.
+   */
+  const askCallDevices = (contents: WebContents, nodes: readonly number[], wanted: readonly CallDevice[], requester: string,
+    respond: (granted: boolean) => void): void => {
+    if (wanted.length === 0 || wanted.some(device => nodes.some(node => callRefusals.get(node)?.has(device) === true))) {
+      respond(false)
+      return
+    }
+    let approvals = callApprovals.get(contents)
+    if (approvals === undefined) { approvals = { allowed: new Set(), asking: new Map() }; callApprovals.set(contents, approvals) }
+    const state = approvals
+    const missing = wanted.filter(device => !state.allowed.has(device))
+    const fresh = missing.filter(device => !state.asking.has(device))
+    if (fresh.length > 0) {
+      const messages = host.locale().messages
+      const question = host.ask({
+        title: messages.messagesTitle,
+        message: fresh.length > 1 ? messages.messagesMediaMicrophoneCamera
+          : fresh[0] === 'audio' ? messages.messagesMediaMicrophone : messages.messagesMediaCamera,
+        detail: formatDesktopMessage(messages.messagesMediaDetail, { site: requester }),
+        buttons: [messages.messagesAllow, messages.messagesCancel],
+        cancelId: 1,
+      }).then(response => response === 0, (error: unknown) => {
+        console.error('desktop messages: media permission dialog failed', error)
+        return false
+      }).then((allowed) => {
+        for (const device of fresh) {
+          state.asking.delete(device)
+          if (allowed) state.allowed.add(device)
+          else for (const node of nodes) callRefusals.set(node, new Set([...callRefusals.get(node) ?? [], device]))
+        }
+        return allowed
+      })
+      for (const device of fresh) state.asking.set(device, question)
+    }
+    void Promise.all(missing.map(device => state.asking.get(device) ?? Promise.resolve(state.allowed.has(device))))
+      .then(async answers => answers.every(Boolean) && (host.platform !== 'darwin'
+        || ((!wanted.includes('audio') || await host.systemAccess('microphone'))
+          && (!wanted.includes('video') || await host.systemAccess('camera')))))
+      .then((granted) => { respond(granted && liveGuest(contents)) }, (error: unknown) => {
+        console.error('desktop messages: media permission failed', error)
+        respond(false)
+      })
+  }
   partition.setPermissionRequestHandler((contents, permission, respond, details) => {
     // Element's copy buttons write through navigator.clipboard.writeText, which asks for this permission; the Element
     // document of a current guest may write the clipboard, and reading it stays refused like every other permission.
@@ -428,7 +505,9 @@ export function configureMessagesSession(
     }
     // Microphone, camera and screen: the Element document (calls of older Element configurations) and the Element Call
     // page, which runs every call when Element uses Element Call exclusively. No other frame gets a device.
-    const call = callFrame(contents, details.requestingUrl, details.isMainFrame, 'securityOrigin' in details ? details.securityOrigin : undefined)
+    const callNodes = callFrameNodes(contents, details.requestingUrl, details.isMainFrame,
+      'securityOrigin' in details ? details.securityOrigin : undefined)
+    const call = callNodes !== undefined
     if ((permission !== 'media' && permission !== 'display-capture') || !(call || chatFrame(contents, details.requestingUrl, details.isMainFrame))) {
       respond(false)
       return
@@ -454,8 +533,13 @@ export function configureMessagesSession(
     if (media === undefined) { respond(false); return }
     const audio = media.includes('audio')
     const video = media.includes('video')
-    const key = `${call ? 'call' : 'chat'}/${String(audio)}/${String(video)}`
-    const requester = call ? new URL(details.requestingUrl).host : site
+    if (callNodes !== undefined) {
+      askCallDevices(contents, callNodes, [...audio ? ['audio' as const] : [], ...video ? ['video' as const] : []],
+        new URL(details.requestingUrl).host, respond)
+      return
+    }
+    const key = `chat/${String(audio)}/${String(video)}`
+    const requester = site
     let grants = deviceGrants.get(contents)
     if (grants === undefined) { grants = new Map(); deviceGrants.set(contents, grants) }
     let decision = grants.get(key)
@@ -482,7 +566,7 @@ export function configureMessagesSession(
     void decision.then(async allowed => allowed && (host.platform !== 'darwin'
       || ((!audio || await host.systemAccess('microphone')) && (!video || await host.systemAccess('camera')))))
       .then((granted) => {
-        respond(granted && (call ? liveGuest(contents) : chatFrame(contents, contents.getURL(), true)))
+        respond(granted && chatFrame(contents, contents.getURL(), true))
       }, (error: unknown) => {
         console.error('desktop messages: media permission failed', error)
         respond(false)

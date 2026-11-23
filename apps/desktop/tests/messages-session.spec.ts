@@ -34,10 +34,16 @@ type SendDetails = Electron.OnBeforeSendHeadersListenerDetails
 type PermissionRequest = NonNullable<Parameters<Session['setPermissionRequestHandler']>[0]>
 type DisplayRequest = Parameters<NonNullable<Parameters<Session['setDisplayMediaRequestHandler']>[0]>>[0]
 
+/** @param frame - a fixture frame. @returns it, reporting `framesInSubtree` as WebFrameMain does: itself and every descendant. */
+function withSubtree(frame: WebFrameMain): WebFrameMain {
+  Object.defineProperty(frame, 'framesInSubtree', { get: () => [frame, ...frame.frames.flatMap(child => child.framesInSubtree)] })
+  return frame
+}
+
 function contents(id: number, url = `${CHAT}/#/home`) {
   // The main frame and its direct child frames, as WebFrameMain reports them; frame tree node ids are unique.
-  const frame = ({ detached: false, parent: null, url, origin: new URL(url).origin, frameTreeNodeId: id * 1000,
-    frames: [] as WebFrameMain[] }) as Partial<WebFrameMain> as WebFrameMain
+  const frame = withSubtree(({ detached: false, parent: null, url, origin: new URL(url).origin, frameTreeNodeId: id * 1000,
+    frames: [] as WebFrameMain[] }) as Partial<WebFrameMain> as WebFrameMain)
   // `crashed` stands for what isCrashed() reports; Electron updates it only after the renderer's end is noticed.
   const state = { crashed: false }
   const crash = vi.fn()
@@ -124,8 +130,8 @@ function fixture(options: FixtureOptions = {}) {
    * @returns the frame and what the request filter answered for its navigation.
    */
   const navigate = async (guest: WebContents, url: string, parent = guest.mainFrame) => {
-    const frame = ({ detached: false, parent, url, origin: new URL(url).origin, frameTreeNodeId: nextNode++,
-      frames: [] as WebFrameMain[] }) as Partial<WebFrameMain> as WebFrameMain
+    const frame = withSubtree(({ detached: false, parent, url, origin: new URL(url).origin, frameTreeNodeId: nextNode++,
+      frames: [] as WebFrameMain[] }) as Partial<WebFrameMain> as WebFrameMain)
     parent.frames.push(frame)
     frames.set(frame, guest)
     const answer = await new Promise<Electron.CallbackResponse>((resolve) => {
@@ -133,10 +139,12 @@ function fixture(options: FixtureOptions = {}) {
     })
     return { frame, answer }
   }
+  /** @param frame - a frame the frame tree does not list. @param guest - the guest it belongs to. */
+  const adopt = (frame: WebFrameMain, guest: WebContents) => { frames.set(frame, guest) }
   /** @param guest - a guest added with add(). @param url - URL of a subframe of its main frame. @returns the subframe, loaded. */
   const subframe = async (guest: WebContents, url: string) => (await navigate(guest, url)).frame
-  return { partition, guests, host, add, send, answer, answerFrom, navigate, subframe, permission, beforeRequest, check, display, download,
-    approved, explanation }
+  return { partition, guests, host, add, send, answer, answerFrom, navigate, subframe, adopt, permission, beforeRequest, check, display,
+    download, approved, explanation }
 }
 
 describe('partition setup', () => {
@@ -493,6 +501,110 @@ describe('Element Call', () => {
       frame: call })).resolves.toEqual({ cancel: true })
     await expect(f.send({ url: validate, webContents: guest, frame: call, requestHeaders: { Authorization: TOKEN } }))
       .resolves.toEqual({ cancel: true })
+  })
+
+  it('asks the call page only for devices not allowed yet, once each, sharing an ask under way', async () => {
+    const f = fixture({ answers: [0, 0] })
+    const { guest } = f.add(1)
+    await f.subframe(guest, CALL)
+    await expect(f.permission(guest, 'media', media(['audio']))).resolves.toBe(true)
+    await expect(f.permission(guest, 'media', media(['audio', 'video']))).resolves.toBe(true)
+    await expect(f.permission(guest, 'media', media(['video']))).resolves.toBe(true)
+    await expect(f.permission(guest, 'media', media(['audio', 'video']))).resolves.toBe(true)
+    expect(f.host.ask.mock.calls.map(([options]) => options.message))
+      .toEqual(['Allow Messages to use your microphone?', 'Allow Messages to use your camera?'])
+    // Two requests at once: the second asks only for the device the first does not.
+    const g = fixture({ answers: [0, 0] })
+    const other = g.add(2).guest
+    await g.subframe(other, CALL)
+    await expect(Promise.all([g.permission(other, 'media', media(['audio'])), g.permission(other, 'media', media(['audio', 'video']))]))
+      .resolves.toEqual([true, true])
+    expect(g.host.ask.mock.calls.map(([options]) => options.message))
+      .toEqual(['Allow Messages to use your microphone?', 'Allow Messages to use your camera?'])
+  })
+
+  it('does not ask again in the same call page for a refused device, until a call page loads anew', async () => {
+    const f = fixture({ answers: [0, 1, 0, 0] })
+    const { guest } = f.add(1)
+    const call = await f.subframe(guest, CALL)
+    await expect(f.permission(guest, 'media', media(['audio']))).resolves.toBe(true)
+    await expect(f.permission(guest, 'media', media(['audio', 'video']))).resolves.toBe(false)
+    await expect(f.permission(guest, 'media', media(['video']))).resolves.toBe(false)
+    await expect(f.permission(guest, 'media', media(['audio']))).resolves.toBe(true)
+    expect(f.host.ask).toHaveBeenCalledTimes(2)
+    // The same frame loading the call page again asks for the camera again.
+    await new Promise<Electron.CallbackResponse>((resolve) => {
+      f.beforeRequest({ url: CALL, resourceType: 'subFrame', frame: call } as unknown as Electron.OnBeforeRequestListenerDetails, resolve)
+    })
+    await expect(f.permission(guest, 'media', media(['video']))).resolves.toBe(true)
+    expect(f.host.ask).toHaveBeenCalledTimes(3)
+    // Joining again replaces the call page; the microphone stays allowed for the guest, a refusal stays with its frame.
+    const g = fixture({ answers: [1, 0] })
+    const other = g.add(2).guest
+    const first = await g.subframe(other, CALL)
+    await expect(g.permission(other, 'media', media(['audio']))).resolves.toBe(false)
+    other.mainFrame.frames.splice(other.mainFrame.frames.indexOf(first), 1)
+    await g.subframe(other, CALL)
+    await expect(g.permission(other, 'media', media(['audio']))).resolves.toBe(true)
+    expect(g.host.ask).toHaveBeenCalledTimes(2)
+  })
+
+  it('keeps the call page\'s approvals apart from the Element document\'s, and forgets them when the chat page reloads', async () => {
+    const f = fixture({ answers: [0, 0, 0] })
+    const { guest } = f.add(1)
+    await f.subframe(guest, CALL)
+    await expect(f.permission(guest, 'media', media(['audio']))).resolves.toBe(true)
+    await expect(f.permission(guest, 'media', { isMainFrame: true, requestingUrl: `${CHAT}/#/room/x`, mediaTypes: ['audio'] })).resolves.toBe(true)
+    expect(f.host.ask).toHaveBeenCalledTimes(2)
+    await new Promise<Electron.CallbackResponse>((resolve) => {
+      f.beforeRequest({ url: `${CHAT}/`, resourceType: 'mainFrame', webContents: guest } as unknown as Electron.OnBeforeRequestListenerDetails, resolve)
+    })
+    await expect(f.permission(guest, 'media', media(['audio']))).resolves.toBe(true)
+    expect(f.host.ask).toHaveBeenCalledTimes(3)
+  })
+
+  it('takes a remembered call frame whose origin is not the chat\'s for no call page', async () => {
+    const f = fixture({ answers: [0] })
+    const { guest } = f.add(1)
+    const call = await f.subframe(guest, CALL)
+    Object.assign(call, { origin: 'null' })
+    expect(await f.answerFrom('wss://matrix.example.org/livekit/sfu/rtc/v1', 'webSocket', call)).toEqual({ cancel: true })
+    await expect(f.permission(guest, 'media', media(['audio']))).resolves.toBe(false)
+    expect(f.host.ask).not.toHaveBeenCalled()
+  })
+
+  it('finds a nested frame that rewrote its URL to the call page\'s', async () => {
+    const f = fixture({ answers: [0] })
+    const { guest } = f.add(1)
+    await f.subframe(guest, CALL)
+    const outer = await f.subframe(guest, `${CHAT}/usercontent/`)
+    const nested = (await f.navigate(guest, `${CHAT}/usercontent/inner`, outer)).frame
+    Object.assign(nested, { url: CALL })
+    await expect(f.permission(guest, 'media', media(['audio']))).resolves.toBe(false)
+    expect(f.host.ask).not.toHaveBeenCalled()
+  })
+
+  it('exempts from the query-token rule only the remembered call frame', async () => {
+    const f = fixture()
+    const { guest } = f.add(1)
+    await f.subframe(guest, CALL)
+    const spoof = await f.subframe(guest, `${CHAT}/usercontent/`)
+    Object.assign(spoof, { url: CALL })
+    await expect(f.send({ url: 'https://matrix.example.org/livekit/sfu/rtc/validate?access_token=lk', webContents: guest, frame: spoof }))
+      .resolves.toEqual({ cancel: true })
+  })
+
+  it('gives the screen picker only to the remembered call frame that asks, not to another frame with its URL', async () => {
+    const f = fixture({ answers: [0] })
+    const { guest } = f.add(1)
+    await f.subframe(guest, CALL)
+    // A frame the tree does not list, with the call page's URL and origin, beside the real call page.
+    const stray = withSubtree(({ detached: false, parent: guest.mainFrame, url: CALL, origin: CHAT, frameTreeNodeId: 999_999,
+      frames: [] as WebFrameMain[] }) as Partial<WebFrameMain> as WebFrameMain)
+    f.adopt(stray, guest)
+    await expect(new Promise((resolve) => {
+      f.display({ frame: stray, securityOrigin: CHAT, videoRequested: true, audioRequested: false, userGesture: true }, resolve)
+    })).resolves.toEqual({})
   })
 
   it('shares a screen chosen in the picker with the call page, without system audio', async () => {
