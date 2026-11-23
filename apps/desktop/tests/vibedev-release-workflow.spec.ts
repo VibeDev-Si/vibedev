@@ -7,7 +7,15 @@ import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 import { parse } from 'yaml'
 
-interface Step { readonly name?: string; readonly run?: string; readonly if?: string; readonly 'continue-on-error'?: unknown }
+interface Step {
+  readonly name?: string
+  readonly run?: string
+  readonly if?: string
+  readonly uses?: string
+  readonly with?: Readonly<Record<string, unknown>>
+  readonly 'continue-on-error'?: unknown
+}
+const LEAKS = /set -x|set -o xtrace|Set-PSDebug|printenv|(?:^|[\s;|&(])env(?:\s|$)|Get-ChildItem\s+env:|\bdir\s+env:|ls\s+env:/imu
 interface Job { readonly 'runs-on'?: string; readonly steps?: readonly Step[] }
 
 const workflow = parse(readFileSync(new URL('../../../.github/workflows/vibedev-release.yml', import.meta.url), 'utf8')) as {
@@ -82,4 +90,83 @@ describe.each([['macos', 'arm64'], ['macos-x64', 'x64']] as const)('the %s job (
 
 it('builds no macOS helper in the Windows job', () => {
   expect(steps('windows').some(step => (step.run ?? '').includes('scripts/cua-helper/'))).toBe(false)
+})
+
+describe('the windows job', () => {
+  const job = 'windows'
+  const run = (step: Step): string => step.run ?? ''
+  const at = (predicate: (step: Step) => boolean, label: string): Step => steps(job)[index(job, predicate, label)]!
+  const isBuild = (step: Step): boolean => run(step).includes('scripts/vibedev/windows-cua-helper.ts write')
+  const isCheck = (step: Step): boolean => run(step).includes('win-unpacked/resources/app.asar.unpacked')
+
+  it('installs a pinned .NET 10 SDK, builds and stages the helper before packaging, then checks the package before uploading', () => {
+    const settings = index(job, step => run(step).includes('apps/desktop/.env.windows -Encoding'), 'write .env.windows')
+    const check = index(job, step => run(step).includes('package:win:x64 --check'), 'configuration check')
+    const dotnet = index(job, step => step.uses?.startsWith('actions/setup-dotnet@') === true, 'setup-dotnet')
+    const staged = index(job, isBuild, 'helper step')
+    const packaged = index(job, step => /package:win:x64 --build-version/u.test(run(step)), 'packaging')
+    const verified = index(job, isCheck, 'package check')
+    const uploaded = index(job, step => run(step).includes('gh release upload'), 'upload')
+    expect(settings).toBeLessThan(check)
+    expect(check).toBeLessThan(dotnet)
+    expect(dotnet).toBeLessThan(staged)
+    expect(staged).toBeLessThan(packaged)
+    expect(packaged).toBeLessThan(verified)
+    expect(verified).toBeLessThan(uploaded)
+    const setup = steps(job)[dotnet]!
+    expect(setup.uses).toMatch(/^actions\/setup-dotnet@[0-9a-f]{40}$/u)
+    expect(setup.with).toEqual({ 'dotnet-version': '10.0.x' })
+  })
+
+  it('restores, tests and publishes exactly as upstream cua-helper-package-windows.yml, then records and stages the output', () => {
+    const script = run(at(isBuild, 'helper step'))
+    const lines = script.split('\n').map(line => line.trim())
+    const order = [
+      'dotnet restore "$native/cua-windows.slnx" --locked-mode',
+      'dotnet run --project "$native/tests/Protocol.Tests.csproj" --configuration Release --no-restore',
+      'dotnet publish "$native/entry/CuaWindows.csproj" --configuration Release --runtime win-x64 --self-contained true --no-restore --output $publish',
+      'pnpm exec tsx scripts/vibedev/windows-cua-helper.ts write $publish --commit $commit --sdk $sdk',
+      'Copy-Item -LiteralPath $publish -Destination $destination -Recurse',
+      '$summary = pnpm exec tsx scripts/vibedev/windows-cua-helper.ts check $destination --commit $commit --probe',
+    ].map(command => lines.indexOf(command))
+    expect(order.every(position => position >= 0), JSON.stringify(order)).toBe(true)
+    expect(order).toEqual([...order].sort((a, b) => a - b))
+    expect(script).toContain("$native = 'packages/experimental/cua-windows/native'")
+    expect(script).toContain('$destination = "$native/bin/win-x64"')
+    // Every native command is followed by an exit check: pwsh does not stop on a native failure by itself.
+    for (const [position, line] of lines.entries()) {
+      if (/^(?:\$\w+ = )?(?:dotnet|pnpm|git) |\$\((?:dotnet|git) /u.test(line)) expect(lines[position + 1], line).toBe('if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }')
+    }
+  })
+
+  it('checks the unpacked helper in win-unpacked, with the read-only starts, before uploading', () => {
+    const script = run(at(isCheck, 'package check'))
+    expect(script).toContain('$helper = "$artifacts/win-unpacked/resources/app.asar.unpacked/dsh/node_modules/@deepseek-ai/dsh-cua-windows/native/bin/win-x64"')
+    expect(script).toContain('pnpm exec tsx scripts/vibedev/windows-cua-helper.ts check $helper --commit $commit --probe')
+    expect(script).toContain("$ErrorActionPreference = 'Stop'")
+  })
+
+  it.each(['helper step', 'package check'])('never skips the %s', (label) => {
+    const step = at(label === 'helper step' ? isBuild : isCheck, label)
+    expect(run(step)).not.toMatch(/exit 0|::warning::|continue|SilentlyContinue/u)
+    expect(step.if).toBeUndefined()
+    expect(step['continue-on-error']).toBeUndefined()
+  })
+})
+
+describe.each(['windows', 'macos', 'macos-x64'])('the %s job', (job) => {
+  it('removes its generated settings and credentials in the last step, whatever happened before', () => {
+    const last = steps(job).at(-1)!
+    expect(last.name).toMatch(/^删掉本次生成的设置文件/u)
+    expect(last.if).toBe('always()')
+  })
+
+  it('never traces commands or prints the environment in the Computer Use steps', () => {
+    const helperSteps = steps(job).filter(step => /Computer Use|setup-dotnet/u.test(`${step.name ?? ''} ${step.uses ?? ''}`))
+    expect(helperSteps.length).toBe(job === 'windows' ? 3 : 2)
+    for (const step of helperSteps) {
+      const script = step.run ?? ''
+      expect(script, step.name).not.toMatch(LEAKS)
+    }
+  })
 })

@@ -79,7 +79,7 @@ Inspected results append to model history. Retaining an App, Window, or returned
 
 <a id="known-limitations-and-deferred-work"></a>
 
-- The npm package omits the Windows helper. Use the [standalone ZIP on x64 or a matching build on ARM64](#setup).
+- The npm package omits the Windows helper. Use the [standalone ZIP on x64 or a matching build on ARM64](#setup). The VibeDev Desktop installer (x64) ships the helper under `native/bin/win-x64`.
 - Hover, click, scroll and drag use the system pointer. `requireSystemInputApproval` does not prompt separately for Windows pointer operations.
 - Drag checks the topmost window only at its starting point. An overlay from another application along the path or at the destination can receive the drop even while the selected window stays in the foreground.
 - Held-input reminders and cleanup use the helper's own dispatches. If you press the same key or button while the helper holds it, its next up can also interrupt your press.

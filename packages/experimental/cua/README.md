@@ -67,7 +67,7 @@ On the Computer Use detail page, permission cards, component rows, and source fa
 
 The [Computer Use bundle](../cua-bundle/README.md) mounts this page with its native provider. On macOS, **Authorize computer use** groups the new-session default, PTC execution mode, Accessibility, and Screen Recording inside one border. Each permission row shows the responsible application’s name and icon. **Request permission** delegates to the provider with the selected permission and current Client language; the [macOS provider](../cua-macos/README.md) owns the native drag guide. An outlined **Allowed** button opens settings for revocation; unknown status uses **Unknown**. Application grants remain in a separate group.
 
-The enabled bundle shows the preview notice above the PTC settings. The Windows page also gives the npm helper build and configuration steps. The macOS page offers Accessibility and Screen Recording controls.
+The enabled bundle shows the preview notice above the PTC settings. While the Windows provider cannot report its status, for example because an npm installation has no helper, the Windows page also gives the helper build and configuration steps; VibeDev Desktop ships the helper, so they do not appear there. The macOS page offers Accessibility and Screen Recording controls.
 
 The page refreshes on entry, window focus, and completed actions. Query failures retain the last observation as unknown and offer **Retry**. Opening settings or requesting permission does not establish consent. The provider owns native guidance, its configuration, and localized recovery instructions.
 

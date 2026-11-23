@@ -1,0 +1,204 @@
+/**
+ * VibeDev fork: record and check the Windows Computer Use helper that `.github/workflows/vibedev-release.yml` publishes into
+ * `packages/experimental/cua-windows/native/bin/win-x64`, where the installed provider looks for it.
+ *
+ * The record is upstream's standalone-ZIP `cua-helper.json` (`.github/workflows/cua-helper-package-windows.yml`, step
+ * "Add helper metadata"): the same fields in the same order, `buildKey` the SHA-256 of `<commit>\n<SDK version>\nwin-x64`,
+ * `files` the SHA-256 of every published file except the record itself, and `sha256` the executable's entry.
+ *
+ * Usage:
+ *   tsx scripts/vibedev/windows-cua-helper.ts write <directory> --commit <sha> --sdk <dotnet --version>
+ *   tsx scripts/vibedev/windows-cua-helper.ts check <directory> [--commit <sha>] [--probe]
+ */
+import { execFile } from 'node:child_process'
+import { createHash } from 'node:crypto'
+import { lstatSync, readFileSync, readdirSync, writeFileSync } from 'node:fs'
+import { join, relative, resolve, sep } from 'node:path'
+import { parseArgs } from 'node:util'
+import { isEntry } from '../release/process.ts'
+
+/** The helper executable the provider starts (`src/native-build.ts`). */
+export const WINDOWS_CUA_EXECUTABLE = 'dsh-cua-windows.exe'
+/** Upstream's helper record, written beside the executable. */
+export const WINDOWS_CUA_MANIFEST = 'cua-helper.json'
+/** Directory of the published helper inside the provider package. */
+export const WINDOWS_CUA_DIRECTORY = 'native/bin/win-x64'
+
+/** Fields of upstream's Windows `cua-helper.json`, in upstream's order. */
+export interface WindowsCuaHelperManifest {
+  schemaVersion: 1
+  platform: 'windows'
+  buildKey: string
+  version: string
+  commit: string
+  architecture: 'x64'
+  executable: typeof WINDOWS_CUA_EXECUTABLE
+  sha256: string
+  signing: 'unsigned' | 'authenticode'
+  files: Record<string, string>
+}
+
+const root = resolve(import.meta.dirname, '../..')
+const hex = (bytes: Buffer | string): string => createHash('sha256').update(bytes).digest('hex')
+
+/**
+ * Upstream's build key: the commit, the .NET SDK version and the runtime identifier.
+ * @param commit - Source commit of the build.
+ * @param sdk - `dotnet --version` of the publishing SDK.
+ * @returns Lower-case SHA-256 hex digest.
+ */
+export function windowsCuaBuildKey(commit: string, sdk: string): string {
+  return hex(Buffer.from(`${commit}\n${sdk}\nwin-x64`, 'utf8'))
+}
+
+/**
+ * List the published files, relative and with forward slashes, sorted by path ignoring case as PowerShell's
+ * `Sort-Object FullName` does; links and special files are refused.
+ * @param directory - Published helper directory.
+ * @returns Relative file paths, the record itself excluded.
+ */
+function publishedFiles(directory: string): string[] {
+  const files: string[] = []
+  const visit = (path: string): void => {
+    for (const name of readdirSync(path)) {
+      const entry = join(path, name)
+      const stat = lstatSync(entry)
+      if (stat.isDirectory()) visit(entry)
+      else if (stat.isFile()) files.push(relative(directory, entry).split(sep).join('/'))
+      else throw new Error(`Windows CUA helper: ${entry} is not a regular file or directory`)
+    }
+  }
+  visit(directory)
+  return files.filter(file => file !== WINDOWS_CUA_MANIFEST)
+    .sort((left, right) => left.toLowerCase() < right.toLowerCase() ? -1 : left.toLowerCase() > right.toLowerCase() ? 1 : 0)
+}
+
+/**
+ * Write upstream's record for a fresh `dotnet publish` output.
+ * @param directory - Publish output containing the executable and no record yet.
+ * @param identity - Source commit and SDK version; the version comes from the root package.json.
+ * @returns The written record.
+ */
+export function writeWindowsCuaHelperManifest(
+  directory: string, identity: { commit: string; sdk: string; version?: string },
+): WindowsCuaHelperManifest {
+  if (!/^[a-f0-9]{40}$/u.test(identity.commit)) throw new Error('Windows CUA helper: commit must be a full lower-case SHA')
+  if (!/^\d+\.\d+\.\d+\S*$/u.test(identity.sdk)) throw new Error('Windows CUA helper: sdk must be the dotnet --version output')
+  const files = publishedFiles(directory)
+  if (readdirSync(directory).includes(WINDOWS_CUA_MANIFEST)) throw new Error(`Windows CUA helper: ${WINDOWS_CUA_MANIFEST} already exists`)
+  if (!files.includes(WINDOWS_CUA_EXECUTABLE)) throw new Error(`Windows CUA helper: helper executable is missing: ${join(directory, WINDOWS_CUA_EXECUTABLE)}`)
+  const hashes: Record<string, string> = Object.fromEntries(files.map(file => [file, hex(readFileSync(join(directory, file)))]))
+  const executable = hashes[WINDOWS_CUA_EXECUTABLE]
+  if (executable === undefined) throw new Error('Windows CUA helper: helper executable is missing')
+  const version = identity.version ?? (JSON.parse(readFileSync(join(root, 'package.json'), 'utf8')) as { version: string }).version
+  const manifest: WindowsCuaHelperManifest = {
+    schemaVersion: 1, platform: 'windows', buildKey: windowsCuaBuildKey(identity.commit, identity.sdk), version,
+    commit: identity.commit, architecture: 'x64', executable: WINDOWS_CUA_EXECUTABLE, sha256: executable,
+    signing: 'unsigned', files: hashes,
+  }
+  writeFileSync(join(directory, WINDOWS_CUA_MANIFEST), `${JSON.stringify(manifest, null, 2)}\n`, { flag: 'wx' })
+  return manifest
+}
+
+/**
+ * Check a published or packaged helper against its record: every recorded file present with its digest, no other file.
+ * @param directory - Directory holding the record, such as the staged or packaged `native/bin/win-x64`.
+ * @param expected - Commit the record must name, when known.
+ * @returns The record with the file count and total bytes.
+ */
+export function verifyWindowsCuaHelper(
+  directory: string, expected: { commit?: string } = {},
+): { manifest: WindowsCuaHelperManifest; files: number; bytes: number } {
+  const raw: unknown = JSON.parse(readFileSync(join(directory, WINDOWS_CUA_MANIFEST), 'utf8'))
+  if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) throw new Error('Windows CUA helper: record is not an object')
+  const record = raw as Record<string, unknown>
+  const keys = Object.keys(record).join(',')
+  if (keys !== 'schemaVersion,platform,buildKey,version,commit,architecture,executable,sha256,signing,files') throw new Error(`Windows CUA helper: unexpected record fields ${keys}`)
+  if (record.schemaVersion !== 1 || record.platform !== 'windows' || record.architecture !== 'x64'
+    || record.executable !== WINDOWS_CUA_EXECUTABLE || !['unsigned', 'authenticode'].includes(String(record.signing))
+    || typeof record.version !== 'string' || typeof record.sha256 !== 'string') {
+    throw new Error('Windows CUA helper: record does not describe the win-x64 helper')
+  }
+  if (typeof record.buildKey !== 'string' || !/^[a-f0-9]{64}$/u.test(record.buildKey)
+    || typeof record.commit !== 'string' || !/^[a-f0-9]{40}$/u.test(record.commit)) throw new Error('Windows CUA helper: invalid build key or commit')
+  const digests = record.files
+  if (digests === null || typeof digests !== 'object' || Array.isArray(digests)
+    || !Object.values(digests).every(value => typeof value === 'string' && /^[a-f0-9]{64}$/u.test(value))) {
+    throw new Error('Windows CUA helper: files must map paths to SHA-256 digests')
+  }
+  const manifest = record as unknown as WindowsCuaHelperManifest
+  if (expected.commit !== undefined && manifest.commit !== expected.commit) throw new Error(`Windows CUA helper: built from ${manifest.commit}, expected ${expected.commit}`)
+  const files = publishedFiles(directory)
+  const recorded = Object.keys(manifest.files)
+  const missing = recorded.filter(file => !files.includes(file))
+  const extra = files.filter(file => !Object.hasOwn(manifest.files, file))
+  if (missing.length > 0 || extra.length > 0) throw new Error(`Windows CUA helper: files differ from the record; missing ${JSON.stringify(missing.slice(0, 10))}, extra ${JSON.stringify(extra.slice(0, 10))}`)
+  let bytes = 0
+  for (const file of files) {
+    const content = readFileSync(join(directory, file))
+    bytes += content.length
+    if (hex(content) !== manifest.files[file]) throw new Error(`Windows CUA helper: ${file} differs from its recorded SHA-256`)
+  }
+  if (manifest.sha256 !== manifest.files[WINDOWS_CUA_EXECUTABLE]) throw new Error('Windows CUA helper: sha256 is not the executable entry')
+  return { manifest, files: files.length, bytes }
+}
+
+/** Outcome of one helper start. */
+export interface ProbeResult { exitCode: number | null; stdout: string; stderr: string }
+
+/**
+ * Judge the two read-only starts: a wrong runtime key must stop at the executable digest check, and the provider's own key
+ * (the executable's SHA-256) must pass it and stop at the missing mode. Neither start serves, reads the desktop or sends input.
+ * @param wrongKey - Result of the start with a wrong runtime key.
+ * @param ownKey - Result of the start with the executable's SHA-256.
+ * @returns Nothing; throws with the helper's output when either start differs.
+ */
+export function judgeWindowsCuaProbes(wrongKey: ProbeResult, ownKey: ProbeResult): void {
+  const check = (result: ProbeResult, label: string, line: string): void => {
+    if (result.exitCode === 0 || result.stdout.trim() !== '' || result.stderr.trim() !== line) {
+      throw new Error(`Windows CUA helper: ${label} start ended with ${String(result.exitCode)}; stdout ${JSON.stringify(result.stdout)}, stderr ${JSON.stringify(result.stderr)}; expected ${JSON.stringify(line)}`)
+    }
+  }
+  check(wrongKey, 'wrong-key', 'NATIVE_STARTUP: The helper executable changed before startup')
+  check(ownKey, 'own-key', 'INVALID_ARGUMENT: The helper must be launched by the dsh Windows provider')
+}
+
+function start(executable: string, args: string[]): Promise<ProbeResult> {
+  return new Promise((resolvePromise) => {
+    execFile(executable, args, { timeout: 60_000, windowsHide: true, encoding: 'utf8' }, (error, stdout, stderr) => {
+      const code = error === null ? 0 : typeof error.code === 'number' ? error.code : null
+      if (error !== null && error.killed) resolvePromise({ exitCode: null, stdout, stderr: `${stderr}\n(timed out)` })
+      else resolvePromise({ exitCode: code, stdout, stderr })
+    }).stdin?.end()
+  })
+}
+
+/**
+ * Start the packaged helper twice without a serving mode, proving the self-contained runtime loads from that directory.
+ * @param directory - Directory holding the helper executable.
+ * @returns Resolves when both starts end as `judgeWindowsCuaProbes` expects.
+ */
+export async function probeWindowsCuaHelper(directory: string): Promise<void> {
+  const executable = join(directory, WINDOWS_CUA_EXECUTABLE)
+  const key = hex(readFileSync(executable))
+  const wrongKey = await start(executable, ['--runtime-key', '0'.repeat(64), '--connect-timeout-ms', '1000'])
+  const ownKey = await start(executable, ['--runtime-key', key, '--connect-timeout-ms', '1000'])
+  judgeWindowsCuaProbes(wrongKey, ownKey)
+}
+
+if (isEntry(import.meta.url)) {
+  const { positionals, values } = parseArgs({ allowPositionals: true,
+    options: { commit: { type: 'string' }, sdk: { type: 'string' }, probe: { type: 'boolean', default: false } } })
+  const [command, target] = positionals
+  if (target === undefined || positionals.length !== 2) throw new Error('Usage: windows-cua-helper.ts write|check <directory> [options]')
+  const directory = resolve(target)
+  if (command === 'write') {
+    if (values.commit === undefined || values.sdk === undefined) throw new Error('write needs --commit and --sdk')
+    const manifest = writeWindowsCuaHelperManifest(directory, { commit: values.commit, sdk: values.sdk })
+    console.log(`Windows CUA helper record: ${Object.keys(manifest.files).length} files, build key ${manifest.buildKey}`)
+  } else if (command === 'check') {
+    const { manifest, files, bytes } = verifyWindowsCuaHelper(directory, values.commit === undefined ? {} : { commit: values.commit })
+    if (values.probe) await probeWindowsCuaHelper(directory)
+    console.log(`Windows CUA helper ${directory}: ${files} files, ${bytes} bytes (${(bytes / 1024 / 1024).toFixed(1)} MiB), commit ${manifest.commit}, executable ${manifest.sha256}${values.probe ? ', both read-only starts as expected' : ''}`)
+  } else throw new Error(`Unknown command ${String(command)}`)
+}

@@ -123,7 +123,12 @@ git push origin desktop-v0.2.1-alpha.2.20261013.3
 
 Mac 上的 Computer Use 由独立的 helper 应用 `VibeDev Computer Use.app`（bundle id `studio.vibedev.computer-use`）执行，系统设置的「辅助功能」「屏幕录制」里授权的就是它。它不在 git 里，两个 macOS job 都在打包前执行「构建、签名、公证并放入 Computer Use helper」：`scripts/cua-helper/package.ts` 读同一份 `.env.macos`，用主 app 的 Developer ID 证书和公证凭据构建 arm64、x64 两个架构的 helper，逐个公证、装订、`spctl` 评估，打成 `dist/cua-helper/cua-helper.tgz`；`stage.ts` 校验后放进 `packages/experimental/cua-macos/native/bin/darwin-{arm64,x64}`。打包把它整体解包到 `VibeDev.app/Contents/Resources/app.asar.unpacked/dsh/node_modules/@deepseek-ai/dsh-cua-macos/native/bin/`，只校验、不重签。打包后「核对安装包里带了 Computer Use helper」检查更新 ZIP 里两个架构都有签名（`_CodeSignature/CodeResources`）、公证票据（`Contents/CodeResources`）和可执行文件。任何一步失败整个 job 失败，不会出不带 helper 的 Mac 包；0.2.3-alpha.2.20261123.1 及以前的 Mac 包都没有这一步，Computer Use 报「helper application is missing」。
 
-每个 job 多出两次 Swift 编译和两次公证（约 10–20 分钟）。Windows 包不带 Windows 的 Computer Use helper（`dsh-cua-windows.exe`），与上游 Desktop 相同，见 `FORK-DELTA.md`。
+每个 job 多出两次 Swift 编译和两次公证（约 10–20 分钟）。helper 被嵌在 VibeDev.app 里时，第一次启动会把它复制到 `~/Library/Application Support/VibeDev/Computer Use/<runtime-key>/` 再运行（权限引导里「在 Finder 中显示」看到的就是这个目录）。
+
+### Computer Use helper（Windows）
+
+Windows 上由 `dsh-cua-windows.exe`（.NET 10、WPF/WinForms 的自包含发布，未签名，和主程序一样）执行。Windows job 在打包前：用锁定到 commit 的 `actions/setup-dotnet`（v5.4.0，`dotnet-version: '10.0.x'`，仓库里没有 global.json，SDK 补丁版本取 runner 上最新的 10.0，日志和 `cua-helper.json` 的 `buildKey` 里记录实际版本）装 SDK，然后按上游 `cua-helper-package-windows.yml` 的参数 `dotnet restore … --locked-mode`、跑 `Protocol.Tests`、`dotnet publish … --runtime win-x64 --self-contained true`，用 `scripts/vibedev/windows-cua-helper.ts write` 写上游格式的 `cua-helper.json`（每个文件的 SHA-256），复制到 `packages/experimental/cua-windows/native/bin/win-x64`，再 `check --probe`：核对文件与记录一致，并只读启动两次（错误的和正确的 runtime key、都不带服务模式；不读桌面、不截图、不发输入）。整个目录由 `electron-builder-config.mjs` 解包到 `resources\app.asar.unpacked\dsh\node_modules\@deepseek-ai\dsh-cua-windows\native\bin\win-x64\`。打包后「核对安装包里带了 Windows Computer Use helper」对 `win-unpacked` 里的这份再做一次同样的核对，并把 helper 和安装包的大小写进 job summary；不通过就不上传。
+
 
 ## 推下载服务器
 
@@ -223,3 +228,5 @@ corepack pnpm --dir apps/desktop run upload:release:win:x64 \
 - **Computer Use helper 步骤**（2026-11-23 加入）还没在托管 runner 上跑过：上游只在自己的 Apple 芯片打包机上跑 `package.ts`。
   `macos-15-intel` 上要交叉编译 arm64 的 helper，并对它做 `spctl` 评估（打包时的 `verifyMacOSNotarizedApplication` 也会评估两个架构）；
   第一次发版要看这一步的日志，并在 Apple 芯片和 Intel 机器上各授权、用一次 Computer Use。
+- **Windows Computer Use helper**（2026-11-23 加入）的 .NET 构建只在 CI 上做（开发机没有 .NET SDK），合并前一次都没跑过，真机也没有用过：
+  第一次发版要看 job summary 里 helper 和安装包的大小，并在一台 Windows 10/11 上开启 Computer Use 用一次。

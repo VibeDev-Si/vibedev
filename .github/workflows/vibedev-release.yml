@@ -180,6 +180,45 @@ jobs:
           pnpm --dir apps/desktop run package:win:x64 --check --build-version "$env:PACKAGE_VERSION"
           exit $LASTEXITCODE
 
+      # Windows 版 Computer Use 的 helper（dsh-cua-windows.exe，.NET 10 自包含发布）不在 git 里，npm 包也不带。
+      # 和上游 cua-helper-package-windows.yml 一样：锁定还原、跑协议测试、按同样参数 publish，再写上游格式的 cua-helper.json；
+      # 然后放进 packages/experimental/cua-windows/native/bin/win-x64，安装版的提供方就在
+      # resources\app.asar.unpacked\dsh\node_modules\@deepseek-ai\dsh-cua-windows\native\bin\win-x64 找它。
+      # Windows 不签名，与主程序相同。任何一步失败都让整个 job 失败。
+      - name: 装 .NET 10 SDK
+        uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1 # v5.4.0
+        with:
+          dotnet-version: '10.0.x'
+
+      - name: 构建并放入 Windows Computer Use helper
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $native = 'packages/experimental/cua-windows/native'
+          $publish = 'dist/cua-helper-win-x64'
+          $destination = "$native/bin/win-x64"
+          foreach ($path in $publish, $destination) {
+            if (Test-Path -LiteralPath $path) { throw "需要干净的检出：$path 已存在" }
+          }
+          $sdk = "$(dotnet --version)".Trim()
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          "使用 .NET SDK $sdk"
+          dotnet restore "$native/cua-windows.slnx" --locked-mode
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          dotnet run --project "$native/tests/Protocol.Tests.csproj" --configuration Release --no-restore
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          dotnet publish "$native/entry/CuaWindows.csproj" --configuration Release --runtime win-x64 --self-contained true --no-restore --output $publish
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $commit = "$(git rev-parse HEAD)".Trim()
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          pnpm exec tsx scripts/vibedev/windows-cua-helper.ts write $publish --commit $commit --sdk $sdk
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          New-Item -ItemType Directory -Force -Path "$native/bin" | Out-Null
+          Copy-Item -LiteralPath $publish -Destination $destination -Recurse
+          # 只读启动两次（错的和对的 runtime key，都不带服务模式）：确认自包含运行时能从这个目录启动；不读桌面、不截图、不发输入。
+          $summary = pnpm exec tsx scripts/vibedev/windows-cua-helper.ts check $destination --commit $commit --probe
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $summary
+          Add-Content -LiteralPath $env:GITHUB_STEP_SUMMARY -Value "- 已放入：$summary（.NET SDK $sdk）"
       - name: 打包
         env:
           PACKAGE_VERSION: ${{ needs.prepare.outputs.version }}
@@ -187,6 +226,26 @@ jobs:
           pnpm --dir apps/desktop run package:win:x64 --build-version "$env:PACKAGE_VERSION"
           exit $LASTEXITCODE
 
+      # 安装包由 win-unpacked 生成：helper 的每个文件都必须解包在 app.asar.unpacked 里、和 cua-helper.json 记录的一致，
+      # 并且能从那里只读启动；缺任何一个就不上传。
+      - name: 核对安装包里带了 Windows Computer Use helper
+        env:
+          PACKAGE_VERSION: ${{ needs.prepare.outputs.version }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $artifacts = 'apps/desktop/.desktop-build/targets/win-x64/artifacts'
+          $helper = "$artifacts/win-unpacked/resources/app.asar.unpacked/dsh/node_modules/@deepseek-ai/dsh-cua-windows/native/bin/win-x64"
+          if (-not (Test-Path -LiteralPath "$helper/dsh-cua-windows.exe" -PathType Leaf)) { throw "安装包里没有 Windows Computer Use helper：$helper" }
+          $commit = "$(git rev-parse HEAD)".Trim()
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $summary = pnpm exec tsx scripts/vibedev/windows-cua-helper.ts check $helper --commit $commit --probe
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $summary
+          $installers = @(Get-ChildItem -LiteralPath $artifacts -File -Filter "vibedev-$env:PACKAGE_VERSION-win-x64*.exe")
+          if ($installers.Count -ne 1) { throw "应当正好有一个安装包，找到 $($installers.Count) 个" }
+          $size = '{0:N1} MiB' -f ($installers[0].Length / 1MB)
+          "安装包 $($installers[0].Name)：$size"
+          Add-Content -LiteralPath $env:GITHUB_STEP_SUMMARY -Value "- 安装包里的 helper：$summary`n- 安装包 $($installers[0].Name)：$size"
       - name: 上传到草稿 Release
         env:
           GH_TOKEN: ${{ github.token }}

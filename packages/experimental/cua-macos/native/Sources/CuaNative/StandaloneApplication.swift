@@ -5,6 +5,9 @@ import Foundation
 import Security
 
 enum StandaloneApplication {
+    // VibeDev fork: a directory of its own, not DeepSeek Harness's; permission guidance can reveal it in Finder.
+    static let storageDirectory = "VibeDev/Computer Use"
+
     static func hasApplicationAncestor(_ application: URL) -> Bool {
         var parent = application.deletingLastPathComponent()
         while parent.path != "/" {
@@ -20,7 +23,7 @@ enum StandaloneApplication {
         let support = try FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask,
                                                   appropriateFor: nil, create: true)
         return try install(source, runtimeKey: runtimeKey,
-                           root: support.appendingPathComponent("DeepSeek Harness/Computer Use"), deadline: deadline)
+                           root: support.appendingPathComponent(storageDirectory), deadline: deadline)
     }
 
     // Published generations remain immutable while any installed DSH version may still run them.
