@@ -4,7 +4,9 @@ import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { expect, it, vi } from 'vitest'
 
-const state = vi.hoisted(() => ({ root: '', directory: '', requestedRoot: '', reject: false }))
+const state = vi.hoisted(() => ({
+  root: '', directory: '', requestedRoot: '', reject: false, commands: [] as { command: string; args: string[] }[],
+}))
 vi.mock('../../apps/desktop/scripts/desktop-package-environment.mjs', () => ({
   loadDesktopPackageEnvironment: () => ({ APPLE_ID: 'private@example.test', APPLE_PASSWORD: 'secret-sentinel' }),
 }))
@@ -40,7 +42,8 @@ vi.mock('../../apps/desktop/scripts/notarize-macos.mjs', () => ({
     })
   },
 }))
-vi.mock('execa', () => ({ execa: async (_command: string, args: string[]) => {
+vi.mock('execa', () => ({ execa: async (command: string, args: string[]) => {
+  state.commands.push({ command, args })
   const output = args.indexOf('--output-directory')
   if (output !== -1) await mkdir(args[output + 1]!, { recursive: true })
 } }))
@@ -60,6 +63,7 @@ it.each([false, true])('retains helper packaging outcome and restores the inheri
   state.root = await mkdtemp(join(tmpdir(), 'cua-package-log-'))
   state.directory = ''
   state.reject = reject
+  state.commands = []
   const output = join(state.root, 'output')
   const savedPlatform = Object.getOwnPropertyDescriptor(process, 'platform')!
   const savedArgv = process.argv
@@ -100,6 +104,15 @@ it.each([false, true])('retains helper packaging outcome and restores the inheri
     } else {
       expect(events).toContain('"status":"Accepted"')
       expect(await readFile(join(output, 'cua-helper.tgz'), 'utf8')).toBe('fixture archive')
+      // lipo reads its input file first and `-verify_arch` last; Xcode 26's lipo takes anything after the flag as an
+      // architecture and rejected the binary placed there (desktop-v0.2.3-alpha.2.20261123.4).
+      const lipo = state.commands.filter(({ command }) => command === '/usr/bin/lipo').map(({ args }) => args)
+      expect(lipo.length).toBeGreaterThan(0)
+      for (const args of lipo) {
+        expect(args).toHaveLength(3)
+        expect(args[0]).toMatch(/Contents[\\/]MacOS[\\/]dsh-cua-native$/u)
+        expect(args.slice(1)).toEqual(['-verify_arch', expect.stringMatching(/^(?:arm64|x86_64)$/u) as unknown])
+      }
     }
     expect(process.env.DSH_DESKTOP_PACKAGING_RUN_DIR).toBe(inherited)
     expect(['SIGINT', 'SIGTERM'].map(signal => process.listenerCount(signal))).toEqual(listeners)
