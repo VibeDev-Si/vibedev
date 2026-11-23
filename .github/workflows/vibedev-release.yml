@@ -347,10 +347,61 @@ jobs:
           PACKAGE_VERSION: ${{ needs.prepare.outputs.version }}
         run: pnpm --dir apps/desktop run package:mac:arm64 --check --build-version "$PACKAGE_VERSION"
 
+      # Computer Use 的 macOS helper（VibeDev Computer Use.app）是一个独立签名、公证的应用：它不在 git 里，
+      # 打包时整体解包到 app.asar.unpacked，打包只校验它、不重签。所以必须在打包之前用和主 app 相同的
+      # Developer ID 与公证凭据（上面写好的 .env.macos，scripts/cua-helper/package.ts 自己读）把它构建出来，
+      # 再放进 packages/experimental/cua-macos/native/bin。和上游 macos-package.yml 一样，arm64 和 x64
+      # 两个架构都构建：helper 清单要求两者齐全，安装包也两者都带。
+      # 没有这一步，Mac 上的 Computer Use 只会报「helper application is missing」（0.2.3-alpha.2.20261123.1 就是这样）。
+      # 任何一步失败都让整个 job 失败，不会出一个不带 helper 的安装包。
+      - name: 构建、签名、公证并放入 Computer Use helper
+        run: |
+          set -euo pipefail
+          rm -rf dist/cua-helper
+          mkdir -p dist
+          pnpm exec tsx scripts/cua-helper/package.ts --out dist/cua-helper
+          mkdir dist/cua-helper/extracted
+          tar -xzf dist/cua-helper/cua-helper.tgz -C dist/cua-helper/extracted
+          pnpm exec tsx scripts/cua-helper/stage.ts --from dist/cua-helper/extracted
+          for arch in arm64 x64; do
+            dir="packages/experimental/cua-macos/native/bin/darwin-$arch"
+            bundle="$(node -p "require('./$dir/current.json').bundle")"
+            app="$dir/$bundle/VibeDev Computer Use.app"
+            test -f "$app/Contents/_CodeSignature/CodeResources"
+            test -x "$app/Contents/MacOS/dsh-cua-native"
+            id="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$app/Contents/Info.plist")"
+            if [ "$id" != studio.vibedev.computer-use ]; then echo "::error::helper 的 bundle id 是 $id"; exit 1; fi
+            codesign --verify --deep --strict "$app"
+            xcrun stapler validate "$app"
+            spctl --assess --type execute --verbose=4 "$app"
+            echo "已放入 darwin-$arch：$app"
+          done
+
       - name: 打包（签名 + 公证 + 装订）
         env:
           PACKAGE_VERSION: ${{ needs.prepare.outputs.version }}
         run: pnpm --dir apps/desktop run package:mac:arm64 --build-version "$PACKAGE_VERSION"
+
+      # 草稿里的更新 ZIP 必须带着两个架构的已签名 helper（Developer ID 签名在 _CodeSignature 里）；DMG 用的是同一份 App。
+      - name: 核对安装包里带了 Computer Use helper
+        env:
+          PACKAGE_VERSION: ${{ needs.prepare.outputs.version }}
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          zips=(apps/desktop/.desktop-build/targets/mac-arm64/artifacts/vibedev-"$PACKAGE_VERSION"-mac-arm64*.zip)
+          if [ ${#zips[@]} -ne 1 ]; then echo "::error::应当正好有一个 mac-arm64 ZIP，找到 ${#zips[@]} 个"; exit 1; fi
+          listing="$(zipinfo -1 "${zips[0]}")"
+          for helper in arm64 x64; do
+            pattern="app\.asar\.unpacked/dsh/node_modules/@deepseek-ai/dsh-cua-macos/native/bin/darwin-$helper/[0-9a-f]{64}/VibeDev Computer Use\.app/Contents/(_CodeSignature/CodeResources|MacOS/dsh-cua-native|CodeResources)$"
+            found="$(grep -Ec "$pattern" <<<"$listing" || true)"
+            if [ "$found" -lt 3 ]; then
+              echo "::error::${zips[0]} 里没有完整的 darwin-$helper Computer Use helper"
+              grep -E 'dsh-cua-macos/native/bin' <<<"$listing" | head -20 || true
+              exit 1
+            fi
+            echo "${zips[0]}：darwin-$helper helper 齐全"
+          done
 
       - name: 上传到草稿 Release
         env:
@@ -512,10 +563,61 @@ jobs:
           PACKAGE_VERSION: ${{ needs.prepare.outputs.version }}
         run: pnpm --dir apps/desktop run package:mac:x64 --check --build-version "$PACKAGE_VERSION"
 
+      # Computer Use 的 macOS helper（VibeDev Computer Use.app）是一个独立签名、公证的应用：它不在 git 里，
+      # 打包时整体解包到 app.asar.unpacked，打包只校验它、不重签。所以必须在打包之前用和主 app 相同的
+      # Developer ID 与公证凭据（上面写好的 .env.macos，scripts/cua-helper/package.ts 自己读）把它构建出来，
+      # 再放进 packages/experimental/cua-macos/native/bin。和上游 macos-package.yml 一样，arm64 和 x64
+      # 两个架构都构建：helper 清单要求两者齐全，安装包也两者都带。
+      # 没有这一步，Mac 上的 Computer Use 只会报「helper application is missing」（0.2.3-alpha.2.20261123.1 就是这样）。
+      # 任何一步失败都让整个 job 失败，不会出一个不带 helper 的安装包。
+      - name: 构建、签名、公证并放入 Computer Use helper
+        run: |
+          set -euo pipefail
+          rm -rf dist/cua-helper
+          mkdir -p dist
+          pnpm exec tsx scripts/cua-helper/package.ts --out dist/cua-helper
+          mkdir dist/cua-helper/extracted
+          tar -xzf dist/cua-helper/cua-helper.tgz -C dist/cua-helper/extracted
+          pnpm exec tsx scripts/cua-helper/stage.ts --from dist/cua-helper/extracted
+          for arch in arm64 x64; do
+            dir="packages/experimental/cua-macos/native/bin/darwin-$arch"
+            bundle="$(node -p "require('./$dir/current.json').bundle")"
+            app="$dir/$bundle/VibeDev Computer Use.app"
+            test -f "$app/Contents/_CodeSignature/CodeResources"
+            test -x "$app/Contents/MacOS/dsh-cua-native"
+            id="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$app/Contents/Info.plist")"
+            if [ "$id" != studio.vibedev.computer-use ]; then echo "::error::helper 的 bundle id 是 $id"; exit 1; fi
+            codesign --verify --deep --strict "$app"
+            xcrun stapler validate "$app"
+            spctl --assess --type execute --verbose=4 "$app"
+            echo "已放入 darwin-$arch：$app"
+          done
+
       - name: 打包（签名 + 公证 + 装订）
         env:
           PACKAGE_VERSION: ${{ needs.prepare.outputs.version }}
         run: pnpm --dir apps/desktop run package:mac:x64 --build-version "$PACKAGE_VERSION"
+
+      # 草稿里的更新 ZIP 必须带着两个架构的已签名 helper（Developer ID 签名在 _CodeSignature 里）；DMG 用的是同一份 App。
+      - name: 核对安装包里带了 Computer Use helper
+        env:
+          PACKAGE_VERSION: ${{ needs.prepare.outputs.version }}
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          zips=(apps/desktop/.desktop-build/targets/mac-x64/artifacts/vibedev-"$PACKAGE_VERSION"-mac-x64*.zip)
+          if [ ${#zips[@]} -ne 1 ]; then echo "::error::应当正好有一个 mac-x64 ZIP，找到 ${#zips[@]} 个"; exit 1; fi
+          listing="$(zipinfo -1 "${zips[0]}")"
+          for helper in arm64 x64; do
+            pattern="app\.asar\.unpacked/dsh/node_modules/@deepseek-ai/dsh-cua-macos/native/bin/darwin-$helper/[0-9a-f]{64}/VibeDev Computer Use\.app/Contents/(_CodeSignature/CodeResources|MacOS/dsh-cua-native|CodeResources)$"
+            found="$(grep -Ec "$pattern" <<<"$listing" || true)"
+            if [ "$found" -lt 3 ]; then
+              echo "::error::${zips[0]} 里没有完整的 darwin-$helper Computer Use helper"
+              grep -E 'dsh-cua-macos/native/bin' <<<"$listing" | head -20 || true
+              exit 1
+            fi
+            echo "${zips[0]}：darwin-$helper helper 齐全"
+          done
 
       - name: 上传到草稿 Release
         env:

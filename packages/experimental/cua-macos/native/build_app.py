@@ -12,7 +12,9 @@ import subprocess
 import tempfile
 
 DEV_BUNDLE_SUFFIX = ".dev"
-DEV_DISPLAY_NAME = "DSH Computer Use Dev"
+# VibeDev fork: the helper's application name, which macOS lists under Accessibility and Screen Recording.
+RELEASE_APPLICATION = "VibeDev Computer Use.app"
+DEV_DISPLAY_NAME = "VibeDev Computer Use Dev"
 
 
 def bundle_digest(application):
@@ -67,7 +69,7 @@ def publish(binary, output, identity, plist, variant="release", keychain=None):
     """
     output.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix=".prepare-", dir=output) as temporary:
-        name = f"{DEV_DISPLAY_NAME}.app" if variant == "dev" else "DSH Computer Use.app"
+        name = f"{DEV_DISPLAY_NAME}.app" if variant == "dev" else RELEASE_APPLICATION
         staged = Path(temporary) / name
         executable = staged / "Contents/MacOS/dsh-cua-native"
         executable.parent.mkdir(parents=True)
