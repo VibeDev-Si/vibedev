@@ -104,7 +104,7 @@ describe.skipIf(!built)('Discover in the Desktop profile', { retry: 0, timeout: 
   function marketRows(dir: string): unknown[] {
     const context: ProfileContext = {
       name: 'desktop', dir, patchPath: join(dir, 'cordis.patch.yml'), installAnchor, cwd: temporary, home: home(),
-      startedBundles: [], installationPlugins: INSTALLATION_PLUGINS, overlays: [], telemetryDisabledEnv: '1',
+      startedBundles: [], installationPlugins: INSTALLATION_PLUGINS, overlayPaths: [], telemetryDisabledEnv: '1',
     }
     return composeEntries([readProfilePatches('dsh', context)]).filter(row => row.id === 'plugin-market')
   }

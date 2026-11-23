@@ -12,6 +12,7 @@ import { resolveDesktopMessagesDeployment } from './desktop-messages-environment
 import { developmentRuntimeDirectory, resolveDesktopBuildTarget } from './desktop-build-paths.mjs'
 import { prepareDevelopmentProject } from './development-project.ts'
 import { prepareDevelopmentApp } from './development-app.ts'
+import { prepareDevelopmentState } from './development-state.ts'
 import { preparePrimaryRuntime } from './prepare-primary-runtime.ts'
 
 const APP_ROOT = resolve(import.meta.dirname, '..')
@@ -65,8 +66,7 @@ async function launchElectron(messages: MessagesDeployment | undefined): Promise
   const mainPort = debugPort('DSH_DESKTOP_MAIN_INSPECT_PORT', 9229)
   const rendererPort = debugPort('DSH_DESKTOP_RENDERER_DEBUG_PORT', 9222)
   const hostPort = debugPort('DSH_DESKTOP_HOST_INSPECT_PORT', 9230)
-  const home = resolve(process.env.DSH_HOME ?? join(DEVELOPMENT_ROOT, 'home'))
-  const userData = resolve(process.env.DSH_DESKTOP_USER_DATA_DIR ?? join(DEVELOPMENT_ROOT, 'electron-user-data'))
+  const { home, userData } = prepareDevelopmentState(APP_ROOT)
   // VibeDev fork: the main process reads the deployment main() validated, as packaging hands it over in the manifest.
   const { [MESSAGES_DEPLOYMENT_ENV]: _inherited, ...inherited } = process.env
   const environment: NodeJS.ProcessEnv = {

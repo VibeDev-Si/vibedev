@@ -77,10 +77,11 @@ it('makes the DeepSeek account the second account where the profile says so (Vib
   // The bottom launcher is left to the main (VibeDev) account; the DeepSeek account is an entry in the foot's action row.
   expect(c.ctx.slots.entries('settings.launcher')).toHaveLength(0)
   expect(c.ctx.slots.entries('sidebar.footer.action').map(entry => entry.options.id)).toContain('deepseek-account')
-  // The account's notices (dsh-client-ui-account-notifications) render in the child slot the entry declares, as the
-  // launcher's do in DeepSeek Harness; without the declaration they would have no place in VibeDev.
+  // The account's notices belong to the settings shell's `settings.notice` row above the main launcher (dsh 0.2.3),
+  // which this placement leaves to the VibeDev account: the entry declares no notification slot and fills no notice row.
   const entry = c.ctx.slots.entries('sidebar.footer.action').find(candidate => candidate.options.id === 'deepseek-account')
-  expect(entry?.children).toEqual({ 'settings.launcher.notifications': { kind: 'single', scope: 'root' } })
+  expect(entry?.children).toBeUndefined()
+  expect(c.ctx.slots.entries('settings.notice')).toHaveLength(0)
   // Its product onboarding stays off; its quota notice stays.
   expect(c.ctx.slots.entries('shell.overlay').some(entry => entry.options.id === 'desktop-onboarding')).toBe(false)
   expect(quotaNoticeEntry(c)).toBeDefined()

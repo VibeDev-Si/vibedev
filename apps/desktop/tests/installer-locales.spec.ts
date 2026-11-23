@@ -24,10 +24,9 @@ it('generates Japanese NSIS strings from the same files that select packaged lan
   expect(source).toContain('LangString INSTALLER_NATIVE_PROGRESS ${LANG_JAPANESE} "インストールを準備しています… %d%%"')
   expect(source).toContain('!ifdef LANG_JAPANESE\n')
   expect(source.match(/^LangString INSTALLER_UPDATE_WAIT /gmu)).toHaveLength(8)
-  // 248 at upstream rc.1, plus one string per locale from each side: upstream's INSTALLER_UPDATE_WAIT and the VibeDev
-  // fork's INSTALLER_LEGACY_STUDIO.
+  // VibeDev fork: the INSTALLER_LEGACY_STUDIO notice exists in every packaged language (FORK-DELTA, installer locales).
   expect(source.match(/^LangString INSTALLER_LEGACY_STUDIO /gmu)).toHaveLength(8)
-  expect(source.match(/^LangString /gmu)).toHaveLength(264)
+  expect(source.match(/^LangString /gmu)).toHaveLength(locales.reduce((count, locale) => count + Object.keys(locale.strings).length, 0))
   const japanese = locales.filter(locale => locale.id === 'ja_JP')
   expect(renderInstallerStrings(japanese)).not.toContain('${LANG_ENGLISH}')
 })

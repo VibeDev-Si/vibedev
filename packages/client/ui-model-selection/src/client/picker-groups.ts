@@ -1,5 +1,5 @@
 import type { ModelCatalogModel, ModelProviderGroup } from '@deepseek-ai/dsh-api-session-controller/types'
-import { rankByName } from '@deepseek-ai/dsh-client-ui-primitives'
+import { TextSearchIndex } from '@deepseek-ai/dsh-util-text-search'
 import { orderModelProviders } from './provider-order.ts'
 
 /** One catalog model shown with its exact provider identity. */
@@ -104,9 +104,12 @@ export function pickerGroups(
  * @returns Matching groups with their rows ranked by search relevance.
  */
 export function searchPickerGroups(groups: readonly PickerGroup[], query: string): readonly PickerGroup[] {
-  if (query === '') return groups
+  if (query.trim() === '') return groups
   return groups.flatMap((group) => {
-    const hits = rankByName(group.rows.map(row => ({ name: row.model.name, label: row.model.id, row })), query)
-    return hits.length === 0 ? [] : [{ ...group, rows: hits.map(hit => hit.row) }]
+    // The keys upstream's composer menu searches (name and id fuzzily, description as a substring), plus the channel.
+    const hits = new TextSearchIndex(group.rows, row => ({
+      fuzzy: [row.model.name, row.model.id], substring: [row.model.description, row.source],
+    })).search(query)
+    return hits.length === 0 ? [] : [{ ...group, rows: hits }]
   })
 }

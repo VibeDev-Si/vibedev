@@ -13,6 +13,7 @@ import { fileURLToPath } from 'node:url'
 import type { Context } from '@deepseek-ai/cordis'
 import { z as zod } from 'zod'
 import type {} from '@deepseek-ai/dsh-agent'
+import type { TextBlock } from '@deepseek-ai/dsh-llm'
 import type {} from '@deepseek-ai/dsh-web-app'
 import type { SessionEvent } from '@deepseek-ai/dsh-session'
 import type {} from '@deepseek-ai/dsh-session-projection'
@@ -109,19 +110,31 @@ function legacyParagraph(prompt: string, renderings: readonly { prefix: string; 
   return null
 }
 
-/**
- * Fold one committed event into the admitted paragraphs. Like the loop's own
- * prompt-version reading, only a single nonempty text block is a prompt
- * version; an emptied or other version keeps the previous state, because a
- * series consolidation can log only the emptied later version.
- */
+/** Preserve legacy paragraphs until that section explicitly changes or retires. */
 function foldLegacyPrompt(state: LegacyPrompt, event: SessionEvent): LegacyPrompt {
   if (event.type !== 'system/message') return state
-  const { content } = event.data.message
-  const [block] = content
-  if (content.length !== 1 || block?.type !== 'text' || block.text === '') return state
-  const source = legacyParagraph(block.text, LEGACY_SOURCES)
-  const web = legacyParagraph(block.text, LEGACY_WEB_SURFACES)
+  const { content, source: metadata } = event.data.message
+  if (metadata.sections === undefined) {
+    const text = content.flatMap(block => block.type === 'text' ? [block.text] : []).join('')
+    if (text === '') return state
+    const source = legacyParagraph(text, LEGACY_SOURCES)
+    const web = legacyParagraph(text, LEGACY_WEB_SURFACES)
+    return source === state.source && web === state.web ? state : { source, web }
+  }
+
+  let source = metadata.reset === true ? null : state.source
+  let web = metadata.reset === true ? null : state.web
+  for (const section of metadata.sections) {
+    if (section.name !== HARNESS_SOURCE && section.name !== WEB_SURFACE) continue
+    if (section.state === 'retired') {
+      if (section.name === HARNESS_SOURCE) source = null
+      else web = null
+      continue
+    }
+    const text = (content[section.contentIndex] as TextBlock).text
+    if (section.name === HARNESS_SOURCE) source = legacyParagraph(text, LEGACY_SOURCES)
+    else web = legacyParagraph(text, LEGACY_WEB_SURFACES)
+  }
   return source === state.source && web === state.web ? state : { source, web }
 }
 
@@ -136,7 +149,7 @@ const ADMITS_NOTHING: LegacyPrompt = { source: null, web: null }
 export async function apply(ctx: Context): Promise<void> {
   const legacyPromptProjectionHandle = await ctx.sessionProjections.register({
     key: LEGACY_PROMPT,
-    stateVersion: 1,
+    stateVersion: 2,
     stateSchema: legacyPromptSchema,
     init: () => ADMITS_NOTHING,
     apply: foldLegacyPrompt,
@@ -150,6 +163,7 @@ export async function apply(ctx: Context): Promise<void> {
     order: ctx.systemPrompt.getSectionOrder('HARNESS_SOURCE'),
     interpolate: false,
     text: context => admitted(context).source ?? HARNESS_SOURCE_PROMPT,
+    retirement: 'The harness-development instructions no longer apply.',
   })
   ctx.systemPrompt.context({
     name: HARNESS_SOURCE,
@@ -162,6 +176,7 @@ export async function apply(ctx: Context): Promise<void> {
     order: ctx.systemPrompt.getSectionOrder('WEB_SURFACE'),
     interpolate: false,
     text: context => admitted(context).web ?? WEB_SURFACE_PROMPT,
+    retirement: 'The Web-client development instructions no longer apply.',
   })
   ctx.systemPrompt.context({
     name: WEB_SURFACE,

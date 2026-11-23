@@ -5,7 +5,7 @@ import { resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
 import * as yaml from 'js-yaml'
-import { applyEntryPatches, entryListSchema, type PatchOptions } from '@deepseek-ai/cordis-plugin-include'
+import { applyEntryPatches, parseEntryYaml, type PatchOptions } from '@deepseek-ai/cordis-plugin-include'
 
 const root = fileURLToPath(new URL('..', import.meta.url))
 const basePatch = resolve(root, '../../bundle/base/cordis.patch.yml')
@@ -45,7 +45,7 @@ function inserted(entries: unknown): Row[] {
     : []
 }
 
-const loadPatch = (path: string): unknown => yaml.load(readFileSync(path, 'utf8'), { schema: entryListSchema })
+const loadPatch = (path: string): unknown => parseEntryYaml(readFileSync(path, 'utf8'))
 
 describe('VibeDev defaults bundle', () => {
   const manifest = JSON.parse(readFileSync(resolve(root, 'package.json'), 'utf8')) as Manifest
@@ -154,7 +154,7 @@ describe('VibeDev defaults bundle', () => {
   describe('translation service on by default', () => {
     const cotBundle = resolve(root, '../../experimental/cot-translation-bundle/cordis.patch.yml')
     /** The rows a profile runs: dsh-base, these defaults, then optional bundles and the person's own patch. */
-    const compose = (...layers: unknown[]) => applyEntryPatches([], layers.flatMap(layer => layer as PatchOptions[]), () => {})
+    const compose = (...layers: unknown[]) => applyEntryPatches([], layers.flatMap(layer => layer as PatchOptions[]), () => {}).data
     const translators = (entries: Array<{ id?: string; name?: string }>) => entries.filter(entry => entry.id === 'translator'
       || entry.name === '@deepseek-ai/dsh-experimental-translator')
 
@@ -173,7 +173,7 @@ describe('VibeDev defaults bundle', () => {
     })
 
     it('keeps a person\'s own choice: switched off, or another provider', () => {
-      const own = (patch: string) => yaml.load(patch, { schema: entryListSchema })
+      const own = (patch: string) => parseEntryYaml(patch)
       const off = compose(loadPatch(basePatch), loadPatch(resolve(root, 'cordis.patch.yml')), loadPatch(cotBundle), own('- id: translator\n  disabled: true\n'))
       expect(translators(off)).toEqual([{ id: 'translator', name: '@deepseek-ai/dsh-experimental-translator', disabled: true }])
       const google = compose(loadPatch(basePatch), loadPatch(resolve(root, 'cordis.patch.yml')), own('- id: translator\n  config:\n    provider: google\n'))

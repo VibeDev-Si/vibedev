@@ -48,9 +48,8 @@ export function PopupSelectView({ popup, t }: PopupSelectViewProps) {
   const cardRef = useRef<HTMLDivElement>(null)
   const searchRef = useRef<HTMLInputElement>(null)
   const viewportRef = useRef<HTMLDivElement>(null)
-  const rows = useMemo(() => visibleOptions(state), [state.options, state.search, state.searchMode])
-  const groups = useMemo(() => groupOptions(filterOptions(state.options, state.search, state.searchMode)),
-    [state.options, state.search, state.searchMode])
+  const rows = useMemo(() => visibleOptions(state), [state.options, state.search])
+  const groups = useMemo(() => groupOptions(filterOptions(state.options, state.search)), [state.options, state.search])
   const interactive = state.options.some(option => option.pin !== undefined || option.group?.disclosure !== undefined)
   const searching = state.search.trim() !== ''
   const skipScroll = useRef(false)

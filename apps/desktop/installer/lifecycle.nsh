@@ -56,6 +56,7 @@ Function InstallerBeforeInstall
 FunctionEnd
 
 Function InstallerProgressShow
+    StrCpy $InstallerPhase "installing"
     ; Only the stock worker executes installation; this overlay runs on the UI thread.
     ShowWindow $mui.InstFilesPage 0
     StrCpy $0 0
@@ -81,28 +82,42 @@ Function .onInstFailed
     Quit
 FunctionEnd
 
-Function InstallerFinish
-    System::Call '$PLUGINSDIR\window-frame.dll::InstallerFinishProgress(p $InstallerProgressWindow) i.r0 ?c'
-    ${If} $0 == 0
-        Quit
-    ${EndIf}
-    ${If} $InstallerRelaunch == 1
-        Call InstallerRelaunchUpdated
-        Pop $0
-        ${If} $0 == 1
-            ; Skipping the last page ends the installer normally.
-            System::Call 'user32::DestroyWindow(p $InstallerProgressWindow)'
-            Abort
+Function InstallerProgressLeave
+    IfAbort failed
+    ${If} $InstallerPhase == "installing"
+        ; VibeDev fork (FORK-DELTA, app-started update relaunch): an update the application started skips the finish
+        ; choice and starts the updated application through the user's shell (InstallerRelaunchUpdated).
+        ${If} $InstallerRelaunch == 1
+            Call InstallerRelaunchUpdated
+            Pop $0
+            ${If} $0 == 1
+                System::Call 'user32::DestroyWindow(p $InstallerProgressWindow)'
+                StrCpy $InstallerPhase "success"
+                ; InstFiles is the last page: leaving it ends the installer normally.
+                Return
+            ${EndIf}
         ${EndIf}
+        System::Call '$PLUGINSDIR\window-frame.dll::InstallerFinishProgress(p $InstallerProgressWindow, w "$(INSTALLER_FINISH)", w "$(INSTALLER_LAUNCH)") i.r0 ?c'
+        ${If} $0 == 0
+            MessageBox MB_OK|MB_ICONSTOP "$(INSTALLER_UI_ERROR)"
+            SetErrorLevel 2
+            Quit
+        ${EndIf}
+        StrCpy $InstallerPhase "success"
+        ${If} $InstallerRelaunch == 1
+            ; The relaunch failed: the finish choice offers the launch again.
+            MessageBox MB_OK|MB_ICONEXCLAMATION "$(INSTALLER_LAUNCH_FAILED)"
+        ${EndIf}
+        Abort
     ${EndIf}
-    System::Call 'user32::DestroyWindow(p $InstallerProgressWindow)'
-    StrCpy $InstallerPhase "success"
-    ${If} $InstallerRelaunch == 1
-        ; The finish page offers the launch again; its checkbox stays checked.
-        ShowWindow $HWNDPARENT 5
-        MessageBox MB_OK|MB_ICONEXCLAMATION "$(INSTALLER_LAUNCH_FAILED)"
+    System::Call '$PLUGINSDIR\window-frame.dll::InstallerTakeFinishChoice(p $InstallerProgressWindow) i.r0 ?c'
+    ${If} $0 < 0
+        Abort
     ${EndIf}
-    Call InstallerCreate
+    Call InstallerFinishLeave
+    Return
+failed:
+    ; NSIS owns installation failure and its exit code.
 FunctionEnd
 
 ; Start the updated application through the user's shell, as a manual start does, so it does not inherit the

@@ -14,13 +14,22 @@ export interface ModelPins {
 }
 
 function readKeys(storage: () => StorageAccess | undefined, key: string): readonly string[] | undefined {
+  let raw: string | null | undefined
   try {
-    const raw = storage()?.getItem(key)
-    if (raw == null) return undefined
-    const value: unknown = JSON.parse(raw)
-    if (Array.isArray(value) && value.every(entry => typeof entry === 'string')) return [...new Set(value)]
-  } catch (_error) { /* An unavailable or invalid preference falls back to catalog defaults. */ }
-  return undefined
+    raw = storage()?.getItem(key)
+  } catch (_storageUnavailable) {
+    // An unavailable preference store falls back to catalog defaults.
+    return undefined
+  }
+  if (raw == null) return undefined
+  let value: unknown
+  try {
+    value = JSON.parse(raw)
+  } catch (_invalidPreference) {
+    // An invalid preference falls back to catalog defaults.
+    return undefined
+  }
+  return Array.isArray(value) && value.every(entry => typeof entry === 'string') ? [...new Set(value)] : undefined
 }
 
 function toggleKey(keys: readonly string[], key: string): readonly string[] {

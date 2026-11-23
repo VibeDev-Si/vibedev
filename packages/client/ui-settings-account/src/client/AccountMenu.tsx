@@ -1,9 +1,10 @@
 /** Sidebar account launcher and locally authoritative sign-out action. */
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import {
-  Toast, Menu, IconEllipsisOutlineMedium, IconPaperPlaneOutlineMedium, IconSettingsOutlineMedium, IconUserOutlineMedium,
+  Toast, Menu, IconEllipsisOutlineMedium, IconPaperPlaneOutlineRegular, IconSettingsOutlineRegular, IconUserOutlineMedium,
+  IconUserOutlineRegular,
 } from '@deepseek-ai/dsh-client-ui-primitives'
-import type { InjectFace, PropsLocale, PropsRuntime, PropsRenderSlots } from '@deepseek-ai/dsh-client-ui-slots'
+import type { InjectFace, PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots'
 import type { AccountSectionInjected } from './AccountSection.tsx'
 import { SignOutDialog } from './SignOutDialog.tsx'
 import { SignInDialog } from './SignInDialog.tsx'
@@ -13,17 +14,17 @@ import type {} from './account-ui.ts'
 import css from './AccountMenu.module.css'
 
 /** Account launcher composed by the settings shell. */
-export type AccountMenuProps = PropsRuntime<'settings.launcher'> & PropsRenderSlots<'settings.launcher.notifications'> & PropsLocale<'settings.account'> & InjectFace<AccountSectionInjected>
+export type AccountMenuProps = PropsRuntime<'settings.launcher'> & PropsLocale<'settings.account'> & InjectFace<AccountSectionInjected>
 
 /**
  * VibeDev: the DeepSeek account as the second account. The VibeDev account plugin's launcher holds the bottom row of
  * the sidebar, and this smaller entry sits in the foot's action row above it (`sidebar.footer.action`), still hosting
- * the DeepSeek sign-in and sign-out dialogs, its toasts and its account notices. The settings shell's navigation does
- * not reach that row, so the menu leaves out Settings (the main launcher has it), the feedback form (DeepSeek
- * Harness's own) and the API Key choice (the DeepSeek API-key route is off in VibeDev), and a notice's action that
- * opens the account's Settings section does nothing here.
+ * the DeepSeek sign-in and sign-out dialogs and its toasts. The settings shell's navigation does not reach that row,
+ * so the menu leaves out Settings (the main launcher has it), the feedback form (DeepSeek Harness's own) and the API
+ * Key choice (the DeepSeek API-key route is off in VibeDev). The account's notices have no place here: the settings
+ * shell renders them in its `settings.notice` row above the main launcher, which this placement leaves alone.
  */
-export type SecondaryAccountMenuProps = PropsRuntime<'sidebar.footer.action'> & PropsRenderSlots<'settings.launcher.notifications'> & PropsLocale<'settings.account'> & InjectFace<AccountSectionInjected>
+export type SecondaryAccountMenuProps = PropsRuntime<'sidebar.footer.action'> & PropsLocale<'settings.account'> & InjectFace<AccountSectionInjected>
 
 /** @param props - the action row's geometry and the account operations. @returns the DeepSeek account entry. */
 export function SecondaryAccountMenu(props: SecondaryAccountMenuProps) {
@@ -36,7 +37,7 @@ export function SecondaryAccountMenu(props: SecondaryAccountMenuProps) {
  */
 export function AccountMenu({
   subscribeSessionExpired, subscribeModelSignInRequired, wide, settingsShortcut, openSettings, openOnboarding, settingsOpen,
-  useAccount, useTheme, signOut, hasRunningAccountTasks, refreshAccount, renderSlot,
+  useAccount, useTheme, signOut, hasRunningAccountTasks, refreshAccount,
   contactUs, showLogin, start, cancel, avatarFailed, t, secondary = false,
 }: AccountMenuProps & { readonly secondary?: boolean }) {
   // The launcher outlives the panel, so a false-to-true edge is one Settings entry:
@@ -68,13 +69,9 @@ export function AccountMenu({
   }
   // The plugin's start publishes `loginFailed` before it rejects, so the dialog owns the report.
   const beginSignIn = (): void => { setOpen(false); void start().catch(() => undefined) }
-  const openAccount = useCallback(() => { openSettings('account') }, [openSettings])
   return <div className={css.root} data-inset={signedIn && wide}>
     {signInNotice > 0 && <Toast key={signInNotice} text={t('modelSignInRequired')} onDone={() => { setSignInNotice(0) }} />}
     {expiryNotice && <Toast text={t('sessionExpired')} onDone={() => { setExpiryNotice(false) }} />}
-    <div className={css.notifications} hidden={!wide}>{renderSlot('settings.launcher.notifications', {
-      active: signedIn && !account.desktopOnboardingVisible && !account.onboarding, openAccount,
-    })}</div>
     <Menu open={open} side="top" portal autoFocus className={css.anchor} listClassName={signedIn ? undefined : css.signedOutMenu}
       anchor={<button ref={trigger} type="button" className={css.trigger} data-collapsed={!wide} data-signed-out={!signedIn}
         data-secondary={secondary} aria-label={t(secondary ? 'deepSeekMenu' : 'menu')}
@@ -92,13 +89,13 @@ export function AccountMenu({
         ? signedIn
           ? [{ type: 'label', id: 'deepseek', text: t('deepSeekAccount') },
             { id: 'signout', label: t('signOut'), icon: <LogoutIcon />, disabled: busy }]
-          : [{ id: 'signin', label: t('deepSeekSignIn'), icon: <IconUserOutlineMedium size={16} /> }]
+          : [{ id: 'signin', label: t('deepSeekSignIn'), icon: <IconUserOutlineRegular size={14} /> }]
         : [
-          { id: 'settings', label: t('settings'), icon: <IconSettingsOutlineMedium size={16} />,
+          { id: 'settings', label: t('settings'), icon: <IconSettingsOutlineRegular size={14} />,
             ...(settingsShortcut === undefined ? {} : { shortcut: settingsShortcut }) },
-          { id: 'contact', label: t('contactUs'), icon: <IconPaperPlaneOutlineMedium size={16} /> },
+          { id: 'contact', label: t('contactUs'), icon: <IconPaperPlaneOutlineRegular size={14} /> },
           ...(signedIn ? [{ id: 'signout', label: t('signOut'), icon: <LogoutIcon />, disabled: busy }]
-            : [{ id: 'signin', label: t('signIn'), icon: <IconUserOutlineMedium size={16} /> }]),
+            : [{ id: 'signin', label: t('signIn'), icon: <IconUserOutlineRegular size={14} /> }]),
         ]}
       onClose={() => { setOpen(false) }}
       onSelect={(id) => {

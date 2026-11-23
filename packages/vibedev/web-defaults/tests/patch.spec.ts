@@ -4,8 +4,7 @@ import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
-import * as yaml from 'js-yaml'
-import { entryListSchema } from '@deepseek-ai/cordis-plugin-include'
+import { parseEntryYaml } from '@deepseek-ai/cordis-plugin-include'
 import { ContactConfig } from '@deepseek-ai/dsh-client-ui-settings-account/src/contact-config.ts'
 
 const root = fileURLToPath(new URL('..', import.meta.url))
@@ -40,7 +39,7 @@ function rows(entries: unknown): Row[] {
 }
 
 function load(path: string): unknown {
-  return yaml.load(readFileSync(path, 'utf8'), { schema: entryListSchema })
+  return parseEntryYaml(readFileSync(path, 'utf8'))
 }
 
 /** Every patch file of the dsh-web-app bundle, in its declared order. */

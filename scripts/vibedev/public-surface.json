@@ -1,11 +1,17 @@
 {
-  "upstream": "upstream/master",
+  "upstream": "upstream/dsh-v0.2.3-alpha.2",
   "reviewed": {
     "packages/boot/plugin-manager/src/types.ts#PluginInfo": {
       "kind": "compatible",
       "reason": "Upstream's two branches unchanged, intersected with the optional `applicationOwned` flag; every official value still type-checks. FORK-DELTA: application-owned plugin rows.",
       "fork": "8ef64ba9430c",
       "upstream": "a6b2ba9bef27"
+    },
+    "packages/client/ui-model-selection/src/client/ModelSelect.tsx#ModelSelect": {
+      "kind": "internal",
+      "reason": "The model picker component\u0027s props gain the optional `pins` and `collapsed` lists; the package\u0027s own slot registrations render it, plugins do not. FORK-DELTA: model favorites, families and collapsible groups.",
+      "fork": "1a1dc6ff3f47",
+      "upstream": "c176dabc83f7"
     },
     "packages/client/ui-plugin-manager/src/client/index.ts#declare module '@deepseek-ai/cordis' Context": {
       "kind": "compatible",
@@ -55,11 +61,17 @@
       "fork": "1e60dd5981ac",
       "upstream": "038a00cd352a"
     },
+    "packages/client/ui-primitives/src/MenuGroup.tsx#MenuGroup": {
+      "kind": "compatible",
+      "reason": "Adds the optional `disclosure` prop for collapsible groups; every existing call still type-checks and renders as before. FORK-DELTA: model favorites, families and collapsible groups.",
+      "fork": "7dcaf1ab7e45",
+      "upstream": "0e2205762b6d"
+    },
     "packages/client/ui-settings-account/src/client/AccountMenu.tsx#AccountMenu": {
       "kind": "internal",
-      "reason": "Account settings component props for the secondary DeepSeek account layout. FORK-DELTA: DeepSeek account as the second account.",
-      "fork": "e741a2b441cf",
-      "upstream": "44afe548642d"
+      "reason": "Account settings component props for the secondary DeepSeek account layout, re-reviewed against dsh 0.2.3-alpha.2\u0027s props (settings shortcut, notices). FORK-DELTA: DeepSeek account as the second account.",
+      "fork": "2471a86a35ee",
+      "upstream": "a2dc0a430ca4"
     },
     "packages/client/ui-settings-account/src/client/SignInDialog.tsx#SignInDialog": {
       "kind": "internal",
@@ -91,11 +103,17 @@
       "fork": "745a90375ed2",
       "upstream": "54fb6532258e"
     },
+    "packages/subagent/subagent/src/error.ts#SubagentErrorCode": {
+      "kind": "compatible",
+      "reason": "Adds `FORK_CONTEXT_TOO_LARGE` to the closed code union dsh 0.2.3-alpha.2 introduced; code that reads or produces the other codes is unchanged, and only an exhaustive switch sees one more member. FORK-DELTA: fork seed admission.",
+      "fork": "ffcab633a59f",
+      "upstream": "bd15a365021b"
+    },
     "packages/test-support/session-snapshot/src/normalize.ts#tokenizeSessionFixtureCwd": {
       "kind": "internal",
-      "reason": "Test support: an optional runtime context for Fetch snapshot fixtures. FORK-DELTA: Fetch facts.",
-      "fork": "1a77c0faaea0",
-      "upstream": "01ae7078054e"
+      "reason": "Test support: an optional runtime context for Fetch snapshot fixtures, re-reviewed with dsh 0.2.3-alpha.2\u0027s section-aware normalization. FORK-DELTA: Fetch facts.",
+      "fork": "d42ee4eb7df1",
+      "upstream": "dc9aa64123b7"
     }
   }
 }
