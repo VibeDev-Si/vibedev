@@ -34,7 +34,7 @@
     "INSTALLER_EXTRACT_SAVED": "Le rapport complet a été enregistré dans %s",
     "INSTALLER_EXTRACT_UNSAVED": "Le rapport complet n'a pas pu être enregistré. Utilisez Copier les détails de l'erreur pour le conserver.",
     "INSTALLER_EXTRACT_COPIED": "Les détails de l'erreur ont été copiés dans le presse-papiers.",
-    "INSTALLER_UNINSTALL_OWNER": "DeepSeek Harness est installé à plusieurs emplacements",
+    "INSTALLER_UNINSTALL_OWNER": "VibeDev est installé à plusieurs emplacements",
     "INSTALLER_UNINSTALL_REGISTRATION": "Certains éléments n’ont pas pu être nettoyés. Enregistrez le rapport pour consulter les détails.",
     "INSTALLER_UNINSTALL_REGISTERED": "Emplacement enregistré :",
     "INSTALLER_UNINSTALL_SCOPE": "Ce dossier et les commandes, raccourcis et inscriptions qui y renvoient seront supprimés :",

@@ -34,7 +34,7 @@
     "INSTALLER_EXTRACT_SAVED": "完整错误报告已保存到 %s",
     "INSTALLER_EXTRACT_UNSAVED": "无法保存完整错误报告，请使用“复制错误信息”保留。",
     "INSTALLER_EXTRACT_COPIED": "错误信息已复制到剪贴板。",
-    "INSTALLER_UNINSTALL_OWNER": "当前设备在多个位置安装了 DeepSeek Harness",
+    "INSTALLER_UNINSTALL_OWNER": "当前设备在多个位置安装了 VibeDev",
     "INSTALLER_UNINSTALL_REGISTRATION": "部分内容未能清理成功。你可以保存清理报告，查看具体项目和原因。",
     "INSTALLER_UNINSTALL_REGISTERED": "系统登记的安装位置：",
     "INSTALLER_UNINSTALL_SCOPE": "选择继续，将清理以下目录，以及仍指向它的命令、快捷方式和系统登记：",
