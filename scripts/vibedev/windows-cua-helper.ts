@@ -41,6 +41,55 @@ export interface WindowsCuaHelperManifest {
 const root = resolve(import.meta.dirname, '../..')
 const hex = (bytes: Buffer | string): string => createHash('sha256').update(bytes).digest('hex')
 
+/** `IMAGE_DEBUG_TYPE_EX_DLLCHARACTERISTICS` and its `IMAGE_DLLCHARACTERISTICS_EX_CET_COMPAT` bit (winnt.h). */
+const DEBUG_TYPE_EX_DLLCHARACTERISTICS = 20
+const DLLCHARACTERISTICS_EX_CET_COMPAT = 0x1
+
+/**
+ * Whether a PE image is marked CET-compatible (`/CETCOMPAT`), which .NET 9 and later set on the apphost by default.
+ * Windows then turns on hardware shadow stacks for the process where the CPU supports them, and an unpatched Windows 10
+ * that does so without the APIs the .NET runtime needs ends the helper at startup: "Your Windows doesn't fully support
+ * CET. Please install all available Windows updates." (Windows 10 21H2 19044.1288 on an AMD Ryzen 5 5500, 2026-11-24).
+ * @param image - Bytes of a PE executable.
+ * @returns Whether its extended DLL characteristics include CET_COMPAT; images without them are not marked.
+ */
+export function windowsCetCompatible(image: Buffer): boolean {
+  const fail = (reason: string): never => { throw new Error(`Windows CUA helper: not a PE image (${reason})`) }
+  const u16 = (offset: number): number => offset + 2 <= image.length ? image.readUInt16LE(offset) : fail('truncated')
+  const u32 = (offset: number): number => offset + 4 <= image.length ? image.readUInt32LE(offset) : fail('truncated')
+  if (u16(0) !== 0x5a4d) fail('no MZ header')
+  const pe = u32(0x3c)
+  if (u32(pe) !== 0x4550) fail('no PE signature')
+  const sections = u16(pe + 6)
+  const optional = pe + 24
+  const magic = u16(optional)
+  const directories = optional + (magic === 0x20b ? 112 : magic === 0x10b ? 96 : fail('unknown optional header'))
+  if (u32(directories - 4) <= 6) return false
+  const debugRva = u32(directories + 6 * 8)
+  const debugSize = u32(directories + 6 * 8 + 4)
+  if (debugRva === 0 || debugSize === 0) return false
+  const table = optional + u16(pe + 20)
+  // Only a section's file data maps to file offsets; an address in its zero-filled tail has no bytes in the file.
+  const fileOffset = (rva: number): number => {
+    for (let index = 0; index < sections; index++) {
+      const section = table + 40 * index
+      const address = u32(section + 12)
+      if (rva >= address && rva - address < u32(section + 16)) return rva - address + u32(section + 20)
+    }
+    return fail('an address outside the file data of every section')
+  }
+  const debug = fileOffset(debugRva)
+  for (let entry = debug; entry + 28 <= debug + debugSize; entry += 28) {
+    if (u32(entry + 12) !== DEBUG_TYPE_EX_DLLCHARACTERISTICS || u32(entry + 16) < 4) continue
+    // The loader reads the mapped data (AddressOfRawData); its file copy (PointerToRawData) must be the same bytes.
+    const mapped = u32(entry + 20)
+    const data = mapped === 0 ? u32(entry + 24) : fileOffset(mapped)
+    if (mapped !== 0 && data !== u32(entry + 24)) fail('extended DLL characteristics at two different places')
+    if ((u32(data) & DLLCHARACTERISTICS_EX_CET_COMPAT) !== 0) return true
+  }
+  return false
+}
+
 /**
  * Upstream's build key: the commit, the .NET SDK version and the runtime identifier.
  * @param commit - Source commit of the build.
@@ -140,6 +189,9 @@ export function verifyWindowsCuaHelper(
     if (hex(content) !== manifest.files[file]) throw new Error(`Windows CUA helper: ${file} differs from its recorded SHA-256`)
   }
   if (manifest.sha256 !== manifest.files[WINDOWS_CUA_EXECUTABLE]) throw new Error('Windows CUA helper: sha256 is not the executable entry')
+  if (windowsCetCompatible(readFileSync(join(directory, WINDOWS_CUA_EXECUTABLE)))) {
+    throw new Error('Windows CUA helper: the executable is marked CET-compatible, which unpatched Windows 10 stops at startup; publish with -p:CETCompat=false')
+  }
   return { manifest, files: files.length, bytes }
 }
 

@@ -211,7 +211,9 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           dotnet run --project "$native/tests/Protocol.Tests.csproj" --configuration Release --no-restore
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          dotnet publish "$native/entry/CuaWindows.csproj" --configuration Release --runtime win-x64 --self-contained true --no-restore --output $publish
+          # 只多一个 -p:CETCompat=false：.NET 9 起 apphost 默认标成 CET 兼容，没打补丁的 Windows 10（例如 21H2 19044.1288）
+          # 在支持影子栈的 CPU 上会让 helper 一启动就退出（"Your Windows doesn't fully support CET"）。主程序本来就没有这个标记。
+          dotnet publish "$native/entry/CuaWindows.csproj" --configuration Release --runtime win-x64 --self-contained true --no-restore --output $publish -p:CETCompat=false
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           Remove-Item -LiteralPath global.json
           $commit = "$(git rev-parse HEAD)".Trim()
