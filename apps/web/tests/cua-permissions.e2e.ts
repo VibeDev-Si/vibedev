@@ -30,7 +30,7 @@ it.skipIf(process.platform !== 'darwin')('keeps system requests pending until fr
   const helper = await installNativeFixture(root)
   resources.closeFixture = await startFixtureHost(helper)
   const state = join(root, 'permissions.json'), audit = join(root, 'helper-events.jsonl')
-  const launchApplication = { name: 'DSH Computer Use.app', path: '/Applications/DSH Computer Use.app',
+  const launchApplication = { name: 'VibeDev Computer Use.app', path: '/Applications/VibeDev Computer Use.app',
     icon: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAACXBIWXMAAAPoAAAD6AG1e1JrAAAADElEQVQImWNgZGIGAAAOAAeCcsnOAAAAAElFTkSuQmCC' }
   await writeFile(state, JSON.stringify({ platform: 'darwin' as const, accessibility: false, screenRecording: false, launchApplication }))
   await writeFile(join(root, 'observe-helper'), '')
@@ -163,10 +163,10 @@ it.skipIf(process.platform !== 'darwin')('keeps system requests pending until fr
   expect(await panel.getByRole('region', { name: 'Manage applications computer use can access', exact: true }).count()).toBe(1)
   await expect.poll(() => panel.locator('li img').evaluate((image: HTMLImageElement) => image.naturalWidth)).toBe(1)
   expect(await panel.getByText('/fixture/app', { exact: true }).count()).toBe(0)
-  expect(await accessibility.getByText('DSH Computer Use.app', { exact: true }).count()).toBe(1)
+  expect(await accessibility.getByText('VibeDev Computer Use.app', { exact: true }).count()).toBe(1)
   expect(await accessibility.textContent()).toContain('In System Settings, allow')
   expect(await accessibility.textContent()).toContain('to read interface controls, click, and type.')
-  expect(await panel.getByRole('group', { name: 'Screen Recording', exact: true }).getByText('DSH Computer Use.app', { exact: true }).count()).toBe(1)
+  expect(await panel.getByRole('group', { name: 'Screen Recording', exact: true }).getByText('VibeDev Computer Use.app', { exact: true }).count()).toBe(1)
   await expect.poll(() => accessibility.locator('img').evaluate((image: HTMLImageElement) => image.naturalWidth)).toBe(1)
   await expect.poll(() => panel.getAttribute('aria-busy')).toBe('false')
   await compareOrRefreshGolden(expected, await captureStableAria(page, '[data-cua-settings]', scaffold.workspaceCwd), webSnapshotMode())

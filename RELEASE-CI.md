@@ -119,6 +119,12 @@ git push origin desktop-v0.2.1-alpha.2.20261013.3
 - 原生一次授权要求内置的账号插件提供 `vibedevDesktopChatConsent`，且其默认回调是正式回调 `https://matrix.vibedev.studio/_synapse/client/oidc/callback`；内置的 0.11.0 满足这两点。换成不带该服务的账号插件时，「消息」改走网页授权，其他功能不受影响。
 - 要临时发不带消息的版本，把三处 `DSH_DESKTOP_MESSAGES` 改成 `off`，并同步修改 `apps/desktop/tests/messages-deployment.spec.ts` 里对发布目标的检查。
 
+### Computer Use helper（macOS）
+
+Mac 上的 Computer Use 由独立的 helper 应用 `VibeDev Computer Use.app`（bundle id `studio.vibedev.computer-use`）执行，系统设置的「辅助功能」「屏幕录制」里授权的就是它。它不在 git 里，两个 macOS job 都在打包前执行「构建、签名、公证并放入 Computer Use helper」：`scripts/cua-helper/package.ts` 读同一份 `.env.macos`，用主 app 的 Developer ID 证书和公证凭据构建 arm64、x64 两个架构的 helper，逐个公证、装订、`spctl` 评估，打成 `dist/cua-helper/cua-helper.tgz`；`stage.ts` 校验后放进 `packages/experimental/cua-macos/native/bin/darwin-{arm64,x64}`。打包把它整体解包到 `VibeDev.app/Contents/Resources/app.asar.unpacked/dsh/node_modules/@deepseek-ai/dsh-cua-macos/native/bin/`，只校验、不重签。打包后「核对安装包里带了 Computer Use helper」检查更新 ZIP 里两个架构都有签名（`_CodeSignature/CodeResources`）、公证票据（`Contents/CodeResources`）和可执行文件。任何一步失败整个 job 失败，不会出不带 helper 的 Mac 包；0.2.3-alpha.2.20261123.1 及以前的 Mac 包都没有这一步，Computer Use 报「helper application is missing」。
+
+每个 job 多出两次 Swift 编译和两次公证（约 10–20 分钟）。Windows 包不带 Windows 的 Computer Use helper（`dsh-cua-windows.exe`），与上游 Desktop 相同，见 `FORK-DELTA.md`。
+
 ## 推下载服务器
 
 CI 只负责打包和建 Release。你在页面上点了 **Publish release** 之后，用 `publish-release.ts`
@@ -214,3 +220,6 @@ corepack pnpm --dir apps/desktop run upload:release:win:x64 \
 - **macOS Intel(x64)**：`--check` 与整条打包链已经通过（首次运行到公证完成，只在最后的装订步骤遇到 Apple 网络抖动），
   等重跑成功即视为打通；之后还要在真 Intel 机器上装一次确认能启动。
 - 苹果的 Intel 机器已经进入退场期（macOS 26 之后不再支持），但存量机器还有，所以这一版先出着。
+- **Computer Use helper 步骤**（2026-11-23 加入）还没在托管 runner 上跑过：上游只在自己的 Apple 芯片打包机上跑 `package.ts`。
+  `macos-15-intel` 上要交叉编译 arm64 的 helper，并对它做 `spctl` 评估（打包时的 `verifyMacOSNotarizedApplication` 也会评估两个架构）；
+  第一次发版要看这一步的日志，并在 Apple 芯片和 Intel 机器上各授权、用一次 Computer Use。

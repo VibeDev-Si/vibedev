@@ -52,7 +52,8 @@ export interface NativeBuildSpec {
  */
 export async function nativeExecutablePath(directory: string, variant: 'release' | 'dev'): Promise<string> {
   const receipt = NativeApplication.parse(JSON.parse(await readFile(join(directory, 'current.json'), 'utf8')))
-  const application = variant === 'dev' ? 'DSH Computer Use Dev.app' : 'DSH Computer Use.app'
+  // VibeDev fork: build_app.py names the helper bundles; macOS lists these names under Accessibility and Screen Recording.
+  const application = variant === 'dev' ? 'VibeDev Computer Use Dev.app' : 'VibeDev Computer Use.app'
   const executable = join(directory, receipt.bundle, application, 'Contents', 'MacOS', 'dsh-cua-native')
   await access(executable, constants.X_OK)
   return executable
