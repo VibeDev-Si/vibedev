@@ -998,6 +998,42 @@ describe('client bundle activation', () => {
     // preserves mtime'), and so does a build stamp ('agrees with a fresh registry after rebuilding changed build stamp').
   })
 
+  // VibeDev fork, review of #42: the plugin's Host fiber restarting later published the kept revision after all.
+  it('keeps that revision when the entry restarts later, and publishes a same-size rewrite then', async () => {
+    const packageName = '@fixture/hard-linked-restart'
+    const clientPath = writePackage(packageName)
+    mkdirSync(dirname(clientPath), { recursive: true })
+    writeFileSync(clientPath, 'module.exports = { generation: 1 }\n')
+    const timestamp = new Date(1_700_000_000_000)
+    utimesSync(clientPath, timestamp, timestamp)
+    const { context, service } = constructWithRoute([packageName])
+    const first = service.graph().entries[0]!.rev
+    const before = service.artifactBaseline(packageName)!
+    let links = 0
+    await expect.poll(() => {
+      linkSync(clientPath, `${clientPath}.${String(++links)}.link`)
+      return statSync(clientPath).ctimeMs
+    }).not.toBe(before.ctimeMs)
+    expect(service.rebuilt(packageName)).toBe(first)
+    const onGraphChanged = vi.fn()
+    service.onGraphChanged(onGraphChanged)
+    // The plugin's Host fiber restarts: a service it uses was provided again, or its configuration changed.
+    emitLoaderEntryChange(context, packageName)
+    await new Promise((resolve) => { setTimeout(resolve, 50) })
+    expect(onGraphChanged).not.toHaveBeenCalled()
+    expect(service.graph().entries[0]!.rev).toBe(first)
+    // Changed bytes behind the same mtime and size are a real update: the next restart publishes them.
+    const kept = service.artifactBaseline(packageName)!.ctimeMs
+    await expect.poll(() => {
+      writeFileSync(clientPath, 'module.exports = { generation: 2 }\n')
+      utimesSync(clientPath, timestamp, timestamp)
+      return statSync(clientPath).ctimeMs
+    }).not.toBe(kept)
+    emitLoaderEntryChange(context, packageName)
+    await vi.waitFor(() => { expect(service.graph().entries[0]!.rev).not.toBe(first) })
+    expect(onGraphChanged).toHaveBeenCalled()
+  })
+
   it('publishes a new revision when the plugin is updated to another version', () => {
     const packageName = '@fixture/updated-plugin'
     const clientPath = writePackage(packageName, { version: '1.0.0', dsh: { client: { platform: 'web' } } })

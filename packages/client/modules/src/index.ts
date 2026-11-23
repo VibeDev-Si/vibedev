@@ -802,7 +802,8 @@ export class ClientModuleRegistry extends Service {
     const bundle = readFileSync(record.meta.clientPath)
     // VibeDev fork: a status change alone is no rebuild. A package manager linking the same store file into another
     // tree, or a tool changing the file's attributes, moves only ctime; a build always advances mtime (the preset's
-    // stamp). Only then are the bytes compared, never hashed. A later Host restart publishes the metadata revision.
+    // stamp). Only then are the bytes compared, never hashed. An entry restart keeps the revision too (reconcilePackage);
+    // a later Host restart publishes the metadata revision.
     if (baseline.mtimeMs === record.baseline.mtimeMs && baseline.size === record.baseline.size && bundle.equals(record.bundle)) {
       record.baseline = baseline
       return record.entry.rev
@@ -1136,6 +1137,15 @@ export class ClientModuleRegistry extends Service {
     const unchanged = current?.sourceKey === source.sourceKey
       && isDeepStrictEqual(current.meta, source.meta) && isDeepStrictEqual(current.entry, entry)
     if (unchanged) return false
+    // VibeDev fork: as in rebuilt(), a change of ctime alone over unchanged bytes keeps the published revision, so an
+    // entry restart (a service provided again, a configuration change that rebuilds the plugin) after another hard link
+    // to the store file replaces no browser plugin.
+    if (current !== undefined && current.sourceKey === source.sourceKey && isDeepStrictEqual(current.meta, source.meta)
+      && baseline.mtimeMs === current.baseline.mtimeMs && baseline.size === current.baseline.size
+      && this.readClientBundle(packageName, clientPath, () => readFileSync(clientPath)).equals(current.bundle)) {
+      current.baseline = baseline
+      return false
+    }
     this.table.set(packageName, {
       entry,
       loaderName: source.loaderName,
