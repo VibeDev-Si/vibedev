@@ -424,7 +424,15 @@ actor AXWorker {
                 }
                 elementWindow = enclosing.element
                 guard let bounds = try ax().bounds(selected), bounds.width > 0, bounds.height > 0 else { throw NativeFailure(code: "NATIVE_ERROR", message: "Element has no pointer bounds") }
-                window = try WindowGeometry.resolve(owner: identity, windowID: enclosing.id) { try ax().bounds(enclosing.element) }
+                // VibeDev fork: the steps of WindowGeometry.resolve with its default readers, in order. Passing
+                // `{ try ax().bounds(enclosing.element) }` as its closure makes Swift 6 region isolation report
+                // "sending 'enclosing' risks causing data races" (Swift 6.1 and 6.2), because `elementWindow` is used below.
+                let windowBefore = try NativePlatform.ownedWindow(identity.pid, enclosing.id)
+                let accessibilityBounds = try ax().bounds(enclosing.element)
+                try NativePlatform.verify(identity)
+                let windowAfter = try NativePlatform.ownedWindow(identity.pid, enclosing.id)
+                try WindowGeometry.validate(before: windowBefore.bounds, after: windowAfter.bounds, accessibility: accessibilityBounds)
+                window = windowAfter
                 point = WindowPoint(x: bounds.x + bounds.width / 2 - window.bounds.x, y: bounds.y + bounds.height / 2 - window.bounds.y)
             } else {
                 let id = try params.windowID()
