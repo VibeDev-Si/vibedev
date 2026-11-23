@@ -69,18 +69,23 @@ export function windowsCetCompatible(image: Buffer): boolean {
   const debugSize = u32(directories + 6 * 8 + 4)
   if (debugRva === 0 || debugSize === 0) return false
   const table = optional + u16(pe + 20)
+  // Only a section's file data maps to file offsets; an address in its zero-filled tail has no bytes in the file.
   const fileOffset = (rva: number): number => {
     for (let index = 0; index < sections; index++) {
       const section = table + 40 * index
       const address = u32(section + 12)
-      if (rva >= address && rva < address + Math.max(u32(section + 8), u32(section + 16))) return rva - address + u32(section + 20)
+      if (rva >= address && rva - address < u32(section + 16)) return rva - address + u32(section + 20)
     }
-    return fail('debug directory outside every section')
+    return fail('an address outside the file data of every section')
   }
   const debug = fileOffset(debugRva)
   for (let entry = debug; entry + 28 <= debug + debugSize; entry += 28) {
     if (u32(entry + 12) !== DEBUG_TYPE_EX_DLLCHARACTERISTICS || u32(entry + 16) < 4) continue
-    if ((u32(u32(entry + 24)) & DLLCHARACTERISTICS_EX_CET_COMPAT) !== 0) return true
+    // The loader reads the mapped data (AddressOfRawData); its file copy (PointerToRawData) must be the same bytes.
+    const mapped = u32(entry + 20)
+    const data = mapped === 0 ? u32(entry + 24) : fileOffset(mapped)
+    if (mapped !== 0 && data !== u32(entry + 24)) fail('extended DLL characteristics at two different places')
+    if ((u32(data) & DLLCHARACTERISTICS_EX_CET_COMPAT) !== 0) return true
   }
   return false
 }

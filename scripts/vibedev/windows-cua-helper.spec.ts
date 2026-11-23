@@ -11,35 +11,59 @@ import {
 const commit = 'a'.repeat(40)
 const sha = (content: string | Buffer): string => createHash('sha256').update(content).digest('hex')
 
+interface ImageShape {
+  /** PE32 (`0x10b`) or PE32+ (`0x20b`, the default). */
+  magic?: number
+  /** Debug directory entries in order: their type and the 32-bit value of their data. */
+  entries?: readonly { type: number; value: number }[]
+  /** NumberOfRvaAndSizes; 16 by default. */
+  directories?: number
+  /** RVA of the debug directory; 0x1000, inside the section's file data, by default. */
+  debugRva?: number
+  /** AddressOfRawData of each entry's data; by default the RVA of its file copy. */
+  mappedData?: (index: number, rva: number) => number
+}
+
 /**
- * A minimal PE32+ image: one section holding the debug directory, whose IMAGE_DEBUG_TYPE_EX_DLLCHARACTERISTICS entry
- * carries the given flags; `undefined` leaves the image without a debug directory.
+ * A minimal PE image with one section (RVA 0x1000, file offset 0x200, 0x200 bytes of file data) holding the debug
+ * directory and each entry's 4-byte data. `pe(flags)` gives one IMAGE_DEBUG_TYPE_EX_DLLCHARACTERISTICS entry carrying
+ * `flags`; `pe(undefined)` gives an image without a debug directory.
  */
-function pe(extendedCharacteristics: number | undefined): Buffer {
+function pe(shape: number | undefined | ImageShape): Buffer {
+  const options: ImageShape = typeof shape === 'object' ? shape : shape === undefined ? { entries: [] } : { entries: [{ type: 20, value: shape }] }
+  const entries = options.entries ?? []
   const image = Buffer.alloc(0x400)
   image.write('MZ', 0, 'latin1')
   image.writeUInt32LE(0x40, 0x3c)
   image.writeUInt32LE(0x4550, 0x40)
   image.writeUInt16LE(0x8664, 0x44)
   image.writeUInt16LE(1, 0x46)
-  image.writeUInt16LE(0xf0, 0x54)
+  const magic = options.magic ?? 0x20b
+  const optionalSize = magic === 0x20b ? 0xf0 : 0xe0
+  image.writeUInt16LE(optionalSize, 0x54)
   const optional = 0x58
-  image.writeUInt16LE(0x20b, optional)
-  image.writeUInt32LE(16, optional + 108)
-  if (extendedCharacteristics !== undefined) {
-    image.writeUInt32LE(0x1000, optional + 112 + 6 * 8)
-    image.writeUInt32LE(28, optional + 112 + 6 * 8 + 4)
+  image.writeUInt16LE(magic, optional)
+  const directories = optional + (magic === 0x20b ? 112 : 96)
+  image.writeUInt32LE(options.directories ?? 16, directories - 4)
+  if (entries.length > 0) {
+    image.writeUInt32LE(options.debugRva ?? 0x1000, directories + 6 * 8)
+    image.writeUInt32LE(28 * entries.length, directories + 6 * 8 + 4)
   }
-  const section = optional + 0xf0
-  image.writeUInt32LE(0x100, section + 8)
+  const section = optional + optionalSize
+  image.writeUInt32LE(0x1000, section + 8)
   image.writeUInt32LE(0x1000, section + 12)
   image.writeUInt32LE(0x200, section + 16)
   image.writeUInt32LE(0x200, section + 20)
-  image.writeUInt32LE(20, 0x200 + 12)
-  image.writeUInt32LE(4, 0x200 + 16)
-  image.writeUInt32LE(0x1020, 0x200 + 20)
-  image.writeUInt32LE(0x220, 0x200 + 24)
-  image.writeUInt32LE(extendedCharacteristics ?? 0, 0x220)
+  for (const [index, { type, value }] of entries.entries()) {
+    const entry = 0x200 + 28 * index
+    const dataOffset = 0x300 + 4 * index
+    const dataRva = 0x1000 + (dataOffset - 0x200)
+    image.writeUInt32LE(type, entry + 12)
+    image.writeUInt32LE(4, entry + 16)
+    image.writeUInt32LE(options.mappedData?.(index, dataRva) ?? dataRva, entry + 20)
+    image.writeUInt32LE(dataOffset, entry + 24)
+    image.writeUInt32LE(value, dataOffset)
+  }
   return image
 }
 
@@ -101,6 +125,32 @@ it('reads the CET_COMPAT bit of the extended DLL characteristics, and nothing el
   expect(windowsCetCompatible(pe(0x40))).toBe(false)
   expect(windowsCetCompatible(pe(undefined))).toBe(false)
   expect(() => windowsCetCompatible(Buffer.from('apphost'))).toThrow('not a PE image')
+})
+
+it('finds the entry among others, in PE32 and PE32+ images', () => {
+  // Like kernel32.dll: CodeView, POGO and repro entries before the extended DLL characteristics.
+  const entries = [{ type: 2, value: 1 }, { type: 13, value: 1 }, { type: 16, value: 1 }, { type: 20, value: 1 }]
+  expect(windowsCetCompatible(pe({ entries }))).toBe(true)
+  expect(windowsCetCompatible(pe({ magic: 0x10b, entries }))).toBe(true)
+  expect(windowsCetCompatible(pe({ magic: 0x10b, entries: [{ type: 2, value: 1 }, { type: 20, value: 0 }] }))).toBe(false)
+  // Other entries' data never counts, even with bit 0 set.
+  expect(windowsCetCompatible(pe({ entries: [{ type: 2, value: 1 }, { type: 16, value: 1 }] }))).toBe(false)
+})
+
+it('has no extended characteristics without a debug data directory', () => {
+  expect(windowsCetCompatible(pe({ entries: [{ type: 20, value: 1 }], directories: 6 }))).toBe(false)
+})
+
+it('refuses images it cannot read rather than passing them', () => {
+  const marked = pe(0x1)
+  for (const length of [0x3c, 0x100, 0x210, 0x300]) {
+    expect(() => windowsCetCompatible(marked.subarray(0, length)), `truncated at ${length}`).toThrow('not a PE image')
+  }
+  // The debug directory in a section's zero-filled tail, beyond its file data.
+  expect(() => windowsCetCompatible(pe({ entries: [{ type: 20, value: 1 }], debugRva: 0x1300 }))).toThrow('outside the file data')
+  // The mapped data and its file copy disagree.
+  expect(() => windowsCetCompatible(pe({ entries: [{ type: 20, value: 1 }], mappedData: (_index, rva) => rva + 4 })))
+    .toThrow('two different places')
 })
 
 it('rejects a helper whose apphost is marked CET-compatible, which unpatched Windows 10 stops at startup', async () => {
