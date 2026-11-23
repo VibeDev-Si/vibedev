@@ -491,6 +491,9 @@ export function configureMessagesSession(
       await new Promise((resolve) => { setTimeout(resolve, CALL_QUESTION_GATHER_MS) })
       let asked: CallDevice[] = []
       const response = await askDevicesInTurn(contents, () => {
+        // The chat page reloaded while this question waited (behind another dialog): its call page is gone, and the
+        // new one asks for itself.
+        if (callApprovals.get(contents) !== state) return undefined
         asked = [...state.waiting.keys()].filter(device => !state.allowed.has(device))
         if (asked.length === 0) return undefined
         const messages = host.locale().messages

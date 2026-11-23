@@ -46,10 +46,10 @@ function initiatorUrl(initiator: Electron.WebFrameMain | null | undefined, guest
   }
 }
 
-/** Owns workspace storage partitions independently from individual tab guests. */
 /** Window dispositions a feature-owned guest's policy is asked to open: a new tab, in front or behind, or a new window. */
 const FEATURE_OPEN_DISPOSITIONS: ReadonlySet<string> = new Set(['foreground-tab', 'background-tab', 'new-window'])
 
+/** Owns workspace storage partitions independently from individual tab guests. */
 export class DesktopBrowserGuests {
   private readonly partitions = new Map<string, string>()
   private readonly leases = new Map<DesktopBrowserLeaseId, GuestLease>()

@@ -643,6 +643,29 @@ describe('Element Call', () => {
     expect(f.host.ask).toHaveBeenCalledOnce()
   })
 
+  it('drops a question that waited behind another dialog while the chat page reloaded, instead of showing it stale', async () => {
+    let open = true
+    const asked: string[] = []
+    const f = fixture({ ask: async (options: MessagesDialogOptions) => { asked.push(options.message); return 0 }, dialogOpen: () => open })
+    const { guest } = f.add(1)
+    await f.subframe(guest, CALL)
+    const camera = f.permission(guest, 'media', media(['video']))
+    await sleep(300)
+    expect(asked).toEqual([])
+    // The chat page reloads while the question waits for the other dialog: the guest's call approvals are dropped.
+    await new Promise((resolve) => {
+      f.beforeRequest({ url: `${CHAT}/#/home`, resourceType: 'mainFrame', webContents: guest } as unknown as Electron.OnBeforeRequestListenerDetails, resolve)
+    })
+    open = false
+    // The old call page's request ends without a question; the new call page asks for itself.
+    await expect(camera).resolves.toBe(false)
+    await sleep(400)
+    expect(asked).toEqual([])
+    await f.subframe(guest, CALL)
+    await expect(f.permission(guest, 'media', media(['video']))).resolves.toBe(true)
+    expect(asked).toEqual(['Allow Messages to use your camera?'])
+  })
+
   it('stops asking a call page whose questions nobody answered three times in a row, until it loads anew', async () => {
     const f = fixture({ answers: [undefined, undefined, undefined, 0] })
     const { guest } = f.add(1)

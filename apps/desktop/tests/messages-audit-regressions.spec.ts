@@ -656,7 +656,7 @@ describe('#42 review: device questions of one guest', () => {
     partition.webRequest.onBeforeRequest.mock.calls[0]![0]({ url: CALL, resourceType: 'subFrame', frame: call } as unknown as Electron.OnBeforeRequestListenerDetails, () => {})
     const request = partition.setPermissionRequestHandler.mock.calls[0]![0]!
     const media = (mediaTypes: Array<'audio' | 'video'>) => new Promise<boolean>((resolve) => {
-      request(guest, 'media', resolve, { isMainFrame: false, requestingUrl: CALL, securityOrigin: 'https://chat.example.org', mediaTypes } as never)
+      request(guest, 'media', resolve, { isMainFrame: false, requestingUrl: CALL, securityOrigin: 'https://chat.example.org', mediaTypes })
     })
     return { asked, answer, media, ask }
   }
