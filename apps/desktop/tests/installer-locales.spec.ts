@@ -39,6 +39,15 @@ it('carries the VibeDev Studio notice and no DeepSeek product name in every lang
   }
 })
 
+// VibeDev fork: the native windows (restart banner and status) and the reports the installer writes name VibeDev too.
+it('names no DeepSeek product in the text of the native installer windows and reports', () => {
+  for (const name of ['restart-banner.h', 'restart-status.h', 'uninstall-report.h', 'extract-report.h']) {
+    const literals = readFileSync(new URL(`../installer/${name}`, import.meta.url), 'utf8').match(/L"(?:[^"\\]|\\.)*"/gu) ?? []
+    expect(literals.join('\n'), name).not.toMatch(/DeepSeek|Harness"|Harness /u)
+    expect(literals.join('\n'), name).toContain('VibeDev')
+  }
+})
+
 it.each(['en_US', 'zh_CN', 'ja_JP', 'es_ES', 'fr_FR', 'de_DE', 'ru_RU', 'pt_BR'])('rejects a missing %s configuration', (id) => {
   const directory = fixture()
   rmSync(join(directory, `${id}.json`))

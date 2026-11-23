@@ -6,7 +6,7 @@ import { createHash } from 'node:crypto'
 import { basename } from 'node:path'
 import type { Session, WebContents, WebFrameMain } from 'electron'
 import { formatDesktopMessage, type DesktopLocale } from './locale.ts'
-import type { MessagesDialog } from './messages-consent.ts'
+import type { MessagesDialog, MessagesDialogOptions } from './messages-consent.ts'
 import type { MessagesDeployment } from './messages-deployment.ts'
 import { messagesUserAgent } from './messages-attention.ts'
 import { messagesEmbedExplanation, MessagesEmbedExplanations } from './messages-embeds.ts'
@@ -53,6 +53,8 @@ export interface MessagesSessionHost {
   /** @param authorization - the request's `Authorization` header. @returns the homeserver's answer; never rejects. */
   whoami(authorization: string): Promise<MessagesWhoami>
   readonly ask: MessagesDialog
+  /** @returns whether a shell dialog is open now; showing a question would replace it. */
+  dialogOpen(): boolean
   locale(): DesktopLocale
   /** @returns capturable screens and windows. */
   sources(): Promise<readonly Electron.Video[]>
@@ -190,6 +192,21 @@ export async function clearMessagesPartition(
 /** A device of the call page's media requests. */
 type CallDevice = 'audio' | 'video'
 
+/** A guest's call-page devices: those allowed, and those its call pages wait for, with the frames that wait. */
+interface CallApprovals {
+  readonly allowed: Set<CallDevice>
+  readonly waiting: Map<CallDevice, Set<number>>
+  /** The question under way for the waiting devices; it settles once answered, or once nobody answered it. */
+  turn: Promise<void> | undefined
+}
+
+/** A call page's requests that come within this many milliseconds share one question. */
+const CALL_QUESTION_GATHER_MS = 100
+/** A call page whose questions nobody answered this many times in a row is refused without asking, until it loads anew. */
+const CALL_UNANSWERED_LIMIT = 3
+/** How often a device question waiting for another shell dialog to close looks again. */
+const DIALOG_POLL_MS = 250
+
 /**
  * @param frame - a request's or permission's frame.
  * @returns its URL, or undefined without a frame or for one Electron has disposed of.
@@ -262,18 +279,21 @@ export function configureMessagesSession(
   /**
    * The call page's microphone and camera, by device: what the person allowed holds for the guest's call pages until
    * the chat page reloads, apart from the Element document's approvals; what the person refused is not asked again in
-   * the same call page (frame tree node) until a call page loads anew. Only memory, never stored.
+   * the same call page (frame tree node) until a call page loads anew, nor anything after CALL_UNANSWERED_LIMIT of its
+   * questions in a row went unanswered. Only memory, never stored.
    */
-  const callApprovals = new WeakMap<WebContents,
-    { readonly allowed: Set<CallDevice>; readonly asking: Map<CallDevice, Promise<boolean>> }>()
+  const callApprovals = new WeakMap<WebContents, CallApprovals>()
   const callRefusals = new Map<number, Set<CallDevice>>()
+  const callUnanswered = new Map<number, number>()
   const liveGuest = (contents: WebContents): boolean => !contents.isDestroyed() && guests.approved(contents)
     && isMessagesChatDocument(deployment, contents.getURL())
 
   // The chat site tells this desktop, which shows its notifications, from earlier ones (messages-attention.ts).
   partition.setUserAgent(messagesUserAgent(partition.getUserAgent()))
-  // Main frames only: without nodeIntegrationInSubFrames, Electron runs a session's frame preloads in no subframe.
-  partition.registerPreloadScript({ type: 'frame', filePath: host.guestPreload })
+  // Main frames only: without nodeIntegrationInSubFrames, Electron runs a session's frame preloads in no subframe. And only
+  // documents of the chat site (match patterns, Electron 44.10 and later): not the blank lease page, the homeserver's
+  // sign-in pages or an account page. matchOriginAsFallback stays off, so about:blank is matched by its own URL.
+  partition.registerPreloadScript({ type: 'frame', filePath: host.guestPreload, matches: [`${chat}/*`] })
 
   const explanations = new MessagesEmbedExplanations()
   partition.webRequest.onBeforeRequest((details, proceed) => {
@@ -294,6 +314,7 @@ export function configureMessagesSession(
       callFrames.add(node)
       // A call page loading anew may ask again for devices refused in the frame before.
       callRefusals.delete(node)
+      callUnanswered.delete(node)
       proceed({ cancel: false })
       return
     }
@@ -303,6 +324,7 @@ export function configureMessagesSession(
         if (details.frame) {
           callFrames.delete(details.frame.frameTreeNodeId)
           callRefusals.delete(details.frame.frameTreeNodeId)
+          callUnanswered.delete(details.frame.frameTreeNodeId)
         }
       } catch (_error) { /* a disposed frame */ }
     }
@@ -391,7 +413,7 @@ export function configureMessagesSession(
   // Electron 44 reports getDisplayMedia() and the legacy getUserMedia() desktop and tab sources alike: permission
   // `media` with no device types (later releases: `display-capture`). Only getDisplayMedia() continues into the
   // display-media handler below, synchronously inside the grant; a grant that never reached it captured a screen
-  // without the picker, and its renderer is ended before it receives the stream. This rests on how Electron 44.7.0
+  // without the picker, and its renderer is ended before it receives the stream. This rests on how Electron 44.11.5
   // orders the two callbacks: MESSAGES_GUEST_ELECTRON (messages-guest.ts) pins that release, and a test fails on any
   // other one until this rule is audited again.
   let picking = false
@@ -432,11 +454,76 @@ export function configureMessagesSession(
     return undefined
   }
   const deviceGrants = new WeakMap<WebContents, Map<string, Promise<boolean>>>()
+  // Device questions come one at a time and never over another shell dialog: a question shown while another is open
+  // replaces it, and the replaced one fails as unanswered (the link question keeps the same rule, messages.ts).
+  let deviceQuestions: Promise<unknown> = Promise.resolve()
   /**
-   * Answer a call page's microphone or camera request: no for a device the person refused (chose Cancel) in that call
-   * page, without asking; yes
-   * once each device is allowed for the guest, asking only for those not allowed yet (an ask under way for a device is
-   * shared). macOS also needs the system authorization.
+   * Ask a device question of a guest in its turn, once no other shell dialog is open.
+   * @param contents - the guest.
+   * @param prepare - the question, made when its turn comes; undefined when nothing is left to ask.
+   * @returns the person's answer; undefined when nobody answered, the guest went away or nothing was asked.
+   */
+  const askDevicesInTurn = (contents: WebContents, prepare: () => MessagesDialogOptions | undefined): Promise<number | undefined> => {
+    const turn = deviceQuestions.then(async () => {
+      while (host.dialogOpen()) {
+        if (!liveGuest(contents)) return undefined
+        await new Promise((resolve) => { setTimeout(resolve, DIALOG_POLL_MS) })
+      }
+      const options = liveGuest(contents) ? prepare() : undefined
+      return options === undefined ? undefined : await host.ask(options)
+    }).catch((error: unknown) => {
+      console.error('desktop messages: media permission dialog failed', error)
+      return undefined
+    })
+    deviceQuestions = turn
+    return turn
+  }
+  /**
+   * One question for every device a guest's call pages wait for, once the requests that come together have arrived.
+   * Only the person's own Cancel is a refusal; a question nobody answered (another shell dialog replaced it, a mandatory
+   * update closed it, or no window could show it) is asked again, up to CALL_UNANSWERED_LIMIT times in a row.
+   * @param contents - the guest.
+   * @param state - its call-page devices.
+   * @param requester - host named in the question.
+   */
+  const askCallTurn = async (contents: WebContents, state: CallApprovals, requester: string): Promise<void> => {
+    try {
+      await new Promise((resolve) => { setTimeout(resolve, CALL_QUESTION_GATHER_MS) })
+      let asked: CallDevice[] = []
+      const response = await askDevicesInTurn(contents, () => {
+        // The chat page reloaded while this question waited (behind another dialog): its call page is gone, and the
+        // new one asks for itself.
+        if (callApprovals.get(contents) !== state) return undefined
+        asked = [...state.waiting.keys()].filter(device => !state.allowed.has(device))
+        if (asked.length === 0) return undefined
+        const messages = host.locale().messages
+        return {
+          title: messages.messagesTitle,
+          message: asked.length > 1 ? messages.messagesMediaMicrophoneCamera
+            : asked[0] === 'audio' ? messages.messagesMediaMicrophone : messages.messagesMediaCamera,
+          detail: formatDesktopMessage(messages.messagesMediaDetail, { site: requester }),
+          buttons: [messages.messagesAllow, messages.messagesCancel],
+          cancelId: 1,
+        }
+      })
+      const frames = new Set(asked.flatMap(device => [...state.waiting.get(device) ?? []]))
+      for (const device of asked) state.waiting.delete(device)
+      if (response === 0) for (const device of asked) state.allowed.add(device)
+      for (const node of frames) {
+        if (response === 1) callRefusals.set(node, new Set([...callRefusals.get(node) ?? [], ...asked]))
+        if (response === 0 || response === 1) callUnanswered.delete(node)
+        else callUnanswered.set(node, (callUnanswered.get(node) ?? 0) + 1)
+      }
+    } finally {
+      state.turn = undefined
+    }
+  }
+  /**
+   * Answer a call page's microphone or camera request: no, without asking, for a device the person refused (chose
+   * Cancel) in that call page and for a call page whose questions went unanswered CALL_UNANSWERED_LIMIT times in a row;
+   * yes once each device is allowed for the guest. The devices not allowed yet are asked in one question that the
+   * requests of the guest's call pages coming within CALL_QUESTION_GATHER_MS share; a request that comes while it is
+   * open waits for its answer and then asks for what is still missing. macOS also needs the system authorization.
    * @param contents - the guest.
    * @param nodes - frame tree nodes of the call page that asks.
    * @param wanted - the devices it asks for.
@@ -445,42 +532,34 @@ export function configureMessagesSession(
    */
   const askCallDevices = (contents: WebContents, nodes: readonly number[], wanted: readonly CallDevice[], requester: string,
     respond: (granted: boolean) => void): void => {
-    if (wanted.length === 0 || wanted.some(device => nodes.some(node => callRefusals.get(node)?.has(device) === true))) {
+    const refused = (): boolean => wanted.some(device => nodes.some(node => callRefusals.get(node)?.has(device) === true))
+    const abandoned = (): boolean => nodes.some(node => (callUnanswered.get(node) ?? 0) >= CALL_UNANSWERED_LIMIT)
+    if (wanted.length === 0 || refused() || abandoned()) {
       respond(false)
       return
     }
     let approvals = callApprovals.get(contents)
-    if (approvals === undefined) { approvals = { allowed: new Set(), asking: new Map() }; callApprovals.set(contents, approvals) }
-    const state = approvals
-    const missing = wanted.filter(device => !state.allowed.has(device))
-    const fresh = missing.filter(device => !state.asking.has(device))
-    if (fresh.length > 0) {
-      const messages = host.locale().messages
-      const question = host.ask({
-        title: messages.messagesTitle,
-        message: fresh.length > 1 ? messages.messagesMediaMicrophoneCamera
-          : fresh[0] === 'audio' ? messages.messagesMediaMicrophone : messages.messagesMediaCamera,
-        detail: formatDesktopMessage(messages.messagesMediaDetail, { site: requester }),
-        buttons: [messages.messagesAllow, messages.messagesCancel],
-        cancelId: 1,
-      }).then((response): number | undefined => response, (error: unknown) => {
-        console.error('desktop messages: media permission dialog failed', error)
-        return undefined
-      }).then((response) => {
-        // Only the person's own Cancel is a refusal. A question nobody answered (another shell dialog replaced it, a
-        // mandatory update closed it, or no window could show it) refuses this request and is asked again next time.
-        const allowed = response === 0
-        for (const device of fresh) {
-          state.asking.delete(device)
-          if (allowed) state.allowed.add(device)
-          else if (response === 1) for (const node of nodes) callRefusals.set(node, new Set([...callRefusals.get(node) ?? [], device]))
-        }
-        return allowed
-      })
-      for (const device of fresh) state.asking.set(device, question)
+    if (approvals === undefined) {
+      approvals = { allowed: new Set(), waiting: new Map(), turn: undefined }
+      callApprovals.set(contents, approvals)
     }
-    void Promise.all(missing.map(device => state.asking.get(device) ?? Promise.resolve(state.allowed.has(device))))
-      .then(async answers => answers.every(Boolean) && (host.platform !== 'darwin'
+    const state = approvals
+    const decided = async (): Promise<boolean> => {
+      for (;;) {
+        // The chat page reloaded (its approvals are gone) or the guest went away: nothing is left to wait for.
+        if (callApprovals.get(contents) !== state || !liveGuest(contents) || refused() || abandoned()) return false
+        const missing = wanted.filter(device => !state.allowed.has(device))
+        if (missing.length === 0) return true
+        for (const device of missing) {
+          const waiting = state.waiting.get(device) ?? new Set<number>()
+          for (const node of nodes) waiting.add(node)
+          state.waiting.set(device, waiting)
+        }
+        await (state.turn ??= askCallTurn(contents, state, requester))
+      }
+    }
+    void decided()
+      .then(async allowed => allowed && (host.platform !== 'darwin'
         || ((!wanted.includes('audio') || await host.systemAccess('microphone'))
           && (!wanted.includes('video') || await host.systemAccess('camera')))))
       .then((granted) => { respond(granted && liveGuest(contents)) }, (error: unknown) => {
@@ -526,7 +605,7 @@ export function configureMessagesSession(
         console.error('desktop messages: ended a guest whose screen capture bypassed the picker')
         // Windows and macOS terminate the renderer here; Linux only sends it a crash message, and a guest without a
         // widget view is not touched at all. Electron reports the crash later, so the guest is closed as well, at once:
-        // Electron 44.7.0 destroys a guest synchronously in close(), inside this handler, and the permission manager
+        // Electron 44.11.5 destroys a guest synchronously in close(), inside this handler, and the permission manager
         // and WebContentsPermissionHelper frames below it return without touching the guest again. Closing on a later
         // turn would leave Linux a window in which the stream could still arrive. Part of the Electron upgrade audit.
         contents.forcefullyCrashRenderer()
@@ -550,17 +629,14 @@ export function configureMessagesSession(
     if (decision === undefined) {
       const messages = host.locale().messages
       const decided = grants
-      decision = host.ask({
+      decision = askDevicesInTurn(contents, () => ({
         title: messages.messagesTitle,
         message: audio && video ? messages.messagesMediaMicrophoneCamera
           : audio ? messages.messagesMediaMicrophone : messages.messagesMediaCamera,
         detail: formatDesktopMessage(messages.messagesMediaDetail, { site: requester }),
         buttons: [messages.messagesAllow, messages.messagesCancel],
         cancelId: 1,
-      }).then(response => response === 0, (error: unknown) => {
-        console.error('desktop messages: media permission dialog failed', error)
-        return false
-      }).then((allowed) => {
+      })).then(response => response === 0).then((allowed) => {
         // A refusal is asked again next time; an approval holds for this guest.
         if (!allowed) decided.delete(key)
         return allowed
@@ -570,7 +646,8 @@ export function configureMessagesSession(
     void decision.then(async allowed => allowed && (host.platform !== 'darwin'
       || ((!audio || await host.systemAccess('microphone')) && (!video || await host.systemAccess('camera')))))
       .then((granted) => {
-        respond(granted && chatFrame(contents, contents.getURL(), true))
+        // A guest destroyed while the question was open has no URL to read: it gets no.
+        respond(granted && !contents.isDestroyed() && chatFrame(contents, contents.getURL(), true))
       }, (error: unknown) => {
         console.error('desktop messages: media permission failed', error)
         respond(false)
@@ -589,7 +666,7 @@ export function configureMessagesSession(
     const contents = frame === null ? undefined : host.contentsOf(frame)
     if (screenGrant !== undefined && screenGrant.contents.id === contents?.id) screenGrant.reached = true
     const current = (): boolean => {
-      if (contents === undefined || frame === null || frame.detached) return false
+      if (contents === undefined || contents.isDestroyed() || frame === null || frame.detached) return false
       if (frame.parent === null) {
         return chatFrame(contents, contents.getURL(), true) && isMessagesChatDocument(deployment, request.securityOrigin)
       }

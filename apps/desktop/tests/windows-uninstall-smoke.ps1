@@ -176,7 +176,7 @@ try {
                 $filename = [InstallerCapture]::FindClass($picker, 'Edit')
                 if ($filename -eq [IntPtr]::Zero) { throw 'Save filename control missing' }
                 $savedReport = Join-Path $OutputDirectory ('saved-report-' + [Guid]::NewGuid().ToString('N') + '.txt')
-                while ([InstallerCapture]::ControlText($filename) -ne 'DeepSeek-Harness-uninstall-report.txt') {
+                while ([InstallerCapture]::ControlText($filename) -ne 'VibeDev-uninstall-report.txt') {
                     if ($timer.Elapsed.TotalSeconds -gt 20) { throw 'Save filename initialization did not finish' }
                     Start-Sleep -Milliseconds 25
                 }

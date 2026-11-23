@@ -131,8 +131,11 @@ describe('VibeDev defaults bundle', () => {
     const scoped = (text: string): string[] => [...text.matchAll(/'(@vibedev-si\/[a-z0-9-]+)'/g)].map(match => match[1] as string)
     const runtimeProject = readFileSync(resolve(repository, 'apps/desktop/src/project-manager.ts'), 'utf8')
     expect(scoped(/RELEASE_AGE_EXCLUDE = (.*)/.exec(runtimeProject)?.[1] ?? '')).toEqual(shipped)
+    // The development workspace exempts each at exactly the version the installation pins, as upstream does; the runtime
+    // project exempts the names, so the Plugins page can update a built-in plugin to a release made that day.
     const workspace = yaml.load(readFileSync(resolve(repository, 'pnpm-workspace.yaml'), 'utf8')) as { minimumReleaseAgeExclude?: string[] }
-    expect((workspace.minimumReleaseAgeExclude ?? []).filter(name => name.startsWith('@vibedev-si/'))).toEqual(shipped)
+    expect((workspace.minimumReleaseAgeExclude ?? []).filter(name => name.startsWith('@vibedev-si/')))
+      .toEqual(shipped.map(name => `${name}@${cli.dependencies?.[name] ?? '?'}`))
   })
 
   it('searches through the VibeDev plugin instead of DeepSeek, keeping the upstream fetch provider', () => {

@@ -1581,6 +1581,10 @@ describe('desktop main startup', () => {
     expect(callback).toHaveBeenLastCalledWith({ cancel: true })
     handler({ ...details, webContentsId: 43 }, callback)
     expect(callback).toHaveBeenLastCalledWith({})
+    // VibeDev: nor a chat guest. A Messages partition never reaches this listener of the default session, and a guest
+    // that did would still not be the main window.
+    handler({ ...details, webContentsId: 77, requestHeaders: { Origin: 'https://chat.vibedev.studio' } }, callback)
+    expect(callback).toHaveBeenLastCalledWith({})
     handler({ ...details, url: `${socketProtocol}//127.0.0.1:9999/api/remote.mux` }, callback)
     expect(callback).toHaveBeenLastCalledWith({})
     handler({ ...details, url: `${socketProtocol === 'wss:' ? 'ws:' : 'wss:'}//127.0.0.1:3080/api/remote.mux` }, callback)
