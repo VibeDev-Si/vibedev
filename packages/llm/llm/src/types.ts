@@ -96,11 +96,19 @@ export interface ImageBlock {
 }
 
 /**
- * A durable verbatim file reference, valid in user content. Files never reach
- * a provider natively: request assembly projects every occurrence to
- * deterministic handle text (name, byte size, and the read-only saved path),
- * so adapters and providers see text in its place while the durable log keeps
- * the structured reference for presentation and authorization.
+ * A durable verbatim file reference, valid in user content. The durable log
+ * always keeps exactly this one structured reference; request assembly decides
+ * per route what a provider receives. Every occurrence is projected to
+ * deterministic handle text (name, byte size, and the read-only saved path).
+ * An audio or video file (classified by its name's extension) in the latest
+ * user message that carries files is additionally kept as this block, right
+ * after its handle text, when the target model declares that modality
+ * (`inputModalities` includes `'audio'`/`'video'`), its adapter returns a
+ * `fileRequestTarget`, the file and the request's native-file total fit the
+ * size limits, and the call is not an auxiliary one (`purpose` unset). The
+ * adapter then reads the bytes through `ctx.attachments.readFileRequest()` and
+ * delivers them natively; any failure leaves the handle text alone. Files in
+ * earlier user messages are never re-sent natively.
  */
 export interface FileBlock {
   type: 'file'
@@ -238,6 +246,10 @@ export interface LlmProviderInfo {
 export interface ModelModalityMap {
   text: 'text'
   image: 'image'
+  /** Audio files the route accepts natively; see {@link FileBlock}. */
+  audio: 'audio'
+  /** Video files the route accepts natively; see {@link FileBlock}. */
+  video: 'video'
 }
 
 /** Any declared provider model modality. */

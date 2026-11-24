@@ -1333,6 +1333,72 @@ describe('LlmRuntime', () => {
     expect(Object.isFrozen(seen[1]?.messages)).toBe(true)
   })
 
+  describe('native file delivery', () => {
+    const video = {
+      type: 'file' as const,
+      attachment: { attachmentId: brandString<AttachmentId>(`sha256:${'c'.repeat(64)}`), name: 'clip.mp4', bytes: 4 },
+    }
+    const handlePrefix = (text: string): unknown => expect.stringContaining(text)
+    const handle = { type: 'text', text: handlePrefix('File "clip.mp4" (4 bytes, sha256:cccccccc)') }
+
+    /** Records dispatched options; `targets` false leaves the optional hook unimplemented. */
+    async function route(
+      modalities: LlmResolvedModelInfo['inputModalities'],
+      targets: boolean,
+    ): Promise<{ ctx: Context; seen: GenerateOptions[]; asked: string[] }> {
+      const ctx = new Context()
+      await ctx.plugin(LlmRuntime)
+      const seen: GenerateOptions[] = []
+      const asked: string[] = []
+      class MediaAdapter extends ScriptedAdapter {
+        override resolveModel(provider: string, model: string): Promise<LlmResolvedModelInfo> {
+          return Promise.resolve({ provider, id: model, name: model, ...modalities === undefined ? {} : { inputModalities: modalities } })
+        }
+
+        override async * stream(options: GenerateOptions): AsyncIterable<StreamChunk> {
+          seen.push(options)
+          yield * super.stream(options)
+        }
+      }
+      const adapter = targets
+        ? new class extends MediaAdapter {
+          override fileRequestTarget(provider: string, model: string, file: { name: string }) {
+            asked.push(`${provider}/${model}/${file.name}`)
+            return { maxBytes: 1024 }
+          }
+        }(SCRIPT)
+        : new MediaAdapter(SCRIPT)
+      ctx.llm.registerAdapter(['route'], adapter)
+      return { ctx, seen, asked }
+    }
+
+    const request = (extra: Partial<GenerateOptions> = {}): GenerateOptions => ({
+      provider: 'route',
+      model: 'omni',
+      messages: [createUserMessage({ content: [{ type: 'text', text: 'watch' }, video], source: { kind: 'test' } })],
+      ...extra,
+    })
+
+    it('keeps the block after its handle text when the route targets it and the model declares video', async () => {
+      const { ctx, seen, asked } = await route(['text', 'video'], true)
+      await collect(ctx.llm.stream(request()))
+      expect(seen[0]?.messages[0]?.content).toEqual([{ type: 'text', text: 'watch' }, handle, video])
+      expect(asked).toEqual(['route/omni/clip.mp4'])
+    })
+
+    it.each([
+      { name: 'the model declares no video', modalities: ['text', 'audio'] as const, targets: true, extra: {} },
+      { name: 'the model declares no modalities', modalities: undefined, targets: true, extra: {} },
+      { name: 'the adapter implements no file target', modalities: ['text', 'video'] as const, targets: false, extra: {} },
+      { name: 'the call is auxiliary', modalities: ['text', 'video'] as const, targets: true, extra: { purpose: 'compaction' as never } },
+    ])('sends handle text alone when $name', async ({ modalities, targets, extra }) => {
+      const { ctx, seen } = await route(modalities === undefined ? undefined : [...modalities], targets)
+      const chunks = await collect(ctx.llm.stream(request(extra)))
+      expect(chunks.at(-1)).toEqual({ type: 'finish', reason: { kind: 'stop' } })
+      expect(seen[0]?.messages[0]?.content).toEqual([{ type: 'text', text: 'watch' }, handle])
+    })
+  })
+
   it('passes cancellation through exact-model resolution', async () => {
     const ctx = new Context()
     await ctx.plugin(LlmRuntime)

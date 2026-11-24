@@ -9,7 +9,7 @@ English | [中文](README.zh.md)
 
 ## Summary
 
-Attach images and generic files to prompts and commands, then reuse them after restarting the same session, without extra setup in the shipped `dsh` composition. Images are validated and normalized before the message is accepted; PNG, JPEG, WebP, and GIF are supported within deployment limits. Other files are stored byte-for-byte without format or size limits, and models read them on demand through saved read-only paths instead of receiving their bytes. Durable session events exclude browser paths, provider URLs, local storage paths, and base64. Stored attachments are never deleted automatically; audio and video have no dedicated handling.
+Attach images and generic files to prompts and commands, then reuse them after restarting the same session, without extra setup in the shipped `dsh` composition. Images are validated and normalized before the message is accepted; PNG, JPEG, WebP, and GIF are supported within deployment limits. Other files are stored byte-for-byte without format or size limits, and models read them on demand through saved read-only paths; audio and video in your latest message with files also reach models that declare that input. Durable session events exclude browser paths, provider URLs, local storage paths, and base64. Stored attachments are never deleted automatically.
 
 ## Table of Contents
 
@@ -37,7 +37,7 @@ Attach one or more images to a user prompt in the client UI. Each source is chec
 
 ### Attach any other file to a prompt
 
-Any non-image file attaches to a prompt as a generic file: the exact bytes are saved read-only under the harness home, the message records the file name, byte size, and content digest, and the model receives one line naming the saved path so it can read the content with its file tools only when needed. There is no file-type whitelist and no size limit; what you attach is stored verbatim.
+Any non-image file attaches to a prompt as a generic file: the exact bytes are saved read-only under the harness home, the message records the file name, byte size, and content digest, and the model receives one line naming the saved path so it can read the content with its file tools only when needed. There is no file-type whitelist and no size limit; what you attach is stored verbatim. When you attach an audio or video file and the selected model declares that input, the model also receives the file itself with the message you attached it to — up to 14 MiB per file and 20 MiB of encoded media per request; larger files, files in earlier messages, and models without that input get the saved-path line alone.
 
 ### Pass attachments to commands
 
@@ -68,11 +68,13 @@ This section explains the design decisions behind the seam and the service opera
 - **Verify on read.** Reads verify the immutable object against the supplied reference without consulting a Session. Optional display names and pre-normalization dimensions pass through as caller-supplied display information; the stored bytes do not verify these fields.
 - **Role-neutral image blocks.** The `ImageBlock` content block in `dsh-llm` carries an `ImageAttachmentRef`; provider adapters resolve it into deterministic request versions at an explicit route-chosen target size and byte target, while execution filesystems may map the immutable host object to a model-readable process path.
 - **Error routing by code.** `AttachmentError` extends `HarnessError` from the dependency-free `dsh-error`, so tool results keep its `name` and `code`; consumers use `isAttachmentError`, which matches the code across duplicate installations, and route on `code`.
-- **Files are verbatim, images are normalized.** `saveFile` commits an existing byte array, `saveFileStream` commits bounded chunks with backpressure and cancellation, `readFileStream` verifies and returns bounded chunks, and `fileHostPath` locates the stored object for read-on-demand projection; neither file write path applies admission limits. The image path keeps its separate normalization, limits, and request-version pipeline. The `FileBlock` content block in `dsh-llm` carries a `FileAttachmentRef`, and request assembly projects it to deterministic handle text for every route.
+- **Files are verbatim, images are normalized.** `saveFile` commits an existing byte array, `saveFileStream` commits bounded chunks with backpressure and cancellation, `readFileStream` verifies and returns bounded chunks, and `fileHostPath` locates the stored object for read-on-demand projection; neither file write path applies admission limits. The image path keeps its separate normalization, limits, and request-version pipeline. The `FileBlock` content block in `dsh-llm` carries a `FileAttachmentRef`, and request assembly projects it to deterministic handle text for every route; an audio/video occurrence a route delivers natively additionally reaches the adapter, which reads it whole with `readFileRequest`.
 
 ### Service operations
 
 The service family runs one admission-and-storage flow: every entry point enforces source batch limits and canonical base64, prepares provider-independent normalized attachments before publishing any member, and commits them durably in input order without partial results. Host prompt consumers pass ordered text, encoded images, and already resolved file and image references to `ctx.attachments.admitPromptContent()`; the method persists the encoded images, passes references unchanged, and counts every image toward the per-message image count and aggregate byte limits, a stored image by the bytes of the upload that stored it. Encoded protocol adapters call `ctx.attachments.admitEncodedFile()`, which checks canonical base64 before delegating to `saveFile`; adapters recognize attachment failures through `ctx.attachments.isAttachmentError()`. Generic-file callers choose `saveFile` for existing bytes or `saveFileStream` for a bounded asynchronous byte source; both return the same durable reference, while `readFileStream` verifies its digest and length during a bounded read. `readImageRequest` derives deterministic route-sized variants whose identity includes the attachment id, transform version, maximum dimensions, hard and preferred byte limits, and encoder settings. The pure `requestImageDimensions` and `longEdgeDimensions` exports compute aspect-preserving dimensions from a total-pixel budget with optional width/height limits or an exact long edge, so routes and request pricing share one geometry. `imageHostPath` exposes an implementation-owned host location only to trusted same-process consumers that need execution-world mapping. Callers compose ordered batches while the implementation owns compression concurrency, caching, and singleflight. Reads, streamed writes, and projections preserve caller cancellation. Failures carry stable machine-readable codes, and the caller-correctable admission subset is recognizable at runtime so each protocol adapter maps its own vocabulary; the exact per-operation contracts live in [`src/index.ts`](src/index.ts) and [`src/error.ts`](src/error.ts).
+
+`readFileRequest(ref, { maxBytes }, signal)` reads one verbatim file whole for native delivery. The base class implements it over `readFileStream`, so file-backed providers need no override: a reference whose recorded size exceeds `maxBytes` fails with `ATTACHMENT_PROJECTION_UNSUPPORTED` before any byte is read, a stream that grows past the limit stops there, and a length that differs from the reference fails with `ATTACHMENT_CORRUPT`. The result carries the exact bytes and a media type from `sniffFileMediaType(data, name)`, which recognizes MP4/QuickTime/M4A/3GP (`ftyp`), WebM/Matroska, RIFF WAVE/AVI/WebP, Ogg/Opus, FLAC, AIFF, MP3 (ID3 or frame sync), ADTS AAC, and common raster images, falling back to the name's extension and then `application/octet-stream`.
 
 Successful request-image reads satisfy `ImageRequestTarget.maxImageBytes`. `imageTargetBytes` is a preferred target no greater than the hard limit. Further resizing is allowed only when the encoded image still exceeds the hard limit; callers use the returned dimensions, and an impossible one-pixel limit fails with `IMAGE_REQUEST_TOO_LARGE`.
 
@@ -83,6 +85,7 @@ Successful request-image reads satisfy `ImageRequestTarget.maxImageBytes`. `imag
 | [`src/index.ts`](src/index.ts) | Plugin entry: abstract `AttachmentStore` service and re-exports |
 | [`src/types.ts`](src/types.ts) | Durable vocabulary: references, limits, upload and store payloads |
 | [`src/admission.ts`](src/admission.ts) | Canonical-base64 enforcement and store delegation for encoded image and file uploads |
+| [`src/file-media-type.ts`](src/file-media-type.ts) | Media-type sniffing of verbatim files by signature and extension |
 | [`src/error.ts`](src/error.ts) | `AttachmentError` class and the `isImageAdmissionError` runtime subset |
 | [`src/brand.ts`](src/brand.ts) | `AttachmentId` branded opaque identifier |
 
@@ -104,7 +107,7 @@ For the full service contract and payload types, read the subsystem reference; f
 <a id="model-experience"></a>
 ## Model Experience
 
-Indirectly, through the provider adapter, which resolves each durable image reference into an exact request version and sends its stable attachment id and actual dimensions beside the image. When the execution filesystem maps the stored object, the descriptor also includes a read-only process path and a matching extension for a writable copy. A generic file never reaches the provider as bytes: every route receives one deterministic handle line naming the file, its byte size, its digest prefix, and the saved read-only path to read with file tools.
+Indirectly, through the provider adapter, which resolves each durable image reference into an exact request version and sends its stable attachment id and actual dimensions beside the image. When the execution filesystem maps the stored object, the descriptor also includes a read-only process path and a matching extension for a writable copy. Every route receives one deterministic handle line per generic file naming the file, its byte size, its digest prefix, and the saved read-only path to read with file tools. Audio and video in the latest user message that carries files also reach the provider as bytes, after that line, when the model declares the modality, the adapter offers a file target, and the size limits hold; media from earlier messages is never re-sent.
 
 #### KV Cache effect
 
@@ -117,7 +120,7 @@ Adding an image changes the provider request and therefore invalidates the affec
 
 These limits describe what attachments can and cannot do; they are current package constraints, not a task backlog.
 
-- **Raster image limits apply to images only** — PNG, JPEG, WebP, and GIF are accepted as images under deployment limits; every other file is stored verbatim with no type or size limit, and audio and video have no dedicated handling yet.
+- **Raster image limits apply to images only** — PNG, JPEG, WebP, and GIF are accepted as images under deployment limits; every other file is stored verbatim with no type or size limit. Audio and video are delivered natively only from the latest file-carrying user message on routes that declare them, and request measurement still counts them at their handle-text size.
 - **Attachments are never deleted** — stored images and files are retained indefinitely; nothing removes them automatically.
 - **Unsent drafts are not saved** — a composer draft stays in the browser until you submit the message.
 
@@ -135,6 +138,6 @@ Resumed and forked sessions may share immutable objects, so any retention policy
 
 #### Future: audio, video, and assistant-side output
 
-Audio and video would need dedicated lifecycle and provider contracts beyond the verbatim file path, and the role-neutral `ImageBlock` leaves assistant-side image output as forward compatibility — current production adapters declare text-only output, so only user content carries images. Both directions are undecided.
+Audio and video reach models natively from the latest file-carrying user message; media-aware token pricing and an explicit offload record for older media remain open. The role-neutral `ImageBlock` leaves assistant-side image output as forward compatibility — current production adapters declare text-only output, so only user content carries images. Both directions are undecided.
 
 </details>

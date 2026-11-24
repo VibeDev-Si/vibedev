@@ -9,18 +9,22 @@ import type {
   AttachmentAdmissionPart,
   EncodedFileAttachment,
   FileAttachmentRef,
+  FileRequestTarget,
   ImageAttachmentLimits,
   ImageAttachmentRef,
   ImageRequestTarget,
   PromptContentPart,
+  RequestFileAttachment,
   RequestImageAttachment,
   SaveFileAttachment,
   SaveFileStreamAttachment,
   SaveImageAttachment,
   StoredImageAttachment,
 } from './types.ts'
+import { sniffFileMediaType } from './file-media-type.ts'
 
 export { AttachmentId, ImageVariantId } from './brand.ts'
+export { fileMediaTypeFromName, sniffFileMediaType, UNKNOWN_FILE_MEDIA_TYPE } from './file-media-type.ts'
 export { AttachmentError, isAttachmentError, isImageAdmissionError } from './error.ts'
 export type { AttachmentErrorCode, ImageAdmissionErrorCode } from './error.ts'
 export { admitEncodedFile, admitEncodedImages } from './admission.ts'
@@ -33,11 +37,13 @@ export type {
   EncodedFileAttachment,
   EncodedImageAttachment,
   FileAttachmentRef,
+  FileRequestTarget,
   ImageAttachmentLimits,
   ImageAttachmentRef,
   ImageRequestTarget,
   ImageMediaType,
   PromptContentPart,
+  RequestFileAttachment,
   RequestImageAttachment,
   SaveFileAttachment,
   SaveFileStreamAttachment,
@@ -265,6 +271,48 @@ export abstract class AttachmentStore extends Service {
   fileHostPath(ref: FileAttachmentRef): string | undefined {
     void ref
     return undefined
+  }
+
+  /**
+   * Read one verbatim stored file whole for native delivery in a single model
+   * request. The reference's recorded size is checked against the route limit
+   * first, so an oversized file is refused before any byte is read. The bytes
+   * come from {@link readFileStream}, so every provider that streams verbatim
+   * files serves this without overriding it.
+   * @param ref - durable file reference from the session log.
+   * @param target - route-chosen raw-byte limit.
+   * @param signal - optional cancellation for the backend read.
+   * @returns the exact stored bytes and their sniffed media type.
+   * @throws AttachmentError `ATTACHMENT_PROJECTION_UNSUPPORTED` when the file exceeds `target.maxBytes`,
+   *   `ATTACHMENT_CORRUPT` when the read length differs from the reference, or the
+   *   {@link readFileStream} failure (`ATTACHMENT_FILES_UNSUPPORTED` on backends without verbatim reads).
+   */
+  async readFileRequest(
+    ref: FileAttachmentRef,
+    target: FileRequestTarget,
+    signal?: AbortSignal,
+  ): Promise<RequestFileAttachment> {
+    signal?.throwIfAborted()
+    const tooLarge = (): AttachmentError => new AttachmentError(
+      `File ${JSON.stringify(ref.name)} exceeds the ${target.maxBytes}-byte model-request limit.`,
+      'ATTACHMENT_PROJECTION_UNSUPPORTED',
+    )
+    if (!Number.isSafeInteger(target.maxBytes) || target.maxBytes < 0 || ref.bytes > target.maxBytes) throw tooLarge()
+    const chunks: Uint8Array[] = []
+    let total = 0
+    for await (const chunk of this.readFileStream(ref, signal)) {
+      total += chunk.byteLength
+      // A reference whose recorded size understates the object stops here, not after buffering it.
+      if (total > target.maxBytes) throw tooLarge()
+      chunks.push(chunk)
+    }
+    if (total !== ref.bytes) {
+      throw new AttachmentError(`File ${JSON.stringify(ref.name)} read ${total} bytes; its reference records ${ref.bytes}.`, 'ATTACHMENT_CORRUPT')
+    }
+    const joined = chunks.length === 1 ? chunks[0] as Uint8Array : Buffer.concat(chunks, total)
+    // A plain view, not a Buffer: consumers compare and serialize it as the declared Uint8Array.
+    const data = new Uint8Array(joined.buffer, joined.byteOffset, joined.byteLength)
+    return { attachment: ref, data, mediaType: sniffFileMediaType(data, ref.name), bytes: total }
   }
 
   /**

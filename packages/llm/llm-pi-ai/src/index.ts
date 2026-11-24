@@ -266,6 +266,9 @@ export function apply(ctx: Context, config: Config): void {
         + ` sending that message as provider-neutral content (${reason})`,
       )
     },
+    onNativeFileDegrade: ({ provider, model, file, reason }) => {
+      ctx.logger.warn(`llm-pi-ai: sending file ${JSON.stringify(file)} to route "${provider}/${model}" as its handle text only (${reason})`)
+    },
     onThinkingOmitted: ({ provider, model, count }) => {
       ctx.logger.debug(`llm-pi-ai: omitted stale thinking from ${count} assistant message(s) for route "${provider}/${model}"`)
     },

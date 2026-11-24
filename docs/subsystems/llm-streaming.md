@@ -31,7 +31,7 @@ interface ContentBlockMap {
 }
 ```
 
-The block interfaces (full fields in source): `TextBlock` (`text`), `ReasoningBlock` (thinking, distinct from visible text), `ImageBlock` (a durable [image attachment](attachment.md)), `FileBlock` (a durable verbatim [file attachment](attachment.md) that request assembly projects to handle text for every route), and `ToolCallBlock` (`id: ToolCallId`, `name`, raw-JSON `arguments`). Tool results are first-class `ToolResultMessage` values with `toolCallId`, result `content`, and optional `isError`; they are not content blocks. `ContentBlock = ContentBlockMap[ContentBlockType]`. A new modality belongs in the merge-extensible map only when its adapter, UI, compaction, and durable replay paths honor it. Developer tool-change blocks are projected according to the resolved route capability.
+The block interfaces (full fields in source): `TextBlock` (`text`), `ReasoningBlock` (thinking, distinct from visible text), `ImageBlock` (a durable [image attachment](attachment.md)), `FileBlock` (a durable verbatim [file attachment](attachment.md) that request assembly projects to handle text for every route, keeping the block after that text for audio/video in the latest file-carrying user message when the route delivers it natively), and `ToolCallBlock` (`id: ToolCallId`, `name`, raw-JSON `arguments`). Tool results are first-class `ToolResultMessage` values with `toolCallId`, result `content`, and optional `isError`; they are not content blocks. `ContentBlock = ContentBlockMap[ContentBlockType]`. A new modality belongs in the merge-extensible map only when its adapter, UI, compaction, and durable replay paths honor it. Developer tool-change blocks are projected according to the resolved route capability.
 
 Image access belongs to request serialization rather than the durable attachment or deterministic request-image version. `resolveImageAttachmentAccess()` combines the attachment provider's optional host object path with a mapping supplied by the consumer for the current tool execution filesystem. The result is available only for that request and does not participate in `variantId`.
 
@@ -949,6 +949,26 @@ declare abstract class LlmAdapter {
    * @returns the target used by request serialization; encoded images can be smaller to satisfy the hard byte limit.
    */
   imageRequestTarget(_provider: string, _model: string, image: ImageAttachmentRef): ImageRequestTarget;
+  /**
+   * Optional: the raw-byte target under which this adapter delivers one
+   * audio/video file natively for an exact model route. Leaving it
+   * unimplemented, or returning `undefined`, keeps every file as handle text
+   * on this route. When it returns a target, request assembly keeps the
+   * occurrence's `file` block after its handle text only if the model
+   * declares the file's modality (`'audio'`/`'video'` in `inputModalities`),
+   * the occurrence is in the latest user message carrying files, the call has
+   * no `purpose`, and the size limits hold (`maxBytes` here, 14 MiB per file,
+   * 20 MiB of base64 per request). The adapter then reads the bytes with
+   * `ctx.attachments.readFileRequest(file, target, signal)` during request
+   * conversion and serializes them in its provider's file format; on any read
+   * failure it drops the block, leaving the handle text. Must answer
+   * synchronously without I/O; a throw counts as `undefined`.
+   * @param provider - registered provider route.
+   * @param model - exact model id.
+   * @param file - durable verbatim file reference from the request history.
+   * @returns the route's raw-byte limit for this file, or undefined to send handle text only.
+   */
+  fileRequestTarget?(provider: string, model: string, file: FileAttachmentRef): FileRequestTarget | undefined;
   /**
    * List models this adapter can currently advertise for one owned provider.
    * Core routing accepts unlisted model ids; catalog-driven entry points such

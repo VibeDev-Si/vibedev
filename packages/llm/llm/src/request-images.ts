@@ -4,8 +4,13 @@ import type { ImageAttachmentRef, RequestImageAttachment } from '@deepseek-ai/ds
 import type { ImageBlock, LlmFailure, LlmImageRequestBudget, RequestMessage } from './types.ts'
 import { IMAGE_OFFLOAD_REQUIRED_CODE } from './error.ts'
 
-/** Base64 length of raw image bytes, including padding. */
-function base64Length(bytes: number): number {
+/**
+ * Base64 length of raw bytes, including padding. Shared by the request-image
+ * and native-file budgets so both count the same wire representation.
+ * @param bytes - raw byte length.
+ * @returns encoded length.
+ */
+export function base64Length(bytes: number): number {
   return Math.ceil(bytes / 3) * 4
 }
 

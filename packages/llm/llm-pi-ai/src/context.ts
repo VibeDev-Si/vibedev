@@ -19,7 +19,10 @@ import type { Context as PiContext, ImageContent, Message as PiMessage, SystemMe
 import { toPiAssistant } from './replay.ts'
 import type { PrefixDigests } from './prefix-binding.ts'
 import { requestImageDimensions } from '@deepseek-ai/dsh-attachment'
+import type { RequestFileAttachment } from '@deepseek-ai/dsh-attachment'
 import { DEFAULT_REQUEST_IMAGE_MAX_BYTES, DEFAULT_REQUEST_IMAGE_PIXEL_BUDGET } from './config.ts'
+import { nativeFileMarker, nativeFilePart, readNativeFiles } from './native-files.ts'
+import type { NativeFilePart, PiFileRequestContext } from './native-files.ts'
 
 function textBlocks(content: readonly ContentBlock[]): TextContent[] {
   return content.filter((block): block is TextContent => block.type === 'text' && block.text.length > 0)
@@ -64,10 +67,17 @@ function assertSupportedHistory(messages: readonly RequestMessage[]): void {
   }
 }
 
+/** Files read for native delivery and the place their wire parts are collected. */
+interface NativeFileSlots {
+  readonly read: ReadonlyMap<AttachmentId, RequestFileAttachment>
+  readonly delivered: NativeFilePart[]
+}
+
 function userContent(
   blocks: readonly ContentBlock[],
   requestImages: ReadonlyMap<AttachmentId, RequestImageAttachment>,
   resolveImageAccess: ImageAttachmentAccessResolver,
+  files?: NativeFileSlots,
 ): (TextContent | ImageContent)[] {
   const content: (TextContent | ImageContent)[] = []
   for (const block of blocks) {
@@ -75,6 +85,15 @@ function userContent(
       case 'text':
         if (block.text.length > 0) content.push({ type: 'text', text: block.text })
         break
+      case 'file': {
+        // Request assembly already placed the handle text before a natively kept block;
+        // an unread file contributes nothing more.
+        const file = files?.read.get(block.attachment.attachmentId)
+        if (files === undefined || file === undefined) break
+        content.push({ type: 'text', text: nativeFileMarker(files.delivered.length) })
+        files.delivered.push(nativeFilePart(file))
+        break
+      }
       case 'image': {
         const version = requestImages.get(block.attachment.attachmentId) as RequestImageAttachment
         content.push({
@@ -253,6 +272,11 @@ export interface PiImageRequestContext {
   imageOffloadCountQuantum?: number
   /** Route pixel and raw encoded-byte budgets. */
   requestImagePolicy?: PiImageRequestBudget
+  /**
+   * Native delivery of the file blocks request assembly kept; omission drops
+   * them, leaving their handle text. Only Chat Completions routes supply it.
+   */
+  files?: PiFileRequestContext
 }
 
 /** Per-route budgets from which each request image's target is derived. */
@@ -363,6 +387,12 @@ async function toPiContextWithImages(
     split.messages,
     ref => offloadedImageText(ref, resolveImageAccess(ref)),
   )
+  const files: NativeFileSlots | undefined = images.files === undefined
+    ? undefined
+    : {
+      read: await readNativeFiles(split.messages, attachments, images.files, options.signal),
+      delivered: images.files.delivered,
+    }
   const toolNames = new Map<ToolCallId, string>()
   const messages: PiMessage[] = []
 
@@ -372,7 +402,7 @@ async function toPiContextWithImages(
       messages.push(toolResultOf(message, toolNames, userContent(message.content, requestImages, resolveImageAccess)))
       continue
     }
-    const content = userContent(message.content, requestImages, resolveImageAccess)
+    const content = userContent(message.content, requestImages, resolveImageAccess, files)
     messages.push({ role: 'user', content, timestamp: 0 })
   }
 

@@ -514,6 +514,13 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         throws: ['an AttachmentError when the durable reference is invalid.'],
       },
       {
+        signature: 'async readFileRequest( ref: FileAttachmentRef, target: FileRequestTarget, signal?: AbortSignal, ): Promise<RequestFileAttachment>',
+        description: 'Read one verbatim stored file whole for native delivery in a single model request. The reference\'s recorded size is checked against the route limit first, so an oversized file is refused before any byte is read. The bytes come from readFileStream, so every provider that streams verbatim files serves this without overriding it.',
+        parameters: [{ name: 'ref', description: 'durable file reference from the session log.' }, { name: 'target', description: 'route-chosen raw-byte limit.' }, { name: 'signal', description: 'optional cancellation for the backend read.' }],
+        returns: 'the exact stored bytes and their sniffed media type.',
+        throws: ['AttachmentError `ATTACHMENT_PROJECTION_UNSUPPORTED` when the file exceeds `target.maxBytes`, `ATTACHMENT_CORRUPT` when the read length differs from the reference, or the {@link readFileStream} failure (`ATTACHMENT_FILES_UNSUPPORTED` on backends without verbatim reads).'],
+      },
+      {
         signature: 'readImageRequest( ref: ImageAttachmentRef, target: ImageRequestTarget, signal?: AbortSignal, ): Promise<RequestImageAttachment>',
         description: 'Generate or read one deterministic model-request version from the stored normalized image.',
         parameters: [{ name: 'ref', description: 'durable provider-independent normalized attachment reference.' }, { name: 'target', description: 'route-chosen maximum dimensions, hard byte limit, and preferred byte target.' }, { name: 'signal', description: 'optional cancellation.' }],
@@ -649,7 +656,7 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
       },
       {
         signature: 'rebuilt(id: string): string | undefined',
-        description: 'Publish one completed bundle generation (the HMR watch\'s registration hook; an entry restart publishes through reconciliation instead). Unchanged mtime, ctime and size preserve the graph without reading the bundle.',
+        description: 'Publish one completed bundle generation (the HMR watch\'s registration hook; an entry restart publishes through reconciliation instead). Unchanged mtime, ctime and size preserve the graph without reading the bundle; so does a change of ctime alone over unchanged bytes (VibeDev fork).',
         parameters: [{ name: 'id', description: 'entry id (package name).' }],
         returns: 'the current artifact rev, or undefined for an unknown id.',
       },
@@ -7568,6 +7575,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export interface FileReferenceCandidate {\n    path: string;\n    kind: \'file\' | \'directory\';\n}',
   },
   {
+    name: 'FileRequestTarget',
+    declaration: 'export interface FileRequestTarget {\n    maxBytes: number;\n}',
+  },
+  {
     name: 'FileUploadReceiptId',
     declaration: 'export type FileUploadReceiptId = Branded<\'file-upload-receipt-id\'>;',
   },
@@ -8329,7 +8340,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'LlmAdapter',
-    declaration: 'export abstract class LlmAdapter {\n    providerInfo(provider: string): LlmProviderInfo;\n    providerRetryPolicy(_provider: string): ResolvedRetryPolicy | undefined;\n    imageRequestPricing(_provider: string, _model: string): LlmImageRequestPricing | undefined;\n    imageRequestTarget(_provider: string, _model: string, image: ImageAttachmentRef): ImageRequestTarget;\n    listModels(_provider: string): Promise<readonly LlmModelInfo[]>;\n    resolveModel(provider: string, model: string, _signal?: AbortSignal): Promise<LlmResolvedModelInfo>;\n    async prepareCall(provider: string, model: string, signal?: AbortSignal): Promise<PreparedAdapterCall>;\n    abstract stream(options: GenerateOptions): AsyncIterable<StreamChunk>;\n}',
+    declaration: 'export abstract class LlmAdapter {\n    providerInfo(provider: string): LlmProviderInfo;\n    providerRetryPolicy(_provider: string): ResolvedRetryPolicy | undefined;\n    imageRequestPricing(_provider: string, _model: string): LlmImageRequestPricing | undefined;\n    imageRequestTarget(_provider: string, _model: string, image: ImageAttachmentRef): ImageRequestTarget;\n    fileRequestTarget?(provider: string, model: string, file: FileAttachmentRef): FileRequestTarget | undefined;\n    listModels(_provider: string): Promise<readonly LlmModelInfo[]>;\n    resolveModel(provider: string, model: string, _signal?: AbortSignal): Promise<LlmResolvedModelInfo>;\n    async prepareCall(provider: string, model: string, signal?: AbortSignal): Promise<PreparedAdapterCall>;\n    abstract stream(options: GenerateOptions): AsyncIterable<StreamChunk>;\n}',
   },
   {
     name: 'LlmAttemptId',
@@ -8777,7 +8788,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'ModelModalityMap',
-    declaration: 'export interface ModelModalityMap {\n    text: \'text\';\n    image: \'image\';\n}',
+    declaration: 'export interface ModelModalityMap {\n    text: \'text\';\n    image: \'image\';\n    audio: \'audio\';\n    video: \'video\';\n}',
   },
   {
     name: 'ModelProviderGroup',
@@ -9526,6 +9537,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'RequestErrorAction',
     declaration: 'export type RequestErrorAction = {\n    kind: \'retry\';\n} | undefined;',
+  },
+  {
+    name: 'RequestFileAttachment',
+    declaration: 'export interface RequestFileAttachment {\n    attachment: FileAttachmentRef;\n    data: Uint8Array;\n    mediaType: string;\n    bytes: number;\n}',
   },
   {
     name: 'RequestHeaderReason',

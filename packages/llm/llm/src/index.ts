@@ -37,9 +37,12 @@ import { HarnessError } from './error.ts'
 import type { BuiltinLlmFailureCode } from './error.ts'
 import { normalizeLlmFailure } from './adapter-failure.ts'
 import {
-  contentHasFile, contentHasImage, fileHandleText, projectFilesToText, projectImagesForTextModel, projectToolUpdates,
+  contentHasFile, contentHasImage, fileHandleText, projectFilesForRoute, projectFilesToText, projectImagesForTextModel,
+  projectToolUpdates,
 } from './content.ts'
-import type { FileAttachmentRef, ImageAttachmentRef, ImageRequestTarget } from '@deepseek-ai/dsh-attachment'
+import type {
+  FileAttachmentRef, FileRequestTarget, ImageAttachmentRef, ImageRequestTarget,
+} from '@deepseek-ai/dsh-attachment'
 
 export * from './attribution.ts'
 export * from './brand.ts'
@@ -230,6 +233,27 @@ export abstract class LlmAdapter {
   imageRequestTarget(_provider: string, _model: string, image: ImageAttachmentRef): ImageRequestTarget {
     return { width: image.width, height: image.height, maxImageBytes: image.bytes, imageTargetBytes: image.bytes }
   }
+
+  /**
+   * Optional: the raw-byte target under which this adapter delivers one
+   * audio/video file natively for an exact model route. Leaving it
+   * unimplemented, or returning `undefined`, keeps every file as handle text
+   * on this route. When it returns a target, request assembly keeps the
+   * occurrence's `file` block after its handle text only if the model
+   * declares the file's modality (`'audio'`/`'video'` in `inputModalities`),
+   * the occurrence is in the latest user message carrying files, the call has
+   * no `purpose`, and the size limits hold (`maxBytes` here, 14 MiB per file,
+   * 20 MiB of base64 per request). The adapter then reads the bytes with
+   * `ctx.attachments.readFileRequest(file, target, signal)` during request
+   * conversion and serializes them in its provider's file format; on any read
+   * failure it drops the block, leaving the handle text. Must answer
+   * synchronously without I/O; a throw counts as `undefined`.
+   * @param provider - registered provider route.
+   * @param model - exact model id.
+   * @param file - durable verbatim file reference from the request history.
+   * @returns the route's raw-byte limit for this file, or undefined to send handle text only.
+   */
+  fileRequestTarget?(provider: string, model: string, file: FileAttachmentRef): FileRequestTarget | undefined
 
   /**
    * List models this adapter can currently advertise for one owned provider.
@@ -1084,10 +1108,22 @@ export class LlmRuntime extends TypertRemoteService {
         : Object.isFrozen(options)
           ? deepFreeze({ ...options, ...resolvedConfig })
           : { ...options, ...resolvedConfig }
-      // Files are never dispatched natively: every route receives handle text.
+      // Every route receives handle text for every file; audio/video in the latest
+      // file-carrying user message also keeps its block when this exact route delivers it natively.
       let projectedMessages: readonly RequestMessage[] = resolvedOptions.messages
       if (projectedMessages.some(message => contentHasFile(message.content))) {
-        projectedMessages = projectFilesToText(projectedMessages, ref => this.fileReadPath(ref))
+        const fileTarget = adapter.fileRequestTarget?.bind(adapter)
+        const modalities = modelInfo.inputModalities ?? []
+        // Purposes are merge-declared by consumers; any declared one marks an auxiliary call.
+        const auxiliary = (resolvedOptions as GenerateOptions<string>).purpose !== undefined
+        projectedMessages = auxiliary
+          || fileTarget === undefined
+          || !(modalities.includes('audio') || modalities.includes('video'))
+          ? projectFilesToText(projectedMessages, ref => this.fileReadPath(ref))
+          : projectFilesForRoute(projectedMessages, ref => this.fileReadPath(ref), {
+            modalities,
+            target: ref => fileTarget(resolvedOptions.provider, resolvedOptions.model, ref),
+          })
       }
       if (modelInfo.inputModalities !== undefined
         && !modelInfo.inputModalities.includes('image')

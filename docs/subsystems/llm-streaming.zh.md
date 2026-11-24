@@ -31,7 +31,7 @@ interface ContentBlockMap {
 }
 ```
 
-各块接口（完整字段见源码）：`TextBlock`（`text`）、`ReasoningBlock`（thinking，区别于可见文本）、`ImageBlock`（一个持久的[图片附件](attachment.zh.md)）、`FileBlock`（一个持久的原样[文件附件](attachment.zh.md)，请求组装对每条路由都把它投影为 handle 文本）和 `ToolCallBlock`（`id: ToolCallId`、`name`、原始 JSON `arguments`）。工具结果是一等 `ToolResultMessage`，含有 `toolCallId`、结果 `content` 与可选的 `isError`；它不是内容块。`ContentBlock = ContentBlockMap[ContentBlockType]`。仅当适配器、UI、压缩（compaction）和持久回放路径均支持某种新模态时，才将其纳入可合并扩展的 map。 Developer 工具变更块按已解析路由的能力投影。
+各块接口（完整字段见源码）：`TextBlock`（`text`）、`ReasoningBlock`（thinking，区别于可见文本）、`ImageBlock`（一个持久的[图片附件](attachment.zh.md)）、`FileBlock`（一个持久的原样[文件附件](attachment.zh.md)，请求组装对每条路由都把它投影为 handle 文本；对最新一条带文件的用户消息中的音视频，路由支持原生投递时还会在该文本后保留此块）和 `ToolCallBlock`（`id: ToolCallId`、`name`、原始 JSON `arguments`）。工具结果是一等 `ToolResultMessage`，含有 `toolCallId`、结果 `content` 与可选的 `isError`；它不是内容块。`ContentBlock = ContentBlockMap[ContentBlockType]`。仅当适配器、UI、压缩（compaction）和持久回放路径均支持某种新模态时，才将其纳入可合并扩展的 map。 Developer 工具变更块按已解析路由的能力投影。
 
 图片访问方式属于请求序列化，不属于持久附件或确定性请求图片版本。`resolveImageAttachmentAccess()` 把附件提供方可选的宿主对象路径，与消费方为当前工具执行文件系统提供的映射组合起来。结果只适用于本次请求，不参与 `variantId`。
 
@@ -949,6 +949,26 @@ declare abstract class LlmAdapter {
    * @returns the target used by request serialization; encoded images can be smaller to satisfy the hard byte limit.
    */
   imageRequestTarget(_provider: string, _model: string, image: ImageAttachmentRef): ImageRequestTarget;
+  /**
+   * Optional: the raw-byte target under which this adapter delivers one
+   * audio/video file natively for an exact model route. Leaving it
+   * unimplemented, or returning `undefined`, keeps every file as handle text
+   * on this route. When it returns a target, request assembly keeps the
+   * occurrence's `file` block after its handle text only if the model
+   * declares the file's modality (`'audio'`/`'video'` in `inputModalities`),
+   * the occurrence is in the latest user message carrying files, the call has
+   * no `purpose`, and the size limits hold (`maxBytes` here, 14 MiB per file,
+   * 20 MiB of base64 per request). The adapter then reads the bytes with
+   * `ctx.attachments.readFileRequest(file, target, signal)` during request
+   * conversion and serializes them in its provider's file format; on any read
+   * failure it drops the block, leaving the handle text. Must answer
+   * synchronously without I/O; a throw counts as `undefined`.
+   * @param provider - registered provider route.
+   * @param model - exact model id.
+   * @param file - durable verbatim file reference from the request history.
+   * @returns the route's raw-byte limit for this file, or undefined to send handle text only.
+   */
+  fileRequestTarget?(provider: string, model: string, file: FileAttachmentRef): FileRequestTarget | undefined;
   /**
    * List models this adapter can currently advertise for one owned provider.
    * Core routing accepts unlisted model ids; catalog-driven entry points such
