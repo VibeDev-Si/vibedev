@@ -8,6 +8,8 @@ import type { Session, WebContents, WebFrameMain } from 'electron'
 import { formatDesktopMessage, type DesktopLocale } from './locale.ts'
 import type { MessagesDialog, MessagesDialogOptions } from './messages-consent.ts'
 import type { MessagesDeployment } from './messages-deployment.ts'
+import type { SharePickerRequest } from './messages-share-picker.ts'
+import type { MessagesShareSource } from './messages-sources.ts'
 import { messagesUserAgent } from './messages-attention.ts'
 import { messagesEmbedExplanation, MessagesEmbedExplanations } from './messages-embeds.ts'
 import {
@@ -56,8 +58,14 @@ export interface MessagesSessionHost {
   /** @returns whether a shell dialog is open now; showing a question would replace it. */
   dialogOpen(): boolean
   locale(): DesktopLocale
-  /** @returns capturable screens and windows. */
-  sources(): Promise<readonly Electron.Video[]>
+  /** @returns the screens and windows the picker may offer, screens first, already filtered (messages-sources.ts). */
+  sources(): Promise<readonly MessagesShareSource[]>
+  /**
+   * Show the screen-share picker (messages-share-picker.ts).
+   * @param request - the offered sources, the chat site's host, and the check that the asking frame is still current.
+   * @returns the chosen source's id; undefined when nothing was chosen (cancel, close, timeout, the guest leaving).
+   */
+  pickShareSource(request: SharePickerRequest): Promise<string | undefined>
   /** @param media - device the guest asked for. @returns whether macOS allows the application to use it. */
   systemAccess(media: 'microphone' | 'camera'): Promise<boolean>
   /** @param frame - requesting frame. @returns its WebContents. */
@@ -88,18 +96,6 @@ export interface MessagesPartitionSession extends Pick<Session, 'setPermissionRe
   readonly cookies: Pick<Electron.Cookies, 'get'>
 }
 
-/** Screens the picker's first step offers. */
-const PICKER_SCREENS = 6
-/**
- * Windows on one page of the picker's second step. With "More windows…" and "Cancel" that is eight buttons, which fit an
- * ordinary shell dialog in the shortest product window (600 px) under its prompt, also with a few two-line labels.
- */
-const PICKER_PAGE = 6
-/** Windows the second step offers at most. */
-const PICKER_WINDOWS = 60
-/** Width of a window button's label in Latin characters; a wide character counts twice. One line holds about 42. */
-const LABEL_WIDTH = 40
-const WIDE = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}\p{Extended_Pictographic}\u3000-\u303f\uff00-\uffef]/u
 const BEARER = /^Bearer [\x21-\x7e]{1,2048}$/iu
 
 /** How long a request to the integrations site waits for the cookie store. */
@@ -120,20 +116,6 @@ function withoutCookies(value: string, names: ReadonlySet<string>): string | und
 
 function header(headers: Readonly<Record<string, string>>, name: string): string | undefined {
   return Object.entries(headers).find(([key]) => key.toLowerCase() === name)?.[1]
-}
-
-/** A window's name on one line of its button, shortened with an ellipsis. */
-function windowLabel(source: Electron.Video): string {
-  const name = source.name.replaceAll(/[\u0000-\u001f\u007f-\u009f]/gu, ' ').replaceAll(/\s+/gu, ' ').trim()
-  if (name === '') return source.id
-  let width = 0
-  let label = ''
-  for (const character of name) {
-    width += WIDE.test(character) ? 2 : 1
-    if (width > LABEL_WIDTH) return `${label.trimEnd()}…`
-    label += character
-  }
-  return label
 }
 
 /**
@@ -418,40 +400,14 @@ export function configureMessagesSession(
   // other one until this rule is audited again.
   let picking = false
   let screenGrant: { readonly contents: WebContents; reached: boolean } | undefined
-  // Step one offers the screens and "Choose a window…"; step two offers the windows a page at a time under a one-line
-  // prompt, so no list of buttons outgrows the dialog. Every answer is checked against the guest again, and cancelling
-  // either step shares nothing.
-  const pickSource = async (current: () => boolean): Promise<Electron.Video | undefined> => {
+  // One picker window shows every offered screen and window with its thumbnail (messages-share-picker.ts); the list was
+  // filtered by the shell (messages-sources.ts). The guest is checked again after the list and after the answer, the
+  // answer must be one of the offered ids, and anything else — cancel, close, timeout — shares nothing.
+  const pickSource = async (current: () => boolean): Promise<MessagesShareSource | undefined> => {
     const sources = await host.sources()
-    if (!current()) return undefined
-    const screens = sources.filter(source => source.id.startsWith('screen:')).slice(0, PICKER_SCREENS)
-    const windows = sources.filter(source => !source.id.startsWith('screen:')).slice(0, PICKER_WINDOWS)
-    const messages = host.locale().messages
-    const choose = async (message: string, labels: readonly string[]): Promise<number | undefined> => {
-      const index = await host.ask({ title: messages.messagesTitle, message, detail: '',
-        buttons: [...labels, messages.messagesCancel], cancelId: labels.length })
-      return current() && index !== undefined && Number.isInteger(index) && index >= 0 && index < labels.length ? index : undefined
-    }
-    if (screens.length > 0) {
-      const names = screens.map((_screen, index) => screens.length === 1 ? messages.messagesShareScreen
-        : formatDesktopMessage(messages.messagesShareScreenNumbered, { number: String(index + 1) }))
-      const index = await choose(formatDesktopMessage(messages.messagesShareMessage, { site }),
-        windows.length === 0 ? names : [...names, messages.messagesShareWindows])
-      if (index === undefined) return undefined
-      if (index < screens.length) return screens[index]
-    }
-    const pages = Math.ceil(windows.length / PICKER_PAGE)
-    // "More windows…" turns the pages; after the last one it returns to the first.
-    for (let page = 0; page < pages; page = (page + 1) % pages) {
-      const shown = windows.slice(page * PICKER_PAGE, (page + 1) * PICKER_PAGE)
-      const message = pages === 1 ? messages.messagesShareWindowMessage
-        : formatDesktopMessage(messages.messagesShareWindowPage, { page: String(page + 1), pages: String(pages) })
-      const labels = shown.map(windowLabel)
-      const index = await choose(message, pages === 1 ? labels : [...labels, messages.messagesShareMoreWindows])
-      if (index === undefined) return undefined
-      if (index < shown.length) return shown[index]
-    }
-    return undefined
+    if (!current() || sources.length === 0) return undefined
+    const id = await host.pickShareSource({ site, sources, current })
+    return id === undefined || !current() ? undefined : sources.find(source => source.id === id)
   }
   const deviceGrants = new WeakMap<WebContents, Map<string, Promise<boolean>>>()
   // Device questions come one at a time and never over another shell dialog: a question shown while another is open

@@ -4,6 +4,8 @@ import { describe, expect, it, vi } from 'vitest'
 import { resolveDesktopLocale } from '../src/locale.ts'
 import { parseMessagesDeployment } from '../src/messages-deployment.ts'
 import type { MessagesDialogOptions } from '../src/messages-consent.ts'
+import type { SharePickerRequest } from '../src/messages-share-picker.ts'
+import type { MessagesShareSource } from '../src/messages-sources.ts'
 import {
   clearMessagesPartition,
   configureMessagesSession,
@@ -29,6 +31,11 @@ const CHAT = 'https://chat.example.org'
 const CALL = `${CHAT}/widgets/element-call/#?userId=@example_8451:example.org&roomId=!r:example.org`
 const MATRIX = 'https://matrix.example.org'
 const TOKEN = 'Bearer syt_example_token'
+/** What the shell offers by default: one screen and one window, already filtered (messages-sources.ts). */
+const SOURCES: readonly MessagesShareSource[] = [
+  { id: 'screen:0:0', name: 'Entire screen', kind: 'screen', thumbnail: 'data:image/png;base64,AA==' },
+  { id: 'window:7:0', name: 'Editor window', kind: 'window', thumbnail: 'data:image/png;base64,AQ==' },
+]
 
 type SendDetails = Electron.OnBeforeSendHeadersListenerDetails
 type PermissionRequest = NonNullable<Parameters<Session['setPermissionRequestHandler']>[0]>
@@ -109,7 +116,9 @@ function fixture(options: FixtureOptions = {}) {
     ask: vi.fn(options.ask ?? (async (_options: MessagesDialogOptions) => answers.length > 0 ? answers.shift() : 1)),
     dialogOpen: vi.fn(options.dialogOpen ?? (() => false)),
     locale: () => resolveDesktopLocale('en'),
-    sources: vi.fn(async () => [{ id: 'screen:0:0', name: 'Entire screen' }, { id: 'window:7:0', name: 'Editor\nwindow' }]),
+    sources: vi.fn(async (): Promise<readonly MessagesShareSource[]> => SOURCES),
+    // The picker window: picks the first offered source unless a test says otherwise.
+    pickShareSource: vi.fn(async (request: SharePickerRequest): Promise<string | undefined> => request.sources[0]?.id),
     systemAccess: vi.fn(async () => true),
     contentsOf: (frame: WebFrameMain) => frames.get(frame),
     contentsById: vi.fn((): WebContents | undefined => undefined),
@@ -823,83 +832,79 @@ describe('screen sharing', () => {
 
   const pick = (f: ReturnType<typeof fixture>, request: DisplayRequest) =>
     new Promise<unknown>((resolve) => { f.display(request, resolve) })
-  const asked = (f: ReturnType<typeof fixture>) => f.host.ask.mock.calls.map(([options]) => ({ message: options.message,
-    buttons: options.buttons, cancelId: options.cancelId }))
-
   it('grants a display capture that continues into the picker inside the grant', async () => {
-    const f = fixture({ answers: [1, 0] })
+    const f = fixture()
+    f.host.pickShareSource.mockResolvedValueOnce('window:7:0')
     const { guest, frame, crash } = f.add(1)
     const picked = Promise.withResolvers<Parameters<Parameters<typeof f.display>[1]>[0]>()
     const respond = vi.fn((granted: boolean) => { if (granted) f.display(screen(frame), picked.resolve) })
     f.partition.setPermissionRequestHandler.mock.calls[0]![0]!(guest, 'media', respond, { isMainFrame: true, requestingUrl: `${CHAT}/`, mediaTypes: [] })
     expect(respond).toHaveBeenCalledExactlyOnceWith(true)
     expect(crash).not.toHaveBeenCalled()
-    await expect(picked.promise).resolves.toEqual({ video: { id: 'window:7:0', name: 'Editor\nwindow' } })
-    expect(asked(f)).toEqual([
-      { message: 'Choose a screen or window to share with chat.example.org', buttons: ['Entire screen', 'Choose a window…', 'Cancel'], cancelId: 2 },
-      { message: 'Choose a window to share', buttons: ['Editor window', 'Cancel'], cancelId: 1 },
-    ])
+    await expect(picked.promise).resolves.toEqual({ video: { id: 'window:7:0', name: 'Editor window' } })
+    // One picker with every offered source and the chat site; no shell dialog.
+    expect(f.host.pickShareSource).toHaveBeenCalledOnce()
+    expect(f.host.pickShareSource.mock.calls[0]![0]).toMatchObject({ site: 'chat.example.org', sources: SOURCES })
+    expect(f.host.ask).not.toHaveBeenCalled()
   })
 
-  it('shares a screen chosen in the first step', async () => {
-    const f = fixture({ answers: [0] })
+  it('shares the screen chosen in the picker', async () => {
+    const f = fixture()
     const { frame } = f.add(1)
     await expect(pick(f, screen(frame))).resolves.toEqual({ video: { id: 'screen:0:0', name: 'Entire screen' } })
-    expect(f.host.ask).toHaveBeenCalledOnce()
+    expect(f.host.sources).toHaveBeenCalledOnce()
   })
 
-  it('numbers several screens and pages through many windows under a one-line prompt', async () => {
-    // Step one: "Choose a window…"; page 1 → 2 → 3 → back to 1 through "More windows…"; then the fourth window.
-    const f = fixture({ answers: [2, 6, 6, 2, 3] })
-    const { frame } = f.add(1)
-    const windows = Array.from({ length: 14 }, (_value, index) => ({ id: `window:${String(index + 1)}:0`, name: `Window ${String(index + 1)}` }))
-    windows[0] = { id: 'window:1:0', name: '一个非常非常长的中文窗口标题，用来检查按钮上的文字会不会被截断成一行' }
-    windows[1] = { id: 'window:2:0', name: `${'Quarterly planning spreadsheet '.repeat(3)}- Excel` }
-    f.host.sources.mockResolvedValueOnce([{ id: 'screen:0:0', name: 'Screen 1' }, { id: 'screen:1:0', name: 'Screen 2' }, ...windows])
-    await expect(pick(f, screen(frame))).resolves.toEqual({ video: windows[3] })
-    const steps = asked(f)
-    expect(steps[0]).toEqual({ message: 'Choose a screen or window to share with chat.example.org',
-      buttons: ['Entire screen 1', 'Entire screen 2', 'Choose a window…', 'Cancel'], cancelId: 3 })
-    expect(steps.slice(1).map(step => step.message)).toEqual(['Choose a window to share (1/3)', 'Choose a window to share (2/3)',
-      'Choose a window to share (3/3)', 'Choose a window to share (1/3)'])
-    expect(steps[1]!.buttons).toEqual(['一个非常非常长的中文窗口标题，用来检查按…', 'Quarterly planning spreadsheet Quarterly…',
-      'Window 3', 'Window 4', 'Window 5', 'Window 6', 'More windows…', 'Cancel'])
-    expect(steps[3]).toEqual({ message: 'Choose a window to share (3/3)', buttons: ['Window 13', 'Window 14', 'More windows…', 'Cancel'], cancelId: 3 })
+  it('shares nothing when the picker is cancelled, closed or timed out, or answers with an id it was not offered', async () => {
+    for (const answer of [undefined, 'window:99:0', 'screen:9:0']) {
+      const f = fixture()
+      f.host.pickShareSource.mockResolvedValueOnce(answer)
+      await expect(pick(f, screen(f.add(1).frame))).resolves.toEqual({})
+    }
   })
 
-  it('shares nothing when either step is cancelled', async () => {
-    const first = fixture({ answers: [2] })
-    await expect(pick(first, screen(first.add(1).frame))).resolves.toEqual({})
-    const second = fixture({ answers: [1, 1] })
-    await expect(pick(second, screen(second.add(1).frame))).resolves.toEqual({})
-    expect(second.host.ask).toHaveBeenCalledTimes(2)
-  })
-
-  it('asks the guest again after the source list and after every step', async () => {
-    const gone = fixture({ answers: [0] })
-    const sources = Promise.withResolvers<Electron.Video[]>()
+  it('asks the guest again after the source list and after the picker, and hands the picker that check', async () => {
+    const gone = fixture()
+    const sources = Promise.withResolvers<readonly MessagesShareSource[]>()
     gone.host.sources.mockReturnValueOnce(sources.promise)
     const leaving = pick(gone, screen(gone.add(1).frame))
     gone.approved.delete(1)
-    sources.resolve([{ id: 'screen:0:0', name: 'Entire screen' }])
+    sources.resolve(SOURCES)
     await expect(leaving).resolves.toEqual({})
-    expect(gone.host.ask).not.toHaveBeenCalled()
+    expect(gone.host.pickShareSource).not.toHaveBeenCalled()
     const released = fixture()
     const { frame } = released.add(1)
-    released.host.ask.mockResolvedValueOnce(1).mockImplementationOnce(async () => { released.approved.delete(1); return 0 })
+    released.host.pickShareSource.mockImplementationOnce(async (request) => {
+      expect(request.current()).toBe(true)
+      released.approved.delete(1)
+      // The picker sees the guest leave (it closes itself, messages-share-picker.ts); an answer counts for nothing.
+      expect(request.current()).toBe(false)
+      return 'screen:0:0'
+    })
     await expect(pick(released, screen(frame))).resolves.toEqual({})
   })
 
-  it('goes straight to the windows without screens and offers no window step without windows', async () => {
-    const windowsOnly = fixture({ answers: [0] })
-    windowsOnly.host.sources.mockResolvedValueOnce([{ id: 'window:7:0', name: 'Editor' }])
-    await expect(pick(windowsOnly, screen(windowsOnly.add(1).frame))).resolves.toEqual({ video: { id: 'window:7:0', name: 'Editor' } })
-    expect(asked(windowsOnly)).toEqual([{ message: 'Choose a window to share', buttons: ['Editor', 'Cancel'], cancelId: 1 }])
-    const screensOnly = fixture({ answers: [1] })
-    screensOnly.host.sources.mockResolvedValueOnce([{ id: 'screen:0:0', name: 'Entire screen' }])
-    await expect(pick(screensOnly, screen(screensOnly.add(1).frame))).resolves.toEqual({})
-    expect(asked(screensOnly)).toEqual([{ message: 'Choose a screen or window to share with chat.example.org',
-      buttons: ['Entire screen', 'Cancel'], cancelId: 1 }])
+  it('offers no picker without sources', async () => {
+    const f = fixture()
+    f.host.sources.mockResolvedValueOnce([])
+    await expect(pick(f, screen(f.add(1).frame))).resolves.toEqual({})
+    expect(f.host.pickShareSource).not.toHaveBeenCalled()
+  })
+
+  it('shares nothing and reports it when listing the sources or the picker fails', async () => {
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {})
+    try {
+      const listing = fixture()
+      listing.host.sources.mockRejectedValueOnce(new Error('capturer failed'))
+      await expect(pick(listing, screen(listing.add(1).frame))).resolves.toEqual({})
+      const picker = fixture()
+      picker.host.pickShareSource.mockRejectedValueOnce(new Error('window failed'))
+      await expect(pick(picker, screen(picker.add(1).frame))).resolves.toEqual({})
+      expect(error).toHaveBeenCalledTimes(2)
+      expect(error.mock.calls.every(([message]) => message === 'desktop messages: screen picker failed')).toBe(true)
+      // The guard is released: the next request gets a picker again.
+      await expect(pick(picker, screen(picker.add(2).frame))).resolves.toEqual({ video: { id: 'screen:0:0', name: 'Entire screen' } })
+    } finally { error.mockRestore() }
   })
 
   it.each(['media', 'display-capture'] as const)('ends and closes, within the handler, a guest whose %s grant bypassed the picker', (name) => {
@@ -938,12 +943,24 @@ describe('screen sharing', () => {
     await expect(denied({ ...screen(frame), videoRequested: false })).resolves.toEqual({})
     await expect(denied({ ...screen(frame), frame: null })).resolves.toEqual({})
     await expect(denied({ ...screen(frame), securityOrigin: 'https://account.example.org' })).resolves.toEqual({})
-    const sources = Promise.withResolvers<Electron.Video[]>()
+    expect(f.host.sources).not.toHaveBeenCalled()
+    const sources = Promise.withResolvers<readonly MessagesShareSource[]>()
     f.host.sources.mockReturnValueOnce(sources.promise)
     const first = denied(screen(frame))
     await expect(denied(screen(frame))).resolves.toEqual({})
     sources.resolve([])
     await expect(first).resolves.toEqual({})
+    // Also while the picker window is open, which answers later: a second request is refused, the picker shown once.
+    const answer = Promise.withResolvers<string | undefined>()
+    f.host.pickShareSource.mockReturnValueOnce(answer.promise)
+    const open = denied(screen(frame))
+    await vi.waitFor(() => { expect(f.host.pickShareSource).toHaveBeenCalledOnce() })
+    await expect(denied(screen(frame))).resolves.toEqual({})
+    // And the screen-capture permission is refused while it is open.
+    await expect(f.permission(f.add(2).guest, 'display-capture', { isMainFrame: true, requestingUrl: `${CHAT}/` })).resolves.toBe(false)
+    answer.resolve(undefined)
+    await expect(open).resolves.toEqual({})
+    expect(f.host.pickShareSource).toHaveBeenCalledOnce()
   })
 })
 

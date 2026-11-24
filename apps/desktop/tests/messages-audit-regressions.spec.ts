@@ -152,7 +152,7 @@ function session(embeds: readonly string[], cookies: readonly Electron.Cookie[] 
   configureMessagesSession(partition, '8451', { approved: () => true, mismatch: vi.fn(), ...guests }, {
     deployment: settings, platform: 'win32',
     whoami: vi.fn(async () => ({ kind: 'user' as const, userId: '@example_8451:example.org' })),
-    ask: vi.fn(async () => 1), dialogOpen: () => false, locale: () => resolveDesktopLocale('en'), sources: vi.fn(async () => []),
+    ask: vi.fn(async () => 1), dialogOpen: () => false, locale: () => resolveDesktopLocale('en'), sources: vi.fn(async () => []), pickShareSource: vi.fn(async () => undefined),
     systemAccess: vi.fn(async () => true), contentsOf: () => guest, contentsById: () => guest,
     embeds: () => new Set(embeds), guestPreload: 'preload.cjs',
   })
@@ -597,7 +597,7 @@ describe('#41 review: unanswered device questions', () => {
     const ask = vi.fn(async () => queue.length > 0 ? queue.shift() : 1)
     configureMessagesSession(partition, '8451', { approved: () => true, mismatch: vi.fn(), download: () => false, downloadDismissed: vi.fn() }, {
       deployment: calls, platform: 'win32', whoami: vi.fn(async () => ({ kind: 'unavailable' as const })), ask, dialogOpen: () => false,
-      locale: () => resolveDesktopLocale('en'), sources: vi.fn(async () => []), systemAccess: vi.fn(async () => true),
+      locale: () => resolveDesktopLocale('en'), sources: vi.fn(async () => []), pickShareSource: vi.fn(async () => undefined), systemAccess: vi.fn(async () => true),
       contentsOf: () => guest, contentsById: () => guest, embeds: () => new Set(), guestPreload: 'p.cjs',
     })
     main.frames.push(call as unknown as WebFrameMain)
@@ -649,7 +649,7 @@ describe('#42 review: device questions of one guest', () => {
     const answer = (value: number): void => { const current = open; open = undefined; current?.resolve(value) }
     configureMessagesSession(partition, '8451', { approved: () => true, mismatch: vi.fn(), download: () => false, downloadDismissed: vi.fn() }, {
       deployment: calls, platform: 'win32', whoami: vi.fn(async () => ({ kind: 'unavailable' as const })), ask, dialogOpen: () => open !== undefined,
-      locale: () => resolveDesktopLocale('en'), sources: vi.fn(async () => []), systemAccess: vi.fn(async () => true),
+      locale: () => resolveDesktopLocale('en'), sources: vi.fn(async () => []), pickShareSource: vi.fn(async () => undefined), systemAccess: vi.fn(async () => true),
       contentsOf: () => guest, contentsById: () => guest, embeds: () => new Set(), guestPreload: 'p.cjs',
     })
     main.frames.push(call as unknown as WebFrameMain)

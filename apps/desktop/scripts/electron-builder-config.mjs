@@ -164,6 +164,7 @@ export function createElectronBuilderConfig(
       'lib/preload-mandatory.cjs',
       'lib/preload-messages-guest.cjs',
       'lib/preload-platform-account.cjs',
+      'lib/preload-share-picker.cjs',
       'lib/preload-update-dialog.cjs',
       'lib/preload-welcome.cjs',
       'renderer/**/*',
