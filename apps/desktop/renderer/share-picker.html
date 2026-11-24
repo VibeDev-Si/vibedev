@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; connect-src 'none'; img-src data:">
+    <title></title>
+    <link rel="stylesheet" href="design-platform.css">
+    <link rel="stylesheet" href="share-picker.css">
+  </head>
+  <body class="share-picker">
+    <script src="shell-theme.js"></script>
+    <main id="picker" aria-labelledby="heading" hidden>
+      <h1 id="heading"></h1>
+      <div id="sources">
+        <section id="screens-section" hidden>
+          <h2 id="screens-label"></h2>
+          <div id="screens" class="grid" role="listbox" aria-labelledby="screens-label"></div>
+        </section>
+        <section id="windows-section" hidden>
+          <h2 id="windows-label"></h2>
+          <div id="windows" class="grid" role="listbox" aria-labelledby="windows-label"></div>
+        </section>
+      </div>
+      <footer>
+        <button id="cancel" class="secondary" type="button"></button>
+        <button id="share" class="primary" type="button" disabled></button>
+      </footer>
+    </main>
+    <script src="share-picker.js"></script>
+  </body>
+</html>

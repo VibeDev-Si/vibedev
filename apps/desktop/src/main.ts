@@ -86,6 +86,8 @@ import { MessagesEmbedList } from './messages-embeds.ts'
 import { MessagesTranslationPanel } from './messages-translate.ts'
 import { WindowAttention } from './window-attention.ts'
 import { clearMessagesPartition, configureMessagesSession, messagesWhoami } from './messages-session.ts'
+import { DesktopSharePicker } from './messages-share-picker.ts'
+import { SHARE_THUMBNAIL_SIZE, selectShareSources } from './messages-sources.ts'
 
 // VibeDev fork: the Harness home defaults to ~/.vibedev-app, so this app never
 // shares credentials, sessions, or the profile lock with an installed DeepSeek
@@ -613,6 +615,12 @@ async function main(): Promise<void> {
         return controller.signal.aborted || window.isDestroyed() || updateDialog.isOpen ? undefined : response
       } finally { ordinaryDialogs.delete(controller) }
     }
+    // The screen-share picker, modal to the application window (messages-share-picker.ts).
+    const sharePicker = new DesktopSharePicker({
+      preload: fileURLToPath(new URL('./preload-share-picker.cjs', import.meta.url)),
+      locale: () => locale,
+      parent: () => isMandatory() ? undefined : mainWindow,
+    })
     // Translations of chat selections, shown in the shell's own dialog; the selection never reaches the application
     // document (messages-translate.ts). Like other ordinary dialogs, a mandatory update closes it.
     const translationPanel = new MessagesTranslationPanel({
@@ -661,10 +669,27 @@ async function main(): Promise<void> {
           ask,
           dialogOpen: () => updateDialog.isOpen,
           locale: () => locale,
+          // Thumbnails large enough to recognize a window's content (scaled to fit, keeping each source's aspect ratio);
+          // selectShareSources (messages-sources.ts) drops what must not be offered and limits the list, screens first.
           sources: async () => {
-            const sources = await desktopCapturer.getSources({ types: ['screen', 'window'], thumbnailSize: { width: 0, height: 0 } })
-            return [...sources.filter(source => source.id.startsWith('screen:')), ...sources.filter(source => !source.id.startsWith('screen:'))]
-              .map(({ id, name }) => ({ id, name }))
+            const sources = await desktopCapturer.getSources({ types: ['screen', 'window'], thumbnailSize: SHARE_THUMBNAIL_SIZE })
+            const ownWindows = new Set(BrowserWindow.getAllWindows().flatMap((window) => {
+              try { return window.isDestroyed() ? [] : [window.getMediaSourceId()] } catch (_error) { return [] }
+            }))
+            return selectShareSources([...sources.filter(source => source.id.startsWith('screen:')),
+              ...sources.filter(source => !source.id.startsWith('screen:'))], ownWindows)
+          },
+          pickShareSource: async (request) => {
+            // Like the ordinary dialogs, a mandatory update refuses a new picker and closes an open one.
+            if (isMandatory()) return undefined
+            const controller = new AbortController()
+            const close = (): void => { sharePicker.cancel() }
+            controller.signal.addEventListener('abort', close, { once: true })
+            ordinaryDialogs.add(controller)
+            try { return await sharePicker.pick(request) } finally {
+              ordinaryDialogs.delete(controller)
+              controller.signal.removeEventListener('abort', close)
+            }
           },
           systemAccess: media => systemPreferences.askForMediaAccess(media),
           contentsOf: frame => electronWebContents.fromFrame(frame),
