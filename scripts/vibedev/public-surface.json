@@ -85,6 +85,24 @@
       "fork": "4c82b8cd3c4c",
       "upstream": "03890ed99288"
     },
+    "packages/llm/llm-deepseek/src/listing.ts#ListedFacts": {
+      "kind": "compatible",
+      "reason": "The `inputModalities` element type is spelled with the new `DeepSeekModality` (`Extract<ModelModality, \u0027text\u0027 | \u0027image\u0027>`), which is exactly the upstream type (`\u0027text\u0027 | \u0027image\u0027`) now that `ModelModalityMap` also names audio and video. FORK-DELTA: native audio/video file delivery.",
+      "fork": "e96e3aa2ac3b",
+      "upstream": "9e10bd0f7ff7"
+    },
+    "packages/llm/llm-deepseek/src/types.ts#DeepSeekCatalogModel": {
+      "kind": "compatible",
+      "reason": "Optional `inputModalities` is typed `DeepSeekModality[]` (`\u0027text\u0027 | \u0027image\u0027`), the same set the upstream `ModelModality[]` meant; DeepSeek Messages never carries the new audio/video modalities. FORK-DELTA: native audio/video file delivery.",
+      "fork": "435b9cee2942",
+      "upstream": "493bd8e7e3ed"
+    },
+    "packages/llm/llm/src/types.ts#ModelModalityMap": {
+      "kind": "compatible",
+      "reason": "The merge-extensible modality map gains `audio` and `video`; code reading `ModelModality` may now see them, and a catalog type that assigned `ModelModality[]` to a text/image schema must narrow it (as llm-deepseek does). FORK-DELTA: native audio/video file delivery.",
+      "fork": "e2f47fe98c44",
+      "upstream": "0d7380df0936"
+    },
     "packages/sandbox/sandbox-windows-acl/src/ffi.ts#Win32Bindings": {
       "kind": "internal",
       "reason": "Native binding table reachable only through `./src/*`; gains three required members for the console step. FORK-DELTA: Windows sandbox runner console.",

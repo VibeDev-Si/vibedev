@@ -1,13 +1,14 @@
 /** Content-block structure helpers. @module @deepseek-ai/dsh-llm/content */
 
-import type { ContentBlock, ToolSchema, ToolUpdate, ToolHistory } from './types.ts'
+import type { ContentBlock, ModelModality, ToolSchema, ToolUpdate, ToolHistory } from './types.ts'
 import type { RequestMessage } from './types.ts'
 import type { Message } from './message.ts'
 import type { MessageId } from './types.ts'
 import type {
-  AttachmentStore, FileAttachmentRef, ImageAttachmentRef, ImageMediaType, RequestImageAttachment,
+  AttachmentStore, FileAttachmentRef, FileRequestTarget, ImageAttachmentRef, ImageMediaType, RequestImageAttachment,
 } from '@deepseek-ai/dsh-attachment'
 import { assertNever } from '@deepseek-ai/dsh-util-values'
+import { base64Length } from './request-images.ts'
 
 export { requiredImageOffload } from './request-images.ts'
 
@@ -145,8 +146,9 @@ export function contentHasFile(content: readonly ContentBlock[]): boolean {
 
 /**
  * Stable model-facing handle for one durable file reference: the address of
- * the verbatim stored copy and the instruction to read it on demand. This is
- * the only representation a provider ever receives for a file.
+ * the verbatim stored copy and the instruction to read it on demand. Every
+ * route receives this text for every file occurrence; a natively delivered
+ * audio/video occurrence adds its bytes after it (see {@link projectFilesForRoute}).
  * @param ref - durable verbatim file reference.
  * @param readonlyPath - execution-world path of the stored copy, when resolvable.
  * @returns deterministic handle text naming the file, its size, and its address.
@@ -178,9 +180,10 @@ function replaceFilesWithHandles(
 }
 
 /**
- * Project request file content into deterministic handle text for every model
- * route. Unlike images, no provider receives file blocks natively, so this
- * projection is unconditional in request assembly.
+ * Project request file content into deterministic handle text alone. Request
+ * assembly uses it for routes and calls that deliver no file natively
+ * (auxiliary calls, adapters without a file target); {@link projectFilesForRoute}
+ * handles the rest.
  * @param messages - complete request history.
  * @param resolvePath - resolve one reference's current execution-world read path.
  * @returns the original list without files, otherwise shallow message copies with handle text.
@@ -207,6 +210,164 @@ export function projectFilesToText(
   return messages.map((message) => {
     const content = replaceFilesWithHandles(message.content, resolvePath)
     return content === message.content ? message : { ...message, content }
+  })
+}
+
+/** Media kind a file may be delivered natively as. */
+export type FileMediaKind = 'audio' | 'video'
+
+/** Default raw-byte ceiling for one natively delivered file (14 MiB). */
+export const NATIVE_FILE_MAX_BYTES = 14 * 1024 * 1024
+
+/** Default ceiling on the base64 total of every natively delivered file in one request (20 MiB). */
+export const NATIVE_FILE_MAX_REQUEST_BASE64_BYTES = 20 * 1024 * 1024
+
+const VIDEO_EXTENSIONS: ReadonlySet<string> = new Set([
+  'mp4', 'm4v', 'mov', 'webm', 'mkv', 'avi', 'mpeg', 'mpg', '3gp', 'flv', 'wmv',
+])
+
+const AUDIO_EXTENSIONS: ReadonlySet<string> = new Set([
+  'mp3', 'wav', 'm4a', 'aac', 'flac', 'ogg', 'oga', 'opus', 'aiff', 'aif', 'amr', 'wma',
+])
+
+/**
+ * Classify one durable file as audio or video by its display name's extension.
+ * Synchronous and I/O-free so request projection stays deterministic: a
+ * {@link FileAttachmentRef} records no media type, and the bytes are not read
+ * here. The adapter's byte read sniffs the actual container afterwards
+ * (`readFileRequest`), so a misnamed file costs at most the wire media type,
+ * never the route decision.
+ * @param ref - durable verbatim file reference.
+ * @returns `'audio'` or `'video'`, or undefined for any other or missing extension.
+ */
+export function fileMediaKind(ref: FileAttachmentRef): FileMediaKind | undefined {
+  const extension = /\.([a-z0-9]+)$/iu.exec(ref.name)?.[1]?.toLowerCase()
+  if (extension === undefined) return undefined
+  if (VIDEO_EXTENSIONS.has(extension)) return 'video'
+  if (AUDIO_EXTENSIONS.has(extension)) return 'audio'
+  return undefined
+}
+
+/** One route's rules for delivering files natively; see {@link projectFilesForRoute}. */
+export interface FileRouteProjectionPolicy {
+  /** The exact model's declared input modalities; only `'audio'` and `'video'` admit files. */
+  readonly modalities: readonly ModelModality[]
+  /**
+   * The adapter's raw-byte target for one file, or undefined when the route
+   * cannot deliver that file natively. Must answer synchronously without I/O.
+   */
+  readonly target: (ref: FileAttachmentRef) => FileRequestTarget | undefined
+  /** Raw-byte ceiling for one file regardless of the target; defaults to {@link NATIVE_FILE_MAX_BYTES}. */
+  readonly maxFileBytes?: number
+  /** Ceiling on the request's native base64 total; defaults to {@link NATIVE_FILE_MAX_REQUEST_BASE64_BYTES}. */
+  readonly maxRequestBase64Bytes?: number
+}
+
+/** Index of the latest user message that carries a file, or -1. */
+function latestFileUserMessage(messages: readonly RequestMessage[]): number {
+  for (let index = messages.length - 1; index >= 0; index--) {
+    const message = messages[index] as RequestMessage
+    if (message.role === 'user' && contentHasFile(message.content)) return index
+  }
+  return -1
+}
+
+/**
+ * Decide which file occurrences one request delivers natively. Candidates are
+ * the audio/video occurrences of the latest file-carrying user message whose
+ * kind the model declares, whose target is defined, and whose recorded size
+ * fits both the target and the per-file ceiling. When their base64 total
+ * exceeds the request ceiling, the earliest candidates are dropped first until
+ * it fits. Repeated references count once per occurrence.
+ */
+function nativeFileOccurrences(
+  message: RequestMessage,
+  policy: FileRouteProjectionPolicy,
+): ReadonlySet<number> {
+  const maxFileBytes = policy.maxFileBytes ?? NATIVE_FILE_MAX_BYTES
+  const maxTotal = policy.maxRequestBase64Bytes ?? NATIVE_FILE_MAX_REQUEST_BASE64_BYTES
+  const candidates: { index: number; encoded: number }[] = []
+  for (const [index, block] of message.content.entries()) {
+    if (block.type !== 'file') continue
+    const kind = fileMediaKind(block.attachment)
+    if (kind === undefined || !policy.modalities.includes(kind)) continue
+    let target: FileRequestTarget | undefined
+    try {
+      target = policy.target(block.attachment)
+    } catch {
+      // A route that cannot answer for this file sends its handle text.
+      continue
+    }
+    if (target === undefined) continue
+    const bytes = block.attachment.bytes
+    if (!Number.isSafeInteger(bytes) || bytes < 0 || bytes > maxFileBytes || bytes > target.maxBytes) continue
+    candidates.push({ index, encoded: base64Length(bytes) })
+  }
+  let total = candidates.reduce((sum, candidate) => sum + candidate.encoded, 0)
+  let first = 0
+  while (total > maxTotal && first < candidates.length) {
+    total -= (candidates[first] as { encoded: number }).encoded
+    first++
+  }
+  return new Set(candidates.slice(first).map(candidate => candidate.index))
+}
+
+/**
+ * Project request file content for one exact route. Every occurrence becomes
+ * its deterministic handle text, exactly as {@link projectFilesToText} renders
+ * it. An occurrence the route delivers natively additionally keeps its
+ * original {@link FileBlock} right after that text, for the adapter to replace
+ * with the file's bytes; an adapter that cannot read them drops the block and
+ * the handle text still stands. Only audio/video occurrences in the latest
+ * user message carrying files qualify, so earlier media is never re-sent;
+ * see {@link FileRouteProjectionPolicy} for the remaining rules. Pure and
+ * deterministic: the same history and policy always give the same projection.
+ * @param messages - complete request history.
+ * @param resolvePath - resolve one reference's current execution-world read path.
+ * @param policy - the route's declared modalities, per-file target, and size ceilings.
+ * @returns the original list without files, otherwise shallow message copies.
+ */
+export function projectFilesForRoute(
+  messages: readonly Message[],
+  resolvePath: (ref: FileAttachmentRef) => string | undefined,
+  policy: FileRouteProjectionPolicy,
+): readonly Message[]
+/**
+ * Project file content in mixed durable and request-only inputs for one route.
+ * @param messages - complete request inputs.
+ * @param resolvePath - resolve a reference's execution-world read path.
+ * @param policy - the route's declared modalities, per-file target, and size ceilings.
+ * @returns original inputs without files, otherwise shallow copies.
+ */
+export function projectFilesForRoute(
+  messages: readonly RequestMessage[],
+  resolvePath: (ref: FileAttachmentRef) => string | undefined,
+  policy: FileRouteProjectionPolicy,
+): readonly RequestMessage[]
+export function projectFilesForRoute(
+  messages: readonly RequestMessage[],
+  resolvePath: (ref: FileAttachmentRef) => string | undefined,
+  policy: FileRouteProjectionPolicy,
+): readonly RequestMessage[] {
+  const latest = latestFileUserMessage(messages)
+  if (latest < 0) return projectFilesToText(messages, resolvePath)
+  const native = nativeFileOccurrences(messages[latest] as RequestMessage, policy)
+  if (native.size === 0) return projectFilesToText(messages, resolvePath)
+  return messages.map((message, index) => {
+    if (index !== latest) {
+      const content = replaceFilesWithHandles(message.content, resolvePath)
+      return content === message.content ? message : { ...message, content }
+    }
+    const content: ContentBlock[] = []
+    for (const [position, block] of message.content.entries()) {
+      if (block.type !== 'file') {
+        content.push(block)
+        continue
+      }
+      content.push({ type: 'text', text: fileHandleText(block.attachment, resolvePath(block.attachment)) })
+      if (native.has(position)) content.push(block)
+    }
+    return { ...message, content }
   })
 }
 

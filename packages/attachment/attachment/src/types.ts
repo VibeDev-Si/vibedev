@@ -150,6 +150,24 @@ export interface ImageRequestTarget {
   imageTargetBytes: number
 }
 
+/** Route-chosen limit for delivering one verbatim file to a model request natively. */
+export interface FileRequestTarget {
+  /** Hard raw-byte limit before base64 expansion; a larger file is refused before any byte is read. */
+  maxBytes: number
+}
+
+/** One verbatim file read whole for native delivery in a single model request. */
+export interface RequestFileAttachment {
+  /** Durable verbatim file reference the bytes were read from. */
+  attachment: FileAttachmentRef
+  /** Exact stored bytes; never transcoded or resized. */
+  data: Uint8Array
+  /** Media type sniffed from the leading bytes, falling back to the display name's extension, then `application/octet-stream`. */
+  mediaType: string
+  /** Exact byte length of `data`. */
+  bytes: number
+}
+
 /** Cached request version derived from one provider-independent normalized attachment. */
 export interface RequestImageAttachment {
   /** Cache and upload-index key over the attachment id, policy, and fixed encoder parameters. */

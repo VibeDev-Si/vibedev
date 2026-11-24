@@ -175,7 +175,29 @@ interface RequestImageAttachment {
 }
 ```
 
-`saveImage()` 准备并原子提交提供方无关的规范化附件，然后直接返回 `ImageAttachmentRef`。`saveImages()` 在发布批次前为每个成员各准备一次经过验证的附件，因此校验拒绝不会留下部分对象，发布也不会重复解码或选择质量。`admitPromptContent()` 在上传凭证解析后接收完整且有序的 Host prompt，把 base64 图片上传替换为持久引用，让持久文件引用和已存储的图片原样通过，并把每张图片计入单条消息的图片数量与总字节上限，已存储的图片按其上传的字节数计入。`admitEncodedImages()` 支持其他 wire 入口，把张数、聚合字节和有序批量准入交给 `saveImages()`。`admitEncodedFile()` 让编码协议适配器使用服务拥有的规范 base64 准入，`isAttachmentError()` 让这些适配器无需导入实现辅助函数即可识别稳定的附件错误。`readImage()` 把规范化对象与传入的完整引用比对，无需查询 Session 历史，随后返回该引用与字节。访问规则由调用 API 负责；Session Controller 使用存储范围的[图片访问规则](../../.agents/notes/implemented/architecture/2026-10-23-store-scoped-image-reads.zh.md)。`imageHostPath()` 只公开提供方所持对象的宿主位置，不判断当前工具执行环境能否读取它。`readImageRequest()` 按确切的路由目标尺寸和编码字节目标派生并缓存确定性请求版本。该版本包含编码字节和元数据，不包含执行环境路径。新条目在发布前完整解码，缓存命中只做有界元数据探测。调用方需要有序批次时，对单数方法使用 `Promise.all`。本地实现按需编码首选候选、合并相同请求身份的并发任务、允许每个等待方单独取消、没有等待方时停止共享任务，并通过实例级限流器限制全部变换，默认同时执行两项。该服务不规定保留策略：恢复和 fork 后的会话可能共享对象，因此基于引用的垃圾回收会延期实现，不与单个会话的删除绑定。
+```ts type-equiv
+/** Route-chosen limit for delivering one verbatim file to a model request natively. */
+interface FileRequestTarget {
+  /** Hard raw-byte limit before base64 expansion; a larger file is refused before any byte is read. */
+  maxBytes: number
+}
+```
+
+```ts type-equiv
+/** One verbatim file read whole for native delivery in a single model request. */
+interface RequestFileAttachment {
+  /** Durable verbatim file reference the bytes were read from. */
+  attachment: FileAttachmentRef
+  /** Exact stored bytes; never transcoded or resized. */
+  data: Uint8Array
+  /** Media type sniffed from the leading bytes, falling back to the display name's extension, then `application/octet-stream`. */
+  mediaType: string
+  /** Exact byte length of `data`. */
+  bytes: number
+}
+```
+
+`saveImage()` 准备并原子提交提供方无关的规范化附件，然后直接返回 `ImageAttachmentRef`。`saveImages()` 在发布批次前为每个成员各准备一次经过验证的附件，因此校验拒绝不会留下部分对象，发布也不会重复解码或选择质量。`admitPromptContent()` 在上传凭证解析后接收完整且有序的 Host prompt，把 base64 图片上传替换为持久引用，让持久文件引用和已存储的图片原样通过，并把每张图片计入单条消息的图片数量与总字节上限，已存储的图片按其上传的字节数计入。`admitEncodedImages()` 支持其他 wire 入口，把张数、聚合字节和有序批量准入交给 `saveImages()`。`admitEncodedFile()` 让编码协议适配器使用服务拥有的规范 base64 准入，`isAttachmentError()` 让这些适配器无需导入实现辅助函数即可识别稳定的附件错误。`readImage()` 把规范化对象与传入的完整引用比对，无需查询 Session 历史，随后返回该引用与字节。访问规则由调用 API 负责；Session Controller 使用存储范围的[图片访问规则](../../.agents/notes/implemented/architecture/2026-10-23-store-scoped-image-reads.zh.md)。`imageHostPath()` 只公开提供方所持对象的宿主位置，不判断当前工具执行环境能否读取它。`readImageRequest()` 按确切的路由目标尺寸和编码字节目标派生并缓存确定性请求版本。该版本包含编码字节和元数据，不包含执行环境路径。新条目在发布前完整解码，缓存命中只做有界元数据探测。调用方需要有序批次时，对单数方法使用 `Promise.all`。本地实现按需编码首选候选、合并相同请求身份的并发任务、允许每个等待方单独取消、没有等待方时停止共享任务，并通过实例级限流器限制全部变换，默认同时执行两项。该服务不规定保留策略：恢复和 fork 后的会话可能共享对象，因此基于引用的垃圾回收会延期实现，不与单个会话的删除绑定。`readFileRequest()` 在路由选定的 `FileRequestTarget` 下整体读取一个原样文件，用于原生投递给模型：它在打开流之前先把引用记录的大小与 `maxBytes` 比较，再经 `readFileStream()` 读取，返回确切字节以及 `sniffFileMediaType()` 识别出的媒体类型。基类已实现该方法，因此所有能流式读取原样文件的提供方无需改动即可提供它。
 
 <!-- BEGIN GENERATED cordis-surface (gen-cordis-catalog.ts) — do not edit between markers -->
 
@@ -297,6 +319,22 @@ async *readFileStream( ref: FileAttachmentRef, signal?: AbortSignal, ): AsyncIte
  * @throws an AttachmentError when the durable reference is invalid.
  */
 fileHostPath(ref: FileAttachmentRef): string | undefined
+
+/**
+ * Read one verbatim stored file whole for native delivery in a single model
+ * request. The reference's recorded size is checked against the route limit
+ * first, so an oversized file is refused before any byte is read. The bytes
+ * come from {@link readFileStream}, so every provider that streams verbatim
+ * files serves this without overriding it.
+ * @param ref - durable file reference from the session log.
+ * @param target - route-chosen raw-byte limit.
+ * @param signal - optional cancellation for the backend read.
+ * @returns the exact stored bytes and their sniffed media type.
+ * @throws AttachmentError `ATTACHMENT_PROJECTION_UNSUPPORTED` when the file exceeds `target.maxBytes`,
+ *   `ATTACHMENT_CORRUPT` when the read length differs from the reference, or the
+ *   {@link readFileStream} failure (`ATTACHMENT_FILES_UNSUPPORTED` on backends without verbatim reads).
+ */
+async readFileRequest( ref: FileAttachmentRef, target: FileRequestTarget, signal?: AbortSignal, ): Promise<RequestFileAttachment>
 
 /**
  * Generate or read one deterministic model-request version from the stored normalized image.

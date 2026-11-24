@@ -39,9 +39,11 @@ import type {
 } from '@earendil-works/pi-ai'
 import {
   attributionHeaders,
+  contentHasFile,
   contentHasImage,
   LlmAdapter,
   LlmError,
+  NATIVE_FILE_MAX_BYTES,
 } from '@deepseek-ai/dsh-llm'
 import type {
   GenerateOptions,
@@ -55,7 +57,7 @@ import type {
   StreamChunk,
   ToolSchema,
 } from '@deepseek-ai/dsh-llm'
-import type { AttachmentStore, ImageAttachmentRef } from '@deepseek-ai/dsh-attachment'
+import type { AttachmentStore, FileAttachmentRef, FileRequestTarget, ImageAttachmentRef } from '@deepseek-ai/dsh-attachment'
 import { brandString } from '@deepseek-ai/dsh-brand'
 import { idleWatchdog, timeoutOf } from '@deepseek-ai/dsh-timeout'
 import type { ResolvedPiAiProviderProfile } from './config.ts'
@@ -64,6 +66,8 @@ import { resolveImageRequestBudget } from './image-policy.ts'
 import { conversationUpdates, createModels, getSupportedThinkingLevels } from './models.ts'
 import { toStreamChunks } from './stream.ts'
 import { bindThinkingToPrefix } from './prefix-binding.ts'
+import { injectNativeFiles } from './native-files.ts'
+import type { NativeFilePart } from './native-files.ts'
 import type { PrefixDigests } from './prefix-binding.ts'
 import type { PiAiRequestHeaderContext } from './types.ts'
 
@@ -136,6 +140,11 @@ export interface PiAiAdapterOptions {
    * conversation report them again.
    */
   onThinkingOmitted?: (detail: { provider: string; model: string; count: number }) => void
+  /**
+   * Observe one file request assembly selected for native delivery that is
+   * sent as handle text alone because its bytes could not be read.
+   */
+  onNativeFileDegrade?: (detail: { provider: string; model: string; file: string; reason: string }) => void
 }
 
 /** The two auth injectables a pi-ai collection is built with. */
@@ -295,6 +304,18 @@ export class PiAiAdapter extends LlmAdapter {
   }
 
   /**
+   * Chat Completions routes carry audio/video files as OpenAI-compatible
+   * `file` parts; every other protocol keeps handle text. Whether a file is
+   * sent at all also needs the model to declare its modality, which request
+   * assembly checks against the resolved model metadata.
+   */
+  override fileRequestTarget(provider: string, model: string, _file: FileAttachmentRef): FileRequestTarget | undefined {
+    return this.modelOf(this.current(), provider, model).api === 'openai-completions'
+      ? { maxBytes: NATIVE_FILE_MAX_BYTES }
+      : undefined
+  }
+
+  /**
    * The snapshot for the current profiles. Resolution memoizes its result, so
    * an unchanged configuration is recognized by identity; a changed one gets a
    * brand-new collection, leaving any snapshot an operation already captured
@@ -447,13 +468,17 @@ export class PiAiAdapter extends LlmAdapter {
       if (containsImage && !model.input.includes('image')) {
         throw new LlmError(`pi-ai model "${model.id}" does not support image input`, 'UNSUPPORTED_CONTENT')
       }
-      const attachments = containsImage ? this.config.resolveAttachments?.() : undefined
+      // Request assembly keeps a file block only where this route delivers it natively, after its handle text.
+      const containsNativeFile = model.api === 'openai-completions'
+        && options.messages.some(message => message.role === 'user' && contentHasFile(message.content))
+      const attachments = containsImage || containsNativeFile ? this.config.resolveAttachments?.() : undefined
       if (containsImage && attachments === undefined) {
         throw new LlmError('pi-ai image input requires the durable attachment service', 'UNSUPPORTED_CONTENT')
       }
       const onReplayDegrade = (reason: string): void => {
         this.config.onReplayDegrade?.({ provider: options.provider, model: options.model, reason })
       }
+      const nativeFiles: NativeFilePart[] = []
       const prefixDigests: PrefixDigests = new Map()
       const converted = attachments === undefined
         ? toPiContext(request, undefined, onReplayDegrade, updates.systemPromptUpdate === 'in-history', prefixDigests)
@@ -464,6 +489,17 @@ export class PiAiAdapter extends LlmAdapter {
           maxRequestImages: profile.maxRequestImages,
           imageOffloadCountQuantum: profile.imageOffloadCountQuantum,
           requestImagePolicy: resolveImageRequestBudget(model, profile),
+          ...containsNativeFile
+            ? {
+              files: {
+                target: (ref: FileAttachmentRef) => this.fileRequestTarget(options.provider, options.model, ref),
+                onDegrade: (ref: FileAttachmentRef, reason: string) => {
+                  this.config.onNativeFileDegrade?.({ provider: options.provider, model: options.model, file: ref.name, reason })
+                },
+                delivered: nativeFiles,
+              },
+            }
+            : {},
         }, onReplayDegrade, updates.systemPromptUpdate === 'in-history', prefixDigests)
       const manualThinking = model.reasoning && reasoning !== undefined && reasoning !== 'off'
         && (model as Model<'anthropic-messages'>).compat?.forceAdaptiveThinking !== true
@@ -477,6 +513,7 @@ export class PiAiAdapter extends LlmAdapter {
         ...options.sessionId === undefined ? {} : { sessionId: String(options.sessionId) },
         signal: watchdog.signal,
         headers: requestHeaders(profile.headers, options, model.baseUrl, this.config.prepareHeaders),
+        ...nativeFiles.length === 0 ? {} : { onPayload: (payload: unknown) => injectNativeFiles(payload, nativeFiles) },
       })
       const iterator = toStreamChunks(events, model.contextWindow, options.signal, model.id, digest)[Symbol.asyncIterator]()
       let exhausted = false

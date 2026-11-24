@@ -189,7 +189,8 @@ artifactBaseline(id: string): ClientArtifactBaseline | undefined
 /**
  * Publish one completed bundle generation (the HMR watch's registration
  * hook; an entry restart publishes through reconciliation instead).
- * Unchanged mtime, ctime and size preserve the graph without reading the bundle.
+ * Unchanged mtime, ctime and size preserve the graph without reading the bundle; so does a change of ctime alone over
+ * unchanged bytes (VibeDev fork).
  * @param id - entry id (package name).
  * @returns the current artifact rev, or undefined for an unknown id.
  */
