@@ -2,7 +2,8 @@
  * Shared program transport. Programs call their admitted tools through nested
  * executions scheduled under the native concurrency contract; each sub-dispatch
  * is logged for reconstruction, while only the outer curated result enters model
- * history.
+ * history, followed by deferred context for nested result images the program
+ * value does not carry and for nested audio/video files.
  * @module
  */
 
@@ -11,7 +12,7 @@ import type { PtcDispatchLog } from './runtime-types.ts'
 import { symbols, type Context } from '@deepseek-ai/cordis'
 import { brandString } from '@deepseek-ai/dsh-brand'
 import { extractTextContent } from '@deepseek-ai/dsh-llm/message'
-import { createUserMessage, HarnessError, resolveImageAttachmentAccess } from '@deepseek-ai/dsh-llm'
+import { createUserMessage, fileMediaKind, HarnessError, resolveImageAttachmentAccess } from '@deepseek-ai/dsh-llm'
 
 import type { ContentBlock, ToolCallId, ToolSchema } from '@deepseek-ai/dsh-llm'
 import { PtcImage, PtcInspectableValue } from '@deepseek-ai/dsh-ptc-runtime'
@@ -158,6 +159,16 @@ function jsonNormalizeArgs(value: unknown): { dispatched: unknown; logged: unkno
 /** Whether a rejection is the caller's cancellation rather than a failure of its own. */
 function isCancellation(error: unknown, signal: AbortSignal): boolean {
   return signal.aborted && (error === signal.reason || (error instanceof Error && error.name === 'AbortError'))
+}
+
+/**
+ * Whether a nested result block is an audio/video file. A program receives no
+ * value form for it, so the transport defers it to the model the way it defers
+ * an unsubstituted image; request assembly then shows it natively, or as its
+ * handle text alone, by the route's rules.
+ */
+function isMediaFileBlock(block: ContentBlock): boolean {
+  return block.type === 'file' && fileMediaKind(block.attachment) !== undefined
 }
 
 /** Canonical value returned by the outer PTC mode transport. */
@@ -580,9 +591,12 @@ export function createRunCodeTransport(
                     logger.warn(`tools: ${name} result images stay in model context: ${toolErrorMessage(error)}`)
                   }
                 }
-                if (!usesProgramImage && !result.isError && images.length > 0 && programValue === undefined) {
+                const imagesDeferred = !usesProgramImage && !result.isError && images.length > 0 && programValue === undefined
+                const mediaDeferred = !result.isError && result.content.some(isMediaFileBlock)
+                if (imagesDeferred || mediaDeferred) {
                   exec.deferContext(createUserMessage({
-                    content: result.content,
+                    // Images the program already received stay out of a copy deferred only for media.
+                    content: imagesDeferred ? result.content : result.content.filter(block => block.type !== 'image'),
                     source: { kind: 'ptc-mode' },
                   }))
                 }

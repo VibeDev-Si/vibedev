@@ -8,8 +8,8 @@ import type {
   StoredImageAttachment,
 } from '@deepseek-ai/dsh-attachment'
 import { brandString } from '@deepseek-ai/dsh-brand'
-import LlmRuntime, { createAssistantMessage, createUserMessage } from '@deepseek-ai/dsh-llm'
-import type { Message, PreparedAdapterCall } from '@deepseek-ai/dsh-llm'
+import LlmRuntime, { createAssistantMessage, createToolResultMessage, createUserMessage } from '@deepseek-ai/dsh-llm'
+import type { Message, PreparedAdapterCall, ToolCallId } from '@deepseek-ai/dsh-llm'
 import { PiAiAdapter } from '@deepseek-ai/dsh-llm-pi-ai'
 import { resolveProfiles } from '../src/config.ts'
 import { GEMINI_INLINE_MEDIA_TYPES, injectNativeFiles, nativeFileMarker } from '../src/native-files.ts'
@@ -194,6 +194,42 @@ describe('native file delivery on Chat Completions routes', () => {
     expect(userParts(server.requests[0])).toEqual([
       { type: 'text', text: 'what happens in this clip?' },
       VIDEO_HANDLE,
+    ])
+  })
+
+  it('sends a PTC program\'s media as a file part in its deferred user message after the run_code result', async () => {
+    const server = await mockServer([{ events: textEvents }])
+    const { ctx } = await harness(server.url)
+    const ask = createUserMessage({ content: [{ type: 'text', text: 'look at the clip again' }], source: { kind: 'user' } })
+    const callId = brandString<ToolCallId>('call_program')
+    const log = [
+      ask,
+      createAssistantMessage({
+        content: [{ type: 'tool-call', id: callId, name: 'run_code', arguments: '{"code":"await tools.read_media({file_path:\\"clip.mp4\\"})"}' }],
+        source: { provider: 'deepseek', model: 'deepseek-flash' },
+      }),
+      createToolResultMessage({ callId, content: [{ type: 'text', text: 'read the clip' }], isError: false }),
+      // What the PTC transport defers for a nested read_media result.
+      createUserMessage({
+        content: [{ type: 'text', text: 'Read video "clip.mp4"; it is shown below for the rest of this turn.' }, { type: 'file', attachment: VIDEO }],
+        source: { kind: 'ptc-mode' } as never,
+      }),
+    ]
+
+    const result = await assemble(ctx, { model: 'deepseek-flash', messages: log, turnStartMessageId: ask.id })
+
+    expect(result.finish).toEqual({ kind: 'stop' })
+    const messages = (server.requests[0] as ChatBody).messages
+    expect(messages.slice(-2)).toEqual([
+      { role: 'tool', tool_call_id: 'call_program', content: 'read the clip' },
+      {
+        role: 'user',
+        content: [
+          { type: 'text', text: 'Read video "clip.mp4"; it is shown below for the rest of this turn.' },
+          VIDEO_HANDLE,
+          { type: 'file', file: { file_data: MP4_DATA_URL } },
+        ],
+      },
     ])
   })
 

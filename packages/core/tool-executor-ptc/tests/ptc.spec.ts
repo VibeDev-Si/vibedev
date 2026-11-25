@@ -8,7 +8,7 @@ import { describe, expect, it, onTestFinished, vi } from 'vitest'
 import { provideWorkingDirectoryFixture } from '@deepseek-ai/dsh-agent-loop-testkit'
 import { Context } from '@deepseek-ai/cordis'
 import { brandString } from '@deepseek-ai/dsh-brand'
-import { createUserMessage, type ToolCallId  } from '@deepseek-ai/dsh-llm'
+import { createUserMessage, type ContentBlock, type ToolCallId } from '@deepseek-ai/dsh-llm'
 import type { ContextFormed } from '@deepseek-ai/dsh-llm'
 import type { AttachmentId } from '@deepseek-ai/dsh-attachment'
 import type { ToolSchema } from '@deepseek-ai/dsh-llm'
@@ -1846,6 +1846,89 @@ describe('the run_code dispatch bridge', () => {
     expect(depth).toBe(storage === 'deep' ? 5_000 : 0)
     expect(result.additionalContexts).toMatchObject([{ source: { kind: 'ptc-mode' }, content: [{ type: 'image', attachment: shown }] }])
     expect(warn).toHaveBeenCalledTimes(storage === 'missing' ? 0 : 1)
+  })
+
+  /** `read_media`'s value and rendering: the program gets the value, the model needs the file block. */
+  function registerMediaReader(ctx: Context, name: string, extra: ContentBlock[] = []) {
+    const clip = { attachmentId: brandString<AttachmentId>(`sha256:${'c'.repeat(64)}`), name, bytes: 1_024 }
+    const value = { path: `/workspace/${name}`, file: { attachmentId: clip.attachmentId, name, bytes: clip.bytes, mediaType: 'video/mp4', kind: 'video' } }
+    ctx.tools.register(defineTool({
+      name: 'read_media', description: 'Read one media file.', parameters: {},
+      output: {
+        schema: { type: 'json' },
+        render: () => [{ type: 'text', text: `Read video "${name}"` }, { type: 'file', attachment: clip }, ...extra],
+      },
+      execute: () => Promise.resolve(value),
+    }))
+    return { clip, value }
+  }
+
+  it('defers a nested audio/video result to the model as ptc-mode context, beside the program value', async () => {
+    const { ctx, runtime } = await setup({ mode: 'ptc' })
+    onTestFinished(() => ctx.fiber.dispose())
+    const { clip, value } = registerMediaReader(ctx, 'clip.mp4')
+    let received: unknown
+    runtime.behavior = async (request) => {
+      received = await request.bindings[0]!.functions.read_media!({})
+      return printed('watched')
+    }
+
+    const result = await runCode(ctx, 'program')
+
+    expect(result.isError).toBe(false)
+    expect(result.content).toEqual([{ type: 'text', text: 'watched' }])
+    expect(received).toEqual(value)
+    expect(result.additionalContexts).toHaveLength(1)
+    const [context] = result.additionalContexts ?? []
+    expect(context?.role).toBe('user')
+    expect(context?.source).toEqual({ kind: 'ptc-mode' })
+    expect(context?.content).toEqual([{ type: 'text', text: 'Read video "clip.mp4"' }, { type: 'file', attachment: clip }])
+  })
+
+  it('keeps non-media files in the program value only', async () => {
+    const { ctx, runtime } = await setup({ mode: 'ptc' })
+    onTestFinished(() => ctx.fiber.dispose())
+    registerMediaReader(ctx, 'report.pdf')
+    runtime.behavior = async (request) => {
+      await request.bindings[0]!.functions.read_media!({})
+      return printed('done')
+    }
+
+    expect((await runCode(ctx, 'program')).additionalContexts).toBeUndefined()
+  })
+
+  it('defers media without the images the program already received', async () => {
+    const { ctx, runtime } = await setup({ mode: 'ptc' })
+    onTestFinished(() => ctx.fiber.dispose())
+    ctx.provide('attachments', { imageHostPath: (image: { attachmentId: string }) => `/host/${image.attachmentId}.png` } as never)
+    ctx.provide('fs', { processPathFromHostPath: (path: string) => `/program${path}` } as never)
+    const poster = { attachmentId: brandString<AttachmentId>(`sha256:${'a'.repeat(64)}`), mediaType: 'image/png' as const, bytes: 1, width: 1, height: 1 }
+    ctx.tools.register(defineTool({
+      name: 'clip_with_poster', description: 'Return a clip and its poster frame.', parameters: {},
+      output: {
+        schema: { type: 'json' },
+        render: () => [
+          { type: 'text', text: 'clip and poster' },
+          { type: 'file', attachment: { attachmentId: brandString<AttachmentId>(`sha256:${'c'.repeat(64)}`), name: 'clip.webm', bytes: 9 } },
+          { type: 'image', attachment: poster },
+        ],
+      },
+      execute: () => Promise.resolve({ poster: [{ type: 'image', attachment: poster }] }),
+    }))
+    let received: unknown
+    runtime.behavior = async (request) => {
+      received = await request.bindings[0]!.functions.clip_with_poster!({})
+      return printed('done')
+    }
+
+    const result = await runCode(ctx, 'program')
+
+    expect((received as { poster: unknown[] }).poster[0]).toBeInstanceOf(PtcImage)
+    expect(result.additionalContexts).toMatchObject([{
+      source: { kind: 'ptc-mode' },
+      content: [{ type: 'text', text: 'clip and poster' }, { type: 'file', attachment: { name: 'clip.webm' } }],
+    }])
+    expect(result.additionalContexts?.[0]?.content).toHaveLength(2)
   })
 
   it.each([
