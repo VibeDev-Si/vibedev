@@ -326,6 +326,7 @@
 .diffBody,
 .readBody,
 .imageBody,
+.mediaBody,
 .searchBody,
 .webBody {
   margin: 4px 0 4px 4px;
@@ -362,6 +363,61 @@
   white-space: pre-wrap;
   overflow-wrap: anywhere;
   font: var(--dsw-font-xs-13);
+  color: var(--dsw-alias-label-tertiary);
+}
+
+/* The media card's file tile: the same shape as a user message's file card
+   (type glyph, name, then kind · media type · size), stacked when a result
+   returns several files. The read path follows in .imageMeta. */
+.mediaBody {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+}
+
+.mediaFile {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  width: 280px;
+  max-width: 100%;
+  min-height: 56px;
+  padding: 8px 12px;
+  border: 0.5px solid var(--dsw-alias-border-l2);
+  border-radius: var(--dsw-radius-lg);
+  box-sizing: border-box;
+}
+
+.mediaIcon {
+  flex: none;
+  width: 28px;
+  height: 28px;
+}
+
+.mediaContent {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.mediaName,
+.mediaFacts {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.mediaName {
+  font: var(--dsw-font-xs-13);
+  font-weight: 500;
+  color: var(--dsw-alias-label-primary);
+}
+
+.mediaFacts {
+  font-size: 12px;
+  line-height: 15px;
   color: var(--dsw-alias-label-tertiary);
 }
 

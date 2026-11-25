@@ -91,6 +91,12 @@
       "fork": "4c82b8cd3c4c",
       "upstream": "03890ed99288"
     },
+    "packages/client/ui-tool/src/client/tool/toolviews/read-family-row.tsx#ReadFamilyCard": {
+      "kind": "compatible",
+      "reason": "The read-family card props add the optional `media` card picked from `ToolRowProps`; existing `read` and `read_image` callers pass the same fields. FORK-DELTA: native audio/video file delivery (read_media card).",
+      "fork": "ae63dcbaaf22",
+      "upstream": "ae1e2c3a7c34"
+    },
     "packages/fs/tool-fs/src/index.ts#Config": {
       "kind": "compatible",
       "reason": "Optional `readMedia` switch with a default (`true`), the kind of configuration field the policy names as compatible. FORK-DELTA: native audio/video file delivery (read_media).",

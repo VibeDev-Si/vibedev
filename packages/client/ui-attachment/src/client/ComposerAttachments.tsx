@@ -12,6 +12,7 @@ import { FileCard } from '../FileCard.tsx'
 import { ImageLightbox } from '@deepseek-ai/dsh-client-ui-primitives'
 import { attachmentRailLabels, dropOverlayLabels, fileCardLabels, lightboxLabels } from './labels.ts'
 import { installDocumentDropEvents } from './drop-events.ts'
+import { mediaAttachmentNotice } from './media-notice.ts'
 import type { InjectFace } from '@deepseek-ai/dsh-client-ui-slots'
 import css from './ComposerAttachments.module.css'
 
@@ -50,6 +51,14 @@ export function ComposerAttachments({
     id: attachment.id,
     attachment,
   })), [attachments])
+
+  // Audio/video files the model will see only by name and path. Advisory: the
+  // notice never blocks sending, and it reads only the file's name and size.
+  const mediaNotices = useMemo(() => attachments.flatMap((attachment) => {
+    if (attachment.kind !== 'file') return []
+    const notice = mediaAttachmentNotice(attachment.file.name, attachment.file.size)
+    return notice === null ? [] : [{ id: attachment.id, name: attachment.file.name || t('file.label'), notice }]
+  }), [attachments, t])
 
   return (
     <>
@@ -155,6 +164,21 @@ export function ComposerAttachments({
             }}
           />
         </div>
+      )}
+      {mediaNotices.length > 0 && (
+        <ul className={css.mediaNotices} data-media-notices>
+          {mediaNotices.map(({ id, name, notice }) => (
+            <li key={id} className={css.mediaNotice} data-media-notice={notice}>
+              <IconWarningOutlineRegular size={14} className={css.mediaNoticeIcon} aria-hidden />
+              <span className={css.mediaNoticeText}>
+                {t('file.mediaNotice', {
+                  name,
+                  reason: t(notice === 'too-large' ? 'file.mediaTooLarge' : 'file.mediaUnsupported'),
+                })}
+              </span>
+            </li>
+          ))}
+        </ul>
       )}
       {preview !== null && (
         <ImageLightbox
