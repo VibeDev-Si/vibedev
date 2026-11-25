@@ -96,19 +96,27 @@ export interface ImageBlock {
 }
 
 /**
- * A durable verbatim file reference, valid in user content. The durable log
- * always keeps exactly this one structured reference; request assembly decides
- * per route what a provider receives. Every occurrence is projected to
- * deterministic handle text (name, byte size, and the read-only saved path).
- * An audio or video file (classified by its name's extension) in the latest
- * user message that carries files is additionally kept as this block, right
+ * A durable verbatim file reference, valid in user and tool-result content.
+ * The durable log always keeps exactly this one structured reference; request
+ * assembly decides per route what a provider receives. Every occurrence is
+ * projected to deterministic handle text (name, byte size, and the read-only
+ * saved path). An audio or video file (classified by its name's extension) in
+ * a user or tool message of the current turn — from the message named by
+ * `GenerateOptions.turnStartMessageId` to the end of the request, including
+ * input that arrived mid-turn — is additionally kept as this block, right
  * after its handle text, when the target model declares that modality
  * (`inputModalities` includes `'audio'`/`'video'`), its adapter returns a
  * `fileRequestTarget`, the file and the request's native-file total fit the
- * size limits, and the call is not an auxiliary one (`purpose` unset). The
- * adapter then reads the bytes through `ctx.attachments.readFileRequest()` and
- * delivers them natively; any failure leaves the handle text alone. Files in
- * earlier user messages are never re-sent natively.
+ * size limits (the earliest occurrences drop first), and the call is not an
+ * auxiliary one (`purpose` unset). The adapter then reads the bytes through
+ * `ctx.attachments.readFileRequest()` and delivers them natively; any failure
+ * leaves the handle text alone. On a route that accepts the file's kind, an
+ * occurrence that is not delivered says why in its handle text: it is too
+ * large (in any turn, taking precedence), later media used the request budget,
+ * or it arrived in an earlier turn and can be read again with a media-reading
+ * tool. Without the marker in the
+ * request, the turn starts at the latest user-sent, request-only, or
+ * file-carrying user message.
  */
 export interface FileBlock {
   type: 'file'
@@ -619,6 +627,17 @@ export interface GenerateOptions<Purpose extends string = LlmRequestPurpose> {
    * to separate cursors; adapters may map it to model-hidden transport metadata.
    */
   sessionId?: Branded<'SessionId'>
+  /**
+   * Identity of the current turn's first message, filled by dsh-agent-loop:
+   * the first `user/message` committed after the session's latest `turn/start`.
+   * Request assembly delivers audio/video natively only from this message to
+   * the end of `messages`. Other callers may omit it, and a marker missing from
+   * `messages` (for example, summarized by compaction) is ignored; the turn
+   * then starts at the latest user-sent, request-only, or file-carrying user
+   * message. It is request data, not call configuration: `callConfigEquals()`
+   * and prepared-call checks ignore it.
+   */
+  turnStartMessageId?: MessageId
   /**
    * Provider-neutral classification for an auxiliary model call. Adapters may
    * map the purpose to model-hidden transport metadata. Ordinary conversation

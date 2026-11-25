@@ -145,21 +145,40 @@ export function contentHasFile(content: readonly ContentBlock[]): boolean {
 }
 
 /**
+ * Why a route that accepts an audio/video file's kind did not deliver one
+ * occurrence natively; see {@link projectFilesForRoute}.
+ * - `'too-large'`: it exceeds the per-file ceiling or the route's `maxBytes`, in any turn; this takes precedence.
+ * - `'over-budget'`: it is in the current turn but later media used the request's base64 budget.
+ * - `'earlier-turn'`: it precedes the current turn and fits the size limits.
+ */
+export type FileHandleNote = 'earlier-turn' | 'too-large' | 'over-budget'
+
+/** Model-facing sentence for each {@link FileHandleNote}; each starts with a space. */
+const FILE_HANDLE_NOTES: Readonly<Record<FileHandleNote, string>> = {
+  'earlier-turn': ' Its audio/video content was shown only in the turn it arrived; to see or hear it again, call a media-reading tool such as read_media with this saved path, if one is available.',
+  'too-large': ' It exceeds the 14 MiB limit for audio/video shown to the model, so only this reference was sent.',
+  'over-budget': ' It was not shown to the model in this request because the 20 MiB per-request media budget was used by later media.',
+}
+
+/**
  * Stable model-facing handle for one durable file reference: the address of
  * the verbatim stored copy and the instruction to read it on demand. Every
  * route receives this text for every file occurrence; a natively delivered
  * audio/video occurrence adds its bytes after it (see {@link projectFilesForRoute}).
  * @param ref - durable verbatim file reference.
  * @param readonlyPath - execution-world path of the stored copy, when resolvable.
+ * @param note - why a route accepting this media kind did not deliver this occurrence
+ *   natively; its sentence goes right before the closing `]`. Omitted, the text is unchanged.
  * @returns deterministic handle text naming the file, its size, and its address.
  */
-export function fileHandleText(ref: FileAttachmentRef, readonlyPath: string | undefined): string {
+export function fileHandleText(ref: FileAttachmentRef, readonlyPath: string | undefined, note?: FileHandleNote): string {
   const digest = String(ref.attachmentId).slice('sha256:'.length, 'sha256:'.length + 8)
   const identity = `File ${quoted(ref.name)} (${ref.bytes} bytes, sha256:${digest})`
+  const suffix = note === undefined ? '' : FILE_HANDLE_NOTES[note]
   if (readonlyPath === undefined) {
-    return `[${identity} was uploaded, but the current execution environment cannot access a readable path. Report that limitation if its contents are needed; do not claim to have read it.]`
+    return `[${identity} was uploaded, but the current execution environment cannot access a readable path. Report that limitation if its contents are needed; do not claim to have read it.${suffix}]`
   }
-  return `[${identity}: verbatim read-only copy saved at ${quoted(readonlyPath)}. Read that path with your file tools when its contents are needed; copy it to a writable location before modifying it. When delegating file work, include this saved path in the delegation prompt; only subagents sharing this execution environment can read it.]`
+  return `[${identity}: verbatim read-only copy saved at ${quoted(readonlyPath)}. Read that path with your file tools when its contents are needed; copy it to a writable location before modifying it. When delegating file work, include this saved path in the delegation prompt; only subagents sharing this execution environment can read it.${suffix}]`
 }
 
 /** Replace every file occurrence with handle text. */
@@ -261,70 +280,139 @@ export interface FileRouteProjectionPolicy {
   readonly maxFileBytes?: number
   /** Ceiling on the request's native base64 total; defaults to {@link NATIVE_FILE_MAX_REQUEST_BASE64_BYTES}. */
   readonly maxRequestBase64Bytes?: number
-}
-
-/** Index of the latest user message that carries a file, or -1. */
-function latestFileUserMessage(messages: readonly RequestMessage[]): number {
-  for (let index = messages.length - 1; index >= 0; index--) {
-    const message = messages[index] as RequestMessage
-    if (message.role === 'user' && contentHasFile(message.content)) return index
-  }
-  return -1
+  /**
+   * Identity of the current turn's first message, from the request's
+   * `GenerateOptions.turnStartMessageId`. When absent, or absent from the
+   * request messages, the current turn starts at the fallback anchor described
+   * in {@link projectFilesForRoute}.
+   */
+  readonly turnStartMessageId?: MessageId
 }
 
 /**
- * Decide which file occurrences one request delivers natively. Candidates are
- * the audio/video occurrences of the latest file-carrying user message whose
- * kind the model declares, whose target is defined, and whose recorded size
- * fits both the target and the per-file ceiling. When their base64 total
- * exceeds the request ceiling, the earliest candidates are dropped first until
- * it fits. Repeated references count once per occurrence.
+ * Index of the first message of the current turn. The marker message, when it
+ * is present in the request, starts the turn. Otherwise the turn starts at the
+ * latest user-role message that a user sent (`source.kind === 'user'`), that
+ * is request-only input, or that carries a file; without one, at index 0.
  */
-function nativeFileOccurrences(
-  message: RequestMessage,
+function currentTurnStart(messages: readonly RequestMessage[], turnStartMessageId: MessageId | undefined): number {
+  if (turnStartMessageId !== undefined) {
+    const marked = messages.findIndex(message => message.id === turnStartMessageId)
+    if (marked >= 0) return marked
+  }
+  for (let index = messages.length - 1; index >= 0; index--) {
+    const message = messages[index] as RequestMessage
+    if (message.role !== 'user') continue
+    if (message.source === undefined || message.source.kind === 'user' || contentHasFile(message.content)) return index
+  }
+  return 0
+}
+
+/** One file occurrence's projection: its handle note, and whether its block follows the handle. */
+interface FileOccurrenceProjection {
+  readonly note?: FileHandleNote
+  readonly native: boolean
+}
+
+/** Position of one block within the request: message index, then block index. */
+function occurrenceKey(messageIndex: number, blockIndex: number): string {
+  return `${messageIndex}:${blockIndex}`
+}
+
+/** The route's target for one file, or undefined when it has none or cannot answer. */
+function routeTarget(policy: FileRouteProjectionPolicy, ref: FileAttachmentRef): FileRequestTarget | undefined {
+  try {
+    return policy.target(ref)
+  } catch {
+    // A route that cannot answer for this file sends its handle text.
+    return undefined
+  }
+}
+
+/**
+ * Decide every audio/video file occurrence the route accepts by kind, in the
+ * precedence too large, then over budget, then earlier turn. An occurrence
+ * whose recorded size exceeds the per-file ceiling or a defined target's
+ * `maxBytes` is `'too-large'` in any turn, because no reading tool could show
+ * it either. Any other occurrence before the current turn is `'earlier-turn'`.
+ * In the current turn, an occurrence in a user or tool message whose target
+ * is defined is a candidate; candidates, in request order, are dropped
+ * earliest first with `'over-budget'` until their base64 total fits the
+ * request ceiling, and repeated references count once per occurrence.
+ * Occurrences this map omits (unsupported kind; in the current turn, no
+ * target, a throwing target, or assistant content) receive plain handle text.
+ */
+function fileOccurrenceProjections(
+  messages: readonly RequestMessage[],
   policy: FileRouteProjectionPolicy,
-): ReadonlySet<number> {
+): ReadonlyMap<string, FileOccurrenceProjection> {
   const maxFileBytes = policy.maxFileBytes ?? NATIVE_FILE_MAX_BYTES
   const maxTotal = policy.maxRequestBase64Bytes ?? NATIVE_FILE_MAX_REQUEST_BASE64_BYTES
-  const candidates: { index: number; encoded: number }[] = []
-  for (const [index, block] of message.content.entries()) {
-    if (block.type !== 'file') continue
-    const kind = fileMediaKind(block.attachment)
-    if (kind === undefined || !policy.modalities.includes(kind)) continue
-    let target: FileRequestTarget | undefined
-    try {
-      target = policy.target(block.attachment)
-    } catch {
-      // A route that cannot answer for this file sends its handle text.
-      continue
+  const start = currentTurnStart(messages, policy.turnStartMessageId)
+  const decided = new Map<string, FileOccurrenceProjection>()
+  const candidates: { key: string; encoded: number }[] = []
+  for (const [messageIndex, message] of messages.entries()) {
+    for (const [blockIndex, block] of message.content.entries()) {
+      if (block.type !== 'file') continue
+      const kind = fileMediaKind(block.attachment)
+      if (kind === undefined || !policy.modalities.includes(kind)) continue
+      const key = occurrenceKey(messageIndex, blockIndex)
+      const current = messageIndex >= start
+      if (current && message.role !== 'user' && message.role !== 'tool') continue
+      const target = routeTarget(policy, block.attachment)
+      // The current turn gives a file the route cannot target no note: it was never deliverable.
+      if (current && target === undefined) continue
+      const bytes = block.attachment.bytes
+      const sized = Number.isSafeInteger(bytes) && bytes >= 0
+      if (sized && (bytes > maxFileBytes || (target !== undefined && bytes > target.maxBytes))) {
+        decided.set(key, { note: 'too-large', native: false })
+        continue
+      }
+      if (!current) {
+        decided.set(key, { note: 'earlier-turn', native: false })
+        continue
+      }
+      if (!sized) continue
+      candidates.push({ key, encoded: base64Length(bytes) })
     }
-    if (target === undefined) continue
-    const bytes = block.attachment.bytes
-    if (!Number.isSafeInteger(bytes) || bytes < 0 || bytes > maxFileBytes || bytes > target.maxBytes) continue
-    candidates.push({ index, encoded: base64Length(bytes) })
   }
   let total = candidates.reduce((sum, candidate) => sum + candidate.encoded, 0)
-  let first = 0
-  while (total > maxTotal && first < candidates.length) {
-    total -= (candidates[first] as { encoded: number }).encoded
-    first++
+  for (const candidate of candidates) {
+    if (total > maxTotal) {
+      total -= candidate.encoded
+      decided.set(candidate.key, { note: 'over-budget', native: false })
+    } else {
+      decided.set(candidate.key, { native: true })
+    }
   }
-  return new Set(candidates.slice(first).map(candidate => candidate.index))
+  return decided
 }
 
 /**
  * Project request file content for one exact route. Every occurrence becomes
- * its deterministic handle text, exactly as {@link projectFilesToText} renders
- * it. An occurrence the route delivers natively additionally keeps its
- * original {@link FileBlock} right after that text, for the adapter to replace
- * with the file's bytes; an adapter that cannot read them drops the block and
- * the handle text still stands. Only audio/video occurrences in the latest
- * user message carrying files qualify, so earlier media is never re-sent;
- * see {@link FileRouteProjectionPolicy} for the remaining rules. Pure and
- * deterministic: the same history and policy always give the same projection.
+ * its deterministic handle text, as {@link projectFilesToText} renders it. An
+ * occurrence the route delivers natively additionally keeps its original
+ * {@link FileBlock} right after that text, for the adapter to replace with the
+ * file's bytes; an adapter that cannot read them drops the block and the
+ * handle text still stands.
+ *
+ * Only audio/video occurrences whose kind the model declares are affected, and
+ * only those in the current turn are delivered natively: from the message
+ * whose id is `policy.turnStartMessageId` to the end of the request, or, when
+ * that id is absent or not in the request, from the latest user-role message
+ * that a user sent, that is request-only input, or that carries a file (from
+ * the first message when there is none). Within the turn, user and tool
+ * messages qualify alike, including input that arrived mid-turn. An accepted
+ * kind that is not delivered gets a {@link FileHandleNote} in its handle text,
+ * in this precedence: `'too-large'` over the per-file ceiling or the target's
+ * `maxBytes`, in any turn; `'over-budget'` when the request's base64 total
+ * would exceed its ceiling, dropping the earliest current-turn candidates
+ * first; and `'earlier-turn'` for any other occurrence before the current
+ * turn. See {@link FileRouteProjectionPolicy} for the remaining rules. Pure
+ * and deterministic: the same history and policy always give the same projection.
  * @param messages - complete request history.
  * @param resolvePath - resolve one reference's current execution-world read path.
- * @param policy - the route's declared modalities, per-file target, and size ceilings.
+ * @param policy - the route's declared modalities, per-file target, size ceilings, and turn marker.
  * @returns the original list without files, otherwise shallow message copies.
  */
 export function projectFilesForRoute(
@@ -349,23 +437,20 @@ export function projectFilesForRoute(
   resolvePath: (ref: FileAttachmentRef) => string | undefined,
   policy: FileRouteProjectionPolicy,
 ): readonly RequestMessage[] {
-  const latest = latestFileUserMessage(messages)
-  if (latest < 0) return projectFilesToText(messages, resolvePath)
-  const native = nativeFileOccurrences(messages[latest] as RequestMessage, policy)
-  if (native.size === 0) return projectFilesToText(messages, resolvePath)
-  return messages.map((message, index) => {
-    if (index !== latest) {
-      const content = replaceFilesWithHandles(message.content, resolvePath)
-      return content === message.content ? message : { ...message, content }
-    }
+  if (!messages.some(message => contentHasFile(message.content))) return messages
+  const decided = fileOccurrenceProjections(messages, policy)
+  if (decided.size === 0) return projectFilesToText(messages, resolvePath)
+  return messages.map((message, messageIndex) => {
+    if (!contentHasFile(message.content)) return message
     const content: ContentBlock[] = []
-    for (const [position, block] of message.content.entries()) {
+    for (const [blockIndex, block] of message.content.entries()) {
       if (block.type !== 'file') {
         content.push(block)
         continue
       }
-      content.push({ type: 'text', text: fileHandleText(block.attachment, resolvePath(block.attachment)) })
-      if (native.has(position)) content.push(block)
+      const projection = decided.get(occurrenceKey(messageIndex, blockIndex))
+      content.push({ type: 'text', text: fileHandleText(block.attachment, resolvePath(block.attachment), projection?.note) })
+      if (projection?.native === true) content.push(block)
     }
     return { ...message, content }
   })

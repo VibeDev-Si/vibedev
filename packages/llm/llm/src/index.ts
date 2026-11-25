@@ -241,17 +241,19 @@ export abstract class LlmAdapter {
    * on this route. When it returns a target, request assembly keeps the
    * occurrence's `file` block after its handle text only if the model
    * declares the file's modality (`'audio'`/`'video'` in `inputModalities`),
-   * the occurrence is in the latest user message carrying files, the call has
-   * no `purpose`, and the size limits hold (`maxBytes` here, 14 MiB per file,
-   * 20 MiB of base64 per request). The adapter then reads the bytes with
+   * the occurrence is in a user or tool message of the current turn
+   * (`GenerateOptions.turnStartMessageId`), the call has no `purpose`, and the
+   * size limits hold (`maxBytes` here, 14 MiB per file, 20 MiB of base64 per
+   * request). The adapter then reads the bytes with
    * `ctx.attachments.readFileRequest(file, target, signal)` during request
-   * conversion and serializes them in its provider's file format; on any read
-   * failure it drops the block, leaving the handle text. Must answer
+   * conversion, which also refuses a sniffed media type outside the target's
+   * `mediaTypes`, and serializes them in its provider's file format; on any
+   * read failure it drops the block, leaving the handle text. Must answer
    * synchronously without I/O; a throw counts as `undefined`.
    * @param provider - registered provider route.
    * @param model - exact model id.
    * @param file - durable verbatim file reference from the request history.
-   * @returns the route's raw-byte limit for this file, or undefined to send handle text only.
+   * @returns the route's raw-byte limit and accepted media types for this file, or undefined to send handle text only.
    */
   fileRequestTarget?(provider: string, model: string, file: FileAttachmentRef): FileRequestTarget | undefined
 
@@ -1108,8 +1110,8 @@ export class LlmRuntime extends TypertRemoteService {
         : Object.isFrozen(options)
           ? deepFreeze({ ...options, ...resolvedConfig })
           : { ...options, ...resolvedConfig }
-      // Every route receives handle text for every file; audio/video in the latest
-      // file-carrying user message also keeps its block when this exact route delivers it natively.
+      // Every route receives handle text for every file; audio/video in the current
+      // turn also keeps its block when this exact route delivers it natively.
       let projectedMessages: readonly RequestMessage[] = resolvedOptions.messages
       if (projectedMessages.some(message => contentHasFile(message.content))) {
         const fileTarget = adapter.fileRequestTarget?.bind(adapter)
@@ -1123,6 +1125,9 @@ export class LlmRuntime extends TypertRemoteService {
           : projectFilesForRoute(projectedMessages, ref => this.fileReadPath(ref), {
             modalities,
             target: ref => fileTarget(resolvedOptions.provider, resolvedOptions.model, ref),
+            ...resolvedOptions.turnStartMessageId === undefined
+              ? {}
+              : { turnStartMessageId: resolvedOptions.turnStartMessageId },
           })
       }
       if (modelInfo.inputModalities !== undefined

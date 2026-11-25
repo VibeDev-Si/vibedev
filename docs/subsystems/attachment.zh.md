@@ -180,6 +180,12 @@ interface RequestImageAttachment {
 interface FileRequestTarget {
   /** Hard raw-byte limit before base64 expansion; a larger file is refused before any byte is read. */
   maxBytes: number
+  /**
+   * Media types the route accepts, compared exactly with the type sniffed from
+   * the bytes (for example `video/quicktime`); a file of any other type is
+   * refused after its read. Omitted, every type is accepted.
+   */
+  mediaTypes?: readonly string[]
 }
 ```
 
@@ -327,10 +333,11 @@ fileHostPath(ref: FileAttachmentRef): string | undefined
  * come from {@link readFileStream}, so every provider that streams verbatim
  * files serves this without overriding it.
  * @param ref - durable file reference from the session log.
- * @param target - route-chosen raw-byte limit.
+ * @param target - route-chosen raw-byte limit and optional accepted media types.
  * @param signal - optional cancellation for the backend read.
  * @returns the exact stored bytes and their sniffed media type.
- * @throws AttachmentError `ATTACHMENT_PROJECTION_UNSUPPORTED` when the file exceeds `target.maxBytes`,
+ * @throws AttachmentError `ATTACHMENT_PROJECTION_UNSUPPORTED` when the file exceeds `target.maxBytes`
+ *   or its sniffed media type is not in a defined `target.mediaTypes`,
  *   `ATTACHMENT_CORRUPT` when the read length differs from the reference, or the
  *   {@link readFileStream} failure (`ATTACHMENT_FILES_UNSUPPORTED` on backends without verbatim reads).
  */

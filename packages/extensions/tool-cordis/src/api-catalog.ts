@@ -516,9 +516,9 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
       {
         signature: 'async readFileRequest( ref: FileAttachmentRef, target: FileRequestTarget, signal?: AbortSignal, ): Promise<RequestFileAttachment>',
         description: 'Read one verbatim stored file whole for native delivery in a single model request. The reference\'s recorded size is checked against the route limit first, so an oversized file is refused before any byte is read. The bytes come from readFileStream, so every provider that streams verbatim files serves this without overriding it.',
-        parameters: [{ name: 'ref', description: 'durable file reference from the session log.' }, { name: 'target', description: 'route-chosen raw-byte limit.' }, { name: 'signal', description: 'optional cancellation for the backend read.' }],
+        parameters: [{ name: 'ref', description: 'durable file reference from the session log.' }, { name: 'target', description: 'route-chosen raw-byte limit and optional accepted media types.' }, { name: 'signal', description: 'optional cancellation for the backend read.' }],
         returns: 'the exact stored bytes and their sniffed media type.',
-        throws: ['AttachmentError `ATTACHMENT_PROJECTION_UNSUPPORTED` when the file exceeds `target.maxBytes`, `ATTACHMENT_CORRUPT` when the read length differs from the reference, or the {@link readFileStream} failure (`ATTACHMENT_FILES_UNSUPPORTED` on backends without verbatim reads).'],
+        throws: ['AttachmentError `ATTACHMENT_PROJECTION_UNSUPPORTED` when the file exceeds `target.maxBytes` or its sniffed media type is not in a defined `target.mediaTypes`, `ATTACHMENT_CORRUPT` when the read length differs from the reference, or the {@link readFileStream} failure (`ATTACHMENT_FILES_UNSUPPORTED` on backends without verbatim reads).'],
       },
       {
         signature: 'readImageRequest( ref: ImageAttachmentRef, target: ImageRequestTarget, signal?: AbortSignal, ): Promise<RequestImageAttachment>',
@@ -7576,7 +7576,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'FileRequestTarget',
-    declaration: 'export interface FileRequestTarget {\n    maxBytes: number;\n}',
+    declaration: 'export interface FileRequestTarget {\n    maxBytes: number;\n    mediaTypes?: readonly string[];\n}',
   },
   {
     name: 'FileUploadReceiptId',
@@ -8012,7 +8012,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'GenerateOptions',
-    declaration: 'export interface GenerateOptions<Purpose extends string = LlmRequestPurpose> {\n    provider: string;\n    model: string;\n    reasoningEffort?: ReasoningEffortId;\n    messages: RequestMessage[];\n    system?: string;\n    tools?: ToolSchema[];\n    toolHistory?: ToolHistory;\n    temperature?: number;\n    maxTokens?: number;\n    stop?: string[];\n    signal?: AbortSignal;\n    sessionId?: Branded<\'SessionId\'>;\n    purpose?: Purpose;\n}',
+    declaration: 'export interface GenerateOptions<Purpose extends string = LlmRequestPurpose> {\n    provider: string;\n    model: string;\n    reasoningEffort?: ReasoningEffortId;\n    messages: RequestMessage[];\n    system?: string;\n    tools?: ToolSchema[];\n    toolHistory?: ToolHistory;\n    temperature?: number;\n    maxTokens?: number;\n    stop?: string[];\n    signal?: AbortSignal;\n    sessionId?: Branded<\'SessionId\'>;\n    turnStartMessageId?: MessageId;\n    purpose?: Purpose;\n}',
   },
   {
     name: 'GenericCallView',

@@ -9,8 +9,8 @@
   en: 564edd7bc6bd7aaa
   zh: 6b3f7eff2ac2dbb2
 /deepseek-ai-dsh-attachment/summary:
-  en: 4a86fd8c6d2cbc74
-  zh: 5bcc895700160068
+  en: ca66086385d15edd
+  zh: 2adb887907a2d5e3
 /deepseek-ai-dsh-attachment/table-of-contents:
   en: d152484eb41ac6b4
   zh: 09388d293f9be9cb
@@ -39,8 +39,8 @@
   en: a8027795054e5a5d
   zh: 4c8dad733fb05d48
 /deepseek-ai-dsh-attachment/understand-the-implementation/service-operations:
-  en: b6456ce5d327316f
-  zh: fd959397cdf14373
+  en: d8a30de50d040658
+  zh: bbadfdc12bc8a5ce
 /deepseek-ai-dsh-attachment/understand-the-implementation/source-map:
   en: c93532b10cc5c93b
   zh: fd0ee5a8a25c2d0b
@@ -48,14 +48,14 @@
   en: 0f179d9ab84a962a
   zh: 4a1d0722a3309f4a
 /deepseek-ai-dsh-attachment/model-experience:
-  en: a213f6a8587403e0
-  zh: 548501e8dfbc8121
+  en: 3467235b383db984
+  zh: 3e46f8d77d37a225
 /deepseek-ai-dsh-attachment/model-experience/kv-cache-effect:
   en: 2fcaf6d01d42da7c
   zh: 81e61690b955dd18
 /deepseek-ai-dsh-attachment/known-limitations-and-deferred-work:
-  en: 1a569873786cb85e
-  zh: 78066c54f90ef5a3
+  en: 17e10de7bf2696a2
+  zh: 62cdf2a6e21fad92
 /deepseek-ai-dsh-attachment/known-limitations-and-deferred-work/dev-note:
   en: d56846da29ad869c
   zh: 41e655e01351fd1d
@@ -63,5 +63,5 @@
   en: 20c22bbf4263d41e
   zh: f85699e18a0e5f43
 /deepseek-ai-dsh-attachment/known-limitations-and-deferred-work/dev-note/future-audio-video-and-assistant-side-output:
-  en: d4f1e82d6c02e435
-  zh: c5785258cfd98c69
+  en: 68e91e17f6a27bc9
+  zh: 2b37654be0ea20de

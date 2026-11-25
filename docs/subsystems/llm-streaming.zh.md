@@ -31,7 +31,7 @@ interface ContentBlockMap {
 }
 ```
 
-各块接口（完整字段见源码）：`TextBlock`（`text`）、`ReasoningBlock`（thinking，区别于可见文本）、`ImageBlock`（一个持久的[图片附件](attachment.zh.md)）、`FileBlock`（一个持久的原样[文件附件](attachment.zh.md)，请求组装对每条路由都把它投影为 handle 文本；对最新一条带文件的用户消息中的音视频，路由支持原生投递时还会在该文本后保留此块）和 `ToolCallBlock`（`id: ToolCallId`、`name`、原始 JSON `arguments`）。工具结果是一等 `ToolResultMessage`，含有 `toolCallId`、结果 `content` 与可选的 `isError`；它不是内容块。`ContentBlock = ContentBlockMap[ContentBlockType]`。仅当适配器、UI、压缩（compaction）和持久回放路径均支持某种新模态时，才将其纳入可合并扩展的 map。 Developer 工具变更块按已解析路由的能力投影。
+各块接口（完整字段见源码）：`TextBlock`（`text`）、`ReasoningBlock`（thinking，区别于可见文本）、`ImageBlock`（一个持久的[图片附件](attachment.zh.md)）、`FileBlock`（一个持久的原样[文件附件](attachment.zh.md)，请求组装对每条路由都把它投影为 handle 文本；对当前轮用户消息和工具结果中的音视频，路由支持原生投递时还会在该文本后保留此块；当前轮从 `GenerateOptions.turnStartMessageId` 开始，路由接受该类型却没有投递时，句柄文本带 `'earlier-turn'`、`'too-large'` 或 `'over-budget'` 说明）和 `ToolCallBlock`（`id: ToolCallId`、`name`、原始 JSON `arguments`）。工具结果是一等 `ToolResultMessage`，含有 `toolCallId`、结果 `content` 与可选的 `isError`；它不是内容块。`ContentBlock = ContentBlockMap[ContentBlockType]`。仅当适配器、UI、压缩（compaction）和持久回放路径均支持某种新模态时，才将其纳入可合并扩展的 map。 Developer 工具变更块按已解析路由的能力投影。
 
 图片访问方式属于请求序列化，不属于持久附件或确定性请求图片版本。`resolveImageAttachmentAccess()` 把附件提供方可选的宿主对象路径，与消费方为当前工具执行文件系统提供的映射组合起来。结果只适用于本次请求，不参与 `variantId`。
 
@@ -705,6 +705,17 @@ interface GenerateOptions<Purpose extends string = LlmRequestPurpose> {
    */
   sessionId?: Branded<'SessionId'>
   /**
+   * Identity of the current turn's first message, filled by dsh-agent-loop:
+   * the first `user/message` committed after the session's latest `turn/start`.
+   * Request assembly delivers audio/video natively only from this message to
+   * the end of `messages`. Other callers may omit it, and a marker missing from
+   * `messages` (for example, summarized by compaction) is ignored; the turn
+   * then starts at the latest user-sent, request-only, or file-carrying user
+   * message. It is request data, not call configuration: `callConfigEquals()`
+   * and prepared-call checks ignore it.
+   */
+  turnStartMessageId?: MessageId
+  /**
    * Provider-neutral classification for an auxiliary model call. Adapters may
    * map the purpose to model-hidden transport metadata. Ordinary conversation
    * requests leave it unset.
@@ -956,17 +967,19 @@ declare abstract class LlmAdapter {
    * on this route. When it returns a target, request assembly keeps the
    * occurrence's `file` block after its handle text only if the model
    * declares the file's modality (`'audio'`/`'video'` in `inputModalities`),
-   * the occurrence is in the latest user message carrying files, the call has
-   * no `purpose`, and the size limits hold (`maxBytes` here, 14 MiB per file,
-   * 20 MiB of base64 per request). The adapter then reads the bytes with
+   * the occurrence is in a user or tool message of the current turn
+   * (`GenerateOptions.turnStartMessageId`), the call has no `purpose`, and the
+   * size limits hold (`maxBytes` here, 14 MiB per file, 20 MiB of base64 per
+   * request). The adapter then reads the bytes with
    * `ctx.attachments.readFileRequest(file, target, signal)` during request
-   * conversion and serializes them in its provider's file format; on any read
-   * failure it drops the block, leaving the handle text. Must answer
+   * conversion, which also refuses a sniffed media type outside the target's
+   * `mediaTypes`, and serializes them in its provider's file format; on any
+   * read failure it drops the block, leaving the handle text. Must answer
    * synchronously without I/O; a throw counts as `undefined`.
    * @param provider - registered provider route.
    * @param model - exact model id.
    * @param file - durable verbatim file reference from the request history.
-   * @returns the route's raw-byte limit for this file, or undefined to send handle text only.
+   * @returns the route's raw-byte limit and accepted media types for this file, or undefined to send handle text only.
    */
   fileRequestTarget?(provider: string, model: string, file: FileAttachmentRef): FileRequestTarget | undefined;
   /**

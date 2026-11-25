@@ -5,6 +5,7 @@ import { brandString } from '@deepseek-ai/dsh-brand'
 import {
   type ToolCallId,
   contentHasFile,
+  createAssistantMessage,
   createDeveloperMessage,
   createToolResultMessage,
   createUserMessage,
@@ -21,7 +22,8 @@ import {
   requestImageHandleText,
 } from '../src/index.ts'
 import type {
-  ContentBlock, FileRouteProjectionPolicy, ModelModality, RequestMessage, RequestUserInput, ToolHistory, ToolSchema,
+  ContentBlock, FileHandleNote, FileRouteProjectionPolicy, MessageId, ModelModality, RequestMessage, RequestUserInput,
+  ToolHistory, ToolSchema,
 } from '../src/index.ts'
 
 const source = { kind: 'test' as const }
@@ -422,13 +424,27 @@ describe('native file projection', () => {
       },
     }
   }
-  const handle = (block: Extract<ContentBlock, { type: 'file' }>): ContentBlock => (
-    { type: 'text', text: fileHandleText(block.attachment, path(block.attachment)) }
+  const handle = (block: Extract<ContentBlock, { type: 'file' }>, note?: FileHandleNote): ContentBlock => (
+    { type: 'text', text: fileHandleText(block.attachment, path(block.attachment), note) }
   )
-  const policy = (modalities: readonly ModelModality[], maxBytes = 14 * MiB): FileRouteProjectionPolicy => ({
+  const policy = (
+    modalities: readonly ModelModality[],
+    maxBytes = 14 * MiB,
+    turnStartMessageId?: MessageId,
+  ): FileRouteProjectionPolicy => ({
     modalities,
     target: () => ({ maxBytes }),
+    ...turnStartMessageId === undefined ? {} : { turnStartMessageId },
   })
+  const user = (content: ContentBlock[]) => createUserMessage({ content, source: { kind: 'user' } })
+  const said = (text: string) => user([{ type: 'text', text }])
+  const toolResult = (content: ContentBlock[]) => createToolResultMessage({
+    callId: brandString<ToolCallId>(`call-${++serial}`), content, isError: false,
+  })
+  const reply = (text: string) => createAssistantMessage({
+    content: [{ type: 'text', text }], source: { provider: 'test', model: 'test' },
+  })
+  const reminder = (text: string) => createUserMessage({ content: [{ type: 'text', text }], source })
 
   it('classifies audio and video by extension alone, case-insensitively', () => {
     const kind = (name: string) => fileMediaKind({ attachmentId: brandString<AttachmentId>(`sha256:${'0'.repeat(64)}`), name, bytes: 1 })
@@ -437,7 +453,19 @@ describe('native file projection', () => {
     expect(['notes.pdf', 'image.png', 'mp4', 'archive.mp4.zip', ''].map(kind)).toEqual(Array(5).fill(undefined))
   })
 
-  it('keeps audio and video of the latest user message after their handle text on a supporting model', () => {
+  it('writes each note before the closing bracket and keeps two-argument handles unchanged', () => {
+    const ref = media('clip.mp4').attachment
+    const plain = fileHandleText(ref, '/copies/clip.mp4')
+    expect(fileHandleText(ref, '/copies/clip.mp4', undefined)).toBe(plain)
+    expect(plain.endsWith('can read it.]')).toBe(true)
+    expect(fileHandleText(ref, '/copies/clip.mp4', 'earlier-turn')).toBe(`${plain.slice(0, -1)} Its audio/video content was shown only in the turn it arrived; to see or hear it again, call a media-reading tool such as read_media with this saved path, if one is available.]`)
+    expect(fileHandleText(ref, '/copies/clip.mp4', 'too-large')).toBe(`${plain.slice(0, -1)} It exceeds the 14 MiB limit for audio/video shown to the model, so only this reference was sent.]`)
+    expect(fileHandleText(ref, '/copies/clip.mp4', 'over-budget')).toBe(`${plain.slice(0, -1)} It was not shown to the model in this request because the 20 MiB per-request media budget was used by later media.]`)
+    const pathless = fileHandleText(ref, undefined)
+    expect(fileHandleText(ref, undefined, 'too-large')).toBe(`${pathless.slice(0, -1)} It exceeds the 14 MiB limit for audio/video shown to the model, so only this reference was sent.]`)
+  })
+
+  it('keeps audio and video of the current turn after their handle text on a supporting model', () => {
     const video = media('clip.mp4')
     const voice = media('voice.mp3')
     const doc = media('notes.pdf')
@@ -453,56 +481,134 @@ describe('native file projection', () => {
     expect(messages[0]!.content).toEqual([{ type: 'text', text: 'look' }, video, doc, voice])
   })
 
-  it('sends handle text alone for a modality the model does not declare', () => {
+  it('sends handle text alone, without notes, for a modality the model does not declare', () => {
+    const earlier = media('earlier.wav')
     const video = media('clip.mp4')
     const voice = media('voice.wav')
-    const messages = [createUserMessage({ content: [video, voice], source })]
-    expect(projectFilesForRoute(messages, path, policy(['text', 'audio']))[0]!.content)
-      .toEqual([handle(video), handle(voice), voice])
-    expect(projectFilesForRoute(messages, path, policy(['text', 'image']))[0]!.content)
-      .toEqual([handle(video), handle(voice)])
+    const messages = [user([earlier]), user([video, voice])]
+    const audioOnly = projectFilesForRoute(messages, path, policy(['text', 'audio']))
+    expect(audioOnly[0]!.content).toEqual([handle(earlier, 'earlier-turn')])
+    expect(audioOnly[1]!.content).toEqual([handle(video), handle(voice), voice])
     expect(projectFilesForRoute(messages, path, policy(['text', 'image'])))
       .toEqual(projectFilesToText(messages, path))
   })
 
-  it('never re-sends media from an earlier user message', () => {
+  it('starts the current turn at the marked message, delivering user and tool media from there to the end', () => {
+    const earlier = media('earlier.mp4')
+    const attached = media('attached.mp4')
+    const read = media('read.mp4')
+    const steered = media('steered.mp3')
+    const start = said('second turn')
+    const messages = [
+      user([{ type: 'text', text: 'first turn' }, earlier]),
+      reply('seen'),
+      start,
+      user([attached]),
+      reply('reading'),
+      toolResult([{ type: 'text', text: 'read' }, read]),
+      reminder('<system-reminder>time</system-reminder>'),
+      user([{ type: 'text', text: 'also this' }, steered]),
+    ]
+    const projected = projectFilesForRoute(messages, path, policy(['video', 'audio'], 14 * MiB, start.id))
+    expect(projected[0]!.content).toEqual([{ type: 'text', text: 'first turn' }, handle(earlier, 'earlier-turn')])
+    expect(projected[2]).toBe(messages[2])
+    expect(projected[3]!.content).toEqual([handle(attached), attached])
+    expect(projected[5]!.content).toEqual([{ type: 'text', text: 'read' }, handle(read), read])
+    // Input that arrived mid-turn belongs to the same turn.
+    expect(projected[7]!.content).toEqual([{ type: 'text', text: 'also this' }, handle(steered), steered])
+    expect(projectFilesForRoute(messages, path, policy(['video', 'audio'], 14 * MiB, start.id))).toEqual(projected)
+  })
+
+  it('keeps every step of one turn native until the next turn starts', () => {
+    const video = media('clip.mp4')
+    const asked = user([{ type: 'text', text: 'look' }, video])
+    const steps = [asked, reply('calling a tool'), toolResult([{ type: 'text', text: 'done' }])]
+    expect(projectFilesForRoute(steps, path, policy(['video'], 14 * MiB, asked.id))[0]!.content)
+      .toEqual([{ type: 'text', text: 'look' }, handle(video), video])
+    const next = said('what is in the third shot?')
+    const nextTurn = [...steps, reply('done'), next]
+    expect(projectFilesForRoute(nextTurn, path, policy(['video'], 14 * MiB, next.id))[0]!.content)
+      .toEqual([{ type: 'text', text: 'look' }, handle(video, 'earlier-turn')])
+  })
+
+  it('falls back to the latest user-sent, request-only, or file-carrying user message when the marker is absent or missing', () => {
     const earlier = media('earlier.mp4')
     const latest = media('latest.mp4')
+    const read = media('read.mp4')
+    const missing = brandString<MessageId>('summarized-away')
     const messages = [
-      createUserMessage({ content: [earlier], source }),
-      createUserMessage({ content: [{ type: 'text', text: 'and this one' }, latest], source }),
+      user([earlier]),
+      reply('seen'),
+      said('read it again'),
+      toolResult([read]),
+      reminder('<system-reminder>context</system-reminder>'),
     ]
-    const projected = projectFilesForRoute(messages, path, policy(['text', 'video']))
-    expect(projected[0]!.content).toEqual([handle(earlier)])
-    expect(projected[1]!.content).toEqual([{ type: 'text', text: 'and this one' }, handle(latest), latest])
+    for (const turnStartMessageId of [undefined, missing]) {
+      const projected = projectFilesForRoute(messages, path, policy(['video'], 14 * MiB, turnStartMessageId))
+      expect(projected[0]!.content).toEqual([handle(earlier, 'earlier-turn')])
+      expect(projected[3]!.content).toEqual([handle(read), read])
+    }
+    // A file-carrying message counts whatever its source; producer context without files does not.
+    const fromProducer = [user([earlier]), createUserMessage({ content: [latest], source }), reminder('ctx')]
+    const anchored = projectFilesForRoute(fromProducer, path, policy(['video'], 14 * MiB, missing))
+    expect(anchored[0]!.content).toEqual([handle(earlier, 'earlier-turn')])
+    expect(anchored[1]!.content).toEqual([handle(latest), latest])
+    // Request-only input anchors the turn too.
+    const input: RequestUserInput = { role: 'user', content: [{ type: 'text', text: 'one-shot' }] }
+    const requestOnly = projectFilesForRoute([user([earlier]), input], path, policy(['video']))
+    expect(requestOnly[0]!.content).toEqual([handle(earlier, 'earlier-turn')])
+    expect(requestOnly[1]).toBe(input)
+    // Without any anchor the whole request is the current turn.
+    const anchorless = [toolResult([read]), reminder('ctx')]
+    expect(projectFilesForRoute(anchorless, path, policy(['video']))[0]!.content).toEqual([handle(read), read])
   })
 
-  it('selects the latest user message carrying files, past later file-free turns and tool results', () => {
+  it('never delivers media from assistant content', () => {
     const video = media('clip.mp4')
-    const nested = media('nested.mp4')
-    const messages = [
-      createUserMessage({ content: [video], source }),
-      createToolResultMessage({ callId: brandString<ToolCallId>('call-1'), content: [nested], isError: false }),
-      createUserMessage({ content: [{ type: 'text', text: 'follow-up' }], source }),
-    ]
-    const projected = projectFilesForRoute(messages, path, policy(['text', 'video']))
-    expect(projected[0]!.content).toEqual([handle(video), video])
-    // Files outside user messages are never native.
-    expect(projected[1]!.content).toEqual([handle(nested)])
-    expect(projected[2]).toBe(messages[2])
+    const asked = said('go')
+    const messages = [asked, createAssistantMessage({ content: [video], source: { provider: 'test', model: 'test' } })]
+    expect(projectFilesForRoute(messages, path, policy(['video'], 14 * MiB, asked.id))[1]!.content)
+      .toEqual([handle(video)])
   })
 
-  it('degrades a file above 14 MiB or above the route target to handle text', () => {
+  it('notes a current-turn file above 14 MiB or above the route target as too large', () => {
     const limit = media('limit.mp4', 14 * MiB)
     const over = media('over.mp4', 14 * MiB + 1)
     const messages = [createUserMessage({ content: [limit, over], source })]
     expect(projectFilesForRoute(messages, path, policy(['video'], 20 * MiB))[0]!.content)
-      .toEqual([handle(limit), limit, handle(over)])
+      .toEqual([handle(limit), limit, handle(over, 'too-large')])
     expect(projectFilesForRoute(messages, path, policy(['video'], 14 * MiB - 1))[0]!.content)
-      .toEqual([handle(limit), handle(over)])
+      .toEqual([handle(limit, 'too-large'), handle(over, 'too-large')])
   })
 
-  it('drops the earliest candidates until the request base64 total fits 20 MiB, deterministically', () => {
+  it('notes an oversized file from an earlier turn as too large rather than earlier-turn', () => {
+    const big = media('big.mp4', 14 * MiB + 1)
+    const fits = media('fits.mp4', 2 * MiB)
+    const capped = media('capped.mp4', 4 * MiB)
+    const next = said('what was in them?')
+    const messages = [user([big, fits, capped]), reply('seen'), next]
+    // `capped` exceeds only this route's 3 MiB target; `big` exceeds the 14 MiB ceiling.
+    expect(projectFilesForRoute(messages, path, policy(['video'], 3 * MiB, next.id))[0]!.content)
+      .toEqual([handle(big, 'too-large'), handle(fits, 'earlier-turn'), handle(capped, 'too-large')])
+    // Without a target only the per-file ceiling applies to earlier turns.
+    const untargeted: FileRouteProjectionPolicy = { modalities: ['video'], target: () => undefined, turnStartMessageId: next.id }
+    expect(projectFilesForRoute(messages, path, untargeted)[0]!.content)
+      .toEqual([handle(big, 'too-large'), handle(fits, 'earlier-turn'), handle(capped, 'earlier-turn')])
+  })
+
+  it('keeps the precedence too large, then over budget, then earlier turn on a zero budget', () => {
+    const oldBig = media('old-big.mp4', 15 * MiB)
+    const oldSmall = media('old-small.mp4', 1024)
+    const newBig = media('new-big.mp4', 15 * MiB)
+    const newSmall = media('new-small.mp4', 1024)
+    const start = said('now')
+    const messages = [user([oldBig, oldSmall]), reply('seen'), start, user([newBig, newSmall])]
+    const projected = projectFilesForRoute(messages, path, { ...policy(['video'], 14 * MiB, start.id), maxRequestBase64Bytes: 0 })
+    expect(projected[0]!.content).toEqual([handle(oldBig, 'too-large'), handle(oldSmall, 'earlier-turn')])
+    expect(projected[3]!.content).toEqual([handle(newBig, 'too-large'), handle(newSmall, 'over-budget')])
+  })
+
+  it('drops the earliest current-turn candidates until the base64 total fits 20 MiB, deterministically', () => {
     // 6 MiB raw = 8 MiB base64 each: three exceed 20 MiB, the newest two fit.
     const first = media('first.mp4', 6 * MiB)
     const second = media('second.mp3', 6 * MiB)
@@ -510,7 +616,7 @@ describe('native file projection', () => {
     const messages = [createUserMessage({ content: [first, second, third], source })]
     const route = policy(['video', 'audio'])
     const projected = projectFilesForRoute(messages, path, route)
-    expect(projected[0]!.content).toEqual([handle(first), handle(second), second, handle(third), third])
+    expect(projected[0]!.content).toEqual([handle(first, 'over-budget'), handle(second), second, handle(third), third])
     expect(projectFilesForRoute(messages, path, route)).toEqual(projected)
     // The total counts ceil(n / 3) * 4: exactly 20 MiB of base64 fits, one byte more does not.
     const exact = media('exact.mp4', 15 * MiB)
@@ -518,10 +624,22 @@ describe('native file projection', () => {
     const wide = { ...policy(['video'], 15 * MiB), maxFileBytes: 15 * MiB }
     expect(projectFilesForRoute(fits, path, wide)[0]!.content).toEqual([handle(exact), exact])
     expect(projectFilesForRoute(fits, path, { ...wide, maxRequestBase64Bytes: 20 * MiB - 1 })[0]!.content)
-      .toEqual([handle(exact)])
+      .toEqual([handle(exact, 'over-budget')])
   })
 
-  it('sends handle text alone when the route offers no target or its target throws', () => {
+  it('spends the request budget across the whole turn in request order, counting repeats per occurrence', () => {
+    // Two 9 MiB clips are 12 MiB of base64 each; only the later one fits.
+    const a = media('a.mp4', 9 * MiB)
+    const b = media('b.mp4', 9 * MiB)
+    const start = user([{ type: 'text', text: 'compare' }, a])
+    const messages = [start, reply('reading'), toolResult([b]), user([{ type: 'text', text: 'again' }, b])]
+    const projected = projectFilesForRoute(messages, path, policy(['video'], 14 * MiB, start.id))
+    expect(projected[0]!.content).toEqual([{ type: 'text', text: 'compare' }, handle(a, 'over-budget')])
+    expect(projected[2]!.content).toEqual([handle(b, 'over-budget')])
+    expect(projected[3]!.content).toEqual([{ type: 'text', text: 'again' }, handle(b), b])
+  })
+
+  it('sends handle text alone, without notes, when the route offers no target or its target throws', () => {
     const video = media('clip.mp4')
     const messages = [createUserMessage({ content: [video], source })]
     expect(projectFilesForRoute(messages, path, { modalities: ['video'], target: () => undefined })[0]!.content)

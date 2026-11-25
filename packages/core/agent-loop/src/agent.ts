@@ -40,6 +40,7 @@ import type { Context } from '@deepseek-ai/cordis'
 import { ReactLoopInbox } from './inbox.ts'
 import { RuntimeContextProjection } from './runtime-context.ts'
 import { AssistantStreamAttempt } from './assistant-stream.ts'
+import type { TurnStartState } from './turn-start.ts'
 
 /** Projected facts consumed by this driver; registration stays with the factory. */
 interface LoopProjections {
@@ -47,6 +48,8 @@ interface LoopProjections {
   readonly modelSelection: () => ModelSelectionProjectionState
   /** Current queued and claimed input. */
   readonly inbox: () => InboxState
+  /** First appended user message of the latest turn. */
+  readonly turnStart: () => TurnStartState
 }
 
 type Phase =
@@ -131,6 +134,8 @@ export class ReactLoopAgent implements Agent {
   private assistantAttemptCounter = 0
   /** Identities fully frozen by this loop; weak references do not retain replaced history. */
   private readonly frozenMessages = new WeakSet<Message>()
+  /** Log-derived first message of the latest turn, stamped on every request of that turn. */
+  private readonly turnStart: () => TurnStartState
 
   constructor(
     private loopCtx: Context,
@@ -147,6 +152,7 @@ export class ReactLoopAgent implements Agent {
     this.ctx = this.scope.ctx
     this.model = new AgentModel(projections.modelSelection, session, options)
     this.inbox = new ReactLoopInbox(projections.inbox, session, this.dispatch)
+    this.turnStart = projections.turnStart
     this.phase = { kind: 'idle', lastTurn }
     this.runtimeContext = new RuntimeContextProjection(this.ctx, session)
   }
@@ -722,12 +728,15 @@ export class ReactLoopAgent implements Agent {
       this.frozenMessages.add(message)
     }
     Object.freeze(boundaryMessages)
+    // Every step and retry of one turn reads the same logged marker; a new turn/start resets it.
+    const turnStartMessageId = this.turnStart().messageId
     const request = markAgentLoopRequest(Object.freeze({
       ...header.config,
       messages: boundaryMessages,
       toolHistory: session.toolHistory(),
       ...header.tools !== undefined ? { tools: header.tools } : {},
       sessionId: this.session.id,
+      ...turnStartMessageId === null ? {} : { turnStartMessageId },
       signal,
     }))
     return request
