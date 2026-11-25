@@ -7,6 +7,12 @@
       "fork": "8ef64ba9430c",
       "upstream": "a6b2ba9bef27"
     },
+    "packages/client/ui-chat/src/client/contract/process-groups.ts#ProcessActivity": {
+      "kind": "compatible",
+      "reason": "The process-group category union gains `readMedia` for `read_media` calls; Chat\u0027s own seats and locale render it, and a reader of the category that does not know it can treat it like `tools`. FORK-DELTA: native audio/video file delivery (read_media).",
+      "fork": "7a4d788aea56",
+      "upstream": "7300ab07d630"
+    },
     "packages/client/ui-model-selection/src/client/ModelSelect.tsx#ModelSelect": {
       "kind": "internal",
       "reason": "The model picker component\u0027s props gain the optional `pins` and `collapsed` lists; the package\u0027s own slot registrations render it, plugins do not. FORK-DELTA: model favorites, families and collapsible groups.",
@@ -84,6 +90,12 @@
       "reason": "Adds the configuration fields `secondary` (default false) and `onboarding` (default true); existing compositions need no change. FORK-DELTA: DeepSeek account as the second account.",
       "fork": "4c82b8cd3c4c",
       "upstream": "03890ed99288"
+    },
+    "packages/fs/tool-fs/src/index.ts#Config": {
+      "kind": "compatible",
+      "reason": "Optional `readMedia` switch with a default (`true`), the kind of configuration field the policy names as compatible. FORK-DELTA: native audio/video file delivery (read_media).",
+      "fork": "5524d272db2a",
+      "upstream": "d1b3122b31ff"
     },
     "packages/llm/llm-deepseek/src/listing.ts#ListedFacts": {
       "kind": "compatible",

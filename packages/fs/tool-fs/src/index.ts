@@ -1,5 +1,5 @@
 /**
- * Model-facing read, read_image, write, edit, and apply_patch tools over `ctx.fs`. This package owns schemas, validation,
+ * Model-facing read, read_image, read_media, write, edit, and apply_patch tools over `ctx.fs`. This package owns schemas, validation,
  * read windows, formatting, and observation events, never a concrete provider. An optional
  * event policy supplies mutation guards; without one the tools use unconditional provider calls.
  * @module @deepseek-ai/dsh-tool-fs
@@ -14,6 +14,7 @@ import { applyWriteTool } from './write.ts'
 import { applyApplyPatchTool } from './apply-patch.ts'
 import { applyEditTool } from './edit.ts'
 import { applyReadImageTool } from './read-image.ts'
+import { applyReadMediaTool } from './read-media.ts'
 import { READ_MAX_BYTES, READ_MAX_LINE_LENGTH } from './read-render.ts'
 import { FsSandboxController } from './sandbox.ts'
 
@@ -29,6 +30,11 @@ export interface Config {
   read?: boolean
   /** Register `read_image` while an attachment store is mounted. Defaults to true. */
   readImage?: boolean
+  /**
+   * Register `read_media` while an attachment store is mounted; steps offer it only to models
+   * declaring audio or video input. Defaults to true.
+   */
+  readMedia?: boolean
   /** Register `write` and its guidance. Defaults to true. */
   write?: boolean
   /** Register `edit` and its guidance. Defaults to true. */
@@ -48,6 +54,7 @@ export interface Config {
 export const Config: z<Config> = z.object({
   read: z.boolean().default(true),
   readImage: z.boolean().default(true),
+  readMedia: z.boolean().default(true),
   write: z.boolean().default(true),
   edit: z.boolean().default(true),
   applyPatch: z.boolean().default(false),
@@ -67,7 +74,7 @@ function assertPositiveInteger(name: string, value: number): void {
   }
 }
 
-/** Register the selected filesystem tools; `read_image` additionally requires a mounted attachment store. */
+/** Register the selected filesystem tools; `read_image` and `read_media` additionally require a mounted attachment store. */
 export function apply(ctx: Context, config: Config): void {
   // schemastery (Config) has already filled every defaulted field.
   const resolved = config as ResolvedConfig
@@ -89,6 +96,13 @@ export function apply(ctx: Context, config: Config): void {
   if (resolved.readImage) {
     ctx.inject(['attachments'], (imageCtx) => {
       applyReadImageTool(imageCtx)
+    })
+  }
+  // read_media shares the attachments gate and is additionally offered only in
+  // steps whose selected model declares audio or video input (its `when`).
+  if (resolved.readMedia) {
+    ctx.inject(['attachments'], (mediaCtx) => {
+      applyReadMediaTool(mediaCtx)
     })
   }
   // One escalation API shared by the mutating tools: advertisement gating,

@@ -702,6 +702,16 @@ executable(name: string, scope?: ScopeKey, toolSet?: ResolvedToolSet): ToolDefin
 async resolve(context: ToolActivationContext): Promise<ResolvedToolSet>
 
 /**
+ * Read the step-time activation condition registered with the definition one
+ * scope sees, so a wrapper that re-registers that definition (for example a
+ * confined replacement) can keep the original's visibility.
+ * @param name - the tool name as registered.
+ * @param scope - the viewing scope (the agent); omitted = the global view.
+ * @returns the registration's `when`, or undefined when the visible registration is unconditional or absent.
+ */
+condition(name: string, scope?: ScopeKey): ToolRegistrationOptions['when']
+
+/**
  * Read the visible capability definitions for descriptions and program bindings.
  * @param scope - viewing Agent or preset; omitted selects the global view.
  * @param toolSet - step admission; omit only to inspect registered definitions.

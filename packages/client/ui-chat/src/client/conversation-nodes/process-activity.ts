@@ -9,6 +9,7 @@ import type { ToolCallBlock } from '../contract/snapshot.ts'
 function activity(name: string): RunningProcessActivity {
   if (name === 'read') return 'read'
   if (name === 'read_image') return 'readImage'
+  if (name === 'read_media') return 'readMedia'
   if (name === 'grep' || name === 'glob' || name.endsWith('_inspect')) return 'search'
   if (name === 'write') return 'write'
   if (name === 'edit' || name === 'apply_patch') return 'edit'

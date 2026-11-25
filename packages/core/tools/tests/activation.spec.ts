@@ -61,6 +61,22 @@ it('activates and deactivates a registered tool without allowing historical call
   expect(h.calls()).toBe(1)
 })
 
+it('exposes the condition of the registration a scope sees', async () => {
+  const h = await setup()
+  expect(h.ctx.tools.condition('conditional', h.agent)).toBeUndefined()
+  const when = () => true
+  const dispose = h.ctx.tools.register(h.tool, { when })
+  expect(h.ctx.tools.condition('conditional')).toBe(when)
+  expect(h.ctx.tools.condition('conditional', h.agent)).toBe(when)
+  // A scoped registration without a condition shadows the conditional global one.
+  const scoped = h.scope.ctx.tools.register(h.tool)
+  expect(h.ctx.tools.condition('conditional', h.agent)).toBeUndefined()
+  expect(h.ctx.tools.condition('conditional')).toBe(when)
+  scoped()
+  dispose()
+  expect(h.ctx.tools.condition('conditional')).toBeUndefined()
+})
+
 it('applies a batch admission to the calls its executor runs', async () => {
   const h = await setup()
   h.ctx.tools.register(h.tool, { when: () => true })

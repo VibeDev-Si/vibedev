@@ -162,6 +162,7 @@ function noFileCall(args: Record<string, unknown>): SharedToolCall {
 export const SHARED_TOOL_PROFILES: readonly SharedToolProfile[] = [
   { name: 'read', tier: 'view', noFileEffect: false, defaultsToWorkspace: false, call: filePathCall },
   { name: 'read_image', tier: 'view', noFileEffect: false, defaultsToWorkspace: false, call: filePathCall },
+  { name: 'read_media', tier: 'view', noFileEffect: false, defaultsToWorkspace: false, call: filePathCall },
   { name: 'glob', tier: 'view', noFileEffect: false, defaultsToWorkspace: true, call: searchPathCall },
   { name: 'grep', tier: 'view', noFileEffect: false, defaultsToWorkspace: true, call: searchPathCall },
   { name: 'present', tier: 'view', noFileEffect: false, defaultsToWorkspace: false, call: presentedFilesCall },
