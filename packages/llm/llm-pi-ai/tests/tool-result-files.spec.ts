@@ -3,7 +3,9 @@ import { Context } from '@deepseek-ai/cordis'
 import { AttachmentStore, type AttachmentId, type ImageVariantId } from '@deepseek-ai/dsh-attachment'
 import type {
   FileAttachmentRef,
+  FileRequestTarget,
   ImageAttachmentRef,
+  RequestFileAttachment,
   RequestImageAttachment,
   SaveImageAttachment,
   StoredImageAttachment,
@@ -90,6 +92,17 @@ class MediaStore extends AttachmentStore {
   }
 }
 
+/** An attachment provider that predates `FileRequestTarget.mediaTypes`: it reads any sniffed type. */
+class LegacyMediaStore extends MediaStore {
+  override readFileRequest(
+    ref: FileAttachmentRef,
+    target: FileRequestTarget,
+    signal?: AbortSignal,
+  ): Promise<RequestFileAttachment> {
+    return super.readFileRequest(ref, { maxBytes: target.maxBytes }, signal)
+  }
+}
+
 interface Harness {
   adapter: PiAiAdapter
   store: MediaStore
@@ -102,10 +115,14 @@ interface Harness {
  * hands the adapter the projection request assembly makes for a natively
  * delivered tool-result file 鈥?its handle text, then the kept file block.
  */
-async function harness(baseURL: string, compat: Record<string, unknown> = {}): Promise<Harness> {
+async function harness(
+  baseURL: string,
+  compat: Record<string, unknown> = {},
+  Store: typeof MediaStore = MediaStore,
+): Promise<Harness> {
   const ctx = new Context()
   await ctx.plugin(LlmRuntime)
-  await ctx.plugin(MediaStore)
+  await ctx.plugin(Store)
   const store = ctx.get('attachments') as MediaStore
   const degraded: { file: string; reason: string }[] = []
   const adapter = new PiAiAdapter({
@@ -299,6 +316,30 @@ describe('tool-result media on Chat Completions routes', () => {
   it('drops a media type outside the route\'s list, keeping the handle text and the request', async () => {
     const server = await mockServer([{ events: textEvents }])
     const { adapter, degraded } = await harness(server.url)
+
+    await drain(adapter, {
+      provider: 'media',
+      model: 'gem',
+      messages: [ASK, callsTo('media', 'gem', CALL_A), mediaResult(CALL_A, MATROSKA)],
+    })
+
+    expect(afterAsk(server.requests[0]).slice(1)).toEqual([
+      {
+        role: 'tool',
+        tool_call_id: 'call_a',
+        content: `Read video "clip.mkv"; it is shown below for the rest of this turn.\n${handle(MATROSKA)}`,
+      },
+    ])
+    expect(JSON.stringify(server.requests[0])).not.toContain('"type":"file"')
+    // The attachment provider refuses the type the route's `mediaTypes` leaves out.
+    expect(degraded).toEqual([
+      { file: 'clip.mkv', reason: 'File "clip.mkv" is video/x-matroska, which this model request does not accept.' },
+    ])
+  })
+
+  it('repeats the media-type check for an attachment provider that ignores the route\'s list', async () => {
+    const server = await mockServer([{ events: textEvents }])
+    const { adapter, degraded } = await harness(server.url, {}, LegacyMediaStore)
 
     await drain(adapter, {
       provider: 'media',
