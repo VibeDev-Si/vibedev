@@ -100,6 +100,8 @@ kind: "package-reference"
 
 pi 不暴露单独的软字节目标，共享编码器的 `imageTargetBytes` 等于最终 `maxImageBytes`。质量阶梯结束后仍超限的图片会继续缩小尺寸并重新编码，直到满足上限；无法满足的极小上限会明确报错。存储附件保持不变。图片描述和截图坐标使用最终编码尺寸。调大 `requestImageBudgetCount` 会减小每张图的分配额度，调小则增加额度；总预算仍按实际载荷执行。
 
+`openai-completions` 路由还会携带请求组装为声明了音频或视频输入的模型保留的音视频文件。每个文件跟在它的 handle 文本之后，以 OpenAI 兼容的 `{"type":"file","file":{"file_data":"data:<媒体类型>;base64,…"}}` 部件发送，单个文件最多 14 MiB，并且嗅探出的媒体类型必须是 Gemini 接受内联的类型之一：`video/mp4`、`video/mpeg`、`video/quicktime`、`video/x-msvideo`、`video/x-flv`、`video/webm`、`video/x-ms-wmv`、`video/3gpp`、`audio/mpeg`、`audio/wav`、`audio/aiff`、`audio/aac`、`audio/ogg`、`audio/flac`。不在此列表中或读不出字节的文件只保留 handle 文本并记录警告，请求照常进行。Chat Completions 的 `tool` 消息只能放文字，所以工具结果里的文件在 `tool` 消息里只留 handle 文本，部件挪到这组工具结果之后的 `user` 消息：工具结果同时带图片时追加进 pi-ai 的 "Attached image(s) from tool result:" 消息，否则新起一条以 "Attached media from tool result:" 开头的消息；设置了 `compat.requiresAssistantAfterToolResult` 时，前面先插 pi-ai 的衔接助手消息。其他协议从不携带这些文件。
+
 生成的[配置目录](../../../docs/config-catalog.zh.md#deepseek-aidsh-llm-pi-ai)是每个受支持字段及其 JSDoc 的穷尽式真源。
 
 ### 登录提供方
@@ -172,6 +174,7 @@ Config 更新严格验证发生变化的 provider。初始加载将已存储的�
 | [`src/models.ts`](src/models.ts) | 基于 pi-ai 窄入口的 model collection、静态 provider 与 reasoning level |
 | [`src/provider.ts`](src/provider.ts) | 受支持协议表与提供方构建 |
 | [`src/context.ts`](src/context.ts) | Harness 到 pi-ai 的上下文转换、图片处理、回放恢复 |
+| [`src/native-files.ts`](src/native-files.ts) | Chat Completions 上的原生音视频文件：读字节、媒体类型白名单、在请求体中的位置 |
 | [`src/stream.ts`](src/stream.ts) | 把 pi-ai 事件转换为 harness `StreamChunk` 值 |
 | [`src/replay.ts`](src/replay.ts) | 带版本的 `ReplayEnvelope` 存储与校验 |
 | [`src/prefix-binding.ts`](src/prefix-binding.ts) | 请求前缀变化后省略 Anthropic thinking |

@@ -100,6 +100,8 @@ Request images inherit the selected pi-ai model's `inputLimits.images.resize` wi
 
 pi exposes no separate soft-byte target: the shared encoder's `imageTargetBytes` equals its effective `maxImageBytes`. After the quality ladder, images that still exceed the limit are resized and re-encoded until they fit; an impossible limit fails explicitly. Stored attachments stay unchanged. Image descriptors and screenshot coordinates use the final encoded dimensions. Increase `requestImageBudgetCount` for smaller per-image allocations, or decrease it for larger ones; the aggregate cap still applies to actual payloads.
 
+`openai-completions` routes also carry the audio/video files request assembly keeps for a model that declares audio or video input. Each goes, after its handle text, as an OpenAI-compatible `{"type":"file","file":{"file_data":"data:<media type>;base64,…"}}` part, at most 14 MiB per file, and only when its sniffed media type is one Gemini accepts inline: `video/mp4`, `video/mpeg`, `video/quicktime`, `video/x-msvideo`, `video/x-flv`, `video/webm`, `video/x-ms-wmv`, `video/3gpp`, `audio/mpeg`, `audio/wav`, `audio/aiff`, `audio/aac`, `audio/ogg`, `audio/flac`. A file outside that list, or one whose bytes cannot be read, keeps its handle text alone and logs a warning; the request still proceeds. A Chat Completions `tool` message holds text only, so a file in a tool result keeps its handle text in the `tool` message while its part moves to the `user` message after that run of tool results: appended to pi-ai's "Attached image(s) from tool result:" message when the results also carry images, otherwise in a new message opening with "Attached media from tool result:", preceded by pi-ai's bridging assistant message when `compat.requiresAssistantAfterToolResult` is set. Other protocols never carry these files.
+
 The generated [configuration catalog](../../../docs/config-catalog.md#deepseek-aidsh-llm-pi-ai) is the exhaustive source for every accepted field and its JSDoc.
 
 ### Sign in to a provider
@@ -172,6 +174,7 @@ This event covers inference calls with or without a Session id, including auxili
 | [`src/models.ts`](src/models.ts) | Model collections, static providers, and reasoning levels over narrow pi-ai entry points |
 | [`src/provider.ts`](src/provider.ts) | The supported-protocol table and provider construction |
 | [`src/context.ts`](src/context.ts) | Harness-to-pi-ai context conversion, image handling, replay restore |
+| [`src/native-files.ts`](src/native-files.ts) | Native audio/video files on Chat Completions: byte reads, media-type list, payload placement |
 | [`src/stream.ts`](src/stream.ts) | pi-ai event conversion into harness `StreamChunk` values |
 | [`src/replay.ts`](src/replay.ts) | Versioned `ReplayEnvelope` storage and validation |
 | [`src/prefix-binding.ts`](src/prefix-binding.ts) | Anthropic thinking omission after a request-prefix change |

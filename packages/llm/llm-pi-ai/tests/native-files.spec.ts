@@ -12,7 +12,7 @@ import LlmRuntime, { createAssistantMessage, createUserMessage } from '@deepseek
 import type { Message, PreparedAdapterCall } from '@deepseek-ai/dsh-llm'
 import { PiAiAdapter } from '@deepseek-ai/dsh-llm-pi-ai'
 import { resolveProfiles } from '../src/config.ts'
-import { injectNativeFiles, nativeFileMarker } from '../src/native-files.ts'
+import { GEMINI_INLINE_MEDIA_TYPES, injectNativeFiles, nativeFileMarker } from '../src/native-files.ts'
 import { assemble } from './assemble.ts'
 import { memoryAuth } from './auth-double.ts'
 import { closeMockServers, mockServer, textEvents } from './mock-server.ts'
@@ -126,7 +126,11 @@ describe('native file delivery on Chat Completions routes', () => {
     const result = await assemble(ctx, { model: 'deepseek-flash', messages: [videoTurn()] })
 
     expect(result.finish).toEqual({ kind: 'stop' })
-    expect(read).toHaveBeenCalledWith(VIDEO, { maxBytes: 14 * 1024 * 1024 }, expect.any(AbortSignal))
+    expect(read).toHaveBeenCalledWith(
+      VIDEO,
+      { maxBytes: 14 * 1024 * 1024, mediaTypes: GEMINI_INLINE_MEDIA_TYPES },
+      expect.any(AbortSignal),
+    )
     const parts = userParts(server.requests[0])
     expect(parts).toEqual([
       { type: 'text', text: 'what happens in this clip?' },
