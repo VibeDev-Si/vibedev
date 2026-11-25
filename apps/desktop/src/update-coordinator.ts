@@ -90,6 +90,12 @@ export class DesktopUpdateCoordinator {
   /** Reason ordinary updates are suspended, independently of the last operation result. */
   get configurationFailure(): 'startup' | 'cleanup' | undefined { return this.configurationError }
 
+  /**
+   * Whether this installation carries an update feed (a packaged build with `resources/app-update.yml`). Without one
+   * a check cannot reach any feed, so it is neither "up to date" nor a failure worth retrying.
+   */
+  get configured(): boolean { return this.enabled() }
+
   /** Selected runtime channel, including while a new feed is being checked. */
   get selectedChannel(): DesktopUpdateChannel { return this.channel }
 
@@ -160,7 +166,9 @@ export class DesktopUpdateCoordinator {
     this.checkOperation ??= Promise.resolve().then(() => this.doCheck())
       .finally(() => { this.checkOperation = undefined })
     const result = await this.checkOperation
-    if (manual && result.phase === 'error') this.setState(result)
+    // VibeDev: a build without a feed tells the user so in the check dialog; a retry indicator would promise a
+    // check that can never succeed.
+    if (manual && result.phase === 'error' && this.enabled()) this.setState(result)
     return result
   }
 

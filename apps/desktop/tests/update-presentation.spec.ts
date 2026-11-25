@@ -1,5 +1,6 @@
 import { expect, it } from 'vitest'
-import { desktopUpdateErrorSummary, presentDesktopUpdate } from '../src/update-presentation.ts'
+import { desktopWebsiteInstallerUrl } from '@deepseek-ai/dsh-desktop-publisher/desktop-auto-update-environment.mjs'
+import { desktopLatestInstallerUrl, desktopUpdateErrorSummary, presentDesktopUpdate } from '../src/update-presentation.ts'
 import { en, zh } from '../src/locale.ts'
 import type { DesktopUpdateState, DshDesktopProductApi } from '../src/ipc.ts'
 import type { DesktopUpdateBridge } from '@deepseek-ai/dsh-client-ui-settings-general/types'
@@ -58,4 +59,11 @@ it('offers actionable filesystem recovery without exposing paths in the indicato
       expect(presentDesktopUpdate(state)).toEqual({ phase: 'error', failure: `download-${downloadFailure}` })
     }
   }
+})
+
+it('sends a build without an update feed to the installer the website publishes', () => {
+  expect(desktopLatestInstallerUrl('win32', 'x64')).toBe(desktopWebsiteInstallerUrl('win-x64'))
+  expect(desktopLatestInstallerUrl('darwin', 'arm64')).toBe(desktopWebsiteInstallerUrl('mac-arm64'))
+  expect(desktopLatestInstallerUrl('darwin', 'x64')).toBe(desktopWebsiteInstallerUrl('mac-x64'))
+  expect(desktopLatestInstallerUrl('linux', 'x64')).toBe('https://vibedev.studio/')
 })

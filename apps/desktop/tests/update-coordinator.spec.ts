@@ -177,6 +177,24 @@ describe('desktop update coordinator', () => {
     expect(f.downloadUpdate).not.toHaveBeenCalled()
   })
 
+  it('reports a build without a feed as unconfigured without touching the updater or the retry indicator', async () => {
+    const checkForUpdates = vi.fn()
+    const states: DesktopUpdateState[] = []
+    const updater = Object.assign(new EventEmitter(), { checkForUpdates }) as unknown as AppUpdater
+    const coordinator = new DesktopUpdateCoordinator((state) => { states.push(state); return state },
+      async () => true, updater, () => false, () => '0.2.3-alpha.2.20261126.1.local')
+    coordinators.push(coordinator)
+    expect(coordinator.configured).toBe(false)
+    for (const manual of [false, true]) {
+      expect(await coordinator.check(manual)).toEqual({ phase: 'error', failedOperation: 'check',
+        message: 'desktop update: this application has no packaged update source' })
+    }
+    expect(checkForUpdates).not.toHaveBeenCalled()
+    expect(states).toEqual([])
+    expect(coordinator.state).toEqual({ phase: 'idle' })
+    expect(fixture().coordinator.configured).toBe(true)
+  })
+
   it.each(['1.0.0', '1.1.0-alpha.1', 'invalid'])('does not download or install inapplicable version %s', async (version) => {
     const f = fixture()
     f.checkForUpdates.mockResolvedValue({ isUpdateAvailable: true, updateInfo: { version } })
