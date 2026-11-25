@@ -7,11 +7,20 @@ import ComputerUseRegistry from '@deepseek-ai/dsh-computer-use'
 import type { ToolCallId } from '@deepseek-ai/dsh-llm'
 import type { SessionId } from '@deepseek-ai/dsh-session'
 import SubprocessLocal from '@deepseek-ai/dsh-subprocess-local'
+import { copyFile, mkdtemp, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 import { expect, it, onTestFinished } from 'vitest'
 import * as WindowsProvider from '../src/index.ts'
 import { brandString } from '@deepseek-ai/dsh-brand'
 
 it.skipIf(process.platform !== 'win32')('loads the Windows provider and rejects a numeric window ID before native dispatch', async () => {
+  // The Loader persists entry state back to the included file, so load a throwaway copy of the tracked fixture.
+  const dir = await mkdtemp(join(tmpdir(), 'cua-windows-loader-'))
+  onTestFinished(() => rm(dir, { recursive: true, force: true }))
+  const providerPath = join(dir, 'provider.yml')
+  await copyFile(fileURLToPath(new URL('./fixtures/provider.yml', import.meta.url)), providerPath)
   const ctx = new Context()
   onTestFinished(() => ctx.fiber.dispose())
   await mountAgentLoopTestDependencies(ctx)
@@ -21,7 +30,7 @@ it.skipIf(process.platform !== 'win32')('loads the Windows provider and rejects 
   ctx.baseUrl = import.meta.url
   await ctx.plugin(Loader)
   Object.assign(ctx.loader.builtins, { include: Include, 'windows-provider': WindowsProvider })
-  await ctx.loader.create({ name: 'cordis:include', config: { path: new URL('./fixtures/provider.yml', import.meta.url).href } })
+  await ctx.loader.create({ name: 'cordis:include', config: { path: pathToFileURL(providerPath).href } })
   await ctx.loader.await()
   const entry = [...ctx.loader.entries()].find(entry => entry.options.id === 'windows-provider')
   if (!entry?.fiber) throw new Error('Loader did not activate the Windows provider')
