@@ -175,6 +175,10 @@ Function dshPromoteDirectories
   SetOutPath $PLUGINSDIR
   ClearErrors
   ${If} ${FileExists} "$dshFinalDirectory\*.*"
+    ; A leftover helper running from the old version keeps its directory from being renamed (Windows error 5).
+    !ifmacrodef customInstallerStopProcesses
+      !insertmacro customInstallerStopProcesses "$dshFinalDirectory"
+    !endif
     StrCpy $dshDirectorySource $dshFinalDirectory
     StrCpy $dshDirectoryDestination $dshOldDirectory
     !insertmacro dshDirectoryOperation "$dshDirectorySource" "$dshDirectoryDestination" $dshDirectoryError "backup"

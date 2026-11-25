@@ -34,6 +34,7 @@ static HRESULT ApplyInstallerDwmFrame(HWND window) {
 #include "directory-report.h"
 #include "uninstall-data.h"
 #include "uninstall-report.h"
+#include "helper-processes.h"
 
 using namespace Gdiplus;
 
@@ -43,7 +44,7 @@ extern "C" __declspec(dllexport) int __cdecl InstallerReportDirectoryFailure(
     LPCWSTR log, LPCWSTR reportPath, int show, LPCWSTR title, LPCWSTR heading, LPCWSTR hint, LPCWSTR copy,
     LPCWSTR expand, LPCWSTR collapse, LPCWSTR savedFormat, LPCWSTR unsaved, LPCWSTR copied) {
     try {
-        const std::wstring report = directory_report::Compose(error, source, destination, restoreError, backup, extract_report::ReadOutput(log));
+        const std::wstring report = directory_report::Compose(error, source, destination, restoreError, backup, extract_report::ReadOutput(log), hint);
         const bool saved = extract_report::WriteUtf8(reportPath, report);
         if (show) {
             std::wstring footer = saved ? savedFormat : unsaved;
@@ -124,6 +125,27 @@ extern "C" __declspec(dllexport) int __cdecl InstallerFindProcess(LPCWSTR execut
     if (!present && GetLastError() != ERROR_NO_MORE_FILES) result = -1;
     CloseHandle(snapshot);
     return result;
+}
+
+// Ends leftover processes named `filename` (the Computer Use helper) whose executable lies inside `directory`, so that the
+// directory can be renamed; one UTF-8 line per process is appended to `log`. Processes elsewhere, including same-named
+// helpers of other installations, are never touched. Returns how many matching processes still run, or -1 if the
+// process list cannot be read.
+extern "C" __declspec(dllexport) int __cdecl InstallerStopProcesses(LPCWSTR directory, LPCWSTR filename, LPCWSTR log) {
+    try {
+        return helper_processes::Stop(directory, filename, 5000, log);
+    } catch (const std::bad_alloc&) {
+        return -1;
+    }
+}
+
+// Appends every process still running from `directory` to `log` for the failure report; returns their count or -1.
+extern "C" __declspec(dllexport) int __cdecl InstallerRecordProcesses(LPCWSTR directory, LPCWSTR log) {
+    try {
+        return helper_processes::Record(directory, log);
+    } catch (const std::bad_alloc&) {
+        return -1;
+    }
 }
 
 struct ProgressPage {

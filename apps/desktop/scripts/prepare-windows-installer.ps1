@@ -1,4 +1,4 @@
-﻿<# Compile the x86 DWM helper and raster assets embedded in the NSIS installer. #>
+<# Compile the x86 DWM helper and raster assets embedded in the NSIS installer. #>
 [CmdletBinding()]
 param([string]$OutputDirectory, [switch]$TestProgress, [switch]$CompileProgressOnly)
 $ErrorActionPreference = 'Stop'
@@ -56,6 +56,16 @@ if ($TestProgress -or $CompileProgressOnly) {
     [IO.File]::WriteAllLines($renderScript, @('@echo off', ('call "{0}" >nul' -f $vcvars), 'if errorlevel 1 exit /b %errorlevel%', ('cl /nologo /MT /W4 /WX /EHsc "{0}" /Fo"{1}" /Fe"{2}" /link "{3}" user32.lib gdi32.lib' -f $renderSource, (Join-Path $output 'render-test.obj'), $renderExecutable, (Join-Path $output 'window-frame.lib'))), [Text.Encoding]::Default)
     & $env:ComSpec /d /c $renderScript
     if ($LASTEXITCODE -ne 0) { throw 'Installer render test compilation failed.' }
+    $processesSource = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../tests/windows-installer-processes.cpp'))
+    $processesExecutable = Join-Path $output 'processes-test.exe'
+    $processesScript = Join-Path $output 'compile-processes-test.cmd'
+    [IO.File]::WriteAllLines($processesScript, @('@echo off', ('call "{0}" >nul' -f $vcvars), 'if errorlevel 1 exit /b %errorlevel%', ('cl /nologo /MT /W4 /WX /EHsc "{0}" /Fo"{1}" /Fe"{2}"' -f $processesSource, (Join-Path $output 'processes-test.obj'), $processesExecutable)), [Text.Encoding]::Default)
+    & $env:ComSpec /d /c $processesScript
+    if ($LASTEXITCODE -ne 0) { throw 'Installer process test compilation failed.' }
+    if ($TestProgress) {
+        & $processesExecutable (Join-Path $output ('processes-' + [Guid]::NewGuid().ToString('N')))
+        if ($LASTEXITCODE -ne 0) { throw 'Installer process regression failed.' }
+    }
     $reportSource = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../tests/windows-installer-extract-report.cpp'))
     $reportExecutable = Join-Path $output 'extract-report-test.exe'
     $reportScript = Join-Path $output 'compile-extract-report-test.cmd'

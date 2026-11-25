@@ -225,6 +225,18 @@ ManifestDPIAware true
   !endif
 !macroend
 
+; The Computer Use helper runs from the installation directory, and its shared service can outlive the application
+; (an older version keeps it for ten idle minutes). Only that executable, and only copies inside the directory being
+; replaced, are ended: same-named helpers of other installations and every other process are left alone.
+!macro customInstallerStopProcesses DIRECTORY
+  Push $0
+  System::Call '$PLUGINSDIR\window-frame.dll::InstallerStopProcesses(w "${DIRECTORY}", w "dsh-cua-windows.exe", w "$PLUGINSDIR\directory-operations.log") i.r0 ?c'
+  ${If} $0 != 0
+    DetailPrint "Computer Use helper processes still running from ${DIRECTORY}: $0"
+  ${EndIf}
+  Pop $0
+!macroend
+
 !macro customInstallerDirectoryFailed
   Push $0
   Push $1
@@ -233,6 +245,8 @@ ManifestDPIAware true
   Push $4
   Push $5
   Push $6
+  ; Name the processes that still run from the directory, so a lock can be traced to its owner.
+  System::Call '$PLUGINSDIR\window-frame.dll::InstallerRecordProcesses(w "$dshFinalDirectory", w "$PLUGINSDIR\directory-operations.log") i.r2 ?c'
   ${GetTime} "" "L" $0 $1 $2 $3 $4 $5 $6
   StrCpy $0 "$dshDirectoryLogDirectory\directory-failure-$2$1$0-$4$5$6.log"
   StrCpy $1 1

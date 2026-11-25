@@ -29,7 +29,13 @@ try {
   $brokenArchive = Join-Path $scratch 'broken.7z'
   [System.IO.File]::WriteAllText($brokenArchive, 'invalid archive')
 
-  foreach ($mode in @('first', 'upgrade', 'transient-lock', 'locked', 'locked-stage', 'missing-stage', 'restore-conflict', 'broken', 'cancelled')) {
+  # leftover-helper: a Computer Use helper still runs from the old directory (its working directory locks the rename, Windows
+  # error 5) next to a same-named helper of another directory. Only the production installer.nsh (with window-frame.dll)
+  # ends leftover helpers, so the mode needs -FrameLibrary.
+  $succeeding = @('first', 'upgrade', 'transient-lock', 'leftover-helper')
+  # held-by-process: another program runs from the old directory; it is left alone and named in the failure report.
+  foreach ($mode in @('first', 'upgrade', 'transient-lock', 'leftover-helper', 'held-by-process', 'locked', 'locked-stage', 'missing-stage', 'restore-conflict', 'broken', 'cancelled')) {
+    if ($mode -in @('leftover-helper', 'held-by-process') -and -not $FrameLibrary) { continue }
     $caseRoot = Join-Path $scratch $mode
     $target = Join-Path $caseRoot 'Application'
     New-Item -ItemType Directory -Path $caseRoot | Out-Null
@@ -54,9 +60,26 @@ try {
     if ($null -ne $SignExecutable) { & $SignExecutable $probe }
     $handle = $null
     $process = $null
+    $helpers = @()
+    $helperIds = @()
     try {
       if ($mode -in @('locked', 'transient-lock')) {
         $handle = [System.IO.File]::Open((Join-Path $target 'asset.txt'), 'Open', 'Read', 'Read')
+      }
+      if ($mode -in @('leftover-helper', 'held-by-process')) {
+        # A renamed PING.EXE stands in for dsh-cua-windows.exe (or another program); it runs until killed.
+        $helperName = if ($mode -eq 'leftover-helper') { 'dsh-cua-windows.exe' } else { 'other-tool.exe' }
+        $helperDirectories = @((Join-Path $target 'resources\bin'))
+        if ($mode -eq 'leftover-helper') { $helperDirectories += Join-Path $scratch 'other-installation\bin' }
+        foreach ($helperDirectory in $helperDirectories) {
+          New-Item -ItemType Directory -Path $helperDirectory -Force | Out-Null
+          $helperPath = Join-Path $helperDirectory $helperName
+          Copy-Item -LiteralPath (Join-Path $env:SystemRoot 'System32\PING.EXE') -Destination $helperPath
+          $helpers += Start-Process -FilePath $helperPath -ArgumentList @('-n', '600', '127.0.0.1') -WorkingDirectory $helperDirectory -WindowStyle Hidden -PassThru
+          $helperIds += $helpers[-1].Id
+        }
+        Start-Sleep -Milliseconds 500
+        if (@($helpers | Where-Object HasExited).Count -ne 0) { throw 'Leftover-helper smoke could not start its stand-in helpers' }
       }
       $process = Start-Process -FilePath $probe -ArgumentList '/S' -WindowStyle Hidden -PassThru
       if ($mode -eq 'transient-lock') {
@@ -87,11 +110,19 @@ try {
         $process.WaitForExit()
         throw "Directory smoke $mode did not exit within 60 seconds"
       }
-      $expectedExit = if ($mode -in @('first', 'upgrade', 'transient-lock')) { 0 } else { 2 }
+      $expectedExit = if ($mode -in $succeeding) { 0 } else { 2 }
       if ($process.ExitCode -ne $expectedExit) {
         throw "Directory smoke $mode exited with $($process.ExitCode), expected $expectedExit"
       }
+      if ($mode -eq 'leftover-helper') {
+        if (-not $helpers[0].WaitForExit(5000)) { throw 'The leftover helper inside the installation directory kept running' }
+        if ($helpers[1].HasExited) { throw 'The installer ended the same-named helper of another directory' }
+      }
     } finally {
+      foreach ($helper in $helpers) {
+        if (-not $helper.HasExited) { $helper.Kill(); $helper.WaitForExit() }
+        $helper.Dispose()
+      }
       if ($null -ne $handle) { $handle.Dispose() }
       if ($null -ne $process) {
         if (-not $process.HasExited) { $process.Kill($true); $process.WaitForExit() }
@@ -119,11 +150,11 @@ try {
       Write-Output "Directory replacement smoke passed: $mode"
       continue
     }
-    $expectedAsset = if ($mode -in @('first', 'upgrade', 'transient-lock')) { 'new asset' } else { 'old asset' }
+    $expectedAsset = if ($mode -in $succeeding) { 'new asset' } else { 'old asset' }
     if ([System.IO.File]::ReadAllText((Join-Path $target 'asset.txt')) -ne $expectedAsset) {
       throw "Directory smoke $mode changed the wrong version"
     }
-    $expectObsolete = $mode -notin @('first', 'upgrade', 'transient-lock')
+    $expectObsolete = $mode -notin $succeeding
     if ((Test-Path -LiteralPath (Join-Path $target 'obsolete.txt')) -ne $expectObsolete) {
       throw "Directory smoke $mode did not preserve the expected old-only file state"
     }
@@ -140,7 +171,7 @@ try {
         foreach ($expected in @('Result: 7-Zip exit code 2 (fatal error)', "Archive: $caseArchive", 'Cannot open the file as [7z] archive')) {
           if (-not $report.Contains($expected)) { throw "Directory smoke $mode report lacks '$expected'" }
         }
-      } elseif ($mode -in @('locked', 'locked-stage', 'missing-stage')) {
+      } elseif ($mode -in @('locked', 'locked-stage', 'missing-stage', 'held-by-process')) {
         if ($reports.Count -ne 1 -or $reports[0].Name -notmatch '^directory-failure-20\d{6}-\d{6}\.log$') {
           throw "Directory smoke $mode did not save exactly one directory report"
         }
@@ -149,6 +180,11 @@ try {
         if ($report -notmatch "Windows error: $expectedError\b") { throw "Directory smoke $mode reported an unexpected Windows error" }
         foreach ($expected in @('Operation: MoveFileExW', 'Restoration error: 0')) {
           if (-not $report.Contains($expected)) { throw "Directory smoke $mode report lacks '$expected'" }
+        }
+        if ($mode -eq 'held-by-process') {
+          foreach ($expected in @('Hint: ', "running from the installation directory: PID $($helperIds[0]) ")) {
+            if (-not $report.Contains($expected)) { throw "Directory smoke $mode report lacks '$expected'" }
+          }
         }
         $attempts = ([regex]::Matches($report, 'Windows error: ')).Count - 1
         $expectedAttempts = if ($mode -ne 'missing-stage') { 10 } else { 1 }
