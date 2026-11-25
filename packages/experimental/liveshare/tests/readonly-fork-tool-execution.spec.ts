@@ -733,6 +733,50 @@ describe('fork child tool execution', () => {
     access.dispose()
   })
 
+  it('keeps a conditional tool conditional behind a shared source Session\'s confined replacement', async () => {
+    // The source-session path registers its replacements in the shared Session's own scope, the same
+    // shadowing the fork path does, so it must also carry the deployment's step-time condition.
+    const original = defineTool({
+      name: 'read_media',
+      description: 'a deployment read_media fixture',
+      parameters: { file_path: { type: 'string', required: true } },
+      output: { schema: { type: 'string' }, render: (_args, value) => [{ type: 'text', text: value }] },
+      execute: () => Promise.resolve('read_media ran'),
+    })
+    ctx.tools.register(original, { when: ({ modelSelection }) => modelSelection.model === 'media-model' })
+    const key = standInAgent(brandString<SessionId>('session-cond-live'), root)
+    let sourceScope!: Scope
+    await ctx.plugin(Object.assign(
+      (inner: Context) => { sourceScope = createScope(inner, key) },
+      { inject: ['tools', 'fs', 'systemPrompt'] },
+    ))
+    const source = Object.assign(key, { ctx: sourceScope.ctx })
+    const access = installSourceSessionAccess({
+      sessionId: 'session-cond-live',
+      context: sourceScope.ctx,
+      scope: source,
+      grantedRoot: granted,
+      cwd: root,
+      resolvePolicy: () => ({ mode: 'workspace-write', workspaceRoot: root, sessionId: source.session.id }),
+      fs: ctx.fs,
+      tools: ctx.tools,
+      describe: describeTool,
+      confinedExecution: () => true,
+    })
+    expect(access.readConfined).toBe(true)
+    const replacement = ctx.tools.get('read_media', source)
+    expect(replacement).toBeDefined()
+    expect(replacement).not.toBe(original)
+    const offered = async (model: string) => {
+      const toolSet = await ctx.tools.resolve({ agent: source, modelSelection: { provider: 'p', model }, signal: testToolSignal })
+      return toolSet.view(source).has('read_media')
+    }
+    expect(await offered('media-model')).toBe(true)
+    expect(await offered('text-model')).toBe(false)
+    expect(ctx.tools.condition('read_media', source)).toBeDefined()
+    access.dispose()
+  })
+
   it('writes inside the granted workspace and refuses everything outside it', async () => {
     // A write-capable scope: the host installs its own bounded write, so the real write tool writes the
     // file the grant contains and nothing else.
