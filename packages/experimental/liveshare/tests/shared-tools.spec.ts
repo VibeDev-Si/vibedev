@@ -14,7 +14,7 @@ import {
 describe('shared tool surface', () => {
   it('admits the view surface at both tiers and the two mutation tools only at write', () => {
     expect(sharedToolNames('view')).toEqual([
-      'read', 'read_image', 'glob', 'grep', 'present', 'todo_write', 'skill', 'web_search', 'web_fetch',
+      'read', 'read_image', 'read_media', 'glob', 'grep', 'present', 'todo_write', 'skill', 'web_search', 'web_fetch',
       'run_code',
     ])
     expect(sharedToolNames('write')).toEqual([...sharedToolNames('view'), 'edit', 'write'])
@@ -40,7 +40,7 @@ describe('shared tool surface', () => {
   })
 
   it('reads a named file’s path from each tool that takes one', () => {
-    for (const name of ['read', 'read_image', 'edit', 'write']) {
+    for (const name of ['read', 'read_image', 'read_media', 'edit', 'write']) {
       const profile = sharedToolProfile(name)
       if (profile === undefined) throw new Error(`no profile for ${name}`)
       const call = profile.call({ file_path: 'a.ts', other: 1 })

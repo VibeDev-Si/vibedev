@@ -378,6 +378,31 @@ describe('fork child tool execution', () => {
     }
   })
 
+  it('keeps a conditional tool conditional behind its confined replacement', async () => {
+    // read_media is offered only to steps whose model declares audio or video input. Its confined
+    // replacement shadows the deployment registration in the child's scope, so it must carry the
+    // deployment's condition or every model would see it.
+    const original = defineTool({
+      name: 'read_media',
+      description: 'a deployment read_media fixture',
+      parameters: { file_path: { type: 'string', required: true } },
+      output: { schema: { type: 'string' }, render: (_args, value) => [{ type: 'text', text: value }] },
+      execute: () => Promise.resolve('read_media ran'),
+    })
+    ctx.tools.register(original, { when: ({ modelSelection }) => modelSelection.model === 'media-model' })
+    expect(installLimit()).toBeDefined()
+    const replacement = ctx.tools.get('read_media', child)
+    expect(replacement).toBeDefined()
+    expect(replacement).not.toBe(original)
+    const offered = async (model: string) => {
+      const toolSet = await ctx.tools.resolve({ agent: child, modelSelection: { provider: 'p', model }, signal: testToolSignal })
+      return toolSet.view(child).has('read_media')
+    }
+    expect(await offered('media-model')).toBe(true)
+    expect(await offered('text-model')).toBe(false)
+    expect(ctx.tools.condition('read_media', child)).toBeDefined()
+  })
+
   it('refuses every capability the shared surface does not name', async () => {
     let ran = 0
     for (const name of ['bash', 'pwsh', 'cua', 'plugin_manager', 'schedule_create', 'ghost']) {

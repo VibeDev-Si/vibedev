@@ -119,7 +119,7 @@ describe('read-only fork authorization', () => {
     const ceiling = READ_ONLY_FORK_CEILING
     expect(ceiling.readOnly).toBe(true)
     expect(ceiling.allowedTools).toEqual([
-      'read', 'read_image', 'glob', 'grep', 'present', 'todo_write', 'skill', 'web_search', 'web_fetch',
+      'read', 'read_image', 'read_media', 'glob', 'grep', 'present', 'todo_write', 'skill', 'web_search', 'web_fetch',
       'run_code',
     ])
     expect(WRITE_FORK_CEILING.allowedTools).toEqual([...ceiling.allowedTools, 'edit', 'write'])

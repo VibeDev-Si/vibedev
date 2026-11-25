@@ -154,7 +154,7 @@ Settings → General → Replies after collapse appears directly below Collapse 
 
 A closed group's header names the first three categories from its ranked summary, without displaying counts. A group without categories uses the thinking label. A running header names its live tool category, otherwise thinking; Standard appends live detail. Live titles remain visible for at least 150ms, retaining only the newest pending title.
 
-All three stages share the tool-name classification below. A preparing Tool node uses its category's preparation label: read files for `read`, read images for `read_image`, write files for `write`, edit files for `edit` and `apply_patch`, and update the plan for `todo_write` and goal tools. Standard mode appends available argument detail using the same readers as dispatched calls. It contributes one call and renders one non-expandable row. A named live delta can create this node; historical calls start directly from tool/call without replaying preparation.
+All three stages share the tool-name classification below. A preparing Tool node uses its category's preparation label: read files for `read`, read images for `read_image`, view media for `read_media`, write files for `write`, edit files for `edit` and `apply_patch`, and update the plan for `todo_write` and goal tools. Standard mode appends available argument detail using the same readers as dispatched calls. It contributes one call and renders one non-expandable row. A named live delta can create this node; historical calls start directly from tool/call without replaying preparation.
 
 The labels below describe recorded activity, not successful outcomes. For example, a failed read still participates in the “Read files” category.
 
@@ -163,6 +163,7 @@ The labels below describe recorded activity, not successful outcomes. For exampl
 | No live category / no counted categories | Analyzing the request | Analysis completed |
 | `read` | Reading files | Read files |
 | `readImage` | Reading images | Read images |
+| `readMedia` | Viewing media | Viewed media |
 | `search` | Searching code | Searched code |
 | `write` | Writing files | Wrote files |
 | `edit` | Editing files | Edited files |
@@ -265,6 +266,7 @@ Classification uses the recorded tool name exactly: no case folding, namespace s
 |---|---|
 | `read` | `read` |
 | `readImage` | `read_image` |
+| `readMedia` | `read_media` |
 | `search` | `grep`, `glob`, or suffix `_inspect` |
 | `write` | `write` |
 | `edit` | `edit`, `apply_patch` |
