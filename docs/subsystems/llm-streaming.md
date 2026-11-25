@@ -31,7 +31,7 @@ interface ContentBlockMap {
 }
 ```
 
-The block interfaces (full fields in source): `TextBlock` (`text`), `ReasoningBlock` (thinking, distinct from visible text), `ImageBlock` (a durable [image attachment](attachment.md)), `FileBlock` (a durable verbatim [file attachment](attachment.md) that request assembly projects to handle text for every route, keeping the block after that text for audio/video in the latest file-carrying user message when the route delivers it natively), and `ToolCallBlock` (`id: ToolCallId`, `name`, raw-JSON `arguments`). Tool results are first-class `ToolResultMessage` values with `toolCallId`, result `content`, and optional `isError`; they are not content blocks. `ContentBlock = ContentBlockMap[ContentBlockType]`. A new modality belongs in the merge-extensible map only when its adapter, UI, compaction, and durable replay paths honor it. Developer tool-change blocks are projected according to the resolved route capability.
+The block interfaces (full fields in source): `TextBlock` (`text`), `ReasoningBlock` (thinking, distinct from visible text), `ImageBlock` (a durable [image attachment](attachment.md)), `FileBlock` (a durable verbatim [file attachment](attachment.md) that request assembly projects to handle text for every route, keeping the block after that text for audio/video in the current turn's user and tool messages when the route delivers it natively; the turn starts at `GenerateOptions.turnStartMessageId`, and an accepted kind that is not delivered gets an `'earlier-turn'`, `'too-large'`, or `'over-budget'` note in its handle text), and `ToolCallBlock` (`id: ToolCallId`, `name`, raw-JSON `arguments`). Tool results are first-class `ToolResultMessage` values with `toolCallId`, result `content`, and optional `isError`; they are not content blocks. `ContentBlock = ContentBlockMap[ContentBlockType]`. A new modality belongs in the merge-extensible map only when its adapter, UI, compaction, and durable replay paths honor it. Developer tool-change blocks are projected according to the resolved route capability.
 
 Image access belongs to request serialization rather than the durable attachment or deterministic request-image version. `resolveImageAttachmentAccess()` combines the attachment provider's optional host object path with a mapping supplied by the consumer for the current tool execution filesystem. The result is available only for that request and does not participate in `variantId`.
 
@@ -705,6 +705,17 @@ interface GenerateOptions<Purpose extends string = LlmRequestPurpose> {
    */
   sessionId?: Branded<'SessionId'>
   /**
+   * Identity of the current turn's first message, filled by dsh-agent-loop:
+   * the first `user/message` committed after the session's latest `turn/start`.
+   * Request assembly delivers audio/video natively only from this message to
+   * the end of `messages`. Other callers may omit it, and a marker missing from
+   * `messages` (for example, summarized by compaction) is ignored; the turn
+   * then starts at the latest user-sent, request-only, or file-carrying user
+   * message. It is request data, not call configuration: `callConfigEquals()`
+   * and prepared-call checks ignore it.
+   */
+  turnStartMessageId?: MessageId
+  /**
    * Provider-neutral classification for an auxiliary model call. Adapters may
    * map the purpose to model-hidden transport metadata. Ordinary conversation
    * requests leave it unset.
@@ -956,17 +967,19 @@ declare abstract class LlmAdapter {
    * on this route. When it returns a target, request assembly keeps the
    * occurrence's `file` block after its handle text only if the model
    * declares the file's modality (`'audio'`/`'video'` in `inputModalities`),
-   * the occurrence is in the latest user message carrying files, the call has
-   * no `purpose`, and the size limits hold (`maxBytes` here, 14 MiB per file,
-   * 20 MiB of base64 per request). The adapter then reads the bytes with
+   * the occurrence is in a user or tool message of the current turn
+   * (`GenerateOptions.turnStartMessageId`), the call has no `purpose`, and the
+   * size limits hold (`maxBytes` here, 14 MiB per file, 20 MiB of base64 per
+   * request). The adapter then reads the bytes with
    * `ctx.attachments.readFileRequest(file, target, signal)` during request
-   * conversion and serializes them in its provider's file format; on any read
-   * failure it drops the block, leaving the handle text. Must answer
+   * conversion, which also refuses a sniffed media type outside the target's
+   * `mediaTypes`, and serializes them in its provider's file format; on any
+   * read failure it drops the block, leaving the handle text. Must answer
    * synchronously without I/O; a throw counts as `undefined`.
    * @param provider - registered provider route.
    * @param model - exact model id.
    * @param file - durable verbatim file reference from the request history.
-   * @returns the route's raw-byte limit for this file, or undefined to send handle text only.
+   * @returns the route's raw-byte limit and accepted media types for this file, or undefined to send handle text only.
    */
   fileRequestTarget?(provider: string, model: string, file: FileAttachmentRef): FileRequestTarget | undefined;
   /**

@@ -280,10 +280,11 @@ export abstract class AttachmentStore extends Service {
    * come from {@link readFileStream}, so every provider that streams verbatim
    * files serves this without overriding it.
    * @param ref - durable file reference from the session log.
-   * @param target - route-chosen raw-byte limit.
+   * @param target - route-chosen raw-byte limit and optional accepted media types.
    * @param signal - optional cancellation for the backend read.
    * @returns the exact stored bytes and their sniffed media type.
-   * @throws AttachmentError `ATTACHMENT_PROJECTION_UNSUPPORTED` when the file exceeds `target.maxBytes`,
+   * @throws AttachmentError `ATTACHMENT_PROJECTION_UNSUPPORTED` when the file exceeds `target.maxBytes`
+   *   or its sniffed media type is not in a defined `target.mediaTypes`,
    *   `ATTACHMENT_CORRUPT` when the read length differs from the reference, or the
    *   {@link readFileStream} failure (`ATTACHMENT_FILES_UNSUPPORTED` on backends without verbatim reads).
    */
@@ -312,7 +313,14 @@ export abstract class AttachmentStore extends Service {
     const joined = chunks.length === 1 ? chunks[0] as Uint8Array : Buffer.concat(chunks, total)
     // A plain view, not a Buffer: consumers compare and serialize it as the declared Uint8Array.
     const data = new Uint8Array(joined.buffer, joined.byteOffset, joined.byteLength)
-    return { attachment: ref, data, mediaType: sniffFileMediaType(data, ref.name), bytes: total }
+    const mediaType = sniffFileMediaType(data, ref.name)
+    if (target.mediaTypes !== undefined && !target.mediaTypes.includes(mediaType)) {
+      throw new AttachmentError(
+        `File ${JSON.stringify(ref.name)} is ${mediaType}, which this model request does not accept.`,
+        'ATTACHMENT_PROJECTION_UNSUPPORTED',
+      )
+    }
+    return { attachment: ref, data, mediaType, bytes: total }
   }
 
   /**

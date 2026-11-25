@@ -85,6 +85,24 @@ describe('AttachmentStore.readFileRequest', () => {
     expect(Buffer.isBuffer(request.data)).toBe(false)
   })
 
+  it('refuses a sniffed media type outside the target\'s mediaTypes with the existing projection code', async () => {
+    const ref = fileRef('clip.mkv', MP4.byteLength)
+    const accepted = await new StreamingFileStore(new Context(), [MP4])
+      .readFileRequest(ref, { maxBytes: MP4.byteLength, mediaTypes: ['video/mp4', 'audio/mpeg'] })
+    // The sniffed bytes decide, not the name.
+    expect(accepted.mediaType).toBe('video/mp4')
+    await expect(new StreamingFileStore(new Context(), [MP4])
+      .readFileRequest(fileRef('clip.mp4', MP4.byteLength), { maxBytes: MP4.byteLength, mediaTypes: ['video/quicktime'] }))
+      .rejects.toMatchObject({ name: 'AttachmentError', code: 'ATTACHMENT_PROJECTION_UNSUPPORTED' })
+    await expect(new StreamingFileStore(new Context(), [MP4])
+      .readFileRequest(fileRef('clip.mp4', MP4.byteLength), { maxBytes: MP4.byteLength, mediaTypes: [] }))
+      .rejects.toMatchObject({ code: 'ATTACHMENT_PROJECTION_UNSUPPORTED' })
+    // Omitted mediaTypes accepts any type, as before.
+    const unknown = Uint8Array.of(1, 2, 3)
+    await expect(new StreamingFileStore(new Context(), [unknown]).readFileRequest(fileRef('raw.bin', 3), { maxBytes: 3 }))
+      .resolves.toMatchObject({ mediaType: 'application/octet-stream' })
+  })
+
   it('stops reading once an understated reference exceeds the target, and rejects a length mismatch', async () => {
     const chunk = Uint8Array.of(1, 2, 3)
     const store = new StreamingFileStore(new Context(), [chunk, chunk, chunk])

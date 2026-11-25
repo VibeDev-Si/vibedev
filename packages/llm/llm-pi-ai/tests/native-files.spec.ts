@@ -164,9 +164,11 @@ describe('native file delivery on Chat Completions routes', () => {
       createUserMessage({ content: [{ type: 'text', text: 'and then?' }], source: { kind: 'user' } }),
     ]
 
-    const first = await assemble(ctx, { model: 'deepseek-flash', messages: log })
+    // The follow-up arrived within the video's turn, so the video is current on both requests.
+    const turnStartMessageId = log[0]!.id
+    const first = await assemble(ctx, { model: 'deepseek-flash', messages: log, turnStartMessageId })
     adapter.video = false
-    const second = await assemble(ctx, { model: 'deepseek-flash', messages: log })
+    const second = await assemble(ctx, { model: 'deepseek-flash', messages: log, turnStartMessageId })
 
     expect(first.finish).toEqual({ kind: 'stop' })
     expect(second.finish).toEqual({ kind: 'stop' })

@@ -3,6 +3,7 @@ import { Context } from '@deepseek-ai/cordis'
 import type { AttachmentId } from '@deepseek-ai/dsh-attachment/types'
 import { brandString } from '@deepseek-ai/dsh-brand'
 import LlmRuntime, {
+  callConfigEquals,
   errorChain,
   GenerateOptions,
   HarnessError,
@@ -27,6 +28,7 @@ import type {
   LlmProviderInfo,
   LlmResolvedModelInfo,
   SystemPromptUpdate,
+  UserMessage,
 } from '@deepseek-ai/dsh-llm'
 
 import type { ContextFormed } from '@deepseek-ai/dsh-llm'
@@ -1396,6 +1398,49 @@ describe('LlmRuntime', () => {
       const chunks = await collect(ctx.llm.stream(request(extra)))
       expect(chunks.at(-1)).toEqual({ type: 'finish', reason: { kind: 'stop' } })
       expect(seen[0]?.messages[0]?.content).toEqual([{ type: 'text', text: 'watch' }, handle])
+    })
+
+    /** Two user turns, each attaching the same clip. */
+    function twoTurns(): [UserMessage, UserMessage] {
+      return [
+        createUserMessage({ content: [{ type: 'text', text: 'watch' }, video], source: { kind: 'user' } }),
+        createUserMessage({ content: [{ type: 'text', text: 'and again' }, video], source: { kind: 'user' } }),
+      ]
+    }
+    const textMatching = (pattern: RegExp): unknown => expect.stringMatching(pattern)
+    const earlierTurn = { type: 'text', text: textMatching(/ Its audio\/video content was shown only in the turn it arrived; .*if one is available\.\]$/u) }
+
+    it('starts the current turn at the request\'s turnStartMessageId', async () => {
+      const { ctx, seen } = await route(['text', 'video'], true)
+      const messages = twoTurns()
+      await collect(ctx.llm.stream(request({ messages, turnStartMessageId: messages[0].id })))
+      expect(seen[0]?.messages.map(message => message.content)).toEqual([
+        [{ type: 'text', text: 'watch' }, handle, video],
+        [{ type: 'text', text: 'and again' }, handle, video],
+      ])
+      // Without the marker, the latest user-sent message starts the turn.
+      await collect(ctx.llm.stream(request({ messages })))
+      expect(seen[1]?.messages.map(message => message.content)).toEqual([
+        [{ type: 'text', text: 'watch' }, earlierTurn],
+        [{ type: 'text', text: 'and again' }, handle, video],
+      ])
+    })
+
+    it('accepts turnStartMessageId on a prepared call without treating it as call configuration', async () => {
+      const { ctx, seen } = await route(['text', 'video'], true)
+      const messages = twoTurns()
+      const prepared = await ctx.llm.prepareCall({ provider: 'route', model: 'omni' })
+      const options = request({ messages, turnStartMessageId: messages[1].id })
+      const otherTurn: GenerateOptions = { ...options, turnStartMessageId: messages[0].id }
+      expect(callConfigEquals(options, prepared.config)).toBe(true)
+      expect(callConfigEquals(otherTurn, prepared.config)).toBe(true)
+      const chunks = await collect(prepared.stream(options))
+      expect(chunks.at(-1)).toEqual({ type: 'finish', reason: { kind: 'stop' } })
+      expect(seen[0]?.turnStartMessageId).toBe(messages[1].id)
+      expect(seen[0]?.messages.map(message => message.content)).toEqual([
+        [{ type: 'text', text: 'watch' }, earlierTurn],
+        [{ type: 'text', text: 'and again' }, handle, video],
+      ])
     })
   })
 

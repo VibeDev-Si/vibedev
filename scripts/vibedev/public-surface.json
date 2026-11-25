@@ -97,6 +97,12 @@
       "fork": "435b9cee2942",
       "upstream": "493bd8e7e3ed"
     },
+    "packages/llm/llm/src/content.ts#fileHandleText": {
+      "kind": "compatible",
+      "reason": "Gains an optional third parameter `note` (`\u0027earlier-turn\u0027 | \u0027too-large\u0027 | \u0027over-budget\u0027`) whose sentence goes right before the closing bracket; two-argument calls return the upstream text unchanged. FORK-DELTA: native audio/video file delivery.",
+      "fork": "c81633491510",
+      "upstream": "24445739d7a2"
+    },
     "packages/llm/llm/src/types.ts#ModelModalityMap": {
       "kind": "compatible",
       "reason": "The merge-extensible modality map gains `audio` and `video`; code reading `ModelModality` may now see them, and a catalog type that assigned `ModelModality[]` to a text/image schema must narrow it (as llm-deepseek does). FORK-DELTA: native audio/video file delivery.",

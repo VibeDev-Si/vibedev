@@ -154,6 +154,12 @@ export interface ImageRequestTarget {
 export interface FileRequestTarget {
   /** Hard raw-byte limit before base64 expansion; a larger file is refused before any byte is read. */
   maxBytes: number
+  /**
+   * Media types the route accepts, compared exactly with the type sniffed from
+   * the bytes (for example `video/quicktime`); a file of any other type is
+   * refused after its read. Omitted, every type is accepted.
+   */
+  mediaTypes?: readonly string[]
 }
 
 /** One verbatim file read whole for native delivery in a single model request. */
