@@ -1,4 +1,5 @@
-// Shared assembly for the read-family toolview rows (`read`, `read_image`).
+// Shared assembly for the read-family toolview rows (`read`, `read_image`,
+// `read_media`).
 //
 // Both rows are the same single-file card row: the browse icon in the shared
 // ToolRow chrome, the args-derived summary as an openable host path, no args body
@@ -25,9 +26,9 @@ export type ReadImageRowProps = ReadFamilyRowProps & PropsRenderSlots<'tool.call
  * The card material one read-family row contributes: exactly the ToolRow card
  * props that row owns. `read` supplies `read` and the line its call named;
  * `read_image` supplies `image` together with the slot dispatcher and loader
- * that draw it.
+ * that draw it; `read_media` supplies `media`, which the row draws itself.
  */
-export type ReadFamilyCard = Pick<ToolRowProps, 'read' | 'image' | 'renderSlot' | 'loadImage' | 'filePathLine'>
+export type ReadFamilyCard = Pick<ToolRowProps, 'read' | 'image' | 'media' | 'renderSlot' | 'loadImage' | 'filePathLine'>
 
 /**
  * Compose a read-family row: the shared chrome and model-derived fields, plus the

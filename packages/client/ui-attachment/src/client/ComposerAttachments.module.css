@@ -126,3 +126,35 @@
     animation: none;
   }
 }
+
+/* Advisory lines under the rail for audio/video files the model will see only
+   by name and path (too large, or a format it cannot view). They never block
+   sending, so they read as a muted warning rather than an error. */
+.mediaNotices {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  margin: 0;
+  padding: 0 12px;
+  list-style: none;
+}
+
+.mediaNotice {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  min-width: 0;
+  font: var(--dsw-font-xs-13);
+  color: var(--dsw-alias-state-warn-label);
+}
+
+.mediaNoticeIcon {
+  flex: none;
+  margin-top: 2px;
+}
+
+.mediaNoticeText {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}

@@ -54,6 +54,8 @@ const TOOL_VARIANTS: Record<string, ToolRowVariant> = {
   // Left unclassified it falls to `others`, which titles the row generically and
   // derives no filePath — so the path the row advertises as openable never is.
   read_image: 'read',
+  // read_media is the audio/video twin of read_image: one openable file path.
+  read_media: 'read',
   web_fetch: 'read',
   web_search: 'search',
   grep: 'search',
@@ -84,6 +86,7 @@ const TOOL_TITLE_KEYS: Record<string, ToolTitleKey> = {
   cordis_undefine: 'tool.title.removeCordis',
   pwsh: 'tool.title.pwsh',
   read_image: 'tool.title.readImage',
+  read_media: 'tool.title.readMedia',
   todo_write: 'todo.rowTitle',
   ask_user_question: 'ask.rowTitle',
   create_goal: 'tool.title.createGoal',
