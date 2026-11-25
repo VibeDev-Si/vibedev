@@ -72,6 +72,8 @@ PTC 执行器公开保留的 `run_code` 传输，以及确定性的 TypeScript S
 
 TypeScript 中的 `read_image` 与 CUA 截图操作返回 `Image`，其中包含可读取的 `path`、`width` 和 `height`。其他工具的返回值按全有或全无的方式替换：当 `{ type: 'image', attachment }` 条目引用了最终结果中的每张图片且程序能读取每张图片时，这些条目会变为 `Image`，与已接受的 MCP 图片块相同，结果的文本与图片仅通过 `inspect` 进入模型；否则返回值保持原样，完整的结果内容作为额外上下文进入模型。将其传给 `inspect` 后，持久附件会按顺序与文本一起进入 `run_code` 结果。数组和对象内嵌的图片会随所在值一起展示。程序失败时，已 inspect 的输出随原始诊断一起呈现；外层替换的结果保持生效。输出策略移除截图或 read_image 图片时，绑定以 ToolCallError 拒绝，并包含保留的文本提示。额外上下文保留生成工具的归属。
 
+音频和视频走同一条额外上下文通路。成功的嵌套结果中含有音频/视频 `file` 块（按文件扩展名判定，与 `fileMediaKind` 相同）时，例如 `read_media` 的结果，程序仍然拿到声明的返回值。结果内容同时以 `ptc-mode` 用户消息的形式延后写在 `run_code` 结果之后，其中不含程序已作为 `Image` 拿到的图片。程序里调用的已注册程序工具，也以同样方式转交它自己延后的消息。请求组装（`projectFilesForRoute`）把这条消息当作当前轮的普通输入处理。声明了该媒体类型的路由会在文件句柄文字之后收到字节，受单文件 14 MiB、单次请求 20 MiB 的限制。其他路由只收到句柄文字，超限文件和之后的轮次也一样，并附带说明原因的提示；任何路由都不会因此让请求失败。
+
 `run_code` 和通过 `createRunCodeTool` 创建的工具在捕获输出或诊断文本被截断时报告 `outputTruncated: true`。使用 Node 运行时时，展示输出超限会丢弃后续输出，执行仍受原有超时和取消规则约束。正常结束的程序仍是成功工具结果，并提示输出已截断，应读取当前状态而不重复已完成的动作。后续失败保留实际错误类型和截断提示。已保留的图片与已结算的子调用记录仍然可用。
 
 调用方取消且运行时报告 `abort` 时，`run_code` 等待清理完成，并返回原生工具的取消结果：`AbortError` / `ABORTED`，内容为 `Error: tool call aborted`。保留状态的运行时会附加取消诊断，包括变量被保留还是清空。Agent 在 `turn/end` 中记录具体取消原因，包括 hook 的理由。运行时失败保留 `CODE_RUN_FAILED` 及其诊断，即使调用方同时取消。运行时拒绝保留 `PtcRuntimeError` 的 code，否则变为 `CODE_RUN_FAILED` 并以该拒绝为 `cause`。`description` 为空白、`timeoutMs` 无效，或运行时不支持却传入 `timeoutMs` 或 `sandbox_permissions` 时，以带 `INVALID_ARGS` 的 `ToolArgsError` 失败；执行器释放后的调用以 `CODE_RUN_UNAVAILABLE` 失败；缺少运行时、`workingDirectory` 或 `sandboxPolicy` 时以 `ToolContextUnavailableError` 失败。取消可能丢弃保留的运行时状态，也不会撤销已完成的工具操作。
