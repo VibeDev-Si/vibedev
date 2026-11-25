@@ -66,8 +66,8 @@ import { resolveImageRequestBudget } from './image-policy.ts'
 import { conversationUpdates, createModels, getSupportedThinkingLevels } from './models.ts'
 import { toStreamChunks } from './stream.ts'
 import { bindThinkingToPrefix } from './prefix-binding.ts'
-import { injectNativeFiles } from './native-files.ts'
-import type { NativeFilePart } from './native-files.ts'
+import { GEMINI_INLINE_MEDIA_TYPES, injectNativeFiles } from './native-files.ts'
+import type { MediaFileRequestTarget, NativeFilePart } from './native-files.ts'
 import type { PrefixDigests } from './prefix-binding.ts'
 import type { PiAiRequestHeaderContext } from './types.ts'
 
@@ -305,14 +305,15 @@ export class PiAiAdapter extends LlmAdapter {
 
   /**
    * Chat Completions routes carry audio/video files as OpenAI-compatible
-   * `file` parts; every other protocol keeps handle text. Whether a file is
-   * sent at all also needs the model to declare its modality, which request
-   * assembly checks against the resolved model metadata.
+   * `file` parts, limited to {@link GEMINI_INLINE_MEDIA_TYPES}; every other
+   * protocol keeps handle text. Whether a file is sent at all also needs the
+   * model to declare its modality, which request assembly checks against the
+   * resolved model metadata.
    */
   override fileRequestTarget(provider: string, model: string, _file: FileAttachmentRef): FileRequestTarget | undefined {
-    return this.modelOf(this.current(), provider, model).api === 'openai-completions'
-      ? { maxBytes: NATIVE_FILE_MAX_BYTES }
-      : undefined
+    if (this.modelOf(this.current(), provider, model).api !== 'openai-completions') return undefined
+    const target: MediaFileRequestTarget = { maxBytes: NATIVE_FILE_MAX_BYTES, mediaTypes: GEMINI_INLINE_MEDIA_TYPES }
+    return target
   }
 
   /**
@@ -468,9 +469,10 @@ export class PiAiAdapter extends LlmAdapter {
       if (containsImage && !model.input.includes('image')) {
         throw new LlmError(`pi-ai model "${model.id}" does not support image input`, 'UNSUPPORTED_CONTENT')
       }
-      // Request assembly keeps a file block only where this route delivers it natively, after its handle text.
+      // Request assembly keeps a file block only where this route delivers it natively, after its handle text,
+      // in user messages and tool results alike.
       const containsNativeFile = model.api === 'openai-completions'
-        && options.messages.some(message => message.role === 'user' && contentHasFile(message.content))
+        && options.messages.some(message => (message.role === 'user' || message.role === 'tool') && contentHasFile(message.content))
       const attachments = containsImage || containsNativeFile ? this.config.resolveAttachments?.() : undefined
       if (containsImage && attachments === undefined) {
         throw new LlmError('pi-ai image input requires the durable attachment service', 'UNSUPPORTED_CONTENT')
@@ -513,7 +515,13 @@ export class PiAiAdapter extends LlmAdapter {
         ...options.sessionId === undefined ? {} : { sessionId: String(options.sessionId) },
         signal: watchdog.signal,
         headers: requestHeaders(profile.headers, options, model.baseUrl, this.config.prepareHeaders),
-        ...nativeFiles.length === 0 ? {} : { onPayload: (payload: unknown) => injectNativeFiles(payload, nativeFiles) },
+        ...nativeFiles.length === 0
+          ? {}
+          : {
+            onPayload: (payload: unknown) => injectNativeFiles(payload, nativeFiles, {
+              assistantAfterToolResult: (model as Model<'openai-completions'>).compat?.requiresAssistantAfterToolResult === true,
+            }),
+          },
       })
       const iterator = toStreamChunks(events, model.contextWindow, options.signal, model.id, digest)[Symbol.asyncIterator]()
       let exhausted = false

@@ -399,7 +399,8 @@ async function toPiContextWithImages(
   for (const message of exactMessages) {
     if (appendSharedHistory(message, options, messages, toolNames, supportsMidConvoSystemMessages, onReplayDegrade, prefixDigests)) continue
     if (message.role === 'tool') {
-      messages.push(toolResultOf(message, toolNames, userContent(message.content, requestImages, resolveImageAccess)))
+      // A tool result's file keeps its marker here; the payload hook moves the part after the tool messages.
+      messages.push(toolResultOf(message, toolNames, userContent(message.content, requestImages, resolveImageAccess, files)))
       continue
     }
     const content = userContent(message.content, requestImages, resolveImageAccess, files)
