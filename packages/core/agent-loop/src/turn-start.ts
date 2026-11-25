@@ -27,7 +27,14 @@ const INITIAL: TurnStartState = Object.freeze({ awaiting: false, messageId: null
 /**
  * Fold that records the first `user/message` appended after each `turn/start`.
  * The value depends only on the log, so a resumed Session derives the same
- * marker; replacement copies such as compaction summaries never start a turn.
+ * marker.
+ *
+ * Only append-origin events (`surfaceOp: 'append'`) count. A replacement copy,
+ * such as a compaction summary or another surface rewrite, never starts a
+ * turn: it may reuse an earlier message's identity (the replacement in
+ * `tests/request-freeze.spec.ts` keeps the replaced user message's id), and
+ * taking it as the marker would move the turn start back to that much older
+ * position, re-delivering earlier media as current.
  */
 export const turnStartProjectionDefinition = {
   key: 'turnStartMessage',

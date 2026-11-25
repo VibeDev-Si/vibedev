@@ -111,9 +111,10 @@ export interface ImageBlock {
  * auxiliary one (`purpose` unset). The adapter then reads the bytes through
  * `ctx.attachments.readFileRequest()` and delivers them natively; any failure
  * leaves the handle text alone. On a route that accepts the file's kind, an
- * occurrence that is not delivered says why in its handle text: it arrived in
- * an earlier turn (and can be read again with a media-reading tool), it is too
- * large, or later media used the request budget. Without the marker in the
+ * occurrence that is not delivered says why in its handle text: it is too
+ * large (in any turn, taking precedence), later media used the request budget,
+ * or it arrived in an earlier turn and can be read again with a media-reading
+ * tool. Without the marker in the
  * request, the turn starts at the latest user-sent, request-only, or
  * file-carrying user message.
  */

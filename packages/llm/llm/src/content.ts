@@ -147,9 +147,9 @@ export function contentHasFile(content: readonly ContentBlock[]): boolean {
 /**
  * Why a route that accepts an audio/video file's kind did not deliver one
  * occurrence natively; see {@link projectFilesForRoute}.
- * - `'earlier-turn'`: the occurrence precedes the current turn.
- * - `'too-large'`: it is in the current turn but exceeds the per-file ceiling or the route's `maxBytes`.
+ * - `'too-large'`: it exceeds the per-file ceiling or the route's `maxBytes`, in any turn; this takes precedence.
  * - `'over-budget'`: it is in the current turn but later media used the request's base64 budget.
+ * - `'earlier-turn'`: it precedes the current turn and fits the size limits.
  */
 export type FileHandleNote = 'earlier-turn' | 'too-large' | 'over-budget'
 
@@ -319,16 +319,28 @@ function occurrenceKey(messageIndex: number, blockIndex: number): string {
   return `${messageIndex}:${blockIndex}`
 }
 
+/** The route's target for one file, or undefined when it has none or cannot answer. */
+function routeTarget(policy: FileRouteProjectionPolicy, ref: FileAttachmentRef): FileRequestTarget | undefined {
+  try {
+    return policy.target(ref)
+  } catch {
+    // A route that cannot answer for this file sends its handle text.
+    return undefined
+  }
+}
+
 /**
- * Decide every audio/video file occurrence the route accepts by kind. An
- * occurrence before the current turn gets `'earlier-turn'`. In the current
- * turn, an occurrence in a user or tool message whose target is defined is
- * `'too-large'` when its recorded size exceeds the per-file ceiling or the
- * target, and is otherwise a candidate. Candidates, in request order, are
- * dropped earliest first with `'over-budget'` until their base64 total fits the
- * request ceiling; repeated references count once per occurrence. Occurrences
- * this map omits (unsupported kind, no target, assistant content) receive plain
- * handle text.
+ * Decide every audio/video file occurrence the route accepts by kind, in the
+ * precedence too large, then over budget, then earlier turn. An occurrence
+ * whose recorded size exceeds the per-file ceiling or a defined target's
+ * `maxBytes` is `'too-large'` in any turn, because no reading tool could show
+ * it either. Any other occurrence before the current turn is `'earlier-turn'`.
+ * In the current turn, an occurrence in a user or tool message whose target
+ * is defined is a candidate; candidates, in request order, are dropped
+ * earliest first with `'over-budget'` until their base64 total fits the
+ * request ceiling, and repeated references count once per occurrence.
+ * Occurrences this map omits (unsupported kind; in the current turn, no
+ * target, a throwing target, or assistant content) receive plain handle text.
  */
 function fileOccurrenceProjections(
   messages: readonly RequestMessage[],
@@ -345,25 +357,22 @@ function fileOccurrenceProjections(
       const kind = fileMediaKind(block.attachment)
       if (kind === undefined || !policy.modalities.includes(kind)) continue
       const key = occurrenceKey(messageIndex, blockIndex)
-      if (messageIndex < start) {
-        decided.set(key, { note: 'earlier-turn', native: false })
-        continue
-      }
-      if (message.role !== 'user' && message.role !== 'tool') continue
-      let target: FileRequestTarget | undefined
-      try {
-        target = policy.target(block.attachment)
-      } catch {
-        // A route that cannot answer for this file sends its handle text.
-        continue
-      }
-      if (target === undefined) continue
+      const current = messageIndex >= start
+      if (current && message.role !== 'user' && message.role !== 'tool') continue
+      const target = routeTarget(policy, block.attachment)
+      // The current turn gives a file the route cannot target no note: it was never deliverable.
+      if (current && target === undefined) continue
       const bytes = block.attachment.bytes
-      if (!Number.isSafeInteger(bytes) || bytes < 0) continue
-      if (bytes > maxFileBytes || bytes > target.maxBytes) {
+      const sized = Number.isSafeInteger(bytes) && bytes >= 0
+      if (sized && (bytes > maxFileBytes || (target !== undefined && bytes > target.maxBytes))) {
         decided.set(key, { note: 'too-large', native: false })
         continue
       }
+      if (!current) {
+        decided.set(key, { note: 'earlier-turn', native: false })
+        continue
+      }
+      if (!sized) continue
       candidates.push({ key, encoded: base64Length(bytes) })
     }
   }
@@ -394,11 +403,12 @@ function fileOccurrenceProjections(
  * that a user sent, that is request-only input, or that carries a file (from
  * the first message when there is none). Within the turn, user and tool
  * messages qualify alike, including input that arrived mid-turn. An accepted
- * kind that is not delivered gets a {@link FileHandleNote} in its handle text:
- * `'earlier-turn'` before the current turn, `'too-large'` over the per-file
- * ceiling or the target's `maxBytes`, and `'over-budget'` when the request's
- * base64 total would exceed its ceiling, dropping the earliest candidates
- * first. See {@link FileRouteProjectionPolicy} for the remaining rules. Pure
+ * kind that is not delivered gets a {@link FileHandleNote} in its handle text,
+ * in this precedence: `'too-large'` over the per-file ceiling or the target's
+ * `maxBytes`, in any turn; `'over-budget'` when the request's base64 total
+ * would exceed its ceiling, dropping the earliest current-turn candidates
+ * first; and `'earlier-turn'` for any other occurrence before the current
+ * turn. See {@link FileRouteProjectionPolicy} for the remaining rules. Pure
  * and deterministic: the same history and policy always give the same projection.
  * @param messages - complete request history.
  * @param resolvePath - resolve one reference's current execution-world read path.

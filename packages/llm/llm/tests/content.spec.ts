@@ -581,6 +581,33 @@ describe('native file projection', () => {
       .toEqual([handle(limit, 'too-large'), handle(over, 'too-large')])
   })
 
+  it('notes an oversized file from an earlier turn as too large rather than earlier-turn', () => {
+    const big = media('big.mp4', 14 * MiB + 1)
+    const fits = media('fits.mp4', 2 * MiB)
+    const capped = media('capped.mp4', 4 * MiB)
+    const next = said('what was in them?')
+    const messages = [user([big, fits, capped]), reply('seen'), next]
+    // `capped` exceeds only this route's 3 MiB target; `big` exceeds the 14 MiB ceiling.
+    expect(projectFilesForRoute(messages, path, policy(['video'], 3 * MiB, next.id))[0]!.content)
+      .toEqual([handle(big, 'too-large'), handle(fits, 'earlier-turn'), handle(capped, 'too-large')])
+    // Without a target only the per-file ceiling applies to earlier turns.
+    const untargeted: FileRouteProjectionPolicy = { modalities: ['video'], target: () => undefined, turnStartMessageId: next.id }
+    expect(projectFilesForRoute(messages, path, untargeted)[0]!.content)
+      .toEqual([handle(big, 'too-large'), handle(fits, 'earlier-turn'), handle(capped, 'earlier-turn')])
+  })
+
+  it('keeps the precedence too large, then over budget, then earlier turn on a zero budget', () => {
+    const oldBig = media('old-big.mp4', 15 * MiB)
+    const oldSmall = media('old-small.mp4', 1024)
+    const newBig = media('new-big.mp4', 15 * MiB)
+    const newSmall = media('new-small.mp4', 1024)
+    const start = said('now')
+    const messages = [user([oldBig, oldSmall]), reply('seen'), start, user([newBig, newSmall])]
+    const projected = projectFilesForRoute(messages, path, { ...policy(['video'], 14 * MiB, start.id), maxRequestBase64Bytes: 0 })
+    expect(projected[0]!.content).toEqual([handle(oldBig, 'too-large'), handle(oldSmall, 'earlier-turn')])
+    expect(projected[3]!.content).toEqual([handle(newBig, 'too-large'), handle(newSmall, 'over-budget')])
+  })
+
   it('drops the earliest current-turn candidates until the base64 total fits 20 MiB, deterministically', () => {
     // 6 MiB raw = 8 MiB base64 each: three exceed 20 MiB, the newest two fit.
     const first = media('first.mp4', 6 * MiB)
