@@ -42,11 +42,14 @@ export interface MediaCardModel {
 }
 
 /**
- * The envelope `read_media` writes before its file block (plan
- * `native-media-p1` §3.4): `Read <kind> "<name>" (<mediaType>, <size>) from
- * <path>; it is shown below for the rest of this turn.` Matched by shape; only
- * the kind and media type are read from it — the name and size come from the
- * reference, and the path from the persisted metadata.
+ * The envelope `read_media` writes before its file block
+ * (`formatMediaReadOutput` in `@deepseek-ai/dsh-tool-fs/src/read-media.ts`):
+ * `Read <kind> "<name>" (<mediaType>, <size>) from <path>; it is shown below
+ * for the rest of this turn.` Matched by shape; only the kind and media type
+ * are read from it — the name and size come from the reference, and the path
+ * from the persisted metadata. A client plugin cannot import that Host
+ * function, so `media-card.client.spec.tsx` runs this pattern over its real
+ * output for every inline media type; change both together.
  */
 const MEDIA_TYPE = '[a-z0-9][a-z0-9.+-]*/[a-z0-9][a-z0-9.+-]*'
 const MEDIA_ENVELOPE = new RegExp(

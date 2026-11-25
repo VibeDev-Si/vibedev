@@ -20,6 +20,12 @@ import { zh } from '@deepseek-ai/dsh-client-ui-conversation/src/client/locales.t
 import { PartialArguments } from '@deepseek-ai/dsh-util-values'
 import type { AttachmentId, FileAttachmentRef } from '@deepseek-ai/dsh-attachment/types'
 import { brandString } from '@deepseek-ai/dsh-brand'
+import {
+  formatMediaReadOutput,
+  mediaKindOf,
+  READ_MEDIA_MAX_BYTES,
+  READ_MEDIA_TYPES,
+} from '@deepseek-ai/dsh-tool-fs/src/read-media.ts'
 import type { ToolTreeProps } from '../src/client/contract/slots.ts'
 import { mediaCardModel, mediaKindFromName } from '../src/client/tool/models/media-card-model.ts'
 import { classifyTool, toolTitleKey } from '../src/client/tool/models/tool-call-model.ts'
@@ -131,6 +137,30 @@ describe('mediaCardModel', () => {
       const node = settled({ content: withFile(bad) } as never)
       expect(() => mediaCardModel(node)).not.toThrow()
       expect(mediaCardModel(node)).toBeNull()
+    }
+  })
+
+  it('reads the envelope read_media itself writes, for every inline media type', () => {
+    // Contract with the Host tool: the card parses the sentence `formatMediaReadOutput` produces, so a
+    // wording change on either side fails here instead of silently degrading the card to the generic row.
+    const names = ['demo', 'take "1" (live)', 'a; b) from c']
+    const paths = ['/w/app/clips/', 'C:\\w\\clips\\']
+    const sizes = [512, 1234, 5 * 1024 * 1024, READ_MEDIA_MAX_BYTES]
+    for (const [mediaType, extension] of Object.entries(READ_MEDIA_TYPES)) {
+      const kind = mediaKindOf(mediaType)
+      expect(kind).toBeDefined()
+      for (const [index, stem] of names.entries()) {
+        const name = `${stem}.${extension}`
+        const bytes = sizes[index % sizes.length] as number
+        const path = `${paths[index % paths.length] as string}${name}`
+        const attachment = { ...sampleFile, name, bytes }
+        const envelope = formatMediaReadOutput({
+          path,
+          file: { attachmentId: attachment.attachmentId, name, bytes, mediaType, kind: kind as 'audio' | 'video' },
+        })
+        expect(mediaCardModel(settled({ content: withFile(attachment, envelope), meta: { path } } as never)))
+          .toEqual({ path, files: [{ attachment, kind, mediaType }], extraText: null })
+      }
     }
   })
 
