@@ -19,6 +19,8 @@ try
     var runtimeKey = new Option<string>("--runtime-key") { Required = true };
     var connectTimeoutMs = new Option<int>("--connect-timeout-ms") { Required = true };
     var graceMs = new Option<int>("--grace-ms") ;
+    // The native Windows Host's process ID; helpers end when it exits. WSL Hosts omit it.
+    var parentPid = new Option<int>("--parent-pid");
 
     var rootCommand = new RootCommand
     {
@@ -31,6 +33,7 @@ try
             runtimeKey,
             connectTimeoutMs,
             graceMs,
+            parentPid,
         }
     };
 
@@ -40,13 +43,15 @@ try
 
     var runtime = Applications.Digest(Environment.ProcessPath!);
     if (runtime != parseResult.GetValue(runtimeKey)) throw new NativeFailure("NATIVE_STARTUP", "The helper executable changed before startup");
+    var host = parseResult.GetValue(parentPid);
+    if (host < 0) throw new NativeFailure("INVALID_ARGUMENT", "The Host process ID must be positive");
 
     if (parseResult.GetValue(sharedServer))
-        SharedRuntime.Serve(runtime, parseResult.GetRequiredValue(connectTimeoutMs), parseResult.GetRequiredValue(graceMs));
+        SharedRuntime.Serve(runtime, parseResult.GetRequiredValue(connectTimeoutMs), parseResult.GetRequiredValue(graceMs), host);
     else if (parseResult.GetValue(bridge))
         await SharedRuntime.Bridge(runtime, parseResult.GetRequiredValue(connectTimeoutMs));
     else if (parseResult.GetValue(serve))
-        await SharedRuntime.Connect(parseResult.GetRequiredValue(instanceId).ToString("N"), runtime, parseResult.GetRequiredValue(connectTimeoutMs), parseResult.GetRequiredValue(graceMs));
+        await SharedRuntime.Connect(parseResult.GetRequiredValue(instanceId).ToString("N"), runtime, parseResult.GetRequiredValue(connectTimeoutMs), parseResult.GetRequiredValue(graceMs), host);
     else
         throw new NativeFailure("INVALID_ARGUMENT", "The helper must be launched by the dsh Windows provider");
 

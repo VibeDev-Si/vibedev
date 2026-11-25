@@ -20,17 +20,36 @@ internal static class SharedRuntime
         return $"dsh-cua-{scope}-{runtime}";
     }
 
-    internal static async Task Connect(string launcherId, string runtime, int timeoutMs, int graceMs)
+    // hostPid is the Host's process ID, or 0 when the Host cannot name a Windows process (WSL).
+    internal static async Task Connect(string launcherId, string runtime, int timeoutMs, int graceMs, int hostPid)
     {
+        using var watch = new CancellationTokenSource();
+        try { await Lease(launcherId, runtime, timeoutMs, graceMs, hostPid, watch.Token); }
+        finally { watch.Cancel(); }
+    }
+
+    private static async Task Lease(string launcherId, string runtime, int timeoutMs, int graceMs, int hostPid, CancellationToken watch)
+    {
+        // The Host's kill-on-close Job normally ends this launcher; the watch also covers Hosts whose Job did not.
+        var hostExited = hostPid > 0
+            ? HostProcess.WaitForExit(hostPid, HostProcess.CurrentStart(), TimeSpan.FromSeconds(1), watch)
+            : Task.Delay(Timeout.Infinite, watch);
         using var deadline = new CancellationTokenSource(timeoutMs);
+        _ = hostExited.ContinueWith(_ =>
+        {
+            try { deadline.Cancel(); }
+            catch (ObjectDisposedException) { /* Startup already finished. */ }
+        }, CancellationToken.None, TaskContinuationOptions.OnlyOnRanToCompletion | TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
         using var pipe = new NamedPipeClientStream(".", PipeName(runtime), PipeDirection.InOut, PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly);
         try { pipe.Connect(0); }
         catch (TimeoutException)
         {
             await using var sta = new StaDispatcher();
             var executable = Environment.ProcessPath!;
+            // The service runs outside the Host's Job; it learns the Host so that it does not outlive it while idle.
+            var host = hostPid > 0 ? $" --parent-pid {hostPid}" : "";
             await sta.Invoke(() => ShellBroker.Launch(executable,
-                $"--shared-server --runtime-key {runtime} --connect-timeout-ms {timeoutMs} --grace-ms {graceMs}", 0), deadline.Token);
+                $"--shared-server --runtime-key {runtime} --connect-timeout-ms {timeoutMs} --grace-ms {graceMs}{host}", 0), deadline.Token);
             await pipe.ConnectAsync(deadline.Token);
         }
         var pid = VerifyServer(pipe, runtime);
@@ -52,9 +71,11 @@ internal static class SharedRuntime
         // Console.In's synchronized reader can block before it returns an asynchronous result.
         var parent = Task.Run(() => Console.In.ReadLine());
         var stopped = reader.ReadAsync(8192, CancellationToken.None);
-        if (await Task.WhenAny(parent, stopped) == stopped)
+        var completed = await Task.WhenAny(parent, stopped, hostExited);
+        if (completed == stopped)
             throw new NativeFailure("NATIVE_EXITED", "The shared desktop service stopped; select applications again");
-        await parent;
+        // A vanished Host ends the lease like closed standard input; a failed watch reports its error.
+        await completed;
     }
 
     // Windows owns the named pipe; WSL forwards the unchanged protocol over standard streams.
@@ -93,14 +114,14 @@ internal static class SharedRuntime
         return pid;
     }
 
-    internal static void Serve(string runtime, int timeoutMs, int graceMs)
+    internal static void Serve(string runtime, int timeoutMs, int graceMs, int hostPid)
     {
         using var mutex = new Mutex(false, PipeName(runtime), new NamedWaitHandleOptions { CurrentUserOnly = true, CurrentSessionOnly = true });
         bool acquired;
         try { acquired = mutex.WaitOne(0); }
         catch (AbandonedMutexException) { acquired = true; }
         if (!acquired) return;
-        try { NativeServer.Run(Guid.NewGuid().ToString("N"), runtime, timeoutMs, graceMs).GetAwaiter().GetResult(); }
+        try { NativeServer.Run(Guid.NewGuid().ToString("N"), runtime, timeoutMs, graceMs, hostPid).GetAwaiter().GetResult(); }
         finally { mutex.ReleaseMutex(); }
     }
 
