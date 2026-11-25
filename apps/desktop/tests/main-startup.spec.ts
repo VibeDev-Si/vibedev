@@ -14,6 +14,7 @@ import { MANDATORY_IPC } from '../src/mandatory-update-ipc.ts'
 import { DesktopHostFatalError, DesktopHostUncleanExitError } from '../src/host-process.ts'
 import { en, zh } from '../src/locale.ts'
 import { DesktopUpdatePreparationError } from '../src/update-error.ts'
+import { desktopLatestInstallerUrl } from '../src/update-presentation.ts'
 import { writeCrashReport } from '../src/crash-report.ts'
 import { runOperationReportJob } from '../src/operation-report-job.ts'
 
@@ -64,6 +65,7 @@ const harness = await vi.hoisted(async () => {
   let messagesDeployment: unknown
   let closeWindowsOnQuit = false
   let updateState: DesktopUpdateState = { phase: 'idle' }
+  let updateConfigured = true
   let platformDisposeDeferred: ReturnType<typeof deferred> | undefined
   // The native Platform view owns persistent browser storage; Desktop startup tests replace it so
   // each quit can control when that cleanup settles.
@@ -90,6 +92,8 @@ const harness = await vi.hoisted(async () => {
       insertCSS: vi.fn(async () => 'blur'),
       removeInsertedCSS: vi.fn(async () => {}),
       openDevTools: vi.fn(),
+      closeDevTools: vi.fn(),
+      isDevToolsOpened: vi.fn(() => false),
       getURL: () => this.urls.at(-1) ?? '',
       mainFrame: { url: '' },
       getZoomFactor: () => 1,
@@ -262,6 +266,8 @@ const harness = await vi.hoisted(async () => {
     ipcOn: vi.fn<(channel: string, listener: (event: { sender: unknown; senderFrame: unknown }, ...args: unknown[]) => void) => void>(),
     get updateState() { return updateState },
     set updateState(value: DesktopUpdateState) { updateState = value },
+    get updateConfigured() { return updateConfigured },
+    set updateConfigured(value: boolean) { updateConfigured = value },
     get prepareUpdate() { return prepareUpdate! },
     set prepareUpdate(value: () => Promise<boolean>) { prepareUpdate = value },
     get publishUpdate() { return publishUpdate! },
@@ -305,6 +311,7 @@ const harness = await vi.hoisted(async () => {
       prepareUpdate = undefined
       publishUpdate = undefined
       updateState = { phase: 'idle' }
+      updateConfigured = true
       updateCheck.mockReset().mockImplementation(async () => updateState)
       loginShell.mockReset().mockImplementation(base => readLoginShell(base))
       updateDownload.mockReset().mockImplementation(async () => updateState)
@@ -426,6 +433,7 @@ vi.mock('../src/update-coordinator.ts', () => ({ DesktopUpdateCoordinator: class
     harness.publishUpdate(harness.updateState)
   }
   get state() { return harness.updateState }
+  get configured() { return harness.updateConfigured }
   readonly check = harness.updateCheck
   readonly download = harness.updateDownload
   readonly install = harness.updateInstall
@@ -869,7 +877,7 @@ describe('desktop main startup', () => {
     ])
     if (platform === 'win32') {
       expect(harness.menu.mock.calls[0]![0]).toEqual([
-        { role: 'toggleDevTools', visible: false },
+        { role: 'toggleDevTools', visible: false, accelerator: 'Ctrl+Shift+I' },
         { role: 'toggleDevTools', visible: false, accelerator: 'F12' },
       ])
       expect(menu.every(item => item.visible !== false)).toBe(true)
@@ -1196,7 +1204,7 @@ describe('desktop main startup', () => {
       expect(window.options).toMatchObject({ titleBarStyle: 'hidden', titleBarOverlay: { height: WINDOWS_TITLEBAR_HEIGHT } })
       expect(window.options).not.toHaveProperty('vibrancy')
       expect(harness.menu.mock.calls[0]![0]).toEqual([
-        { role: 'toggleDevTools', visible: false },
+        { role: 'toggleDevTools', visible: false, accelerator: 'Ctrl+Shift+I' },
         { role: 'toggleDevTools', visible: false, accelerator: 'F12' },
       ])
     } else {
@@ -1206,6 +1214,40 @@ describe('desktop main startup', () => {
     }
     expect(harness.hosts).toHaveLength(0)
   })
+
+  it.each([['win32', true], ['win32', false], ['linux', true], ['darwin', true]] as const)(
+    'reads F12 and Ctrl+Shift+I before the product page on %s (packaged=%s)', async (platform, packaged) => {
+      vi.spyOn(process, 'platform', 'get').mockReturnValue(platform)
+      harness.app.isPackaged = packaged
+      await import('../src/main.ts')
+      await harness.preparing.promise
+      const contents = harness.windows[0]!.webContents
+      const press = (input: Partial<Electron.Input>) => {
+        const event = { defaultPrevented: false, preventDefault: vi.fn(() => { event.defaultPrevented = true }) }
+        contents.emit('before-input-event', event, { type: 'keyDown', key: '', code: '', control: false, shift: false,
+          alt: false, meta: false, isAutoRepeat: false, ...input })
+        return event.preventDefault
+      }
+      const f12 = press({ key: 'F12', code: 'F12' })
+      if (platform === 'darwin') {
+        // macOS menus take key equivalents before the page; the main process leaves the key alone.
+        expect(f12).not.toHaveBeenCalled()
+        expect(contents.openDevTools).not.toHaveBeenCalled()
+        return
+      }
+      expect(f12).toHaveBeenCalledOnce()
+      expect(contents.openDevTools).toHaveBeenCalledExactlyOnceWith({ mode: 'detach' })
+      contents.isDevToolsOpened.mockReturnValue(true)
+      expect(press({ key: 'I', code: 'KeyI', control: true, shift: true })).toHaveBeenCalledOnce()
+      expect(contents.closeDevTools).toHaveBeenCalledOnce()
+      // Auto-repeat, releases, other modifiers and Shift+F12 (a page binding) reach the page.
+      for (const input of [{ key: 'F12', code: 'F12', isAutoRepeat: true }, { type: 'keyUp' as const, key: 'F12', code: 'F12' },
+        { key: 'F12', code: 'F12', shift: true }, { key: 'I', code: 'KeyI', control: true }, { key: 'I', code: 'KeyI', control: true, shift: true, alt: true }]) {
+        expect(press(input)).not.toHaveBeenCalled()
+      }
+      expect(contents.openDevTools).toHaveBeenCalledOnce()
+      expect(contents.closeDevTools).toHaveBeenCalledOnce()
+    })
 
   it.each([[false, '#f9fafb'], [true, '#1b1b1c']] as const)('paints the Windows workspace in its startup palette (dark=%s)', async (dark, color) => {
     vi.spyOn(process, 'platform', 'get').mockReturnValue('win32')
@@ -2277,6 +2319,36 @@ describe('desktop main startup', () => {
     expect(harness.dialog.showMessageBox).toHaveBeenLastCalledWith(expect.objectContaining({ type: 'error',
       message: 'Could not check for updates. Please try again later.', technicalDetails: 'Feed unavailable' }))
     expect(harness.updateDownload).not.toHaveBeenCalled()
+  })
+
+  it('says a build without an update feed cannot check, instead of up to date or try again', async () => {
+    await readyForUpdate()
+    harness.updateConfigured = false
+    harness.updateCheck.mockResolvedValueOnce({ phase: 'error', failedOperation: 'check',
+      message: 'desktop update: this application has no packaged update source' })
+    harness.dialog.showMessageBox.mockResolvedValue({ response: 0 })
+    await invoke(DESKTOP_IPC.updatesOpen, 'app')
+    expect(harness.dialog.showMessageBox).toHaveBeenCalledTimes(2)
+    const result = harness.dialog.showMessageBox.mock.lastCall!.at(-1) as MessageBoxOptions
+    expect(result).toMatchObject({ type: 'info', title: en.updateCheckTitle, message: en.updateUnconfigured,
+      detail: `Current version: ${harness.app.getVersion()}\nDownload the latest installer: ${
+        desktopLatestInstallerUrl(process.platform, process.arch)}` })
+    expect(result).not.toHaveProperty('technicalDetails')
+    const messages = harness.dialog.showMessageBox.mock.calls.map(call => (call.at(-1) as MessageBoxOptions).message)
+    expect(messages).not.toContain(en.updateCurrent)
+    expect(messages).not.toContain(en.updateCheckFailed)
+    expect(harness.updateDownload).not.toHaveBeenCalled()
+  })
+
+  it('says only up to date when a configured feed has nothing newer', async () => {
+    await readyForUpdate()
+    harness.updateCheck.mockResolvedValueOnce({ phase: 'idle' })
+    harness.dialog.showMessageBox.mockResolvedValue({ response: 0 })
+    await invoke(DESKTOP_IPC.updatesOpen, 'app')
+    expect(harness.dialog.showMessageBox.mock.lastCall!.at(-1)).toMatchObject({ type: 'info', message: en.updateCurrent,
+      detail: `Current version: ${harness.app.getVersion()}` })
+    const messages = harness.dialog.showMessageBox.mock.calls.map(call => (call.at(-1) as MessageBoxOptions).message)
+    expect(messages).not.toContain(en.updateUnconfigured)
   })
 
   it('reports a stale download confirmation as a download failure', async () => {

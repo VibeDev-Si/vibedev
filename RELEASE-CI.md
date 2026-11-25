@@ -129,6 +129,24 @@ Mac 上的 Computer Use 由独立的 helper 应用 `VibeDev Computer Use.app`（
 
 Windows 上由 `dsh-cua-windows.exe`（.NET 10、WPF/WinForms 的自包含发布，未签名，和主程序一样）执行。Windows job 在打包前：用锁定到 commit 的 `actions/setup-dotnet`（v5.4.0，`dotnet-version: '10.0.x'`，仓库里没有 global.json，SDK 用本步临时写入、publish 后删除的 `global.json`（`10.0.100` + `rollForward: latestFeature`）选 runner 上最新的 10.0；不写它时 dotnet 会选镜像里更新的 SDK，`.20261123.2` 用的就是 11.0.100。选中的版本不是 10.0 就失败，实际版本记在日志、job summary 和 `cua-helper.json` 的 `buildKey` 里）装 SDK，然后按上游 `cua-helper-package-windows.yml` 的参数 `dotnet restore … --locked-mode`、跑 `Protocol.Tests`、`dotnet publish … --runtime win-x64 --self-contained true`，用 `scripts/vibedev/windows-cua-helper.ts write` 写上游格式的 `cua-helper.json`（每个文件的 SHA-256），复制到 `packages/experimental/cua-windows/native/bin/win-x64`，再 `check --probe`：核对文件与记录一致，并只读启动两次（错误的和正确的 runtime key、都不带服务模式；不读桌面、不截图、不发输入）。整个目录由 `electron-builder-config.mjs` 解包到 `resources\app.asar.unpacked\dsh\node_modules\@deepseek-ai\dsh-cua-windows\native\bin\win-x64\`。打包后「核对安装包里带了 Windows Computer Use helper」对 `win-unpacked` 里的这份再做一次同样的核对，并把 helper 和安装包的大小写进 job summary；不通过就不上传。
 
+<a id="local-update-testing"></a>
+
+## 本地构建怎么测更新
+
+更新源只在打包时写入，运行时不能改：
+
+- 打包读 `.env.windows`（或 `.env.macos`）里的 `DSH_DESKTOP_AUTO_UPDATE_ENV`。`production` 把 `https://download.vibedev.studio/dsh-desk/feeds/<target>/`（`nightly` 渠道，`DSH_DESKTOP_UPDATE_CHANNEL` 缺省值）写进安装包的 `resources/app-update.yml`；`test` 用 `DOWNLOAD_TEST_ORIGIN` 和 `DOWNLOAD_TEST_RELEASE_ID`（见[发布说明](apps/desktop/publishing/README.zh.md)）。CI 的三个打包 job 都是 `production`。
+- `--unsigned`（`DSH_DESKTOP_UNSIGNED=1`）的包和开发运行没有 `app-update.yml`，「检查更新」会说「当前安装没有配置更新源，无法检查更新」并给出官网安装包地址。`DSH_DESKTOP_WINDOWS_SIGNING=off` 不算 `--unsigned`，照样写更新源。
+- 不提供运行时改更新源的环境变量：Windows 包没有代码签名，更新器不校验发布者，谁能改源谁就能让应用下载并运行任意安装包。
+
+更新器只安装 semver **严格更高**的版本，所以本地包的版本号决定它能不能看到更新。用 `--build-version 0.2.3-alpha.2.20261126.1.local` 打的包排在已发布的 `0.2.3-alpha.2.20261125.1` 之后，检查更新显示「已是最新版本」是对的，不是没连上源。
+
+要在本地包上走一遍「发现 → 下载 → 安装 → 重启」：
+
+1. 看线上清单里的版本：`curl -s https://download.vibedev.studio/dsh-desk/feeds/win-x64/nightly.yml`（macOS 是 `feeds/mac-arm64/nightly-mac.yml` 或 `mac-x64`）。
+2. 用 `production` 环境打包，把版本号压到线上版本之下，例如 `pnpm --dir apps/desktop run package:win:x64 --build-version 0.2.3-alpha.2.0.local`。版本必须以产品版本 `0.2.3-alpha.2.` 开头（`desktop-build-version.mjs` 会校验），`0` 比任何日期都小。
+3. 安装后点「检查更新…」：应提示发现线上版本，下载、安装后重启到线上版本。装上的是真正的线上包；本地包不要上传。
+4. 两个本地包之间互升（不碰线上）用 `test` 环境和自己的 HTTPS 源，按[安装版升级验收](apps/desktop/tests/installed-update/README.zh.md)准备两个版本。只测更新器逻辑、不打包时，跑 `node apps/desktop/node_modules/pnpm/bin/pnpm.mjs --dir apps/desktop run test:updates:local`（本机回环清单，不需要凭据）。
 
 ## 推下载服务器
 

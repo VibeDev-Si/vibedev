@@ -60,7 +60,7 @@ import type { VibeDevAccountBackend } from './vibedev-account-backend.ts'
 import { DesktopUpdateJournal } from './update-journal.ts'
 import { DesktopUpdatePreparationError } from './update-error.ts'
 import { DesktopUpdateSchedule, resolveDesktopUpdateScheduleConfig } from './update-schedule.ts'
-import { desktopUpdateErrorSummary, presentDesktopUpdate } from './update-presentation.ts'
+import { desktopLatestInstallerUrl, desktopUpdateErrorSummary, presentDesktopUpdate } from './update-presentation.ts'
 import { desktopErrorState } from './startup-error.ts'
 import { readDesktopLoginShellEnvironment, resolveDesktopLoginShellConfig } from './login-shell-environment.ts'
 import { DesktopMandatoryUpdatePolicy, resolveDesktopPolicyConfig, type DesktopPolicyState } from './mandatory-update-policy.ts'
@@ -73,6 +73,7 @@ import { DesktopUpdateDialog, type UpdateDialogOptions } from './update-dialog.t
 import { readDesktopRuntime } from './runtime-tree.ts'
 import { DesktopBrowserGuests } from './browser-guests.ts'
 import { installDesktopShortcuts } from './keyboard.ts'
+import { attachDevToolsShortcut } from './devtools-shortcut.ts'
 import { DesktopUpdateOverlays } from './update-overlay.ts'
 import { DesktopQuitConfirmation } from './quit-confirmation.ts'
 import { DesktopTray } from './tray.ts'
@@ -1342,6 +1343,15 @@ async function main(): Promise<void> {
         }
         if (revision !== updates.revision) return
         if (isMandatory()) { mandatoryUI?.focus(); return }
+        if (state.phase === 'error' && state.failedOperation === 'check' && !updates.configured) {
+          // VibeDev: a development or unsigned (`DSH_DESKTOP_UNSIGNED=1`) build has no feed; neither "up to date"
+          // nor "try again later" is true, so the dialog says what is missing and where releases are.
+          await ordinaryMessageBox({ type: 'info', title: locale.messages.updateCheckTitle,
+            message: locale.messages.updateUnconfigured,
+            detail: formatDesktopMessage(locale.messages.updateUnconfiguredDetail,
+              { version: app.getVersion(), url: desktopLatestInstallerUrl(process.platform, process.arch) }) })
+          return
+        }
         if (state.phase === 'error' && state.failedOperation === 'check') { await showUpdateFailure(state); return }
         if (state.phase === 'idle') {
           await ordinaryMessageBox({ type: 'info', title: locale.messages.updateCheckTitle,
@@ -1517,8 +1527,11 @@ async function main(): Promise<void> {
       : process.platform === 'win32' ? { label: currentDesktopLocale().messages.exitApplication } : {}) },
   ]
   const devToolsF12Shortcut: MenuItemConstructorOptions = { role: 'toggleDevTools', visible: false, accelerator: 'F12' }
+  // Windows draws the visible 开发者工具 command in its caption application popup (applicationItems); this hidden
+  // native menu only registers the accelerators for the shell's other windows, such as the welcome window.
+  // The product window reads both keys before its page (attachDevToolsShortcut).
   const windowsDevToolsShortcuts: MenuItemConstructorOptions[] = [
-    { role: 'toggleDevTools', visible: false },
+    { role: 'toggleDevTools', visible: false, accelerator: 'Ctrl+Shift+I' },
     devToolsF12Shortcut,
   ]
   const refreshApplicationMenu = (): void => {
@@ -1614,6 +1627,9 @@ async function main(): Promise<void> {
     mainWindow = window
     browserGuests.bind(window, (guest, name) => shortcuts.attachGuest(window, guest, name))
     shortcuts.attach(window)
+    // VibeDev: off macOS a page that consumes F12 or Ctrl+Shift+I would hide the menu accelerators, and packaged
+    // builds have no other way into the client's DevTools; the overlay and user shortcuts still take the key first.
+    if (process.platform !== 'darwin') attachDevToolsShortcut(window.webContents)
     window.on('focus', automaticCheck)
     // VibeDev: a taskbar button flashing for new chat messages stops once the window is in front.
     if (process.platform !== 'darwin') window.on('focus', () => { windowAttention.set(window, 'messages', false) })
