@@ -18,7 +18,7 @@
     "INSTALLER_FAILED": "Die Installation wurde nicht abgeschlossen. Schließen Sie dieses Installationsprogramm und versuchen Sie es erneut. Wenn das Problem weiterhin besteht, laden Sie das Installationsprogramm erneut herunter.",
     "INSTALLER_RUNNING": "VibeDev läuft. Beenden Sie es über die Taskleiste und versuchen Sie es erneut.",
     "INSTALLER_DIRECTORY_FAILED": "Das Installationsverzeichnis konnte nicht ersetzt werden.",
-    "INSTALLER_DIRECTORY_HINT": "Überprüfen Sie den Zugriff auf das Installationsverzeichnis und schließen Sie Programme mithilfe seiner Dateien. Führen Sie dann das Installationsprogramm erneut aus. Kopieren Sie die Fehlerdetails, wenn das Problem weiterhin besteht.",
+    "INSTALLER_DIRECTORY_HINT": "Das Installationsverzeichnis wird möglicherweise von einem verbliebenen Prozess verwendet (zum Beispiel dem Computer-Use-Hilfsprogramm dsh-cua-windows.exe), oder der Zugriff darauf wird verweigert. Beenden Sie VibeDev vollständig, auch im Infobereich, und führen Sie das Installationsprogramm erneut aus. Wenn es weiterhin fehlschlägt, beenden Sie die in den Fehlerdetails aufgeführten Prozesse im Task-Manager oder starten Sie Windows neu, versuchen Sie es erneut und kopieren Sie die Fehlerdetails.",
     "INSTALLER_DIRECTORY_RESTORE_HINT": "Die vorherige Installation konnte nicht wiederhergestellt werden. Behalten Sie das in den Fehlerdetails angezeigte Sicherungsverzeichnis bei und wenden Sie sich vor der erneuten Installation an den Support.",
     "INSTALLER_PATH_INVALID": "Wählen Sie einen vollständigen lokalen Ordnerpfad. Laufwerksstämme, Systemordner, Links und Sonderzeichen werden nicht unterstützt.",
     "INSTALLER_PATH_OWNERSHIP": "Wählen Sie einen leeren Ordner oder den registrierten VibeDev-Installationsordner.",

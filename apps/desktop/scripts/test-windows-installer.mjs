@@ -68,6 +68,7 @@ try {
     await sign({ path: presentationTest, hash: 'sha256', isNest: false })
     await sign({ path: renderTest, hash: 'sha256', isNest: false })
     await sign({ path: cleanupTest, hash: 'sha256', isNest: false })
+    await sign({ path: join(output, 'ui', 'processes-test.exe'), hash: 'sha256', isNest: false })
     await sign({ path: join(output, 'ui', 'window-frame.dll'), hash: 'sha256', isNest: false })
     installWindowsNsisBootstrapSigner({ sign })
   }
@@ -93,6 +94,7 @@ try {
     await writeFile(join(output, 'render-results.log'), renderResults.join(''))
   }
   await execute(cleanupTest, [join(output, 'ui', `cleanup-${id}`)], childOptions)
+  if (!uninstallOnly) await execute(join(output, 'ui', 'processes-test.exe'), [join(output, 'ui', `processes-${id}`)], childOptions)
   const payloadSource = join(output, 'payload.nsi')
   await writeFile(payloadSource, `Unicode true
 RequestExecutionLevel user

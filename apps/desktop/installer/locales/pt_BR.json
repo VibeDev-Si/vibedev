@@ -18,7 +18,7 @@
     "INSTALLER_FAILED": "A instalação não foi concluída. Feche este instalador e tente novamente. Se o problema persistir, baixe o instalador novamente.",
     "INSTALLER_RUNNING": "VibeDev está em execução. Saia da bandeja do sistema e tente novamente.",
     "INSTALLER_DIRECTORY_FAILED": "O diretório de instalação não pôde ser substituído.",
-    "INSTALLER_DIRECTORY_HINT": "Verifique o acesso ao diretório de instalação e feche os programas usando seus arquivos e execute o instalador novamente. Copie os detalhes do erro se o problema persistir.",
+    "INSTALLER_DIRECTORY_HINT": "O diretório de instalação pode estar em uso por um processo remanescente (por exemplo, o assistente do Computer Use dsh-cua-windows.exe) ou o acesso a ele pode ter sido negado. Feche o VibeDev por completo, inclusive na bandeja do sistema, e execute o instalador novamente. Se ainda falhar, encerre no Gerenciador de Tarefas os processos listados nos detalhes do erro ou reinicie o Windows, tente de novo e copie os detalhes do erro.",
     "INSTALLER_DIRECTORY_RESTORE_HINT": "A instalação anterior não pôde ser restaurada. Mantenha o diretório de backup mostrado nos detalhes do erro e entre em contato com o suporte antes de instalar novamente.",
     "INSTALLER_PATH_INVALID": "Escolha um caminho completo para a pasta local. Raízes de unidade, pastas de sistema, links e caracteres especiais não são suportados.",
     "INSTALLER_PATH_OWNERSHIP": "Escolha uma pasta vazia ou a pasta de instalação VibeDev registrada.",

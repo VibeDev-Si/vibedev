@@ -165,6 +165,10 @@ it('shares one Host helper while closing only the selected Agent connection', as
   expect(await a.request('one', {}, signal)).toMatchObject({ connection: 1, pid: 100 })
   expect(await b.request('two', {}, signal)).toMatchObject({ connection: 2, pid: 100 })
   expect(f.spawn).toHaveBeenCalledOnce()
+  // The helper and its shared service watch this Host's process so that neither outlives it and locks the installation.
+  const argv = f.spawn.mock.calls[0]![0].argv
+  expect(argv.slice(1)).toEqual(['--serve', '--instance-id', expect.any(String), '--runtime-key', expect.any(String),
+    '--connect-timeout-ms', '5000', '--grace-ms', '3000', '--parent-pid', String(process.pid)])
   expect(f.generations[0]!.received[0]?.config?.pollIntervalMs).toBe(25)
   expect(f.generations[0]!.received[0]?.config?.launchWaitMs).toBe(750)
   await a.dispose()
@@ -435,6 +439,8 @@ it('joins WSL bridge EOF after cleanup while keeping other Agents usable', async
   expect(await b.request('second', {}, signal)).toMatchObject({ connection: 2 })
   expect(f.spawn.mock.calls.filter(([spec]) => spec.argv.includes('--serve'))).toHaveLength(1)
   expect(f.spawn.mock.calls.filter(([spec]) => spec.argv.includes('--bridge'))).toHaveLength(2)
+  // A WSL process ID names no Windows process, so the helper is not asked to watch it.
+  expect(f.spawn.mock.calls.some(([spec]) => spec.argv.includes('--parent-pid'))).toBe(false)
   await a.dispose()
   expect(await b.request('still-open', {}, signal)).toMatchObject({ connection: 2 })
   await b.dispose()

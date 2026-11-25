@@ -11,10 +11,14 @@ inline std::wstring Content(DWORD error, LPCWSTR hint, DWORD restoreError, LPCWS
     return content;
 }
 
-inline std::wstring Compose(DWORD error, LPCWSTR source, LPCWSTR destination, DWORD restoreError, LPCWSTR backup, const std::wstring& attempts) {
+// The saved report repeats the dialog's localized hint, so silent updates also explain what to do.
+inline std::wstring Compose(DWORD error, LPCWSTR source, LPCWSTR destination, DWORD restoreError, LPCWSTR backup, const std::wstring& attempts,
+                            LPCWSTR hint = L"") {
     const std::wstring operation = *destination ? L"MoveFileExW" : L"RemoveDirectoryW";
     std::wstring report = L"Operation: " + operation + L"\r\nWindows error: " + std::to_wstring(error)
-        + L" (" + extract_report::Win32Message(error) + L")\r\nSource: " + source
+        + L" (" + extract_report::Win32Message(error) + L")\r\n";
+    if (hint && *hint) report += L"Hint: " + std::wstring(hint) + L"\r\n";
+    report += L"Source: " + std::wstring(source)
         + L"\r\nDestination: " + destination + L"\r\nRestoration error: " + std::to_wstring(restoreError);
     if (restoreError) report += L" (" + extract_report::Win32Message(restoreError) + L")\r\nPreserved backup: " + backup;
     report += L"\r\nTime: " + extract_report::Timestamp() + L"\r\nWindows: " + extract_report::WindowsVersion()

@@ -18,7 +18,7 @@
     "INSTALLER_FAILED": "安装未完成，请关闭安装程序后重试。如仍然失败，请重新下载安装包。",
     "INSTALLER_RUNNING": "VibeDev 正在运行，请先在系统托盘中退出应用后重试。",
     "INSTALLER_DIRECTORY_FAILED": "无法替换安装目录。",
-    "INSTALLER_DIRECTORY_HINT": "请检查安装目录的访问权限，关闭占用其中内容的程序后重新运行安装器。如仍失败，请复制错误详情。",
+    "INSTALLER_DIRECTORY_HINT": "安装目录可能被残留进程占用（例如 Computer Use 助手 dsh-cua-windows.exe），也可能没有访问权限。请完全退出 VibeDev（包括系统托盘），稍候再重新运行安装器；如仍失败，请在任务管理器中结束错误详情里列出的进程或重启电脑后再试，并复制错误详情。",
     "INSTALLER_DIRECTORY_RESTORE_HINT": "未能恢复原安装目录。请保留错误详情中列出的备份目录，联系支持人员后再安装。",
     "INSTALLER_PATH_INVALID": "请选择本地磁盘上的完整文件夹路径，不能使用磁盘根目录、系统目录、链接目录或包含特殊字符的路径。",
     "INSTALLER_PATH_OWNERSHIP": "请选择空文件夹，或 VibeDev 原来的安装目录。",

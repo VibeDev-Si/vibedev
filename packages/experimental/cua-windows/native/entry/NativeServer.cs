@@ -10,7 +10,8 @@ namespace DeepSeek.Cua.Windows;
 
 internal static class NativeServer
 {
-    internal static async Task Run(string instance, string expectedRuntime, int connectTimeoutMs, int graceMs)
+    // hostPid names the Host that launched this service, or 0 when unknown; other Hosts may lease the service as well.
+    internal static async Task Run(string instance, string expectedRuntime, int connectTimeoutMs, int graceMs, int hostPid)
     {
         if (!Guid.TryParseExact(instance, "N", out _)) throw new NativeFailure("INVALID_ARGUMENT", "A Host instance identifier is required");
         var executable = Environment.ProcessPath ?? throw new NativeFailure("NATIVE_STARTUP", "The executable identity is unavailable");
@@ -18,8 +19,19 @@ internal static class NativeServer
         var runtime = Convert.ToHexStringLower(SHA256.HashData(source));
         if (runtime != expectedRuntime) throw new NativeFailure("NATIVE_STARTUP", "The helper executable changed before startup");
         var pipeName = SharedRuntime.PipeName(runtime);
-        using var lifetime = new CancellationTokenSource();
-        lifetime.CancelAfter(connectTimeoutMs);
+        // An idle service waits connectTimeoutMs for another lease, unless its Host has exited: it then ends with the last
+        // connection, so the installation directory is not held after the application quits.
+        using var lifetime = new ServiceLifetime(connectTimeoutMs);
+        using var hostWatch = new CancellationTokenSource();
+        if (hostPid > 0)
+        {
+            _ = HostProcess.WaitForExit(hostPid, HostProcess.CurrentStart(), TimeSpan.FromSeconds(1), hostWatch.Token)
+                .ContinueWith(watch =>
+                {
+                    if (watch.IsCompletedSuccessfully) lifetime.HostExited();
+                    else if (watch.IsFaulted) Report("NATIVE_HOST_WATCH", watch.Exception!);
+                }, CancellationToken.None, TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
+        }
         await using var mta = new MtaDispatcher();
         await using var sta = new StaDispatcher();
         await sta.Invoke(() => { }, lifetime.Token);
@@ -27,8 +39,6 @@ internal static class NativeServer
         await using var executor = new DesktopExecutor(mta, sta);
         var clients = new ConcurrentDictionary<Task, byte>();
         NamedPipeServerStream? listener = null;
-        var membership = new object();
-        var connections = 0;
         try
         {
             while (!lifetime.IsCancellationRequested)
@@ -49,20 +59,19 @@ internal static class NativeServer
                     continue;
                 }
                 var connected = listener;
-                lock (membership)
-                {
-                    lifetime.Token.ThrowIfCancellationRequested();
-                    connections++;
-                    lifetime.CancelAfter(Timeout.Infinite);
-                }
                 listener = null;
+                if (!lifetime.TryAdmit())
+                {
+                    connected.Dispose();
+                    break;
+                }
                 var task = Serve(connected, executor, instance, runtime, connectTimeoutMs, lifetime.Token);
                 clients.TryAdd(task, 0);
                 _ = task.ContinueWith(completed =>
                 {
                     clients.TryRemove(completed, out _);
                     if (completed.IsFaulted) Report("NATIVE_CONNECTION", completed.Exception!);
-                    lock (membership) { if (--connections == 0) lifetime.CancelAfter(connectTimeoutMs); }
+                    lifetime.Release();
                 }, CancellationToken.None,
                     TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
             }
@@ -70,6 +79,7 @@ internal static class NativeServer
         catch (OperationCanceledException error) when (lifetime.IsCancellationRequested) { _ = error; /* Host shutdown cancels the pending read. */ }
         finally
         {
+            hostWatch.Cancel();
             lifetime.Cancel();
             listener?.Dispose();
             await Task.WhenAll(clients.Keys);

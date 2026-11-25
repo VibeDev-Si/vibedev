@@ -488,4 +488,5 @@ void Broad(JsonObject schema, string position)
             "Broad value schemas describe their accepted values: " + position);
 }
 foreach (var action in actionArguments.Keys) Broad(Serialized(action), action);
+await HostExitChecks.Run(Check);
 Console.WriteLine($"{checks} portable CUA checks passed");

@@ -1,4 +1,4 @@
-﻿<Project Sdk="Microsoft.NET.Sdk">
+<Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
     <OutputType>Exe</OutputType>
@@ -13,6 +13,7 @@
 	<Compile Include="../entry/PatternActions.cs" Link="PatternActions.cs" />
     <Compile Include="../entry/HeldInputs.cs" Link="HeldInputs.cs" />
     <Compile Include="../entry/Win32.cs" Link="Win32.cs" />
+    <Compile Include="../entry/HostProcess.cs" Link="HostProcess.cs" />
   </ItemGroup>
 
 </Project>
