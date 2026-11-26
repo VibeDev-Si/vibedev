@@ -1,5 +1,5 @@
 /** Persistent manager behavior through a real profile Include and Loader. */
-import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { realpath } from 'node:fs/promises'
 import { once } from 'node:events'
 import { createServer } from 'node:http'
@@ -56,7 +56,9 @@ async function fixture(reload: 'live' | 'startup' = 'live', overlay = false, pre
     writeFileSync(join(path, 'cordis.patch.yml'), JSON.stringify([{ insert: rows }]))
     writeFileSync(join(path, 'plugin.mjs'), 'export function apply(ctx, config) { if (config?.fail) throw new Error("test activation failed"); ctx.provide(config?.service ?? "managedProbe", true) }\n')
   }
-  bundle('core', [{ id: 'manager', name: 'cordis:manager', config }])
+  // VibeDev fork: listing the system's processes before every real pnpm run would slow these cases on Windows; the
+  // cases about stopping them switch it on.
+  bundle('core', [{ id: 'manager', name: 'cordis:manager', config: { stopModuleProcesses: false, ...config } }])
   bundle('extra', [{ id: 'managed', name: './plugin.mjs' }])
   const manifest = readProfileManifest('test', dir)
   manifest.dependencies = { extra: '1.0.0' }
@@ -2557,3 +2559,141 @@ it('reports profile read, lock, and disposal failures with error codes', async (
   })
   expect(readFileSync(manifest, 'utf8')).toBe(saved)
 })
+
+/** VibeDev fork: a dsh-film-shaped package directory, complete or as the EPERM incident left it. */
+function writeFilmPackage(dir: string, half = false): void {
+  rmSync(dir, { recursive: true, force: true })
+  for (const sub of ['lib', 'apps/toonflow/build/web', 'apps/toonflow/build/server']) mkdirSync(join(dir, sub), { recursive: true })
+  writeFileSync(join(dir, 'package.json'), JSON.stringify({ name: 'dsh-film', version: '0.10.2', main: 'lib/index.js', files: ['lib', 'apps', 'cordis.patch.yml'], dsh: { bundle: { patch: './cordis.patch.yml' } } }))
+  writeFileSync(join(dir, 'cordis.patch.yml'), '[]\n')
+  writeFileSync(join(dir, 'lib/index.js'), 'export {}\n')
+  if (half) {
+    rmSync(join(dir, 'apps/toonflow'), { recursive: true, force: true })
+    mkdirSync(join(dir, 'apps/toonflow'))
+    return
+  }
+  writeFileSync(join(dir, 'apps/toonflow/build/web/index.html'), '<!doctype html>\n')
+  writeFileSync(join(dir, 'apps/toonflow/build/server/film.js'), '\n')
+}
+
+/** VibeDev fork: a profile whose installed dsh-film a failing `pnpm add` of another package half deletes. */
+async function halfDeletingInstall(reinstall: (film: string, args: readonly string[]) => boolean) {
+  const { manager, dir } = await fixture('live', false, undefined, { stopModuleProcesses: true }, undefined, (dir) => {
+    writeFilmPackage(join(dir, 'node_modules', 'dsh-film'))
+    const manifest = readProfileManifest('test', dir)
+    manifest.dependencies = { ...manifest.dependencies, 'dsh-film': '0.10.2' }
+    writeFileSync(join(dir, 'package.json'), JSON.stringify(manifest))
+  })
+  // No real process is listed: the stopping itself is covered on its own below.
+  manager.moduleProcessInternals = { platform: 'linux' }
+  const film = join(dir, 'node_modules', 'dsh-film')
+  const calls: { args: readonly string[]; hook: boolean; filmPresent: boolean }[] = []
+  const pnpm = vi.spyOn(operations, 'runProfilePnpm').mockImplementation(async (_context, args, options) => {
+    calls.push({ args, hook: options.beforeModulesChange !== undefined, filmPresent: existsSync(film) })
+    if (args[0] === 'add') {
+      writeFilmPackage(film, true)
+      return { exitCode: 1, truncated: false, logPath: join(dir, 'pnpm.log'),
+        output: `[ERR_PNPM_EPERM] [importPackage ${film}] EPERM: operation not permitted, rename '${film}_tmp_82708_4' -> '${film}'` }
+    }
+    // The reinstall imports the directory only when it is missing, as pnpm does.
+    const ok = reinstall(film, args)
+    if (ok && !existsSync(film)) writeFilmPackage(film)
+    return { exitCode: ok ? 0 : 1, output: ok ? 'added 1' : 'ERR_PNPM_EPERM again', truncated: false, logPath: join(dir, 'pnpm-repair.log') }
+  })
+  onTestFinished(() => { pnpm.mockRestore() })
+  return { manager, dir, film, calls }
+}
+
+it('re-imports a package a failed installation half deleted and says so in the failure', async () => {
+  const { manager, dir, film, calls } = await halfDeletingInstall(() => true)
+  const result = await manager.installBundle('@vibedev-si/other@1.0.0')
+  expect(result).toMatchObject({ application: 'failed', stage: 'install' })
+  expect(result.error?.diagnostic).toContain('ERR_PNPM_EPERM')
+  expect(result.error?.diagnostic).toContain('dsh: pnpm left dsh-film (apps/toonflow/build/web/index.html is missing) incomplete')
+  expect(result.error?.diagnostic).toContain('dsh-film was imported again and is complete now.')
+  // The add, then the reinstall of the restored profile with pnpm's repeat-install shortcut off, the package moved aside.
+  expect(calls).toEqual([
+    { args: ['add', '@vibedev-si/other@1.0.0'], hook: true, filmPresent: true },
+    { args: ['install', '--config.lockfile=false', '--config.optimistic-repeat-install=false'], hook: true, filmPresent: false },
+  ])
+  expect(existsSync(join(film, 'apps/toonflow/build/server/film.js'))).toBe(true)
+  expect(existsSync(join(dir, '.plugin-manager', 'quarantine')) ? readdirSyncSafe(join(dir, '.plugin-manager', 'quarantine')) : []).toEqual([])
+})
+
+it('names a plugin it could not repair, leaving it as pnpm left it', async () => {
+  const { manager, film } = await halfDeletingInstall(() => false)
+  const result = await manager.installBundle('@vibedev-si/other@1.0.0')
+  expect(result.application).toBe('failed')
+  expect(result.error?.diagnostic).toContain('dsh: dsh-film is still incomplete (dsh-film: apps/toonflow/build/web/index.html is missing); the reinstall failed (log: ')
+  expect(result.error?.diagnostic).toContain('插件 dsh-film 安装不完整')
+  expect(result.error?.diagnostic).toContain('然后在插件页重新安装 dsh-film')
+  // Put back rather than left missing: the half-deleted copy is what pnpm left.
+  expect(existsSync(join(film, 'lib/index.js'))).toBe(true)
+  expect(existsSync(join(film, 'apps/toonflow/build/web/index.html'))).toBe(false)
+})
+
+it('repairs nothing and adds nothing to a failure that left every package complete', async () => {
+  const { manager, dir } = await fixture()
+  const pnpm = vi.spyOn(operations, 'runProfilePnpm').mockResolvedValue({ exitCode: 1, output: 'ERR_PNPM_FETCH_404', truncated: false, logPath: join(dir, 'pnpm.log') })
+  onTestFinished(() => { pnpm.mockRestore() })
+  expect((await manager.installBundle('missing-package')).error).toEqual({ code: 'operation-error', diagnostic: 'ERR_PNPM_FETCH_404' })
+  // Each registry asked ran an add; none of them was followed by a reinstall.
+  expect(pnpm.mock.calls.map(call => call[1][0])).toEqual(pnpm.mock.calls.map(() => 'add'))
+})
+
+it('stops the Host processes running from node_modules before pnpm runs, unless configured off', async () => {
+  for (const stopModuleProcesses of [true, false]) {
+    const { manager, dir } = await fixture('live', false, undefined, { stopModuleProcesses })
+    const modules = join(dir, 'node_modules')
+    const terminated: number[] = []
+    manager.moduleProcessInternals = {
+      platform: 'win32', rootPid: 1, waitMs: 0, alive: () => false,
+      list: () => Promise.resolve([
+        { pid: 2, parentPid: 1, executablePath: join(modules, '@oven', 'bun-windows-x64', 'bin', 'bun.exe') },
+        { pid: 3, parentPid: 1, executablePath: join(dir, 'elsewhere.exe') },
+        { pid: 4, parentPid: 9, executablePath: join(modules, 'other.exe') },
+      ]),
+      terminate: (pid) => { terminated.push(pid); return Promise.resolve() },
+    }
+    const notices: (readonly string[])[] = []
+    const pnpm = vi.spyOn(operations, 'runProfilePnpm').mockImplementation(async (_context, _args, options) => {
+      if (options.beforeModulesChange !== undefined) notices.push(await options.beforeModulesChange())
+      return { exitCode: 1, output: 'stop', truncated: false, logPath: join(dir, 'pnpm.log') }
+    })
+    await manager.installBundle('addon')
+    pnpm.mockRestore()
+    expect(terminated).toEqual(stopModuleProcesses ? [2] : [])
+    expect(notices).toEqual(stopModuleProcesses
+      ? [[`dsh: stopped process 2 (${join(modules, '@oven', 'bun-windows-x64', 'bin', 'bun.exe')}), which runs from this profile's node_modules, before pnpm changes them`]]
+      : [])
+  }
+})
+
+it('re-imports a package a failed removal half deleted', async () => {
+  const { manager, dir } = await fixture()
+  const extra = join(dir, 'node_modules', 'extra')
+  const calls: string[] = []
+  const pnpm = vi.spyOn(operations, 'runProfilePnpm').mockImplementation(async (_context, args) => {
+    calls.push(args[0] as string)
+    if (args[0] === 'remove') {
+      rmSync(join(extra, 'cordis.patch.yml'))
+      return { exitCode: 1, output: `[ERR_PNPM_EPERM] [importPackage ${extra}] EPERM`, truncated: false, logPath: join(dir, 'pnpm.log') }
+    }
+    if (!existsSync(extra)) {
+      mkdirSync(extra, { recursive: true })
+      writeFileSync(join(extra, 'package.json'), JSON.stringify({ name: 'extra', version: '1.0.0', dsh: { bundle: { patch: './cordis.patch.yml' } } }))
+      writeFileSync(join(extra, 'cordis.patch.yml'), JSON.stringify([{ insert: [{ id: 'managed', name: './plugin.mjs' }] }]))
+    }
+    return { exitCode: 0, output: '', truncated: false, logPath: join(dir, 'pnpm.log') }
+  })
+  onTestFinished(() => { pnpm.mockRestore() })
+  const result = await manager.removeBundle('extra')
+  expect(result.application).toBe('failed')
+  expect(result.error?.diagnostic).toContain('extra was imported again and is complete now.')
+  expect(calls).toEqual(['remove', 'install'])
+  expect(existsSync(join(extra, 'cordis.patch.yml'))).toBe(true)
+})
+
+function readdirSyncSafe(dir: string): string[] {
+  try { return readdirSync(dir) } catch { return [] }
+}

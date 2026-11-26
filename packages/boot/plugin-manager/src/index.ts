@@ -37,6 +37,8 @@ import { flatten, writePluginEnabled } from './patch.ts'
 import { incompatiblePlugin, ManagementFailure } from './failure.ts'
 import { PluginManagerError, readProfileState } from './error.ts'
 import { approveBuilds, recordPendingBuilds } from './build-approval.ts'
+import { stopModuleProcesses, type ModuleProcessInternals } from './module-processes.ts'
+import { discardQuarantine, incompletePackages, quarantinePackages, returnFromQuarantine, type IncompletePackage } from './module-integrity.ts'
 import { checkGitConnection, checkGithubConnection, type GithubConnectionFailure } from './github-connection.ts'
 import { chooseGitTransport, sshGitSpec } from './git-transport.ts'
 import { newerVersions, VERSION_FIELDS, VERSION_LIST_FIELDS, versionFacts } from './versions.ts'
@@ -68,6 +70,11 @@ export interface Config {
   gitTransportTimeoutMs?: number
   /** Maximum time one captured package run may print nothing before the manager terminates it, in milliseconds. */
   idleTimeoutMs?: number
+  /**
+   * VibeDev fork: on Windows, stop this Host's descendant processes whose executable lies in the profile's
+   * `node_modules` before each pnpm run that may rewrite it, so a re-import cannot leave a package half deleted.
+   */
+  stopModuleProcesses?: boolean
   /** The registry lookups and installations ask first, as an http(s) URL; absent, the one pnpm's own configuration names. */
   registry?: string
   /**
@@ -113,6 +120,36 @@ function managementError(error: unknown): ManagementError {
   if (error instanceof UnsupportedBundlePlatformError) return { code: 'unsupported-platform' }
   if (!(error instanceof ManagementFailure)) return { code: 'operation-error', diagnostic: messageOf(error) }
   return { code: error.code, ...error.incompatible === undefined ? {} : { incompatible: error.incompatible } }
+}
+
+/**
+ * VibeDev fork: the report for packages that are still incomplete after a repair attempt, naming them and the way back.
+ * @param packages The incomplete packages.
+ * @param notes What the repair did so far.
+ * @param why Why the repair could not complete them, when known.
+ * @returns An incomplete report.
+ */
+function incompleteReport(
+  packages: readonly IncompletePackage[], notes: readonly string[], why?: string,
+): { complete: false; text: string } {
+  const names = packages.map(pkg => pkg.name).join(', ')
+  const reasons = packages.map(pkg => `${pkg.name}: ${pkg.reason}`).join('; ')
+  return { complete: false, text: [
+    ...notes,
+    `dsh: ${names} ${packages.length === 1 ? 'is' : 'are'} still incomplete (${reasons})${why === undefined ? '' : `; ${why}`}.`,
+    `dsh: quit VibeDev completely, start it again, then reinstall ${names} from the Plugins page.`,
+    `dsh: 插件 ${names} 安装不完整（${reasons}），自动修复未成功。请完全退出并重新启动 VibeDev，然后在插件页重新安装 ${names}。`,
+  ].join('\n') }
+}
+
+/**
+ * VibeDev fork: a failure with the repair's report appended to the diagnostic the caller reads; a refusal keeps its own
+ * code, and a cancellation stays one, so their report is only logged by the repair's own run.
+ */
+function withRepair(error: unknown, repair: { text: string } | undefined): unknown {
+  if (repair === undefined || error instanceof ManagementFailure || error instanceof InstallCancelledError
+    || error instanceof UnsupportedBundlePlatformError || error instanceof PluginManagerError) return error
+  return new Error(`${messageOf(error)}\n${repair.text}`)
 }
 
 /** The caller stopped an installation; its files are restored before this is thrown. */
@@ -346,6 +383,7 @@ export class PluginManager extends TypertRemoteService {
     githubConnectionTimeoutMs: z.number().step(1).min(1000).default(5000),
     gitTransportTimeoutMs: z.number().step(1).min(1000).default(5000),
     idleTimeoutMs: z.number().step(1).min(1000).default(600000),
+    stopModuleProcesses: z.boolean().default(true),
     registry: z.string().pattern(REGISTRY_URL),
     fallbackRegistries: z.array(z.string().pattern(REGISTRY_URL)).default([NPMMIRROR_REGISTRY]),
     versionListLimit: z.number().step(1).min(1).default(20),
@@ -371,6 +409,9 @@ export class PluginManager extends TypertRemoteService {
   private readonly githubConnectionTimeoutMs: number
   private readonly gitTransportTimeoutMs: number
   private readonly idleTimeoutMs: number
+  private readonly stopsModuleProcesses: boolean
+  /** VibeDev fork: process operations behind {@link stopModuleProcesses}, replaced by tests. */
+  moduleProcessInternals: ModuleProcessInternals = {}
   private readonly pnpmCommand: string
   private readonly versionListLimit: number
   private readonly versionLookupConcurrency: number
@@ -393,6 +434,7 @@ export class PluginManager extends TypertRemoteService {
     this.githubConnectionTimeoutMs = (config as Required<Config>).githubConnectionTimeoutMs
     this.gitTransportTimeoutMs = (config as Required<Config>).gitTransportTimeoutMs
     this.idleTimeoutMs = (config as Required<Config>).idleTimeoutMs
+    this.stopsModuleProcesses = (config as Required<Config>).stopModuleProcesses
     this.pnpmCommand = (config as Required<Config>).pnpmCommand
     this.versionListLimit = (config as Required<Config>).versionListLimit
     this.versionLookupConcurrency = (config as Required<Config>).versionLookupConcurrency
@@ -1055,6 +1097,8 @@ export class PluginManager extends TypertRemoteService {
       const files = await this.readRestoredFiles()
       let name: string
       let version: string | undefined
+      /** VibeDev fork: the output of every pnpm run that failed, read for the packages it left incomplete. */
+      const failedRuns: string[] = []
       try {
         result.registries = []
         const parsed = parsedForRegistry(spec)
@@ -1105,6 +1149,7 @@ export class PluginManager extends TypertRemoteService {
             control.abort.signal, requestId, options?.expected,
           )
           result.packageResult = run
+          if (run.exitCode !== 0 || run.timedOut === true) failedRuns.push(run.output)
           if (stopped()) throw new InstallCancelledError()
           // A compatibility refusal is the package's own answer, so no other registry is asked.
           if (run.incompatible !== undefined) throw new ManagementFailure('incompatible-version', run.incompatible)
@@ -1156,10 +1201,18 @@ export class PluginManager extends TypertRemoteService {
         for (const file of bundlePatchPaths(dir, manifest.dsh.bundle)) loadOverlayPatches('dsh', file)
         version = manifest.version
         this.installedFrom.set(name, used)
+        // An earlier registry's failed run may have left a package incomplete that the successful one did not import.
+        if (failedRuns.length > 0) {
+          const repair = await this.repairModules(failedRuns, requestId)
+          if (repair !== undefined) this.ownerContext.logger[repair.complete ? 'info' : 'warn'](repair.text)
+        }
       } catch (error) {
         // pnpm has exited by now, so the files it rewrote go back as they were.
         await this.restoreFiles(files)
-        throw error
+        // VibeDev fork: then nothing a failed run half deleted is left behind: it is imported again from the restored
+        // lockfile, or the failure says which plugin is incomplete and how to recover.
+        const repair = failedRuns.length > 0 ? await this.repairModules(failedRuns, requestId) : undefined
+        throw withRepair(error, repair)
       }
       control.phase = 'applying'
       announce('applying')
@@ -1245,7 +1298,8 @@ export class PluginManager extends TypertRemoteService {
       const registry = this.installedFrom.has(name) ? this.installedFrom.get(name) : this.configuredRegistries.registry
       result.packageResult = await this.runPnpm(['remove', name, ...typeof registry === 'string' ? [`--config.registry=${registry}`] : []])
       if (result.packageResult.exitCode !== 0 || result.packageResult.timedOut === true) {
-        throw new Error(result.packageResult.output)
+        // VibeDev fork: a removal that failed mid-way may have half deleted a package that stays installed.
+        throw withRepair(new Error(result.packageResult.output), await this.repairModules([result.packageResult.output]))
       }
       this.installedFrom.delete(name)
       Object.assign(result, await this.configure(() => this.publishAndReload()))
@@ -1275,7 +1329,9 @@ export class PluginManager extends TypertRemoteService {
         // Named as removeBundle names it: the registry this process installed the copy from, else the configured one.
         const registry = this.installedFrom.has(name) ? this.installedFrom.get(name) : this.configuredRegistries.registry
         result.packageResult = await this.runPnpm(['remove', name, ...typeof registry === 'string' ? [`--config.registry=${registry}`] : []])
-        if (result.packageResult.exitCode !== 0 || result.packageResult.timedOut === true) throw new Error(result.packageResult.output)
+        if (result.packageResult.exitCode !== 0 || result.packageResult.timedOut === true) {
+          throw withRepair(new Error(result.packageResult.output), await this.repairModules([result.packageResult.output]))
+        }
         this.installedFrom.delete(name)
       }
       return 'restart-required'
@@ -1355,6 +1411,65 @@ export class PluginManager extends TypertRemoteService {
     return { rows, overrides }
   }
 
+  /**
+   * VibeDev fork: stop this Host's descendants that run from the profile's `node_modules`, so pnpm can delete and
+   * rename the directories they hold (a running executable or a working directory) on Windows.
+   * @returns One notice per stopped process.
+   */
+  private async releaseModuleFiles(): Promise<string[]> {
+    const stopped = await stopModuleProcesses(join(this.profile.dir, 'node_modules'), this.moduleProcessInternals)
+    return stopped.map(item => `dsh: stopped process ${String(item.pid)} (${item.executablePath}), which runs from this profile's node_modules, before pnpm changes them`)
+  }
+
+  /**
+   * VibeDev fork: after failed pnpm runs, find the packages they left incomplete and import them again: each one is
+   * moved out of `node_modules` (after the processes holding it are stopped) and the profile's lockfile is installed
+   * again with pnpm's repeat-install shortcut off, which imports only the missing directories. A package that is still
+   * incomplete is put back as pnpm left it and named. The profile files must already be restored. Never throws.
+   * @param outputs The failed runs' output, whose `importPackage` paths name packages beyond the direct dependencies.
+   * @param requestId The installation whose log the reinstall streams into.
+   * @returns What was found and done, or undefined when every package is complete.
+   */
+  private async repairModules(
+    outputs: readonly string[], requestId?: PluginInstallRequestId,
+  ): Promise<{ complete: boolean; text: string } | undefined> {
+    try {
+      const broken = incompletePackages(this.profile.dir, outputs)
+      if (broken.length === 0) return undefined
+      const describe = (packages: readonly IncompletePackage[]) => packages.map(pkg => `${pkg.name} (${pkg.reason})`).join(', ')
+      const notes: string[] = [`dsh: pnpm left ${describe(broken)} incomplete; importing ${broken.length === 1 ? 'it' : 'them'} again from the lockfile`]
+      if (this.abort.signal.aborted) return incompleteReport(broken, notes, 'the plugin manager is stopping')
+      if (this.stopsModuleProcesses) {
+        try { notes.push(...await this.releaseModuleFiles()) } catch (error) {
+          notes.push(`dsh: warning: could not stop the processes running from installed packages: ${messageOf(error)}`)
+        }
+      }
+      const quarantine = await quarantinePackages(this.profile.dir, broken)
+      for (const failed of quarantine.failed) notes.push(`dsh: could not move ${failed.pkg.dir} aside: ${failed.error}`)
+      let reinstall: string | undefined
+      if (quarantine.moved.length > 0) {
+        const lockfile = existsSync(join(this.profile.dir, 'pnpm-lock.yaml'))
+        const run: PackageResult = await this.runPnpm(['install', lockfile ? '--frozen-lockfile' : '--config.lockfile=false', '--config.optimistic-repeat-install=false'], undefined, requestId)
+          .catch((error: unknown) => ({ exitCode: 1, output: messageOf(error), truncated: false, logPath: '' }) satisfies PackageResult)
+        if (run.exitCode !== 0 || run.timedOut === true) reinstall = `the reinstall failed${run.logPath === '' ? '' : ` (log: ${run.logPath})`}: ${run.output.trim().split('\n').at(-1) ?? ''}`
+      }
+      const after = incompletePackages(this.profile.dir, outputs)
+      const unrepaired = broken.filter(pkg => !existsSync(pkg.dir) || after.some(item => item.dir.toLowerCase() === pkg.dir.toLowerCase()))
+      // A package the reinstall did not bring back goes back as pnpm left it, which is never worse than missing.
+      for (const entry of quarantine.moved) {
+        if (!existsSync(entry.pkg.dir)) await returnFromQuarantine(entry).catch((error: unknown) => { notes.push(`dsh: could not put ${entry.pkg.dir} back from ${entry.to}: ${messageOf(error)}`) })
+      }
+      await discardQuarantine(quarantine)
+      if (unrepaired.length > 0) return incompleteReport(unrepaired, notes, reinstall)
+      const names = broken.map(pkg => pkg.name).join(', ')
+      notes.push(`dsh: ${names} ${broken.length === 1 ? 'was' : 'were'} imported again and ${broken.length === 1 ? 'is' : 'are'} complete now.`)
+      notes.push(`dsh: 插件包 ${names} 曾被 pnpm 留在不完整状态，已按锁文件自动重新导入并恢复完整。`)
+      return { complete: true, text: notes.join('\n') }
+    } catch (error) {
+      return { complete: false, text: `dsh: could not check or repair the installed packages after pnpm failed: ${messageOf(error)}` }
+    }
+  }
+
   /** Run one pnpm command in the profile, streaming its output as install-log chunks; `expected` is the package an `add` must install. */
   private async runPnpm(
     args: readonly string[], signal?: AbortSignal, requestId?: PluginInstallRequestId, expected?: InstallBundleOptions['expected'],
@@ -1368,6 +1483,7 @@ export class PluginManager extends TypertRemoteService {
       signal: signal === undefined ? this.abort.signal : AbortSignal.any([this.abort.signal, signal]),
       outputBytes: this.outputBytes, activateNewBundles: false, idleTimeoutMs: this.idleTimeoutMs,
       lookupTimeoutMs: this.inspectTimeoutMs, ...expected === undefined ? {} : { expected },
+      ...this.stopsModuleProcesses ? { beforeModulesChange: () => this.releaseModuleFiles() } : {},
       onOutput: (text, stream) => {
         this.ownerContext.emit('plugin-manager/install-log', { ...identity, jobId, argv, cwd, stream, text })
       },
