@@ -48,7 +48,7 @@ const ALLOWED_PERMISSIONS: ReadonlySet<string> = new Set([
   'clipboard-sanitized-write', 'clipboard-read', 'media', 'fullscreen', 'notifications',
 ])
 /** Device login failures after which only the web sign-in is left (the caption offers it). */
-const SIGN_IN_CODES: ReadonlySet<string> = new Set(['REMOTE_TUNNEL_OFFLINE', 'REMOTE_AUTH_REQUIRED'])
+const SIGN_IN_CODES: ReadonlySet<string> = new Set(['REMOTE_TUNNEL_OFFLINE', 'REMOTE_AUTH_REQUIRED', 'REMOTE_DEVICE_LOGIN_UNSUPPORTED'])
 
 /** A device login that did not succeed, with the error code the plugin or the Edge gave. */
 export class DeviceLoginError extends Error {
@@ -124,6 +124,8 @@ export function createLocalRemoteAccess(request: LocalRequest): LocalRemoteAcces
         method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}',
       })
       if (response === undefined) throw new DeviceLoginError('REMOTE_HOST_UNAVAILABLE')
+      // A remote-access plugin older than 0.3.0 has no device login: the caption offers the web sign-in instead.
+      if (response.status === 404 || response.status === 405) throw new DeviceLoginError('REMOTE_DEVICE_LOGIN_UNSUPPORTED')
       const body = record(await response.json().catch(() => undefined))
       if (response.status !== 200) throw new DeviceLoginError(errorCode(body, response.status))
       if (body === undefined || typeof body.request !== 'string' || typeof body.secret !== 'string'

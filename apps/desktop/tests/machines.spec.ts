@@ -212,6 +212,14 @@ it('refuses a finish URL that is not on the portal', async () => {
   expect(f.machines.snapshot().session).toBe('error')
 })
 
+it('offers the web sign-in when this computer has a remote-access plugin without device login (older than 0.3.0)', async () => {
+  const f = fixture()
+  f.state.ticketError = 'REMOTE_DEVICE_LOGIN_UNSUPPORTED'
+  await f.machines.refresh()
+  expect(f.local.deviceLogin).toHaveBeenCalledOnce()
+  expect(f.machines.snapshot()).toMatchObject({ available: true, session: 'sign-in' })
+})
+
 it('goes to sign-in when the tunnel is off or the login says so, and backs off for 60 s after a failed login', async () => {
   const f = fixture({ status: { ...ONLINE_STATUS, tunnel: { connected: false } } })
   await f.machines.refresh()
@@ -601,6 +609,7 @@ it('reads the local plugin: 404 means not installed, errors carry the code', asy
     { status: 401, body: { code: 'REMOTE_AUTH_REQUIRED' } },
     { status: 400, body: { code: 'REMOTE_TUNNEL_OFFLINE' } },
     { status: 503, body: 'x' },
+    { status: 404, body: { error: { code: 'NOT_FOUND' } } },
     { status: 200, body: { request: 'R', secret: 'S', hostId: 'home', portal: PORTAL, hostSuffix: 'h.vibedev.studio', expiresIn: 60 } },
   ]
   const access = createLocalRemoteAccess(async (path, init) => {
@@ -614,8 +623,10 @@ it('reads the local plugin: 404 means not installed, errors carry the code', asy
   await expect(access.deviceLogin()).rejects.toMatchObject({ code: 'REMOTE_AUTH_REQUIRED' })
   await expect(access.deviceLogin()).rejects.toMatchObject({ code: 'REMOTE_TUNNEL_OFFLINE' })
   await expect(access.deviceLogin()).rejects.toMatchObject({ code: 'HTTP_503' })
+  // A plugin older than 0.3.0 has no such route.
+  await expect(access.deviceLogin()).rejects.toMatchObject({ code: 'REMOTE_DEVICE_LOGIN_UNSUPPORTED' })
   expect(await access.deviceLogin()).toEqual({ request: 'R', secret: 'S', hostId: 'home', portal: PORTAL, hostSuffix: 'h.vibedev.studio' })
   expect(requests).toEqual(['GET /api/vibedev-remote-access/status', 'GET /api/vibedev-remote-access/status', 'GET /api/vibedev-remote-access/status',
     'POST /api/vibedev-remote-access/device-login', 'POST /api/vibedev-remote-access/device-login',
-    'POST /api/vibedev-remote-access/device-login', 'POST /api/vibedev-remote-access/device-login'])
+    'POST /api/vibedev-remote-access/device-login', 'POST /api/vibedev-remote-access/device-login', 'POST /api/vibedev-remote-access/device-login'])
 })
