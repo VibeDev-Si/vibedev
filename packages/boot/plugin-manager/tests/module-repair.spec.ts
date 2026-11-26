@@ -90,7 +90,7 @@ it('reads the package a failed run was importing from pnpm output, inside node_m
 function writeFilm(dir: string, version = '1.0.0'): void {
   for (const sub of ['lib', 'client', 'apps/toonflow/build/web', 'apps/toonflow/build/server']) mkdirSync(join(dir, sub), { recursive: true })
   writeFileSync(join(dir, 'package.json'), JSON.stringify({
-    name: 'dsh-film', version, main: 'lib/index.js', files: ['lib', 'client', 'apps', 'cordis.patch.yml', 'docs/MISSING.md'],
+    name: 'dsh-film', version, main: 'lib/index.js', files: ['lib', 'client', 'apps', 'cordis.patch.yml', 'notes/unshipped.txt'],
     exports: { '.': { types: './lib/index.js', default: './lib/index.js' }, './client': './client/client.js' },
     dsh: { bundle: { patch: './cordis.patch.yml' } },
   }))
