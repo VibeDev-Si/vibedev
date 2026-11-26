@@ -36,7 +36,7 @@ vi.mock('electron', () => ({ ipcMain: ipc, BrowserWindow: overlays.Window, WebCo
   setPermissionRequestHandler: vi.fn(), setPermissionCheckHandler: vi.fn(), setDevicePermissionHandler: vi.fn(),
   setDisplayMediaRequestHandler: vi.fn(), on: vi.fn(), webRequest: { onBeforeRequest: vi.fn() },
 }) } }))
-const { installDesktopShortcuts } = await import('../src/keyboard.ts')
+const { installDesktopShortcuts, viewKeyCode } = await import('../src/keyboard.ts')
 const { DesktopBrowserGuests } = await import('../src/browser-guests.ts')
 const { DesktopUpdateOverlays } = await import('../src/update-overlay.ts')
 afterEach(() => { vi.clearAllMocks() })
@@ -51,9 +51,11 @@ type WindowFixture = EventEmitter & Pick<BrowserWindow, 'isDestroyed' | 'isFocus
   webContents: ContentsFixture
 }
 type InvokeFixture = { sender: object; senderFrame: object | null }
-type KeyboardFixture = Omit<ReturnType<typeof installDesktopShortcuts>, 'attach' | 'attachGuest'> & {
+type ViewFixture = EventEmitter & Pick<WebContents, 'isDestroyed' | 'sendInputEvent'>
+type KeyboardFixture = Omit<ReturnType<typeof installDesktopShortcuts>, 'attach' | 'attachGuest' | 'attachView'> & {
   attach(window: WindowFixture): void
   attachGuest(window: WindowFixture, guest: ContentsFixture, name: DesktopBrowserLeaseId): () => void
+  attachView(window: WindowFixture, contents: ViewFixture): () => void
 }
 // Electron is substituted at module load; fixtures implement the native members exercised by this installer.
 const installFixture = installDesktopShortcuts as (
@@ -944,4 +946,98 @@ it.each([
 
   await f.call<ShortcutConfigSnapshot>(DESKTOP_IPC.shortcutsGet, f.definitions)
   expect(f.keyboard.settingsMenuItem('Settings…').enabled).toBe(false)
+})
+
+/** VibeDev: another machine's page in a machine view (machines.ts) and its key presses. */
+function machineView() {
+  // Electron emits before-input-event synchronously for sendInputEvent, as for a key the user pressed.
+  const sendInputEvent = vi.fn((input: Electron.KeyboardInputEvent) => {
+    const modifiers: readonly string[] = input.modifiers ?? []
+    view.emit('before-input-event', { defaultPrevented: false, preventDefault: vi.fn() }, { type: input.type, code: `Key${input.keyCode}`,
+      key: input.keyCode, modifiers: [], meta: false, control: modifiers.includes('control'), alt: modifiers.includes('alt'),
+      shift: modifiers.includes('shift'), isAutoRepeat: false, isComposing: false })
+  })
+  const view: ViewFixture = Object.assign(new EventEmitter(), { isDestroyed: () => false, sendInputEvent })
+  const press = (code: string, modifiers: { control?: boolean; alt?: boolean; shift?: boolean } = {}, extra: object = {}): boolean => {
+    const event = { defaultPrevented: false, preventDefault() { this.defaultPrevented = true } }
+    view.emit('before-input-event', event, { type: 'keyDown', code, key: code.replace(/^Key/u, ''), modifiers: [], meta: false,
+      control: false, alt: false, shift: false, isAutoRepeat: false, isComposing: false, ...modifiers, ...extra })
+    return event.defaultPrevented
+  }
+  return { view, press, sendInputEvent }
+}
+
+it('replays a desktop binding on a machine view as the same command\'s web binding, and leaves every other key to the page', async () => {
+  const f = await fixture('windows')
+  const initial = await f.call<ShortcutConfigSnapshot>(DESKTOP_IPC.shortcutsGet, [
+    // The left sidebar: Ctrl+B on the desktop, Ctrl+Alt+B on the web, where a browser reserves Ctrl+B.
+    { id: 'sidebar.left.toggle', defaults: { ...desktopDefaults({ code: 'KeyB', modifiers: ['primary'] }),
+      'web:windows': { code: 'KeyB', modifiers: ['primary', 'alt'] } } },
+    // A web binding on Windows needs two modifiers (or three), so a desktop Ctrl+letter is always another key there.
+    { id: 'test.same', defaults: { ...desktopDefaults({ code: 'KeyK', modifiers: ['primary', 'shift'] }),
+      'web:windows': { code: 'KeyK', modifiers: ['primary', 'shift'] } } },
+    { id: 'test.desktop', defaults: desktopDefaults({ code: 'KeyJ', modifiers: ['primary'] }) },
+    // Its desktop binding is the sidebar's web binding: the replay must reach the page, not be translated again.
+    { id: 'test.loop', defaults: { ...desktopDefaults({ code: 'KeyB', modifiers: ['primary', 'alt'] }),
+      'web:windows': { code: 'KeyL', modifiers: ['primary', 'shift'] } } },
+  ])
+  const { view, press, sendInputEvent } = machineView()
+  const dispose = f.keyboard.attachView(f.window, view)
+  const sent = () => sendInputEvent.mock.calls.map(([input]) => input as unknown)
+
+  expect(press('KeyB', { control: true })).toBe(true)
+  expect(sent()).toEqual([{ type: 'keyDown', keyCode: 'B', modifiers: ['control', 'alt'] }, { type: 'keyUp', keyCode: 'B', modifiers: ['control', 'alt'] }])
+  // The product page is never told: the command runs on the page in front.
+  expect(f.contents.send).not.toHaveBeenCalledWith(DESKTOP_IPC.shortcutsInput, expect.anything())
+  sendInputEvent.mockClear()
+
+  // The same binding in both, a desktop-only command, or no shortcut at all: the page gets the key itself.
+  expect(press('KeyK', { control: true, shift: true })).toBe(false)
+  expect(press('KeyJ', { control: true })).toBe(false)
+  expect(press('KeyX', { control: true })).toBe(false)
+  // A held key runs its command once; text being composed and the key recorder are left alone.
+  expect(press('KeyB', { control: true }, { isAutoRepeat: true })).toBe(true)
+  expect(press('KeyB', { control: true }, { isComposing: true })).toBe(false)
+  await f.call(DESKTOP_IPC.shortcutsRecording, true)
+  expect(press('KeyB', { control: true })).toBe(false)
+  await f.call(DESKTOP_IPC.shortcutsRecording, false)
+  // A window that is not in front.
+  f.window.isFocused.mockReturnValue(false)
+  expect(press('KeyB', { control: true })).toBe(false)
+  f.window.isFocused.mockReturnValue(true)
+  expect(sendInputEvent).not.toHaveBeenCalled()
+
+  // The desktop binding as the user set it.
+  await f.call(DESKTOP_IPC.shortcutsEdit, { type: 'set', id: 'sidebar.left.toggle', binding: { code: 'KeyM', modifiers: ['primary'] } }, initial.revision)
+  expect(press('KeyB', { control: true })).toBe(false)
+  expect(press('KeyM', { control: true })).toBe(true)
+  expect(sent()).toEqual([{ type: 'keyDown', keyCode: 'B', modifiers: ['control', 'alt'] }, { type: 'keyUp', keyCode: 'B', modifiers: ['control', 'alt'] }])
+  sendInputEvent.mockClear()
+
+  dispose()
+  expect(press('KeyM', { control: true })).toBe(false)
+  expect(sendInputEvent).not.toHaveBeenCalled()
+})
+
+it('blocks a machine view\'s keys while an update overlay blocks the window', async () => {
+  const f = await fixture('windows')
+  const open = updateOverlayFixture(f)
+  await f.call(DESKTOP_IPC.shortcutsGet, [{ id: 'sidebar.left.toggle', defaults: { ...desktopDefaults({ code: 'KeyB', modifiers: ['primary'] }),
+    'web:windows': { code: 'KeyB', modifiers: ['primary', 'alt'] } } }])
+  const { view, press, sendInputEvent } = machineView()
+  f.keyboard.attachView(f.window, view)
+  const overlay = open()
+  expect(press('KeyA')).toBe(true)
+  expect(press('KeyB', { control: true })).toBe(true)
+  expect(sendInputEvent).not.toHaveBeenCalled()
+  overlay.destroy()
+  expect(press('KeyA')).toBe(false)
+  expect(press('KeyB', { control: true })).toBe(true)
+  expect(sendInputEvent).toHaveBeenCalledTimes(2)
+})
+
+it('names every physical code a shortcut may use as an Electron key', () => {
+  expect(['KeyB', 'Digit7', 'F1', 'F24', 'Comma', 'Slash', 'Backquote', 'Quote', 'Escape', 'ArrowUp', 'Enter'].map(viewKeyCode))
+    .toEqual(['B', '7', 'F1', 'F24', ',', '/', '`', "'", 'Escape', 'Up', 'Enter'])
+  expect(['F25', 'Numpad1', 'ShiftLeft', 'KeyBB', 'toString'].map(viewKeyCode)).toEqual([undefined, undefined, undefined, undefined, undefined])
 })

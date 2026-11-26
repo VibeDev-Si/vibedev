@@ -596,8 +596,13 @@ async function main(): Promise<void> {
       },
       // A loading machine page shows the window's own fill, not white over a dark window.
       background: () => chromeFallbackFill(),
-      // F12 and Ctrl+Shift+I inside a machine view toggle the DevTools of the page in front, like everywhere else.
-      onView: (contents) => { attachDevToolsShortcut(contents, () => { devToolsTarget.toggle() }) },
+      // F12 and Ctrl+Shift+I inside a machine view toggle the DevTools of the page in front, like everywhere else; the
+      // desktop's own shortcuts (Ctrl+B for the left sidebar...) act on that page too.
+      onView: (contents) => {
+        attachDevToolsShortcut(contents, () => { devToolsTarget.toggle() })
+        const window = mainWindow
+        if (window !== undefined && !window.isDestroyed()) shortcuts.attachView(window, contents)
+      },
       // Machines come online and go offline: read the list every 30 s while the window is in use.
       pollMs: 30_000,
       shouldPoll: () => {
