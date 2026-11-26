@@ -211,6 +211,40 @@ describe('WorkspaceBrowser', () => {
     expect(bindScrollerRef).toHaveBeenLastCalledWith(null)
   })
 
+  it.each(['workspace', 'workspace-tree', 'flat'] as const)('frames the %s list with the before and after seats, and drops them for search results', (mode) => {
+    createWorkspaceViewStore().create().actions.setGroupBy(mode)
+    const seats = ['sidebar.workspaces.list.before', 'sidebar.workspaces.list.after']
+    const renderSlot: WorkspaceBrowserProps['renderSlot'] = (name: string, owner: object) => seats.includes(name)
+      ? <div data-testid={name} data-view={(owner as { view: string }).view} />
+      : renderDirectoryFlowOnly(name as 'sidebar.workspaces.directoryFlow', owner as DirectoryFlowOwnerProps)
+    const browser = mount({
+      useSessions: hook(sessionState([summary('session-one', 10), summary('loose', 5)])),
+      useWorkspaces: hook(workspaceState([workspace('alpha', ['session-one'])])),
+      renderSlot,
+    })
+    const list = browser.view.container.querySelector<HTMLElement>('[data-sidebar-list-area]')!
+    const before = within(list).getByTestId('sidebar.workspaces.list.before')
+    const after = within(list).getByTestId('sidebar.workspaces.list.after')
+    const view = mode === 'flat' ? 'flat' : 'grouped'
+    expect([before.dataset.view, after.dataset.view]).toEqual([view, view])
+    // Before every row (groups or flat rows), after every row (Ungrouped included).
+    expect(list.firstElementChild).toBe(before)
+    expect(list.lastElementChild).toBe(after)
+    expect(list.children.length).toBeGreaterThan(2)
+
+    act(() => { browser.controls.search() })
+    fireEvent.change(screen.getByPlaceholderText('搜索会话名称'), { target: { value: 'session' } })
+    expect(within(list).queryByTestId('sidebar.workspaces.list.before')).toBeNull()
+    expect(within(list).queryByTestId('sidebar.workspaces.list.after')).toBeNull()
+  })
+
+  it('renders neither seat in the collapsed rail', () => {
+    const renderSlot = vi.fn((_name: string, _owner: object) => null)
+    mount({ wide: false, renderSlot: renderSlot as WorkspaceBrowserProps['renderSlot'] })
+    expect(renderSlot).not.toHaveBeenCalledWith('sidebar.workspaces.list.before', expect.anything())
+    expect(renderSlot).not.toHaveBeenCalledWith('sidebar.workspaces.list.after', expect.anything())
+  })
+
   it.each(['workspace', 'flat', 'ungrouped'] as const)('keeps %s recency independent of arrival order and saved manual positions', (mode) => {
     localStorage.clear()
     const preferences = createWorkspaceViewStore().create()

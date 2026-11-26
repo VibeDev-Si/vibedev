@@ -141,6 +141,15 @@ export interface SessionRowTrailingOwnerProps {
   readonly sessionId: SessionId
 }
 
+/**
+ * Owner share of the sections framing the browsing list
+ * (`sidebar.workspaces.list.before` and `sidebar.workspaces.list.after`).
+ */
+export interface WorkspaceListEdgeOwnerProps {
+  /** The list these sections frame: grouped (WorkSpace or Workspace Tree) or the single flat list. */
+  readonly view: 'grouped' | 'flat'
+}
+
 declare module '@deepseek-ai/dsh-client-ui-slots' {
   interface SlotMap {
     /** Directory-flow hole under the conversation empty-state picker (declared by the WorkspacePicker entry). */
@@ -179,6 +188,19 @@ declare module '@deepseek-ai/dsh-client-ui-slots' {
      * its trailing status line. Mounted only while that card is open.
      */
     'sidebar.session.row.hover': { kind: 'list'; scope: 'root'; owner: SessionRowScheduleOwnerProps }
+    /**
+     * Sections before the browsing list, in ascending `order`: grouped, tree, and
+     * flat views, never while search results replace the list, and only in the
+     * expanded sidebar. Occupants render whole sections of their own, for example
+     * a heading for this machine; they scroll with the list and must not own
+     * vertical scrolling.
+     */
+    'sidebar.workspaces.list.before': { kind: 'list'; scope: 'root'; owner: WorkspaceListEdgeOwnerProps }
+    /**
+     * Sections after the browsing list (after Ungrouped), with the same rules as
+     * `sidebar.workspaces.list.before`; for example another machine's Workspaces.
+     */
+    'sidebar.workspaces.list.after': { kind: 'list'; scope: 'root'; owner: WorkspaceListEdgeOwnerProps }
     /**
      * Legacy external Session menu rows, in ascending `order`, rendered
      * together before the built-in Archive action. Built-in actions use
@@ -538,6 +560,8 @@ export type WorkspaceBrowserProps =
     | 'sidebar.session.row.trailing'
     | 'sidebar.session.row.leading'
     | 'sidebar.session.row.hover'
+    | 'sidebar.workspaces.list.before'
+    | 'sidebar.workspaces.list.after'
   >
   & PropsStore<WorkspaceViewStoreHandle>
   & Omit<WorkspaceBrowserInjected, 'hooks'>

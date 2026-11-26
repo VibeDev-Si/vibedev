@@ -386,6 +386,8 @@ export function apply(ctx: Context, config: SyncedConfig<WorkspaceNavigationConf
         'sidebar.session.row.leading': { kind: 'list', scope: 'root', inline: true },
         'sidebar.session.row.trailing': { kind: 'list', scope: 'root', inline: true },
         'sidebar.session.row.hover': { kind: 'list', scope: 'root' },
+        'sidebar.workspaces.list.before': { kind: 'list', scope: 'root' },
+        'sidebar.workspaces.list.after': { kind: 'list', scope: 'root' },
       },
       store: viewStore,
       inject: browserInjected,

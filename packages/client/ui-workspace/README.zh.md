@@ -117,6 +117,8 @@ Workspace 和 Session 的启动基线均就绪后，空安装环境调用 `works
 
 浏览器入口为每个 Session 行声明三个 root 作用域的 `list` 子 slot：`sidebar.session.row.leading`、`sidebar.session.row.trailing` 和 `sidebar.session.row.hover`。三者只接收 `sessionId`，占用方据此读取自己的数据，不建立 Session 绑定。Session 作用域的 slot 会激活并保留列表中每个 Session。
 
+它还声明两个包住浏览列表的 root 作用域 `list` slot：`sidebar.workspaces.list.before` 渲染在第一个 Workspace 分组（或平铺列表第一行）之上，`sidebar.workspaces.list.after` 渲染在 Ungrouped（或平铺列表最后一行）之下。两者只在展开的侧栏里，按 `order` 升序渲染于分组、树和平铺三种视图；搜索结果替换列表时都不渲染。两者只接收 `view`（`grouped` 或 `flat`）。占用方渲染自己的整段内容，例如标明这台机器的标题，或另一台机器的 Workspace；它们随列表在分区滚动容器里滚动，不得自己接管纵向滚动。空 slot 不占空间。
+
 前置 slot 仅在该行主状态为 idle 时占用状态单元，归档行留空。尾部 slot 按 `order` 升序放置非交互图标，位置在时间标签之后、置顶标记之前。空白行不渲染尾部 slot；空 slot 不增加间距。悬浮 slot 仅在该行的悬浮卡片打开时挂载。
 
 在支持悬停的设备上，鼠标移入 Session 行、通过键盘聚焦行或其操作按钮、打开行菜单，都会用操作按钮替代时间、尾部图标和置顶标记。鼠标点击不会让按钮在指针移出后仍然显示。内置 Session 和 Workspace 行操作按钮使用 24px 点击热区，通过补偿外边距保留紧凑的布局占位与图标位置。两类行均通过共享 `contextMenu.button` Factory 传入捕获的操作对象、本地化标签与行样式，不传工具栏尺寸以保留行布局。浏览器将标准 `renderFactorySlot` 经分组及扁平列表传给行组件；行仍读取共享操作对象，使操作区在菜单打开时保持可见并抑制悬浮卡片。
