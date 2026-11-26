@@ -2,6 +2,7 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { installWindowsMenu } from '../src/preload-menu.ts'
 import { DESKTOP_IPC } from '../src/ipc.ts'
+import { en, zh } from '../src/locale.ts'
 
 const invoke = vi.hoisted(() => vi.fn<(...args: unknown[]) => Promise<void>>())
 vi.mock('electron', () => ({ ipcRenderer: { invoke } }))
@@ -49,10 +50,11 @@ afterEach(() => {
   vi.clearAllMocks()
 })
 
-it('localizes caption entries and removes the menu on disposal', () => {
+it('localizes the single icon entry and removes the menu on disposal', () => {
   menu = installWindowsMenu()
   const host = document.querySelector('[data-windows-menu]')!
   const bar = host.shadowRoot!.querySelector('[role=menubar]')!
+  expect(bar.querySelectorAll('button')).toHaveLength(1)
   expect(bar.outerHTML).toMatchSnapshot('english')
   document.documentElement.lang = 'zh-CN'
   menu.update()
@@ -62,12 +64,36 @@ it('localizes caption entries and removes the menu on disposal', () => {
   expect(document.querySelector('[data-windows-menu]')).toBeNull()
 })
 
-it('opens native menus without stealing pointer focus and resets popup state when closed', async () => {
+it('draws the VibeDev mark in a 32 by 28 px button named after the application menu', () => {
+  menu = installWindowsMenu()
+  const shadow = document.querySelector('[data-windows-menu]')!.shadowRoot!
+  const bar = shadow.querySelector('[role=menubar]')!
+  const button = shadow.querySelector('button')!
+  expect(bar.getAttribute('aria-label')).toBe(en.menuBar)
+  expect(button.getAttribute('aria-label')).toBe(en.application)
+  expect(button.title).toBe(en.application)
+  expect(button.textContent).toBe('')
+  const svg = button.querySelector('svg')!
+  expect([svg.getAttribute('viewBox'), svg.getAttribute('width'), svg.getAttribute('height')]).toEqual(['0 0 24 24', '16', '16'])
+  const path = svg.querySelector('path')!
+  expect(path.getAttribute('d')).toBe('M4 5l8 14 8-14')
+  expect([path.getAttribute('stroke'), path.getAttribute('stroke-width'), path.getAttribute('stroke-linecap'),
+    path.getAttribute('stroke-linejoin'), path.getAttribute('fill')]).toEqual(['currentColor', '2.4', 'round', 'round', 'none'])
+  const css = shadow.querySelector('style')!.textContent
+  expect(css).toMatch(/button \{[^}]*width: 32px; height: 28px/u)
+  document.documentElement.lang = 'zh-CN'
+  menu.update()
+  expect(button.getAttribute('aria-label')).toBe(zh.application)
+  expect(button.title).toBe(zh.application)
+  expect(bar.getAttribute('aria-label')).toBe(zh.menuBar)
+})
+
+it('opens the native menu without stealing pointer focus and resets popup state when closed', async () => {
   let close!: () => void
   invoke.mockImplementation(() => new Promise<void>((resolve) => { close = resolve }))
   menu = installWindowsMenu()
   const button = document.querySelector('[data-windows-menu]')!.shadowRoot!.querySelector('button')!
-  vi.spyOn(button, 'getBoundingClientRect').mockReturnValue(new DOMRect(48, 6, 90, 28))
+  vi.spyOn(button, 'getBoundingClientRect').mockReturnValue(new DOMRect(48, 6, 32, 28))
   const pointer = new MouseEvent('pointerdown', { cancelable: true })
   button.dispatchEvent(pointer)
   expect(pointer.defaultPrevented).toBe(true)
@@ -77,18 +103,27 @@ it('opens native menus without stealing pointer focus and resets popup state whe
   button.click()
   expect(invoke).toHaveBeenCalledExactlyOnceWith(DESKTOP_IPC.windowsMenu, 'application', 48, 34)
   expect(button.getAttribute('aria-expanded')).toBe('true')
+  // A second activation while the popup is open does not ask for another one.
+  button.click()
+  expect(invoke).toHaveBeenCalledOnce()
   close()
   await vi.waitFor(() => { expect(button.getAttribute('aria-expanded')).toBe('false') })
 })
 
-it('moves between menu entries with arrow keys and opens the focused entry with ArrowDown', () => {
+it('opens the menu with ArrowDown and keeps arrow keys sideways for the page', () => {
   menu = installWindowsMenu()
-  const buttons = document.querySelector('[data-windows-menu]')!.shadowRoot!.querySelectorAll('button')
-  buttons[0]!.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', cancelable: true }))
-  expect(buttons[0]!.tabIndex).toBe(-1)
-  expect(buttons[1]!.tabIndex).toBe(0)
-  buttons[1]!.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', cancelable: true }))
-  expect(invoke).toHaveBeenCalledWith(DESKTOP_IPC.windowsMenu, 'edit', 0, 0)
+  const button = document.querySelector('[data-windows-menu]')!.shadowRoot!.querySelector('button')!
+  for (const key of ['ArrowLeft', 'ArrowRight']) {
+    const sideways = new KeyboardEvent('keydown', { key, cancelable: true })
+    button.dispatchEvent(sideways)
+    expect(sideways.defaultPrevented).toBe(false)
+  }
+  expect(invoke).not.toHaveBeenCalled()
+  expect(button.tabIndex).toBe(0)
+  const down = new KeyboardEvent('keydown', { key: 'ArrowDown', cancelable: true })
+  button.dispatchEvent(down)
+  expect(down.defaultPrevented).toBe(true)
+  expect(invoke).toHaveBeenCalledExactlyOnceWith(DESKTOP_IPC.windowsMenu, 'application', 0, 0)
 })
 
 it('restores a text input and its selection before opening a keyboard menu', async () => {
@@ -118,7 +153,7 @@ it('reports a failed popup request and clears the active menu', async () => {
   expect(button.getAttribute('aria-expanded')).toBe('false')
 })
 
-it('restores a contenteditable selection before opening Edit with the keyboard', async () => {
+it('restores a contenteditable selection before opening the menu with the keyboard', async () => {
   const editor = document.createElement('div')
   editor.contentEditable = 'true'
   editor.setAttribute('contenteditable', 'true')
@@ -126,18 +161,17 @@ it('restores a contenteditable selection before opening Edit with the keyboard',
   editor.textContent = 'editable text'
   document.body.append(editor)
   menu = installWindowsMenu()
-  const buttons = document.querySelector('[data-windows-menu]')!.shadowRoot!.querySelectorAll('button')
+  const button = document.querySelector('[data-windows-menu]')!.shadowRoot!.querySelector('button')!
   editor.focus()
   const range = document.createRange()
   range.setStart(editor.firstChild!, 2)
   range.setEnd(editor.firstChild!, 8)
   document.getSelection()!.removeAllRanges()
   document.getSelection()!.addRange(range)
-  buttons[0]!.focus()
+  button.focus()
   document.getSelection()!.removeAllRanges()
-  buttons[0]!.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', cancelable: true }))
-  buttons[1]!.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', cancelable: true }))
+  button.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', cancelable: true }))
   expect(document.activeElement).toBe(editor)
   expect(document.getSelection()!.toString()).toBe('itable')
-  await vi.waitFor(() => { expect(buttons[1]!.getAttribute('aria-expanded')).toBe('false') })
+  await vi.waitFor(() => { expect(button.getAttribute('aria-expanded')).toBe('false') })
 })

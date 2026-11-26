@@ -5,6 +5,7 @@ import { WINDOWS_TITLEBAR_HEIGHT } from '../src/windows-layout.ts'
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import type { IpcMainInvokeEvent } from 'electron'
 import { join } from 'node:path'
+import { EventEmitter } from 'node:events'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import type { MenuItemConstructorOptions, MessageBoxOptions } from 'electron'
@@ -164,7 +165,10 @@ const harness = await vi.hoisted(async () => {
   }
   const views: FakeView[] = []
   class FakeView extends FakeWindow {
-    constructor() {
+    viewVisible = true
+    readonly setVisible = vi.fn((visible: boolean) => { this.viewVisible = visible })
+    getVisible() { return this.viewVisible }
+    constructor(readonly viewOptions?: { webPreferences?: { session?: unknown } }) {
       super({ show: false })
       windows.pop()
       views.push(this)
@@ -173,6 +177,17 @@ const harness = await vi.hoisted(async () => {
         close: () => { this.destroy(); this.webContents.emit('destroyed') },
       })
     }
+  }
+  // VibeDev: the machines partition (machines.ts) and this computer's remote-access plugin. The plugin is not signed
+  // in unless a test says so, so no test reaches the network or another test's fetch stub through the machine list.
+  const machinesSession = {
+    setPermissionRequestHandler: vi.fn(), setPermissionCheckHandler: vi.fn(),
+    cookies: { set: vi.fn(async () => {}), get: vi.fn(async () => []) },
+    fetch: vi.fn(async (_url: string, _init?: unknown) => new Response(null, { status: 401 })),
+  }
+  const localRemote = {
+    status: vi.fn(async (): Promise<unknown> => undefined),
+    deviceLogin: vi.fn(async (): Promise<unknown> => { throw new Error('no device login in this test') }),
   }
   class FakeHost {
     readonly updateTasks = vi.fn(async (_action: 'inspect' | 'lock' | 'unlock') => false)
@@ -246,7 +261,7 @@ const harness = await vi.hoisted(async () => {
   return {
     failWindow(error: Error) { windowFailure = error },
     windows, views, hosts, handlers, app, FakeWindow, FakeView, FakeHost, powerMonitor, nativeTheme, analytics,
-    trays, FakeTray, backgroundNotice, shellDialog,
+    trays, FakeTray, backgroundNotice, shellDialog, machinesSession, localRemote,
     menu, popup, socketHeaders: vi.fn(), connectWelcome: vi.fn(), removeLegacyHostCookies: vi.fn(async () => {}), hostCookies: {},
     loginShell, readLoginShell, updateCheck, updateDownload, updateInstall,
     platformDispose,
@@ -327,6 +342,9 @@ const harness = await vi.hoisted(async () => {
       fileDrag.dispose.mockReset().mockResolvedValue(undefined)
       platformDisposeDeferred = undefined
       platformCloseDeferred = undefined
+      machinesSession.fetch.mockReset().mockImplementation(async () => new Response(null, { status: 401 }))
+      localRemote.status.mockReset().mockImplementation(async () => undefined)
+      localRemote.deviceLogin.mockReset().mockImplementation(async () => { throw new Error('no device login in this test') })
     },
   }
 })
@@ -359,7 +377,7 @@ vi.mock('electron', () => ({
   session: { defaultSession: {
     on: vi.fn(), cookies: harness.hostCookies,
     setPermissionCheckHandler: vi.fn(), setPermissionRequestHandler: vi.fn(), webRequest: { onBeforeSendHeaders: harness.socketHeaders },
-  }, fromPartition: vi.fn(() => ({})) },
+  }, fromPartition: vi.fn((partition: string) => partition === 'persist:vibedev-machines' ? harness.machinesSession : {}) },
   protocol: { registerSchemesAsPrivileged: vi.fn(), handle: harness.protocolHandle },
   powerMonitor: harness.powerMonitor,
   Tray: harness.FakeTray,
@@ -449,6 +467,11 @@ vi.mock('../src/platform-view.ts', async importOriginal => ({
     closeAndWait(): Promise<void> { return harness.platformCloseAndWait() }
     dispose(): Promise<void> { return harness.platformDispose() }
   },
+}))
+// VibeDev: the machine tabs run for real (manager, views, IPC); only this computer's plugin is a fake.
+vi.mock('../src/machines.ts', async importOriginal => ({
+  ...await importOriginal<typeof import('../src/machines.ts')>(),
+  createLocalRemoteAccess: () => harness.localRemote,
 }))
 vi.mock('../src/welcome-backend.ts', () => ({
   connectDesktopWelcome: (...args: unknown[]) => {
@@ -872,9 +895,13 @@ describe('desktop main startup', () => {
       ...platform === 'darwin' ? [messages.hideApplication, messages.hideOtherApplications, messages.showAllApplications, 'separator'] : [],
       'quit',
     ])
-    expect(visible.filter(item => item.role === 'toggleDevTools')).toEqual([
-      { role: 'toggleDevTools', label: messages.toggleDevToolsMenu },
-    ])
+    // VibeDev: off macOS the visible item is an explicit click on the page in front; macOS keeps the role.
+    const devToolsItem = (items: MenuItemConstructorOptions[], label: string) => items.filter(item => item.visible !== false
+      && (item.role === 'toggleDevTools' || item.label === label)).map(item => platform === 'darwin' ? item
+      : { label: item.label, accelerator: item.accelerator, registerAccelerator: item.registerAccelerator, click: typeof item.click })
+    const expectedDevTools = (label: string) => platform === 'darwin' ? [{ role: 'toggleDevTools', label }]
+      : [{ label, accelerator: 'Ctrl+Shift+I', registerAccelerator: false, click: 'function' }]
+    expect(devToolsItem(visible, messages.toggleDevToolsMenu)).toEqual(expectedDevTools(messages.toggleDevToolsMenu))
     if (platform === 'win32') {
       expect(harness.menu.mock.calls[0]![0]).toEqual([
         { role: 'toggleDevTools', visible: false, accelerator: 'Ctrl+Shift+I' },
@@ -893,9 +920,8 @@ describe('desktop main startup', () => {
     )
     const refreshed = platform === 'win32' ? applicationMenuItems()
       : harness.menu.mock.lastCall![0][0]!.submenu as MenuItemConstructorOptions[]
-    expect(refreshed.filter(item => item.role === 'toggleDevTools' && item.visible !== false)).toEqual([
-      { role: 'toggleDevTools', label: nextLocale === 'en' ? en.toggleDevToolsMenu : zh.toggleDevToolsMenu },
-    ])
+    const nextLabel = nextLocale === 'en' ? en.toggleDevToolsMenu : zh.toggleDevToolsMenu
+    expect(devToolsItem(refreshed, nextLabel)).toEqual(expectedDevTools(nextLabel))
     expect(harness.windows[0]!.options).toMatchObject({ webPreferences: { devTools: true } })
   })
 
@@ -1476,22 +1502,112 @@ describe('desktop main startup', () => {
     expect(harness.popup.mock.lastCall![0].callback).toBeTypeOf('function')
     harness.popup.mock.lastCall![0].callback!()
     await application
-    const edit = handler(event, 'edit', 104, 34)
-    expect(harness.menu.buildFromTemplate.mock.lastCall![0].map(item => item.label ?? item.type)).toEqual([
-      '撤销', '重做', 'separator', '剪切', '复制', '粘贴', '删除', 'separator', '全选',
-    ])
-    const commands = harness.menu.buildFromTemplate.mock.lastCall![0].filter(item => item.type !== 'separator')
-    for (const [index, keyCode] of ['Z', 'Y', 'X', 'C', 'V', 'Delete', 'A'].entries()) {
-      const click = commands[index]!.click as () => void
-      click()
-      const modifiers = keyCode === 'Delete' ? [] : ['control']
-      expect(window.webContents.sendInputEvent).toHaveBeenNthCalledWith(index * 2 + 1, { type: 'keyDown', keyCode, modifiers })
-      expect(window.webContents.sendInputEvent).toHaveBeenNthCalledWith(index * 2 + 2, { type: 'keyUp', keyCode, modifiers })
-    }
-    harness.popup.mock.lastCall![0].callback!()
-    await edit
+    // VibeDev: the caption bar has one icon entry; the former edit menu is no longer a popup request.
+    expect(() => handler(event, 'edit', 104, 34)).toThrow('invalid popup request')
+    expect(window.webContents.sendInputEvent).not.toHaveBeenCalled()
   })
 
+  it('toggles the DevTools of the product page from the caption menu item, never those of an attached guest', async () => {
+    vi.spyOn(process, 'platform', 'get').mockReturnValue('win32')
+    await import('../src/main.ts')
+    await harness.preparing.promise
+    const window = harness.windows[0]!
+    const event = { sender: window.webContents, senderFrame: window.webContents.mainFrame }
+    const handler = harness.handlers.get(DESKTOP_IPC.windowsMenu)!
+    // A Sidebar browser guest, as the product page leases and attaches it.
+    const { session } = await import('electron')
+    const guestSession = { setPermissionRequestHandler: vi.fn(), setPermissionCheckHandler: vi.fn(), setDevicePermissionHandler: vi.fn(),
+      setDisplayMediaRequestHandler: vi.fn(), on: vi.fn(), webRequest: { onBeforeRequest: vi.fn() } }
+    vi.spyOn(session, 'fromPartition').mockReturnValueOnce(guestSession as never)
+    const reservation = await harness.handlers.get(DESKTOP_IPC.browserAcquire)!(event, 'workspace-a') as { lease: string; partition: string }
+    window.webContents.emit('will-attach-webview', { preventDefault: vi.fn() },
+      { preload: '/guest-preload.js' }, { src: `about:blank#${reservation.lease}`, partition: reservation.partition })
+    let guestUrl = 'about:blank'
+    const guest = Object.assign(new EventEmitter(), {
+      isDestroyed: () => false, getURL: () => guestUrl, setWindowOpenHandler: vi.fn(), close: vi.fn(), send: vi.fn(),
+      setIgnoreMenuShortcuts: vi.fn(), focus: vi.fn(), isFocused: () => true, mainFrame: { url: '' },
+      openDevTools: vi.fn(), closeDevTools: vi.fn(), isDevToolsOpened: vi.fn(() => false),
+    })
+    window.webContents.emit('did-attach-webview', {}, guest)
+    guestUrl = `about:blank#${reservation.lease}`
+    guest.emit('dom-ready')
+
+    const application = handler(event, 'application', 48, 34)
+    const items = harness.menu.buildFromTemplate.mock.lastCall![0]
+    harness.popup.mock.lastCall![0].callback!()
+    await application
+    const devTools = items.find(item => item.label === zh.toggleDevToolsMenu || item.label === en.toggleDevToolsMenu)!
+    expect(devTools).toMatchObject({ accelerator: 'Ctrl+Shift+I', registerAccelerator: false })
+    expect(devTools.role).toBeUndefined()
+    const click = devTools.click as () => void
+    click()
+    expect(window.webContents.openDevTools).toHaveBeenCalledExactlyOnceWith({ mode: 'detach' })
+    window.webContents.isDevToolsOpened.mockReturnValue(true)
+    click()
+    expect(window.webContents.closeDevTools).toHaveBeenCalledOnce()
+    // F12 and Ctrl+Shift+I pressed inside the guest reach the product page as well, once each.
+    window.webContents.isDevToolsOpened.mockReturnValue(false)
+    for (const keys of [{ key: 'F12', code: 'F12' }, { key: 'I', code: 'KeyI', control: true, shift: true }]) {
+      const keyEvent = { defaultPrevented: false, preventDefault: vi.fn(() => { keyEvent.defaultPrevented = true }) }
+      guest.emit('before-input-event', keyEvent, { type: 'keyDown', control: false, shift: false,
+        alt: false, meta: false, isAutoRepeat: false, ...keys })
+      expect(keyEvent.preventDefault).toHaveBeenCalled()
+    }
+    expect(window.webContents.openDevTools).toHaveBeenCalledTimes(3)
+    expect(guest.openDevTools).not.toHaveBeenCalled()
+    expect(guest.closeDevTools).not.toHaveBeenCalled()
+    expect(guest.isDevToolsOpened).not.toHaveBeenCalled()
+  })
+
+  it('shows a machine below the caption and points DevTools (menu item, F12) at the page in front; the machine IPC is guarded', async () => {
+    vi.spyOn(process, 'platform', 'get').mockReturnValue('win32')
+    const portal = 'https://remote.vibedev.studio'
+    harness.localRemote.status.mockImplementation(async () => ({ signedIn: true, hostId: 'home', portal,
+      address: 'https://home.h.vibedev.studio/', tunnel: { connected: true } }))
+    harness.machinesSession.fetch.mockImplementation(async () => Response.json({ portal,
+      machines: [{ id: 'cloud1', name: '演示机', kind: 'cloud', online: true }, { id: 'home', name: 'Home', kind: 'computer', online: true }] }))
+    await import('../src/main.ts')
+    await harness.preparing.promise
+    const window = harness.windows[0]!
+    const event = { sender: window.webContents, senderFrame: window.webContents.mainFrame }
+    const call = (channel: string, ...args: unknown[]): unknown => harness.handlers.get(channel)!(event, ...args)
+    // A returning window reads the list (this computer is never a tab).
+    window.emit('focus')
+    await vi.advanceTimersByTimeAsync(0)
+    expect(call(DESKTOP_IPC.machinesState)).toMatchObject({ available: true, session: 'ready', active: null,
+      machines: [{ id: 'cloud1', kind: 'cloud' }] })
+    expect((call(DESKTOP_IPC.machinesState) as { machines: unknown[] }).machines).toHaveLength(1)
+    expect(() => harness.handlers.get(DESKTOP_IPC.machinesState)!({ ...event, sender: {} })).toThrow('rejected IPC')
+    expect(() => call(DESKTOP_IPC.machinesOpen, 'Not A Label')).toThrow('invalid machine id')
+    expect(() => call(DESKTOP_IPC.machinesOpen, 42)).toThrow('invalid machine id')
+
+    call(DESKTOP_IPC.machinesOpen, 'cloud1')
+    const view = harness.views.at(-1)!
+    expect(view.urls.at(-1)).toBe(`${portal}/hosts/cloud1/open`)
+    expect(window.contentView.addChildView).toHaveBeenCalledWith(view, 0)
+    expect(view.viewOptions?.webPreferences?.session).toBe(harness.machinesSession)
+    // The menu item toggles the machine view's DevTools, not the product page's.
+    const application = call(DESKTOP_IPC.windowsMenu, 'application', 48, 34) as Promise<void>
+    const items = harness.menu.buildFromTemplate.mock.lastCall![0]
+    harness.popup.mock.lastCall![0].callback!()
+    await application
+    const click = items.find(item => item.label === zh.toggleDevToolsMenu || item.label === en.toggleDevToolsMenu)!.click as () => void
+    click()
+    expect(view.webContents.openDevTools).toHaveBeenCalledExactlyOnceWith({ mode: 'detach' })
+    expect(window.webContents.openDevTools).not.toHaveBeenCalled()
+    // F12 pressed in the machine view closes them again.
+    view.webContents.isDevToolsOpened.mockReturnValue(true)
+    const keyEvent = { defaultPrevented: false, preventDefault: vi.fn(() => { keyEvent.defaultPrevented = true }) }
+    view.webContents.emit('before-input-event', keyEvent, { type: 'keyDown', key: 'F12', code: 'F12', control: false, shift: false,
+      alt: false, meta: false, isAutoRepeat: false })
+    expect(keyEvent.preventDefault).toHaveBeenCalledOnce()
+    expect(view.webContents.closeDevTools).toHaveBeenCalledOnce()
+    // Back on 本机 the product page is the target again.
+    call(DESKTOP_IPC.machinesOpen, null)
+    expect(view.setVisible).toHaveBeenLastCalledWith(false)
+    click()
+    expect(window.webContents.openDevTools).toHaveBeenCalledExactlyOnceWith({ mode: 'detach' })
+  })
   it.each(['darwin', 'linux'] as const)('declares the platform application menus, with the product File, Edit, and Window menus on macOS (%s)', async (platform) => {
     vi.spyOn(process, 'platform', 'get').mockReturnValue(platform)
     await import('../src/main.ts')
@@ -1519,7 +1635,7 @@ describe('desktop main startup', () => {
     const application = template[0]!.submenu as MenuItemConstructorOptions[]
     expect(application.filter(item => item.visible !== false).map(describeItem)).toEqual(platform === 'darwin'
       ? ['about', 'separator', en.settingsMenu, 'separator', en.checkUpdatesMenu, en.cliCommandMenu, 'separator', 'toggleDevTools', 'separator', 'hide', 'hideOthers', 'unhide', 'separator', 'quit']
-      : ['about', 'separator', en.settingsMenu, 'separator', en.checkUpdatesMenu, 'separator', 'toggleDevTools', 'separator', 'quit'])
+      : ['about', 'separator', en.settingsMenu, 'separator', en.checkUpdatesMenu, 'separator', en.toggleDevToolsMenu, 'separator', 'quit'])
     expect(harness.menu.setApplicationMenu).toHaveBeenCalledOnce()
   })
 

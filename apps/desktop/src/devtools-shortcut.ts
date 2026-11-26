@@ -29,17 +29,51 @@ export function toggleDevTools(contents: WebContents): void {
 }
 
 /**
- * Toggle DevTools from F12 and Ctrl+Shift+I on a product page. A listener that already consumed the key — an
+ * The page whose DevTools the menu item, F12 and Ctrl+Shift+I toggle: the one the user is looking at.
+ *
+ * Off macOS Electron runs the `toggleDevTools` role on `webContents.getFocusedWebContents()`, which is the first
+ * attached `<webview>` guest (every attached guest reports its window's focus as its own), and a key pressed
+ * inside a guest never reaches the product page. Both reach the target instead, so the window's owner points it
+ * at whichever page is in front.
+ */
+export class DevToolsTarget {
+  #resolve: () => WebContents | undefined
+
+  /**
+   * @param resolve - Page in front now, or none while there is no page.
+   */
+  constructor(resolve: () => WebContents | undefined) {
+    this.#resolve = resolve
+  }
+
+  /**
+   * Replace the resolver, for example when a remote page comes in front of the product page.
+   * @param resolve - Page in front now, or none while there is no page.
+   */
+  set(resolve: () => WebContents | undefined): void {
+    this.#resolve = resolve
+  }
+
+  /** Toggle detached DevTools of the page in front; does nothing without one. */
+  toggle(): void {
+    const contents = this.#resolve()
+    if (contents !== undefined) toggleDevTools(contents)
+  }
+}
+
+/**
+ * Toggle DevTools from F12 and Ctrl+Shift+I on a page. A listener that already consumed the key — an
  * update overlay blocking input, or a user shortcut bound to it — keeps it.
- * @param contents - Product page; the listener ends with it.
+ * @param contents - Page whose keys are read; the listener ends with it.
+ * @param toggle - What a press does; defaults to toggling DevTools of `contents` itself.
  * @returns Listener disposer.
  */
-export function attachDevToolsShortcut(contents: WebContents): () => void {
+export function attachDevToolsShortcut(contents: WebContents, toggle: () => void = () => { toggleDevTools(contents) }): () => void {
   const listener = (event: Electron.Event, input: Input): void => {
     if (event.defaultPrevented || !isDevToolsShortcut(input)) return
     // The page and the menu accelerator never see the key, so one press toggles once.
     event.preventDefault()
-    toggleDevTools(contents)
+    toggle()
   }
   contents.on('before-input-event', listener)
   return () => { if (!contents.isDestroyed()) contents.off('before-input-event', listener) }

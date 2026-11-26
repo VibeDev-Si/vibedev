@@ -2,6 +2,7 @@ import { WINDOWS_TITLEBAR_HEIGHT } from './windows-layout.ts'
 /** Synchronizes Windows context menus and caption colors with the application document. */
 import { ipcRenderer } from 'electron'
 import { DESKTOP_IPC } from './ipc.ts'
+import { installMachineTabs } from './preload-machines.ts'
 import { installWindowsMenu } from './preload-menu.ts'
 
 /** Install the Windows-only titlebar marker and observe application language and palette changes. */
@@ -18,6 +19,8 @@ export function syncWindowsAppearance(): void {
     mark()
     const root = document.documentElement
     const menu = installWindowsMenu()
+    // VibeDev: the owner's other machines as tabs right after the menu.
+    const machineTabs = installMachineTabs()
     const probe = document.createElement('span')
     probe.style.cssText = 'position:fixed;visibility:hidden;pointer-events:none;background-color:var(--dsw-specific-sidebar-fill);color:var(--dsw-alias-label-primary)'
     document.body.append(probe)
@@ -42,6 +45,7 @@ export function syncWindowsAppearance(): void {
       if (current === previous) return
       previous = current
       menu.update()
+      machineTabs.update()
       ipcRenderer.send(DESKTOP_IPC.windowsAppearance, ...values)
     }
     const observer = new MutationObserver(send)
@@ -52,6 +56,7 @@ export function syncWindowsAppearance(): void {
     window.addEventListener('pagehide', () => {
       observer.disconnect()
       menu.dispose()
+      machineTabs.dispose()
       probe.remove()
       document.head.removeEventListener('load', send, true)
     }, { once: true })
