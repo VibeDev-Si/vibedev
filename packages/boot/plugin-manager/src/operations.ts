@@ -60,6 +60,22 @@ export interface PackageOperationOptions {
    * dependency, is undone like a compatibility rejection after it.
    */
   expected?: { readonly name: string; readonly version: string }
+  /**
+   * VibeDev fork: called right before each pnpm process that may rewrite `node_modules` starts, including the
+   * reinstall that undoes a rejected run, so processes running from installed packages can release their files.
+   * It resolves to notices written to the run's log and streamed through `onOutput`, not to its classified output; a
+   * rejection is logged as a warning and the run goes ahead.
+   */
+  beforeModulesChange?: () => Promise<readonly string[]>
+}
+
+/** pnpm commands that read or write `node_modules` and so may re-import any installed package. */
+const MODULES_COMMANDS = new Set(['add', 'install', 'i', 'remove', 'rm', 'uninstall', 'un', 'update', 'up', 'upgrade'])
+
+/** Whether a pnpm command line may rewrite `node_modules`. */
+export function changesModules(args: readonly string[]): boolean {
+  const command = args.find(argument => !argument.startsWith('-'))
+  return command !== undefined && MODULES_COMMANDS.has(command)
 }
 
 /** Resolve relative package specs against the caller's directory.
@@ -475,6 +491,19 @@ async function runProfilePnpmOnce(
   }
   const environment = { ...(options.execution === 'cli' ? process.env : scrubbedParentEnv()), ...options.env }
   const restore = (): Promise<void> => restoreProfileFiles(savedFiles)
+  /** VibeDev fork: let processes running from installed packages release their files, noting what it did. */
+  const releaseModules = async (): Promise<void> => {
+    if (options.beforeModulesChange === undefined) return
+    let notices: readonly string[]
+    try { notices = await options.beforeModulesChange() } catch (error) {
+      notices = [`dsh: warning: could not stop the processes running from installed packages: ${error instanceof Error ? error.message : String(error)}`]
+    }
+    for (const notice of notices) {
+      const line = `${notice}\n`
+      await log.write(line)
+      options.onOutput?.(line, 'stderr')
+    }
+  }
   /** Packages a compatibility check refused; callers render them for their own surface. */
   const incompatible: IncompatiblePlugin[] = []
   /** Why the post-install check undoes a successful run. */
@@ -516,6 +545,7 @@ async function runProfilePnpmOnce(
   // A run the caller already withdrew starts nothing, so it must not touch the policy either.
   const withdrew = options.signal?.aborted === true
   if (!withdrew) await foldReleaseAgePolicy(dir, options)
+  if (!withdrew && changesModules(args)) await releaseModules()
   const cancellation = new AbortController()
   // A service run captures output, so execa terminates the tree it leads when the
   // run is killed: a lifecycle script outlives the pnpm process that started it.
@@ -692,6 +722,8 @@ async function runProfilePnpmOnce(
         await restore()
         const hadLockfile = savedFiles.some(file => file.path.endsWith('pnpm-lock.yaml') && file.text !== undefined)
         const repair = ['install', hadLockfile ? '--frozen-lockfile' : '--config.lockfile=false']
+        // A stopped helper may have been started again while the run went on.
+        await releaseModules()
         const repairing = execa(options.command ?? 'pnpm', [...options.args ?? [], ...repair], {
           cwd: dir, env: environment, extendEnv: false, reject: false, stdin: 'ignore',
           ...options.idleTimeoutMs === undefined ? {} : { timeout: options.idleTimeoutMs },
