@@ -3,8 +3,9 @@ import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSyn
 import { readFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { afterEach, describe, expect, it } from 'vitest'
-import { parse } from 'yaml'
+import { loadOverlayPatches } from '@deepseek-ai/dsh-app-boot'
 import { resolveDesktopMessagesDeployment } from '../scripts/desktop-messages-environment.mjs'
 import { MESSAGES_DEPLOYMENT_FIELD, parseMessagesDeployment, selectMessagesDeployment } from '../src/messages-deployment.ts'
 import { messagesOidcCallbackUrl } from '../src/messages-policy.ts'
@@ -148,8 +149,9 @@ describe('checked-in deployments', () => {
 
   it('keeps the account plugin default on the callback of the deployment release builds ship', () => {
     type Row = { readonly id?: string; readonly config?: { readonly chatConsent?: { readonly callbackUrl?: string } } }
-    const defaults = new URL('../../../packages/vibedev/defaults/cordis.patch.yml', import.meta.url)
-    const patch = parse(readFileSync(defaults, 'utf8')) as ReadonlyArray<{ readonly insert?: readonly Row[] }>
+    const defaults = fileURLToPath(new URL('../../../packages/vibedev/defaults/cordis.patch.yml', import.meta.url))
+    // Read as the launcher reads a bundle patch, in the Loader's dialect: a row may carry a `!!js` value.
+    const patch = loadOverlayPatches('test', defaults) as ReadonlyArray<{ readonly insert?: readonly Row[] }>
     const row = patch.flatMap(operation => operation.insert ?? []).find(entry => entry.id === 'dsh-vibedev')
     expect(row, 'the dsh-vibedev row of @vibedev/dsh-defaults').toBeDefined()
     const effective = row?.config?.chatConsent?.callbackUrl ?? PLUGIN_DEFAULT_CALLBACK

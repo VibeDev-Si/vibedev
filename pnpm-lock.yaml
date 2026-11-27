@@ -600,6 +600,9 @@ importers:
       '@vibedev-si/dsh-vibedev-messages':
         specifier: 0.2.3
         version: 0.2.3(@deepseek-ai/schemastery@vendor+schemastery)
+      '@vibedev-si/dsh-vibedev-remote-access':
+        specifier: 0.3.1
+        version: 0.3.1
       '@vibedev-si/dsh-vibedev-super':
         specifier: 0.1.9
         version: 0.1.9(@deepseek-ai/schemastery@vendor+schemastery)
@@ -20235,6 +20238,9 @@ importers:
       '@vibedev-si/dsh-vibedev-messages':
         specifier: 0.2.3
         version: 0.2.3(@deepseek-ai/schemastery@vendor+schemastery)
+      '@vibedev-si/dsh-vibedev-remote-access':
+        specifier: 0.3.1
+        version: 0.3.1
       '@vibedev-si/dsh-vibedev-super':
         specifier: 0.1.9
         version: 0.1.9(@deepseek-ai/schemastery@vendor+schemastery)
@@ -24544,6 +24550,10 @@ packages:
     engines: {dsh: '>=0.2.2-rc.2 <0.3.0-0', node: '>=22.12'}
     peerDependencies:
       '@deepseek-ai/schemastery': ^3.19.0
+
+  '@vibedev-si/dsh-vibedev-remote-access@0.3.1':
+    resolution: {integrity: sha512-cmbi1n/g1c/YjynUDML4T3Cw2eNBAVKzkisut0QzhSeHdDdWtWFUApGfBbdq49mmtOt5ZFMY9zyClvrwf0Xzyw==}
+    engines: {dsh: ^0.2.3-alpha.2, node: '>=22.12.0'}
 
   '@vibedev-si/dsh-vibedev-super@0.1.9':
     resolution: {integrity: sha512-PUCFVtd7UtbWqmqS7msCf97zgedxKuKWoXzeI+uC7hWTXeAj67vyJel3+DCEdBuDjgSSXDtyNvurNOpsmcLbEA==}
@@ -32090,6 +32100,8 @@ snapshots:
   '@vibedev-si/dsh-vibedev-messages@0.2.3(@deepseek-ai/schemastery@vendor+schemastery)':
     dependencies:
       '@deepseek-ai/schemastery': link:vendor/schemastery
+
+  '@vibedev-si/dsh-vibedev-remote-access@0.3.1': {}
 
   '@vibedev-si/dsh-vibedev-super@0.1.9(@deepseek-ai/schemastery@vendor+schemastery)':
     dependencies:
