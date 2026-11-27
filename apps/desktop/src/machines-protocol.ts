@@ -9,7 +9,8 @@
  * - machinesChanged  send    main -> page: MachinesSnapshot, after every change
  * - machinesOpen     invoke  (id: string | null) => void; null shows this computer (本机); an unknown or offline id
  *                    is ignored
- * - machinesSignIn   invoke  () => void; the web sign-in in a machine view, only while session is 'sign-in'
+ * - machinesConnect  invoke  () => void; only while session is 'off': asks the owner, then switches remote access
+ *                    on and logs in (the main process shows the question; no password page ever opens)
  */
 
 /** One of the owner's other machines, as the Edge lists it (names and presence only). */
@@ -35,12 +36,13 @@ export interface MachinesSnapshot {
   /**
    * The machines' portal session:
    * - 'ready': signed in; `machines` is current;
-   * - 'connecting': the device login runs (this computer vouches for its owner through its own tunnel);
-   * - 'sign-in': no session, and no device login is possible (remote access switched off on this computer): the
-   *   caption offers one sign-in entry (machinesSignIn) that opens the web sign-in in a machine view;
-   * - 'error': the Edge did not answer; `machines` is the last list it gave.
+   * - 'connecting': the device login runs (this computer vouches for its owner through its own tunnel), or remote
+   *   access is on and its tunnel is still (re)connecting;
+   * - 'off': remote access to this computer is switched off, so no device login is possible: the caption offers to
+   *   connect (machinesConnect), which switches it on once the owner confirms;
+   * - 'error': the Edge did not answer, or the device login failed; `machines` is the last list it gave.
    */
-  readonly session: 'ready' | 'connecting' | 'sign-in' | 'error'
+  readonly session: 'ready' | 'connecting' | 'off' | 'error'
 }
 
 /** The caption's state before the first answer, and whenever remote access is not signed in. */

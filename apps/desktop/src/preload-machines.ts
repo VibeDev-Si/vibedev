@@ -68,9 +68,10 @@ export function installMachineTabs(): { update(): void; dispose(): void } {
     try { await ipcRenderer.invoke(DESKTOP_IPC.machinesOpen, id) }
     catch (error) { console.error('Desktop machine tab failed', error) }
   }
-  const signIn = async (): Promise<void> => {
-    try { await ipcRenderer.invoke(DESKTOP_IPC.machinesSignIn) }
-    catch (error) { console.error('Desktop machine sign-in failed', error) }
+  // The main process asks the owner first; this only reports the click.
+  const connect = async (): Promise<void> => {
+    try { await ipcRenderer.invoke(DESKTOP_IPC.machinesConnect) }
+    catch (error) { console.error('Desktop machine connect failed', error) }
   }
   const keepFocusInEditor = (element: HTMLElement): void => {
     element.addEventListener('pointerdown', (event) => { event.preventDefault() })
@@ -160,12 +161,12 @@ export function installMachineTabs(): { update(): void; dispose(): void } {
       hint.className = 'hint'
       hint.textContent = messages.machinesConnecting
       extra.append(hint)
-    } else if (snapshot.session === 'sign-in') {
+    } else if (snapshot.session === 'off') {
       const button = document.createElement('button')
       button.type = 'button'
-      button.textContent = messages.machinesSignIn
+      button.textContent = messages.machinesConnect
       keepFocusInEditor(button)
-      button.addEventListener('click', () => { void signIn() })
+      button.addEventListener('click', () => { void connect() })
       extra.append(button)
     }
     if (refocus !== undefined) enabledTabs().find(tab => tab.dataset.machine === refocus)?.focus()

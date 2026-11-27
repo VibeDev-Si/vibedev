@@ -188,6 +188,7 @@ const harness = await vi.hoisted(async () => {
   const localRemote = {
     status: vi.fn(async (): Promise<unknown> => undefined),
     deviceLogin: vi.fn(async (): Promise<unknown> => { throw new Error('no device login in this test') }),
+    enable: vi.fn(async (): Promise<void> => {}),
   }
   class FakeHost {
     readonly updateTasks = vi.fn(async (_action: 'inspect' | 'lock' | 'unlock') => false)
@@ -345,6 +346,7 @@ const harness = await vi.hoisted(async () => {
       machinesSession.fetch.mockReset().mockImplementation(async () => new Response(null, { status: 401 }))
       localRemote.status.mockReset().mockImplementation(async () => undefined)
       localRemote.deviceLogin.mockReset().mockImplementation(async () => { throw new Error('no device login in this test') })
+      localRemote.enable.mockReset().mockImplementation(async () => {})
     },
   }
 })
@@ -1557,6 +1559,48 @@ describe('desktop main startup', () => {
     expect(guest.openDevTools).not.toHaveBeenCalled()
     expect(guest.closeDevTools).not.toHaveBeenCalled()
     expect(guest.isDevToolsOpened).not.toHaveBeenCalled()
+  })
+
+  it('connects other machines only after the owner confirms in the app dialog, and never opens a sign-in page', async () => {
+    vi.spyOn(process, 'platform', 'get').mockReturnValue('win32')
+    const portal = 'https://remote.vibedev.studio'
+    let status: Record<string, unknown> = { signedIn: true, enabled: false, hostId: 'home', portal,
+      address: 'https://home.h.vibedev.studio/', tunnel: { connected: false } }
+    harness.localRemote.status.mockImplementation(async () => status)
+    harness.localRemote.enable.mockImplementation(async () => { status = { ...status, enabled: true, tunnel: { connected: true } } })
+    await import('../src/main.ts')
+    await harness.preparing.promise
+    const window = harness.windows[0]!
+    const event = { sender: window.webContents, senderFrame: window.webContents.mainFrame }
+    const call = (channel: string, ...args: unknown[]): unknown => harness.handlers.get(channel)!(event, ...args)
+    window.emit('focus')
+    await vi.advanceTimersByTimeAsync(0)
+    expect(call(DESKTOP_IPC.machinesState)).toMatchObject({ available: true, session: 'off' })
+    expect(() => harness.handlers.get(DESKTOP_IPC.machinesConnect)!({ ...event, sender: {} })).toThrow('rejected IPC')
+    type Shown = { title?: string; message?: string; buttons?: string[]; cancelId?: number }
+    const connectDialog = (): Shown | undefined => harness.dialog.showMessageBox.mock.calls.map(args => args.at(-1) as Shown)
+      .find(options => options.title === zh.machinesConnectTitle || options.title === en.machinesConnectTitle)
+
+    // Cancel (the harness answers the second button): nothing is switched on.
+    call(DESKTOP_IPC.machinesConnect)
+    await vi.advanceTimersByTimeAsync(0)
+    const asked = connectDialog()
+    expect(asked?.buttons).toEqual(expect.arrayContaining([expect.stringMatching(/远程访问|remote access/)]))
+    expect(asked?.cancelId).toBe(1)
+    expect(harness.localRemote.enable).not.toHaveBeenCalled()
+    expect(call(DESKTOP_IPC.machinesState)).toMatchObject({ session: 'off' })
+
+    // Confirm: remote access is switched on, and with the portal session the machines show.
+    harness.dialog.showMessageBox.mockImplementation(async () => ({ response: 0, checkboxChecked: false }))
+    harness.machinesSession.fetch.mockImplementation(async () => Response.json({ portal,
+      machines: [{ id: 'cloud1', name: '演示机', kind: 'cloud', online: true }] }))
+    call(DESKTOP_IPC.machinesConnect)
+    await vi.advanceTimersByTimeAsync(0)
+    await vi.advanceTimersByTimeAsync(0)
+    expect(harness.localRemote.enable).toHaveBeenCalledOnce()
+    expect(call(DESKTOP_IPC.machinesState)).toMatchObject({ available: true, session: 'ready', machines: [{ id: 'cloud1' }] })
+    // No machine view loaded the portal login, ever.
+    expect(harness.views.flatMap(view => view.urls).filter(url => url.includes('/login'))).toEqual([])
   })
 
   it('shows a machine below the caption and points DevTools (menu item, F12) at the page in front; the machine IPC is guarded', async () => {

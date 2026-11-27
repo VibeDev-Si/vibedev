@@ -1,6 +1,6 @@
 import { EventEmitter } from 'node:events'
 import { createHash } from 'node:crypto'
-import { afterEach, beforeEach, expect, it, vi, type Mock } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from 'vitest'
 import type { WebContentsView } from 'electron'
 import {
   createLocalRemoteAccess, DesktopMachines, DeviceLoginError, DEVICE_LOGIN_BACKOFF_MS,
@@ -12,8 +12,10 @@ const PORTAL = 'https://remote.vibedev.studio'
 const FINISH = `${PORTAL}/device-login/finish?code=CODE1`
 
 const ONLINE_STATUS: LocalRemoteStatus = {
-  signedIn: true, hostId: 'home', portal: PORTAL, address: 'https://home.h.vibedev.studio/', tunnel: { connected: true },
+  signedIn: true, enabled: true, hostId: 'home', portal: PORTAL, address: 'https://home.h.vibedev.studio/', tunnel: { connected: true },
 }
+/** Signed in to remote access, with the switch off: no tunnel. */
+const OFF_STATUS: LocalRemoteStatus = { ...ONLINE_STATUS, enabled: false, tunnel: { connected: false } }
 
 const wait = (): Promise<void> => new Promise((resolve) => { setTimeout(resolve, 0) })
 const response = (status: number, body: unknown = {}) => ({ status, json: async () => body })
@@ -27,7 +29,7 @@ interface FakeContents extends EventEmitter {
 }
 
 function fixture(initial: { status?: LocalRemoteStatus | undefined; list?: unknown[] } = {},
-  extra: Pick<DesktopMachinesOptions, 'background' | 'onView' | 'pollMs' | 'shouldPoll'> = {}) {
+  extra: Pick<DesktopMachinesOptions, 'background' | 'onView' | 'pollMs' | 'shouldPoll' | 'confirmConnect' | 'connectFailed'> = {}) {
   const state = {
     status: 'status' in initial ? initial.status : ONLINE_STATUS,
     session: false,
@@ -41,13 +43,21 @@ function fixture(initial: { status?: LocalRemoteStatus | undefined; list?: unkno
     listError: undefined as Error | undefined,
     deviceLoginPost: { status: 200, body: { code: 'CODE1', finish: FINISH, expiresIn: 60 } as unknown },
     ticketError: undefined as string | undefined,
+    /** What switching remote access on does: connect the tunnel (default), fail with a code, or leave it offline. */
+    enableResult: 'connect' as 'connect' | 'offline' | { code: string },
     now: 1_000_000,
   }
-  const local: LocalRemoteAccess & { deviceLogin: ReturnType<typeof vi.fn>; status: ReturnType<typeof vi.fn> } = {
+  type Fn = ReturnType<typeof vi.fn>
+  const local: LocalRemoteAccess & { deviceLogin: Fn; status: Fn; enable: Fn } = {
     status: vi.fn(async () => state.status),
     deviceLogin: vi.fn(async () => {
       if (state.ticketError !== undefined) throw new DeviceLoginError(state.ticketError)
       return { request: 'REQ', secret: 'SEC', hostId: 'home', portal: PORTAL, hostSuffix: 'h.vibedev.studio' }
+    }),
+    enable: vi.fn(async () => {
+      const result = state.enableResult
+      if (typeof result === 'object') throw new DeviceLoginError(result.code)
+      if (state.status !== undefined) state.status = { ...state.status, enabled: true, tunnel: { connected: result === 'connect' } }
     }),
   }
   const cookies = {
@@ -212,34 +222,136 @@ it('refuses a finish URL that is not on the portal', async () => {
   expect(f.machines.snapshot().session).toBe('error')
 })
 
-it('offers the web sign-in when this computer has a remote-access plugin without device login (older than 0.3.0)', async () => {
+it('shows an error, never a sign-in page, when this computer has a remote-access plugin without device login (older than 0.3.0)', async () => {
   const f = fixture()
   f.state.ticketError = 'REMOTE_DEVICE_LOGIN_UNSUPPORTED'
   await f.machines.refresh()
   expect(f.local.deviceLogin).toHaveBeenCalledOnce()
-  expect(f.machines.snapshot()).toMatchObject({ available: true, session: 'sign-in' })
+  expect(f.machines.snapshot()).toMatchObject({ available: true, session: 'error' })
+  // Nothing opened at all: no view, no page.
+  expect(f.views).toHaveLength(0)
 })
 
-it('goes to sign-in when the tunnel is off or the login says so, and backs off for 60 s after a failed login', async () => {
-  const f = fixture({ status: { ...ONLINE_STATUS, tunnel: { connected: false } } })
+it('is off while remote access is switched off, connecting while its tunnel reconnects, and backs off 60 s after a failed login', async () => {
+  const f = fixture({ status: OFF_STATUS })
   await f.machines.refresh()
-  expect(f.machines.snapshot().session).toBe('sign-in')
+  expect(f.machines.snapshot().session).toBe('off')
   expect(f.local.deviceLogin).not.toHaveBeenCalled()
 
+  // Switched on, tunnel not (yet) connected: it reconnects by itself, nothing is tried.
+  f.state.status = { ...ONLINE_STATUS, tunnel: { connected: false } }
+  await f.machines.refresh()
+  expect(f.machines.snapshot().session).toBe('connecting')
+  expect(f.local.deviceLogin).not.toHaveBeenCalled()
+
+  // The tunnel dropped between the status and the login: connecting again, no back-off.
   f.state.status = ONLINE_STATUS; f.state.ticketError = 'REMOTE_TUNNEL_OFFLINE'
   await f.machines.refresh()
-  expect(f.machines.snapshot().session).toBe('sign-in')
+  expect(f.machines.snapshot().session).toBe('connecting')
   expect(f.local.deviceLogin).toHaveBeenCalledOnce()
 
+  // Another failure backs off for 60 s.
+  f.state.ticketError = 'REMOTE_HOST_UNAVAILABLE'
+  await f.machines.refresh()
+  expect(f.machines.snapshot().session).toBe('error')
+  expect(f.local.deviceLogin).toHaveBeenCalledTimes(2)
   f.state.now += DEVICE_LOGIN_BACKOFF_MS - 1
   await f.machines.refresh()
-  expect(f.local.deviceLogin).toHaveBeenCalledOnce()
-  expect(f.machines.snapshot().session).toBe('sign-in')
+  expect(f.local.deviceLogin).toHaveBeenCalledTimes(2)
+  expect(f.machines.snapshot().session).toBe('error')
 
   f.state.now += 1; f.state.ticketError = undefined
   await f.machines.refresh()
-  expect(f.local.deviceLogin).toHaveBeenCalledTimes(2)
+  expect(f.local.deviceLogin).toHaveBeenCalledTimes(3)
   expect(f.machines.snapshot().session).toBe('ready')
+})
+
+describe('connect: the caption entry while remote access is off', () => {
+  it('asks first; a no changes nothing', async () => {
+    const confirmConnect = vi.fn(async () => false)
+    const f = fixture({ status: OFF_STATUS }, { confirmConnect })
+    await f.machines.refresh()
+    await f.machines.connect()
+    expect(confirmConnect).toHaveBeenCalledOnce()
+    expect(f.local.enable).not.toHaveBeenCalled()
+    expect(f.machines.snapshot().session).toBe('off')
+  })
+
+  it('never switches anything on without a confirm function', async () => {
+    const f = fixture({ status: OFF_STATUS })
+    await f.machines.refresh()
+    await f.machines.connect()
+    expect(f.local.enable).not.toHaveBeenCalled()
+  })
+
+  it('after a yes: switches remote access on, waits for the tunnel, logs in, and shows the machines', async () => {
+    const sessions: string[] = []
+    const f = fixture({ status: OFF_STATUS }, { confirmConnect: async () => true })
+    await f.machines.refresh()
+    f.sent.length = 0
+    await f.machines.connect()
+    for (const snapshot of f.sent) sessions.push(snapshot.session)
+    expect(f.local.enable).toHaveBeenCalledOnce()
+    expect(f.local.deviceLogin).toHaveBeenCalledOnce()
+    expect(f.machines.snapshot()).toMatchObject({ available: true, session: 'ready' })
+    expect(sessions[0]).toBe('connecting')
+    expect(sessions.at(-1)).toBe('ready')
+    // No password page: the only document loaded was the device login's finish, in the hidden view.
+    expect(f.views.flatMap(view => view.webContents.loadURL.mock.calls.map(([url]) => url))).toEqual([`${FINISH}&return=${encodeURIComponent('/account')}`])
+  })
+
+  it('runs only while off, and once at a time', async () => {
+    let answer!: (yes: boolean) => void
+    const confirmConnect = vi.fn(() => new Promise<boolean>((resolve) => { answer = resolve }))
+    const f = fixture({ status: OFF_STATUS }, { confirmConnect })
+    await f.machines.refresh()
+    const first = f.machines.connect()
+    void f.machines.connect()
+    await wait()
+    expect(confirmConnect).toHaveBeenCalledOnce()
+    answer(true)
+    await first
+    expect(f.machines.snapshot().session).toBe('ready')
+    await f.machines.connect()
+    expect(confirmConnect).toHaveBeenCalledOnce()
+  })
+
+  it('tells the owner when switching on fails, and stays off', async () => {
+    const connectFailed = vi.fn()
+    const f = fixture({ status: OFF_STATUS }, { confirmConnect: async () => true, connectFailed })
+    f.state.enableResult = { code: 'REMOTE_UNAVAILABLE' }
+    await f.machines.refresh()
+    await f.machines.connect()
+    expect(connectFailed).toHaveBeenCalledWith('REMOTE_UNAVAILABLE')
+    expect(f.machines.snapshot().session).toBe('off')
+    expect(f.local.deviceLogin).not.toHaveBeenCalled()
+  })
+
+  it('tells the owner when the login fails after switching on', async () => {
+    const connectFailed = vi.fn()
+    const f = fixture({ status: OFF_STATUS }, { confirmConnect: async () => true, connectFailed })
+    f.state.deviceLoginPost = { status: 403, body: { error: { code: 'REMOTE_DEVICE_LOGIN_REFUSED' } } }
+    await f.machines.refresh()
+    await f.machines.connect()
+    expect(connectFailed).toHaveBeenCalledWith('REMOTE_DEVICE_LOGIN_REFUSED')
+    expect(f.machines.snapshot().session).toBe('error')
+  })
+
+  it('a tunnel that does not come up within 20 s leaves the caption connecting (it keeps reconnecting by itself)', async () => {
+    vi.useFakeTimers()
+    try {
+      const connectFailed = vi.fn()
+      const f = fixture({ status: OFF_STATUS }, { confirmConnect: async () => true, connectFailed })
+      f.state.enableResult = 'offline'
+      await f.machines.refresh()
+      const done = f.machines.connect()
+      await vi.advanceTimersByTimeAsync(21_000)
+      await done
+      expect(f.machines.snapshot().session).toBe('connecting')
+      expect(f.local.deviceLogin).not.toHaveBeenCalled()
+      expect(connectFailed).not.toHaveBeenCalled()
+    } finally { vi.useRealTimers() }
+  })
 })
 
 it('maps other device login failures to error, with the same back-off', async () => {
@@ -381,11 +493,13 @@ it.each(['will-navigate', 'will-redirect'] as const)('%s: own pages and own mach
   const contents = f.views[0]!.webContents
   for (const url of [
     `${PORTAL}/hosts/study/open?workspace=w`, `${PORTAL}/device-login/finish?code=1&return=%2Fhosts%2Fstudy%2Fopen`,
-    `${PORTAL}/account`, `${PORTAL}/oidc/callback?code=1`, 'https://study.h.vibedev.studio/some/page?x=1',
+    `${PORTAL}/account`, 'https://study.h.vibedev.studio/some/page?x=1',
   ]) {
     expect(navigate(contents, event, url).preventDefault, url).not.toHaveBeenCalled()
   }
   expect(f.opened).toEqual([])
+  // The web sign-in's return (OIDC callback) is not a page of these views: they never start a web sign-in.
+  expect(navigate(contents, event, `${PORTAL}/oidc/callback?code=1`).preventDefault).toHaveBeenCalledOnce()
 })
 
 it.each(['will-navigate', 'will-redirect'] as const)('%s: the remote "My machines" switch becomes a tab switch', async (event) => {
@@ -490,78 +604,40 @@ it('logs in again through the device login when a view is sent to the portal log
   expect(f.opened).toEqual([])
 })
 
-it('falls back to the web sign-in for that view only, and ends it when the machine is back', async () => {
+it('closes a view whose login cannot be renewed and brings this computer back; no password page opens', async () => {
   const f = await ready(); f.machines.open('study'); f.machines.open('cloud1')
-  const [study, cloud] = [f.views[0]!.webContents, f.views[1]!.webContents]
+  const [study, cloud] = [f.views[0]!, f.views[1]!]
+  // Remote access was switched off meanwhile: the device login is refused.
   f.state.ticketError = 'REMOTE_TUNNEL_OFFLINE'
+  f.state.status = OFF_STATUS; f.state.session = false
+  f.owner.webContents.focus.mockClear()
   const loginUrl = `${PORTAL}/login?return=%2Fhosts%2Fcloud1%2Fopen`
-  navigate(cloud, 'will-redirect', loginUrl)
+  expect(navigate(cloud.webContents, 'will-redirect', loginUrl).preventDefault).toHaveBeenCalledOnce()
   await wait(); await wait()
-  expect(cloud.loadURL).toHaveBeenLastCalledWith(loginUrl)
-  expect(f.machines.snapshot().session).toBe('sign-in')
-  // Now the VibeDev sign-in hosts and the portal login are allowed in that view…
-  expect(navigate(cloud, 'will-navigate', 'https://vibedev.studio/oauth/authorize').preventDefault).not.toHaveBeenCalled()
-  expect(navigate(cloud, 'will-navigate', 'https://accounts.vibedev.studio/x').preventDefault).not.toHaveBeenCalled()
-  expect(navigate(cloud, 'will-navigate', `${PORTAL}/login`).preventDefault).not.toHaveBeenCalled()
-  // …and still not in the other one, nor anything else.
-  expect(navigate(study, 'will-navigate', 'https://vibedev.studio/oauth/authorize').preventDefault).toHaveBeenCalledOnce()
-  expect(navigate(cloud, 'will-navigate', 'https://example.com/').preventDefault).toHaveBeenCalledOnce()
-  // Back on its machine: the allowance ends and the list is read again.
-  const calls = f.local.status.mock.calls.length
-  cloud.emit('did-navigate', {}, 'https://cloud1.h.vibedev.studio/')
-  expect(navigate(cloud, 'will-navigate', 'https://vibedev.studio/oauth/authorize').preventDefault).toHaveBeenCalledOnce()
-  await wait()
-  expect(f.local.status.mock.calls.length).toBe(calls + 1)
+  expect(cloud.webContents.close).toHaveBeenCalledOnce()
+  expect(f.machines.snapshot()).toMatchObject({ active: null, session: 'off' })
+  expect(f.owner.webContents.focus).toHaveBeenCalled()
+  // Never loaded: the login page, or any VibeDev sign-in host.
+  expect(cloud.webContents.loadURL).not.toHaveBeenCalledWith(loginUrl)
+  for (const url of ['https://vibedev.studio/oauth/authorize', 'https://accounts.vibedev.studio/x', `${PORTAL}/login`]) {
+    expect(navigate(study.webContents, 'will-navigate', url).preventDefault, url).toHaveBeenCalledOnce()
+  }
 })
 
-it('does not loop when the login does not take', async () => {
+it('does not loop when the login does not take: the view closes', async () => {
   const f = await ready(); f.machines.open('study')
   f.state.now += 100_000
   const contents = f.views[0]!.webContents
   const loginUrl = `${PORTAL}/login`
   navigate(contents, 'will-redirect', loginUrl); await wait(); await wait()
   expect(f.local.deviceLogin).toHaveBeenCalledOnce()
+  expect(contents.close).not.toHaveBeenCalled()
   f.state.now += 1000
   navigate(contents, 'will-redirect', loginUrl); await wait(); await wait()
   expect(f.local.deviceLogin).toHaveBeenCalledOnce()
-  expect(contents.loadURL).toHaveBeenLastCalledWith(loginUrl)
-})
-
-it('signs in on the web only while the session is sign-in, in a view that is not a tab', async () => {
-  const f = fixture({ status: { ...ONLINE_STATUS, tunnel: { connected: false } } })
-  f.machines.signIn()
-  expect(f.views).toHaveLength(0)
-  await f.machines.refresh()
-  expect(f.machines.snapshot().session).toBe('sign-in')
-  f.machines.signIn()
-  expect(f.views).toHaveLength(1)
-  const view = f.views[0]!
-  expect(f.owner.contentView.addChildView).toHaveBeenCalledWith(view, 0)
-  expect(view.webContents.loadURL).toHaveBeenCalledWith(`${PORTAL}/login?return=/account`)
-  expect(view.setVisible).toHaveBeenLastCalledWith(true)
+  expect(contents.close).toHaveBeenCalledOnce()
+  expect(contents.loadURL).not.toHaveBeenCalledWith(loginUrl)
   expect(f.machines.snapshot().active).toBeNull()
-  f.machines.signIn()
-  expect(f.views).toHaveLength(1)
-  // The sign-in pages are allowed, others are not.
-  expect(navigate(view.webContents, 'will-navigate', 'https://sso.vibedev.studio/x').preventDefault).not.toHaveBeenCalled()
-  expect(navigate(view.webContents, 'will-navigate', 'https://example.com/').preventDefault).toHaveBeenCalledOnce()
-  // It closes on the account page and the list is read again.
-  f.state.session = true; f.state.status = ONLINE_STATUS
-  view.webContents.emit('did-navigate', {}, `${PORTAL}/account`)
-  await wait(); await wait()
-  expect(view.webContents.close).toHaveBeenCalledOnce()
-  expect(f.owner.contentView.removeChildView).toHaveBeenCalledWith(view)
-  expect(f.machines.snapshot().session).toBe('ready')
-})
-
-it('shows the web sign-in over the machine views and back again', async () => {
-  const f = await ready(); f.machines.open('study')
-  ;(f.machines as unknown as { session: string }).session = 'sign-in'
-  f.machines.signIn()
-  expect(f.views[0]!.setVisible).toHaveBeenLastCalledWith(false)
-  f.machines.open('study')
-  expect(f.views[1]!.webContents.close).toHaveBeenCalledOnce()
-  expect(f.views[0]!.setVisible).toHaveBeenLastCalledWith(true)
 })
 
 it('allows only the listed permissions, only for machine origins', async () => {
@@ -600,6 +676,20 @@ it('removes a view that closed itself and falls back to this computer', async ()
   expect(f.views).toHaveLength(2)
 })
 
+it('switches remote access on through the local plugin settings, with the plugin\'s code on failure', async () => {
+  const requests: { path: string; method: string | undefined; body: unknown }[] = []
+  const answers = [{ status: 200, body: { enabled: true } }, { status: 401, body: { code: 'REMOTE_AUTH_REQUIRED' } }, undefined]
+  const access = createLocalRemoteAccess(async (path, init) => {
+    requests.push({ path, method: init?.method, body: init?.body === undefined ? undefined : JSON.parse(init.body) as unknown })
+    const answer = answers.shift()
+    return answer === undefined ? undefined : { status: answer.status, json: async () => answer.body }
+  })
+  await access.enable()
+  await expect(access.enable()).rejects.toMatchObject({ code: 'REMOTE_AUTH_REQUIRED' })
+  await expect(access.enable()).rejects.toMatchObject({ code: 'REMOTE_HOST_UNAVAILABLE' })
+  expect(requests[0]).toEqual({ path: '/api/vibedev-remote-access/settings', method: 'POST', body: { enabled: true } })
+})
+
 it('reads the local plugin: 404 means not installed, errors carry the code', async () => {
   const requests: string[] = []
   const answers: ({ status: number; body: unknown } | undefined)[] = [
@@ -618,7 +708,7 @@ it('reads the local plugin: 404 means not installed, errors carry the code', asy
     return answer === undefined ? undefined : { status: answer.status, json: async () => answer.body }
   })
   expect(await access.status()).toBeUndefined()
-  expect(await access.status()).toEqual({ signedIn: true, hostId: 'home', portal: PORTAL, address: 'https://home.h.vibedev.studio/', tunnel: { connected: true } })
+  expect(await access.status()).toEqual({ signedIn: true, enabled: false, hostId: 'home', portal: PORTAL, address: 'https://home.h.vibedev.studio/', tunnel: { connected: true } })
   expect(await access.status()).toBeUndefined()
   await expect(access.deviceLogin()).rejects.toMatchObject({ code: 'REMOTE_AUTH_REQUIRED' })
   await expect(access.deviceLogin()).rejects.toMatchObject({ code: 'REMOTE_TUNNEL_OFFLINE' })

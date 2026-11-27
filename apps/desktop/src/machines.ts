@@ -10,6 +10,9 @@
  * machines-protocol.ts), the device login that turns this computer's own remote-access plugin into a portal session,
  * the navigation policy of every view and the permissions of the partition. Everything native (session, view,
  * system browser) is injected, so the tests run without Electron.
+ *
+ * No password page ever opens here: the portal session always comes from the device login. While remote access is
+ * switched off on this computer, the caption offers to connect, which turns it on once the owner confirms.
  */
 import { createHash, randomBytes } from 'node:crypto'
 import type { EventEmitter } from 'node:events'
@@ -47,8 +50,9 @@ const VIEW_BACKGROUND = '#ffffff'
 const ALLOWED_PERMISSIONS: ReadonlySet<string> = new Set([
   'clipboard-sanitized-write', 'clipboard-read', 'media', 'fullscreen', 'notifications',
 ])
-/** Device login failures after which only the web sign-in is left (the caption offers it). */
-const SIGN_IN_CODES: ReadonlySet<string> = new Set(['REMOTE_TUNNEL_OFFLINE', 'REMOTE_AUTH_REQUIRED', 'REMOTE_DEVICE_LOGIN_UNSUPPORTED'])
+/** After switching remote access on, how long to wait for this computer's tunnel, and how often to look. */
+const CONNECT_TIMEOUT_MS = 20_000
+const CONNECT_POLL_MS = 500
 
 /** A device login that did not succeed, with the error code the plugin or the Edge gave. */
 export class DeviceLoginError extends Error {
@@ -62,6 +66,8 @@ export class DeviceLoginError extends Error {
 /** What this computer's remote-access plugin reports (GET /api/vibedev-remote-access/status). */
 export interface LocalRemoteStatus {
   readonly signedIn: boolean
+  /** Whether remote access to this computer is switched on (the owner's switch on the Remote access page). */
+  readonly enabled?: boolean
   /** This computer's host id; empty while not signed in. */
   readonly hostId: string
   /** Portal origin such as https://remote.vibedev.studio; empty while not signed in. */
@@ -86,6 +92,8 @@ export interface LocalRemoteAccess {
   status(): Promise<LocalRemoteStatus | undefined>
   /** @returns A ticket for one device login. @throws DeviceLoginError with the plugin's code. */
   deviceLogin(): Promise<LocalDeviceLoginTicket>
+  /** Switch remote access to this computer on, as its owner does on the Remote access page. @throws DeviceLoginError. */
+  enable(): Promise<void>
 }
 
 /** The request function behind {@link createLocalRemoteAccess}: undefined while the local Host is not ready. */
@@ -97,6 +105,7 @@ export interface LocalResponse { readonly status: number; json(): Promise<unknow
 
 const STATUS_PATH = '/api/vibedev-remote-access/status'
 const DEVICE_LOGIN_PATH = '/api/vibedev-remote-access/device-login'
+const SETTINGS_PATH = '/api/vibedev-remote-access/settings'
 
 /**
  * @param request - Sends a request to this computer's Host with the owner's cookie.
@@ -113,6 +122,7 @@ export function createLocalRemoteAccess(request: LocalRequest): LocalRemoteAcces
       const tunnel = record(body.tunnel)
       return {
         signedIn: body.signedIn === true,
+        enabled: body.enabled === true,
         hostId: typeof body.hostId === 'string' ? body.hostId : '',
         portal: typeof body.portal === 'string' ? body.portal : '',
         ...(typeof body.address === 'string' ? { address: body.address } : {}),
@@ -124,7 +134,7 @@ export function createLocalRemoteAccess(request: LocalRequest): LocalRemoteAcces
         method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}',
       })
       if (response === undefined) throw new DeviceLoginError('REMOTE_HOST_UNAVAILABLE')
-      // A remote-access plugin older than 0.3.0 has no device login: the caption offers the web sign-in instead.
+      // A remote-access plugin older than 0.3.0 has no device login (the desktop ships a newer one).
       if (response.status === 404 || response.status === 405) throw new DeviceLoginError('REMOTE_DEVICE_LOGIN_UNSUPPORTED')
       const body = record(await response.json().catch(() => undefined))
       if (response.status !== 200) throw new DeviceLoginError(errorCode(body, response.status))
@@ -136,6 +146,15 @@ export function createLocalRemoteAccess(request: LocalRequest): LocalRemoteAcces
         request: body.request, secret: body.secret, hostId: body.hostId, portal: body.portal,
         hostSuffix: typeof body.hostSuffix === 'string' ? body.hostSuffix : DEFAULT_HOST_SUFFIX,
       }
+    },
+    async enable() {
+      const response = await request(SETTINGS_PATH, {
+        method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ enabled: true }),
+      })
+      if (response === undefined) throw new DeviceLoginError('REMOTE_HOST_UNAVAILABLE')
+      if (response.status === 200) return
+      const body = record(await response.json().catch(() => undefined))
+      throw new DeviceLoginError(errorCode(body, response.status))
     },
   }
 }
@@ -173,8 +192,15 @@ export interface DesktopMachinesOptions {
   readonly now?: () => number
   /** Fill of a view while its page loads (the window's theme fill, so a dark window does not flash white). */
   readonly background?: () => string
-  /** Called once for every view the user can see (a machine, the web sign-in): keys such as F12 attach here. */
+  /** Called once for every machine view: keys such as F12 attach here. */
   readonly onView?: (contents: WebContents) => void
+  /**
+   * Asks the owner whether to switch remote access to this computer on (the caption's connect entry). Resolves true
+   * only for an explicit yes. Default: always no, so nothing is ever switched on without asking.
+   */
+  readonly confirmConnect?: () => Promise<boolean>
+  /** Tells the owner that connecting failed, with the plugin's or the Edge's code. Default: nothing. */
+  readonly connectFailed?: (code: string) => void
   /** Read the list again every this many milliseconds while `shouldPoll` holds; dispose() stops it. Default: never. */
   readonly pollMs?: number
   /** Whether a poll tick reads the list (for example: the window is visible). Default: always. */
@@ -189,15 +215,13 @@ interface Edge {
   readonly hostSuffix: string
 }
 
-/** One of the views: a machine tab, the web sign-in, or the short-lived hidden device-login document. */
+/** One of the views: a machine tab, or the short-lived hidden device-login document. */
 interface Entry {
-  readonly kind: 'machine' | 'sign-in' | 'hidden'
+  readonly kind: 'machine' | 'hidden'
   readonly id: string | null
   readonly view: WebContentsView
   readonly contents: WebContents
   readonly attached: boolean
-  /** The web sign-in is allowed in this machine view until it is back on its machine. */
-  webSignIn: boolean
   relogging: boolean
   reloginAt: number
   dropped: boolean
@@ -293,11 +317,15 @@ export class DesktopMachines {
   private available = false
   private active: string | null = null
   private readonly views = new Map<string, Entry>()
-  private signInEntry: Entry | undefined
   private inflight: Promise<void> | undefined
   private loginChain: Promise<unknown> = Promise.resolve()
   private loginBlockedUntil = 0
-  private loginFailure: 'sign-in' | 'error' = 'error'
+  /** The code of the last failed device login, for the connect failure message. */
+  private lastFailure: string | undefined
+  /** A connect (confirm, switch on, wait for the tunnel) is running. */
+  private connecting = false
+  private readonly confirmConnect: () => Promise<boolean>
+  private readonly connectFailed: (code: string) => void
   private lastSent: string | undefined
   private disposed = false
   /** True after dispose (a method, so that a flow resuming after an await does not trust a narrowed flag). */
@@ -316,6 +344,8 @@ export class DesktopMachines {
     this.now = options.now ?? Date.now
     this.background = options.background ?? (() => VIEW_BACKGROUND)
     this.onView = options.onView
+    this.confirmConnect = options.confirmConnect ?? (() => Promise.resolve(false))
+    this.connectFailed = options.connectFailed ?? (() => undefined)
     if (options.pollMs !== undefined) {
       const shouldPoll = options.shouldPoll ?? (() => true)
       this.poll = setInterval(() => { if (shouldPoll()) void this.refresh() }, options.pollMs)
@@ -354,9 +384,9 @@ export class DesktopMachines {
     })
   }
 
-  /** @returns The web contents of the view in front (a machine, or the web sign-in), undefined for this computer. */
+  /** @returns The web contents of the machine view in front, undefined for this computer. */
   activeContents(): WebContents | undefined {
-    const front = this.signInEntry ?? (this.active === null ? undefined : this.views.get(this.active))
+    const front = this.active === null ? undefined : this.views.get(this.active)
     return front === undefined || front.contents.isDestroyed() ? undefined : front.contents
   }
 
@@ -379,7 +409,6 @@ export class DesktopMachines {
     const owner = this.owner
     if (this.isStopped() || owner === undefined || owner.isDestroyed()) return
     if (id === null) {
-      this.closeSignIn()
       this.active = null
       this.applyVisibility()
       owner.webContents.focus()
@@ -389,7 +418,6 @@ export class DesktopMachines {
     const edge = this.edge
     const machine = this.snapshot().machines.find(candidate => candidate.id === id)
     if (edge === undefined || machine === undefined || !machine.online) return
-    this.closeSignIn()
     const url = this.openUrl(edge, id, workspace)
     let entry = this.views.get(id)
     if (entry === undefined) {
@@ -405,18 +433,40 @@ export class DesktopMachines {
     this.publish()
   }
 
-  /** Open the web sign-in in a view of its own; only while the session is 'sign-in'. */
-  signIn(): void {
-    const owner = this.owner
-    const edge = this.edge
-    if (this.isStopped() || owner === undefined || owner.isDestroyed() || edge === undefined || this.session !== 'sign-in') return
-    if (this.signInEntry === undefined) {
-      const entry = this.createEntry('sign-in', null, true)
-      this.signInEntry = entry
-      this.load(entry, `${edge.portal}/login?return=/account`)
+  /**
+   * The caption's connect entry: only while remote access is switched off (session 'off'), and only once the owner
+   * confirms. Then remote access is switched on, the tunnel awaited and the device login run. One at a time; a
+   * failure is told to the owner.
+   * @returns Completion of the whole connect.
+   */
+  async connect(): Promise<void> {
+    if (this.isStopped() || this.session !== 'off' || this.connecting) return
+    this.connecting = true
+    try {
+      if (!await this.confirmConnect() || this.isStopped()) return
+      this.session = 'connecting'
+      this.publish()
+      try {
+        await this.local.enable()
+      } catch (error) {
+        if (this.isStopped()) return
+        this.session = 'off'
+        this.publish()
+        this.connectFailed(error instanceof DeviceLoginError ? error.code : 'REMOTE_CONNECT_FAILED')
+        return
+      }
+      await this.waitForTunnel()
+      if (this.isStopped()) return
+      // The owner just asked: an earlier failed device login does not hold this one back. A look that started before
+      // the switch was on ends first; then a fresh one logs in.
+      this.loginBlockedUntil = 0
+      await this.inflight?.catch(() => undefined)
+      await this.refresh()
+      // (snapshot(): the refresh changed the session.)
+      if (!this.isStopped() && this.snapshot().session === 'error') this.connectFailed(this.lastFailure ?? 'REMOTE_CONNECT_FAILED')
+    } finally {
+      this.connecting = false
     }
-    this.applyVisibility()
-    this.focusFrontView()
   }
 
   /** Remove and close every view and release the window; the manager answers nothing afterwards. */
@@ -442,13 +492,20 @@ export class DesktopMachines {
     this.available = true
     let list = await this.fetchList(edge)
     if (list.kind === 'unauthorized') {
+      // Remote access is switched off here: no device login is possible, and the caption offers to connect.
+      if (status.enabled !== true) {
+        this.session = 'off'
+        this.publish()
+        return
+      }
+      // Switched on, the tunnel still (re)connecting: it does so by itself, and the next look logs in.
       if (status.tunnel?.connected !== true) {
-        this.session = 'sign-in'
+        this.session = 'connecting'
         this.publish()
         return
       }
       if (this.now() < this.loginBlockedUntil) {
-        this.session = this.loginFailure
+        this.session = 'error'
         this.publish()
         return
       }
@@ -475,10 +532,35 @@ export class DesktopMachines {
 
   private loginFailed(error: unknown): void {
     const code = error instanceof DeviceLoginError ? error.code : 'REMOTE_DEVICE_LOGIN_FAILED'
+    this.lastFailure = code
+    // The tunnel dropped between the status and the login: it reconnects by itself, and the next look logs in.
+    if (code === 'REMOTE_TUNNEL_OFFLINE') {
+      this.session = 'connecting'
+      this.publish()
+      return
+    }
     this.loginBlockedUntil = this.now() + DEVICE_LOGIN_BACKOFF_MS
-    this.loginFailure = SIGN_IN_CODES.has(code) ? 'sign-in' : 'error'
-    this.session = this.loginFailure
+    this.session = 'error'
     this.publish()
+  }
+
+  /** After switching remote access on: until this computer's tunnel is connected, at most CONNECT_TIMEOUT_MS. */
+  private async waitForTunnel(): Promise<boolean> {
+    for (let waited = 0; waited < CONNECT_TIMEOUT_MS; waited += CONNECT_POLL_MS) {
+      const status = await this.local.status().catch(() => undefined)
+      if (this.isStopped()) return false
+      if (status?.tunnel?.connected === true) return true
+      await this.sleep(CONNECT_POLL_MS)
+    }
+    return false
+  }
+
+  /** A timer that dispose() cancels (the waiting flow then never resumes). */
+  private sleep(ms: number): Promise<void> {
+    return new Promise((resolve) => {
+      const timer = setTimeout(() => { this.timers.delete(timer); resolve() }, ms)
+      this.timers.add(timer)
+    })
   }
 
   private fail(): void {
@@ -488,7 +570,7 @@ export class DesktopMachines {
   }
 
   private becomeUnavailable(): void {
-    const hadFront = this.active !== null || this.signInEntry !== undefined
+    const hadFront = this.active !== null
     this.dropAll()
     this.edge = undefined
     this.listed = []
@@ -512,7 +594,7 @@ export class DesktopMachines {
     }
     if (lostFront) {
       this.applyVisibility()
-      if (this.signInEntry === undefined) this.owner?.webContents.focus()
+      this.owner?.webContents.focus()
     }
   }
 
@@ -594,8 +676,12 @@ export class DesktopMachines {
     }
   }
 
-  /** The view's page asked for the portal login: its session ended. Log in again, else fall back to the web sign-in. */
-  private async relogin(entry: Entry, loginUrl: string): Promise<void> {
+  /**
+   * The view's page asked for the portal login: its session ended. Log in again. When that is not possible the view
+   * closes and this computer comes to the front; a fresh look then shows why in the caption (switched off: the
+   * connect entry). No password page opens here.
+   */
+  private async relogin(entry: Entry): Promise<void> {
     if (entry.relogging || entry.id === null) return
     entry.relogging = true
     try {
@@ -607,8 +693,8 @@ export class DesktopMachines {
     } catch (error) {
       if (this.isStopped() || entry.dropped || entry.contents.isDestroyed()) return
       if (!(error instanceof DeviceLoginError && error.code === 'REMOTE_DEVICE_LOGIN_BACKOFF')) this.loginFailed(error)
-      entry.webSignIn = true
-      this.load(entry, loginUrl)
+      this.dropEntry(entry)
+      void this.refresh()
     } finally {
       entry.relogging = false
     }
@@ -624,7 +710,7 @@ export class DesktopMachines {
   private createEntry(kind: Entry['kind'], id: string | null, attach: boolean): Entry {
     const view = this.native.createView()
     const contents = view.webContents
-    const entry: Entry = { kind, id, view, contents, attached: attach, webSignIn: false, relogging: false,
+    const entry: Entry = { kind, id, view, contents, attached: attach, relogging: false,
       reloginAt: Number.NEGATIVE_INFINITY, dropped: false }
     view.setBackgroundColor(this.background())
     contents.setWindowOpenHandler(({ url }) => { this.sendExternal(entry, url); return { action: 'deny' } })
@@ -632,7 +718,6 @@ export class DesktopMachines {
     const guard = (event: NavigationEvent, url?: string): void => { this.guard(entry, event, url) }
     emitter.on('will-navigate', guard)
     emitter.on('will-redirect', guard)
-    emitter.on('did-navigate', (_event: unknown, url: string) => { this.navigated(entry, url) })
     emitter.on('render-process-gone', (_event: unknown, details: { reason?: string }) => {
       if (details.reason !== 'clean-exit') this.dropEntry(entry)
     })
@@ -654,8 +739,8 @@ export class DesktopMachines {
     if (this.isStopped()) return
     if (wasActive) this.active = null
     this.applyVisibility()
-    if (wasActive || entry.kind === 'sign-in') {
-      if (this.signInEntry === undefined) this.owner?.webContents.focus()
+    if (wasActive) {
+      this.owner?.webContents.focus()
       this.publish()
     }
   }
@@ -664,7 +749,6 @@ export class DesktopMachines {
     if (entry.dropped) return
     entry.dropped = true
     if (entry.kind === 'machine' && entry.id !== null && this.views.get(entry.id) === entry) this.views.delete(entry.id)
-    if (this.signInEntry === entry) this.signInEntry = undefined
     const owner = this.owner
     if (entry.attached && owner !== undefined && !owner.isDestroyed()) owner.contentView.removeChildView(entry.view)
     if (close && !entry.contents.isDestroyed()) entry.contents.close({ waitForBeforeUnload: false })
@@ -672,7 +756,6 @@ export class DesktopMachines {
 
   private dropAll(): void {
     for (const entry of [...this.views.values()]) this.drop(entry)
-    if (this.signInEntry !== undefined) this.drop(this.signInEntry)
   }
 
   private releaseOwner(): void {
@@ -684,9 +767,7 @@ export class DesktopMachines {
     owner.off('closed', this.ownerClosed)
     // The views belong to that window: they are gone with it.
     for (const entry of [...this.views.values()]) this.abandon(entry)
-    if (this.signInEntry !== undefined) this.abandon(this.signInEntry)
     this.views.clear()
-    this.signInEntry = undefined
     if (this.active !== null) { this.active = null; if (!this.isStopped()) this.publish() }
   }
 
@@ -698,7 +779,6 @@ export class DesktopMachines {
 
   private *attachedEntries(): Iterable<Entry> {
     yield* this.views.values()
-    if (this.signInEntry !== undefined) yield this.signInEntry
   }
 
   private layout(entry: Entry): void {
@@ -709,22 +789,15 @@ export class DesktopMachines {
     entry.view.setBounds({ x: 0, y: top, width, height: Math.max(0, height - top) })
   }
 
-  /** The view in front is visible, every other one hidden; the web sign-in covers the machines. */
+  /** The view in front is visible, every other one hidden. */
   private applyVisibility(): void {
-    for (const entry of this.views.values()) entry.view.setVisible(this.signInEntry === undefined && entry.id === this.active)
-    this.signInEntry?.view.setVisible(true)
+    for (const entry of this.views.values()) entry.view.setVisible(entry.id === this.active)
   }
 
   private focusFrontView(): void {
-    const front = this.signInEntry ?? (this.active === null ? undefined : this.views.get(this.active))
+    const front = this.active === null ? undefined : this.views.get(this.active)
     if (front !== undefined && !front.contents.isDestroyed()) front.contents.focus()
     else if (this.owner !== undefined && !this.owner.isDestroyed()) this.owner.webContents.focus()
-  }
-
-  private closeSignIn(): void {
-    if (this.signInEntry === undefined) return
-    this.drop(this.signInEntry)
-    this.applyVisibility()
   }
 
   private load(entry: Entry, url: string): void {
@@ -754,7 +827,7 @@ export class DesktopMachines {
       const own = this.edge?.hostId
       this.open(verdict.id === own ? null : verdict.id, verdict.workspace)
     } else if (verdict.kind === 'login') {
-      void this.relogin(entry, url)
+      void this.relogin(entry)
     } else if (verdict.kind === 'external') {
       this.sendExternal(entry, url)
     }
@@ -771,10 +844,9 @@ export class DesktopMachines {
     if (url.origin === edge.portal) {
       const path = url.pathname
       if (entry.kind === 'hidden') return path === '/device-login/finish' || path === '/account' ? ALLOW : BLOCK
-      if (path === '/oidc/callback' || path === '/account') return ALLOW
-      if (entry.kind === 'sign-in') return isLoginPath(path) ? ALLOW : EXTERNAL
-      if (path === '/device-login/finish') return ALLOW
-      if (isLoginPath(path)) return entry.webSignIn ? ALLOW : LOGIN
+      if (path === '/account' || path === '/device-login/finish') return ALLOW
+      // The portal session ended: the device login replaces it (never the web sign-in).
+      if (isLoginPath(path)) return LOGIN
       // The portal's landing (the Edge's offline page links "回到云端" there) is the one-window shell in a browser:
       // here it is the cloud tab, else this computer.
       if (path === '/' || path === '/app/open') {
@@ -791,15 +863,7 @@ export class DesktopMachines {
       return { kind: 'switch', id: open[1], workspace: valid ? workspace : undefined }
     }
     if (entry.kind === 'machine' && entry.id !== null && url.host === `${entry.id}.${edge.hostSuffix}`) return ALLOW
-    if ((entry.kind === 'sign-in' || (entry.kind === 'machine' && entry.webSignIn)) && this.isSignInHost(edge, url.hostname)) return ALLOW
     return foreign
-  }
-
-  /** The portal's parent domain and its subdomains: where the VibeDev sign-in pages live. */
-  private isSignInHost(edge: Edge, hostname: string): boolean {
-    const labels = new URL(edge.portal).hostname.split('.')
-    const parent = (labels.length > 2 ? labels.slice(1) : labels).join('.')
-    return hostname === parent || hostname.endsWith(`.${parent}`)
   }
 
   private sendExternal(entry: Entry, url: string): void {
@@ -807,25 +871,6 @@ export class DesktopMachines {
     try {
       void Promise.resolve(this.native.openExternal(url)).catch(() => undefined)
     } catch { /* The system browser is best effort. */ }
-  }
-
-  /** A view committed a navigation: the web sign-in is done when it reaches the account page or its machine again. */
-  private navigated(entry: Entry, raw: string): void {
-    const edge = this.edge
-    if (this.isStopped() || edge === undefined) return
-    let url: URL
-    try { url = new URL(raw) } catch { return }
-    if (entry.kind === 'sign-in') {
-      if (url.origin === edge.portal && (url.pathname === '/account' || url.pathname.startsWith('/account/'))) {
-        this.closeSignIn()
-        this.focusFrontView()
-        void this.refresh()
-      }
-    } else if (entry.kind === 'machine' && entry.webSignIn && entry.id !== null
-      && url.protocol === 'https:' && url.host === `${entry.id}.${edge.hostSuffix}`) {
-      entry.webSignIn = false
-      void this.refresh()
-    }
   }
 
   // ---- permissions ----

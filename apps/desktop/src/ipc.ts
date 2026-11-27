@@ -66,7 +66,7 @@ export const DESKTOP_IPC = {
   machinesState: 'dsh-desktop:machines-state',
   machinesChanged: 'dsh-desktop:machines-changed',
   machinesOpen: 'dsh-desktop:machines-open',
-  machinesSignIn: 'dsh-desktop:machines-sign-in',
+  machinesConnect: 'dsh-desktop:machines-connect',
 } as const
 
 /** Desktop release update state rendered by desktop-owned UI. */
