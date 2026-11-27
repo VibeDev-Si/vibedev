@@ -30,7 +30,10 @@ const { ctx, shutdown } = await runProfile({
   profile: 'desktop',
   resolvedProfile: {
     profile, installAnchor,
-    installationPlugins: ['@vibedev-si/dsh-vibedev', '@vibedev-si/dsh-vibedev-messages', '@vibedev-si/dsh-vibedev-super'],
+    installationPlugins: [
+      '@vibedev-si/dsh-vibedev', '@vibedev-si/dsh-vibedev-messages', '@vibedev-si/dsh-vibedev-remote-access',
+      '@vibedev-si/dsh-vibedev-super',
+    ],
   },
   patchFiles: [],
   args: ['--no-open', '--host', '127.0.0.1', '--port', '0'],

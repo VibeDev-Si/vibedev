@@ -1,16 +1,31 @@
 /** The VibeDev defaults bundle stops DeepSeek data uploads and replaces the harness identity line. */
 
-import { existsSync, readFileSync } from 'node:fs'
-import { resolve } from 'node:path'
+import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { createRequire } from 'node:module'
+import { tmpdir } from 'node:os'
+import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, onTestFinished } from 'vitest'
 import * as yaml from 'js-yaml'
 import { applyEntryPatches, parseEntryYaml, type PatchOptions } from '@deepseek-ai/cordis-plugin-include'
+import { evaluate } from '@deepseek-ai/cordis-plugin-loader'
+import {
+  composeEntries, initProfile, loadProfileDirectory, PROFILE_PATCH_FILENAME, readProfilePatches, repeatsComposedRows,
+  type ProfileContext,
+} from '@deepseek-ai/dsh-app-boot'
 
 const root = fileURLToPath(new URL('..', import.meta.url))
 const basePatch = resolve(root, '../../bundle/base/cordis.patch.yml')
 /** The dsh family version every packed member shares. */
 const rootVersion = (JSON.parse(readFileSync(resolve(root, '../../../package.json'), 'utf8')) as { version: string }).version
+/** VibeDev remote access, built in on the desktop. */
+const REMOTE_ACCESS = '@vibedev-si/dsh-vibedev-remote-access'
+/**
+ * When the remote-access row stays off: outside the Desktop profile (dsh-web-app's condition for Desktop-only rows),
+ * unless the profile selected the plugin's own bundle, which a copy installed by hand is.
+ */
+const REMOTE_ACCESS_OFF = "ctx.get('profileContext')?.name !== 'desktop'"
+  + " && !(ctx.get('profileContext')?.startedBundles ?? []).includes('@vibedev-si/dsh-vibedev-remote-access')"
 
 interface Manifest {
   name?: string
@@ -70,7 +85,7 @@ describe('VibeDev defaults bundle', () => {
     ])
   })
 
-  it('keeps the DeepSeek account as DeepSeek Harness ships it, makes the VibeDev account plugin the main one and builds in Messages and the guide', () => {
+  it('keeps the DeepSeek account as DeepSeek Harness ships it, makes the VibeDev account plugin the main one and builds in Messages, the guide and remote access', () => {
     const parsed = loadPatch(resolve(root, 'cordis.patch.yml'))
     // The DeepSeek account and its models are the second account: their rows are left alone.
     expect(targeted(parsed).map(row => row.id)).not.toContain('deepseek-account')
@@ -86,11 +101,20 @@ describe('VibeDev defaults bundle', () => {
       { id: 'vibedev-messages', name: '@vibedev-si/dsh-vibedev-messages' },
       // The guide under the row id that keeps its progress, with the empty config its own patch sets.
       { id: 'dsh-vibedev-super', name: '@vibedev-si/dsh-vibedev-super', config: {} },
+      // Remote access in tunnel mode on the production endpoints, as its own patch inserts it, in the Desktop profile and
+      // in a profile that selected the plugin's bundle itself.
+      {
+        id: 'vibedev-remote-access', name: REMOTE_ACCESS, disabled: { __jsExpr: REMOTE_ACCESS_OFF },
+        config: {
+          mode: 'tunnel', portalUrl: 'https://remote.vibedev.studio', hostSuffix: 'h.vibedev.studio', deviceApproval: 'ask',
+          tunnel: { relayUrl: 'wss://remote.vibedev.studio/v2/tunnel/host', authority: 'https://vibedev.studio' },
+        },
+      },
       // The translation service under its own row id, without config: Bing, the translator's default.
       { id: 'translator', name: '@deepseek-ai/dsh-experimental-translator' },
     ])
     expect(Object.keys(manifest.dependencies ?? {})).toEqual(['@deepseek-ai/dsh-experimental-translator', '@vibedev-si/dsh-vibedev',
-      '@vibedev-si/dsh-vibedev-messages', '@vibedev-si/dsh-vibedev-super'])
+      '@vibedev-si/dsh-vibedev-messages', REMOTE_ACCESS, '@vibedev-si/dsh-vibedev-super'])
   })
 
   it('activates America directly without an obsolete candidate overlay or a shared key', () => {
@@ -103,7 +127,7 @@ describe('VibeDev defaults bundle', () => {
     expect(production).not.toContain('us-candidate.patch')
   })
 
-  it.each(['@vibedev-si/dsh-vibedev', '@vibedev-si/dsh-vibedev-messages', '@vibedev-si/dsh-vibedev-super'])(
+  it.each(['@vibedev-si/dsh-vibedev', '@vibedev-si/dsh-vibedev-messages', REMOTE_ACCESS, '@vibedev-si/dsh-vibedev-super'])(
     'ships %s with the app at the same exact version, so it shows as built in and is never installed twice',
     (name) => {
       const spec = manifest.dependencies?.[name]
@@ -123,9 +147,11 @@ describe('VibeDev defaults bundle', () => {
     const repository = resolve(root, '../../..')
     const cli = JSON.parse(readFileSync(resolve(repository, 'apps/cli/package.json'), 'utf8')) as Manifest
     const shipped = Object.keys(cli.dependencies ?? {}).filter(name => name.startsWith('@vibedev-si/'))
-    expect(shipped).toEqual(['@vibedev-si/dsh-vibedev', '@vibedev-si/dsh-vibedev-messages', '@vibedev-si/dsh-vibedev-super'])
+    expect(shipped).toEqual(['@vibedev-si/dsh-vibedev', '@vibedev-si/dsh-vibedev-messages', REMOTE_ACCESS, '@vibedev-si/dsh-vibedev-super'])
     const host = readFileSync(resolve(repository, 'apps/desktop-host/src/index.ts'), 'utf8')
+    // The list may span lines and end in a trailing comma.
     const names = (list: string | undefined): string[] | undefined => list?.split(',').map(name => name.trim().replace(/^'|'$/g, ''))
+      .filter(name => name !== '')
     // Every plugin the installation ships is a built-in one: the shipped copy is the floor and it is never switched off.
     expect(names(/installationPlugins: \[([^\]]*)\]/.exec(host)?.[1])).toEqual(shipped)
     const scoped = (text: string): string[] => [...text.matchAll(/'(@vibedev-si\/[a-z0-9-]+)'/g)].map(match => match[1] as string)
@@ -187,6 +213,105 @@ describe('VibeDev defaults bundle', () => {
       const cli = JSON.parse(readFileSync(resolve(root, '../../../apps/cli/package.json'), 'utf8')) as Manifest
       expect(cli.dependencies?.['@deepseek-ai/dsh-experimental-translator']).toBe('workspace:*')
       expect(manifest.dependencies?.['@deepseek-ai/dsh-experimental-translator']).toBe('workspace:*')
+    })
+  })
+
+  describe('remote access, built in on the desktop only', () => {
+    const defaultsPatch = resolve(root, 'cordis.patch.yml')
+    const installAnchor = resolve(root, '../../../apps/cli/package.json')
+    /** The bundles of the Web profile template, which new Desktop profiles select too. */
+    const shipped = ['@deepseek-ai/dsh-base', '@deepseek-ai/dsh-web-app', '@vibedev/dsh-defaults', '@vibedev/dsh-web-defaults']
+    /** This bundle's remote-access row. */
+    const ours = (): Record<string, unknown> => ({ ...inserted(loadPatch(defaultsPatch)).find(row => row.id === 'vibedev-remote-access') })
+    /** The patch of the package itself, as the pinned release ships it: what a copy installed by hand inserts. */
+    const own = (): PatchOptions[] => {
+      const packageJson = createRequire(resolve(root, 'package.json')).resolve(`${REMOTE_ACCESS}/package.json`)
+      return loadPatch(join(dirname(packageJson), 'cordis.patch.yml')) as PatchOptions[]
+    }
+    /** The profile facts the activation condition reads; `undefined` is a composition without a profile. */
+    type Started = Pick<ProfileContext, 'name' | 'startedBundles'> | undefined
+    /** Whether the Loader leaves `row` off: it evaluates a `!!js` value against its context, as here. */
+    const disabledIn = (row: { disabled?: unknown } | undefined, context: Started): boolean => {
+      const value = row?.disabled
+      if (value === null || typeof value !== 'object' || !('__jsExpr' in value)) return value === true
+      const scope = { get: (key: string): unknown => key === 'profileContext' ? context : undefined }
+      return Boolean(evaluate(scope, (value as { __jsExpr: string }).__jsExpr))
+    }
+    /** The rows of the plugin that a profile selecting `bundles` composes, and its context, as the launcher states them. */
+    function composed(name: string, bundles: readonly string[], installationPlugins: readonly string[]) {
+      const home = mkdtempSync(join(tmpdir(), 'vibedev-remote-access-'))
+      onTestFinished(() => { rmSync(home, { recursive: true, force: true }) })
+      const dir = join(home, 'profiles', name)
+      initProfile(dir, bundles)
+      const profile = loadProfileDirectory('dsh', dir, installAnchor)
+      expect(profile.skippedBundles).toEqual([])
+      const context: ProfileContext = {
+        name, dir, patchPath: join(dir, PROFILE_PATCH_FILENAME), installAnchor, cwd: home, home,
+        startedBundles: profile.layers.map(layer => layer.packageName), installationPlugins, overlayPaths: [],
+        telemetryDisabledEnv: '1',
+      }
+      const rows = composeEntries([readProfilePatches('dsh', context, profile)])
+        .filter(row => row.id === 'vibedev-remote-access' || row.name === REMOTE_ACCESS)
+      return { rows, context }
+    }
+
+    it('runs in the Desktop profile, whether or not it selected the plugin\'s bundle', () => {
+      expect(ours().disabled).toEqual({ __jsExpr: REMOTE_ACCESS_OFF })
+      expect(disabledIn(ours(), { name: 'desktop', startedBundles: shipped })).toBe(false)
+      expect(disabledIn(ours(), { name: 'desktop', startedBundles: [...shipped, REMOTE_ACCESS] })).toBe(false)
+    })
+
+    it('stays off in a web or any other profile that did not select the plugin\'s bundle, as on the cloud', () => {
+      // The cloud's web profile runs the plugin in login mode under its own row, `vibedev-edge-auth`.
+      for (const name of ['web', 'acp', 'headless', 'sdk', 'tui']) {
+        expect(disabledIn(ours(), { name, startedBundles: shipped }), name).toBe(true)
+      }
+      expect(disabledIn(ours(), undefined)).toBe(true)
+    })
+
+    it('runs in a web or any other profile that selected the plugin\'s bundle itself, as a copy installed by hand does', () => {
+      for (const name of ['web', 'acp', 'headless', 'sdk', 'tui']) {
+        expect(disabledIn(ours(), { name, startedBundles: [...shipped, REMOTE_ACCESS] }), name).toBe(false)
+      }
+    })
+
+    it('repeats every field the row of the package sets, so app-boot treats a copy installed by hand as redundant', () => {
+      // If a release of the plugin changes its row (another id, field or value), its layer applies again and a profile
+      // that installed it by hand composes a second row under one id, which the Plugins page and Settings cannot address.
+      const [row, ...others] = rows(own())
+      const theirs: Record<string, unknown> = { ...row }
+      expect(others).toEqual([])
+      for (const key of Object.keys(theirs)) expect(ours()[key], key).toEqual(theirs[key])
+      // Only the activation condition is added.
+      expect(Object.keys(ours()).filter(key => !(key in theirs))).toEqual(['disabled'])
+      const earlier = [loadPatch(basePatch), loadPatch(defaultsPatch)].flatMap(layer => layer as PatchOptions[])
+      expect(repeatsComposedRows(own(), earlier)).toBe(true)
+    })
+
+    it.each([[[REMOTE_ACCESS]], [[]]])(
+      'composes one running row in a Desktop profile, with or without a copy installed by hand (installation plugins %j)',
+      (installationPlugins) => {
+        for (const bundles of [shipped, [...shipped, REMOTE_ACCESS]]) {
+          const { rows: found, context } = composed('desktop', bundles, installationPlugins)
+          expect(found, bundles.join(', ')).toEqual([ours()])
+          expect(disabledIn(found[0], context)).toBe(false)
+        }
+      },
+    )
+
+    it('composes the row in a web profile, where it stays off', () => {
+      const { rows: found, context } = composed('web', shipped, [])
+      expect(found).toEqual([ours()])
+      expect(disabledIn(found[0], context)).toBe(true)
+    })
+
+    it('composes one running row in a web profile that installed the plugin by hand', () => {
+      // `dsh plugin --profile web add @vibedev-si/dsh-vibedev-remote-access`, on a server its owner reaches remotely: the
+      // bundle's own layer drops out as repeating this row, which then runs in its place.
+      const { rows: found, context } = composed('web', [...shipped, REMOTE_ACCESS], [])
+      expect(context.startedBundles).toContain(REMOTE_ACCESS)
+      expect(found).toEqual([ours()])
+      expect(disabledIn(found[0], context)).toBe(false)
     })
   })
 })

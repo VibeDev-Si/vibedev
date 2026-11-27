@@ -12,8 +12,7 @@ const defaults = packagedRuntime === undefined ? fileURLToPath(new URL('../..', 
   : join(packagedRuntime, 'node_modules/@vibedev/dsh-defaults')
 const repo = join(defaults, '../../..')
 const require = createRequire(join(defaults, 'package.json'))
-const yaml = require('js-yaml')
-const { boot, createRuntimeResolution, loadProfileDirectory, PluginPackages, readProfilePatches } = await import(pathToFileURL(require.resolve('@deepseek-ai/dsh-app-boot')).href)
+const { boot, createRuntimeResolution, loadOverlayPatches, loadProfileDirectory, PluginPackages, readProfilePatches } = await import(pathToFileURL(require.resolve('@deepseek-ai/dsh-app-boot')).href)
 const { createUserMessage } = await import(pathToFileURL(require.resolve('@deepseek-ai/dsh-llm')).href)
 const american = 'https://api.vibedev.studio'
 const tmp = await mkdtemp(join(tmpdir(), 'vibedev-us-loader-'))
@@ -87,7 +86,8 @@ try {
   await writeFile(join(stateDir, 'tasks/old-video.json'), history)
   await writeFile(join(tmp, 'other-accounts.json'), '{"deepseek":"fixture-preserved"}')
   await writeFile(join(tmp, 'local-chat.json'), '{"conversation":"fixture-preserved"}')
-  const production = yaml.load(await readFile(join(defaults, 'cordis.patch.yml'), 'utf8'))
+  // Read in the loader's own dialect, as the launcher reads a bundle patch: rows may carry `!!js` values.
+  const production = loadOverlayPatches('fixture', join(defaults, 'cordis.patch.yml'))
   const productionRow = production.flatMap(entry => entry.insert ?? []).find(entry => entry.id === 'dsh-vibedev')
   assert.equal(productionRow.config.gatewayOrigin, american)
   assert.equal(productionRow.config.apiKeyEnv, '')
