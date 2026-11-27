@@ -27,6 +27,7 @@ import {
   shell,
   systemPreferences,
   webContents as electronWebContents,
+  WebContentsView,
   type IpcMainInvokeEvent,
   type MenuItemConstructorOptions,
 } from 'electron'
@@ -73,7 +74,7 @@ import { DesktopUpdateDialog, type UpdateDialogOptions } from './update-dialog.t
 import { readDesktopRuntime } from './runtime-tree.ts'
 import { DesktopBrowserGuests } from './browser-guests.ts'
 import { installDesktopShortcuts } from './keyboard.ts'
-import { attachDevToolsShortcut } from './devtools-shortcut.ts'
+import { attachDevToolsShortcut, DevToolsTarget } from './devtools-shortcut.ts'
 import { DesktopUpdateOverlays } from './update-overlay.ts'
 import { DesktopQuitConfirmation } from './quit-confirmation.ts'
 import { DesktopTray } from './tray.ts'
@@ -84,6 +85,8 @@ import { DesktopMessagesController, installDesktopMessagesIpc } from './messages
 import type { MessagesDialogOptions } from './messages-consent.ts'
 import { MESSAGES_EMBED_SCHEME, messagesPartitionOfDirectory } from './messages-policy.ts'
 import { MessagesEmbedList } from './messages-embeds.ts'
+import { createLocalRemoteAccess, DesktopMachines, MACHINES_PARTITION } from './machines.ts'
+import { MACHINE_ID, NO_MACHINES } from './machines-protocol.ts'
 import { MessagesTranslationPanel } from './messages-translate.ts'
 import { WindowAttention } from './window-attention.ts'
 import { clearMessagesPartition, configureMessagesSession, messagesWhoami } from './messages-session.ts'
@@ -473,6 +476,10 @@ async function main(): Promise<void> {
   let startup: Promise<void> | undefined
   let workspaceRecovery: Promise<void> | undefined
   let mainWindow: BrowserWindow | undefined
+  // VibeDev: the page whose DevTools the application menu item, F12 and Ctrl+Shift+I toggle. Electron would run the
+  // toggleDevTools role on the first attached <webview> guest, which has no DevTools in a packaged build; today the page
+  // in front is always the product page, and a machine view in front re-points the target with devToolsTarget.set().
+  const devToolsTarget = new DevToolsTarget(() => mainWindow?.isDestroyed() === false ? mainWindow.webContents : undefined)
   let welcomeWindow: BrowserWindow | undefined
   const installFileDrag = (): (() => Promise<void>) => installDesktopFileDrag(
     event => assertProductSender(event),
@@ -556,6 +563,60 @@ async function main(): Promise<void> {
   let hostUrl: string | undefined
   let hostCookie: string | undefined
   const browserGuests = new DesktopBrowserGuests(() => hostUrl)
+  // VibeDev: the owner's other machines as tabs in the Windows caption (machines.ts). Each is the remote web page of
+  // that machine in its own view of one isolated partition; this computer's remote-access plugin signs it in. The tabs
+  // are an addition: if they cannot start, the application starts without them.
+  const machines = process.platform === 'win32' ? (() => {
+    try { return startMachines() } catch (error) {
+      console.error('desktop: machine tabs are unavailable', error)
+      return undefined
+    }
+  })() : undefined
+  function startMachines(): DesktopMachines {
+    const machinesSession = session.fromPartition(MACHINES_PARTITION)
+    const manager = new DesktopMachines({
+      native: {
+        session: () => machinesSession,
+        createView: () => new WebContentsView({ webPreferences: {
+          session: machinesSession, sandbox: true, contextIsolation: true, nodeIntegration: false, webSecurity: true,
+        } }),
+        openExternal: url => shell.openExternal(url),
+      },
+      local: createLocalRemoteAccess(async (path, init) => {
+        if (hostUrl === undefined || hostCookie === undefined) return undefined
+        return await fetch(new URL(path, hostUrl), {
+          ...init, headers: { ...init?.headers, cookie: hostCookie }, signal: AbortSignal.timeout(10_000),
+        })
+      }),
+      send: (snapshot) => {
+        const window = mainWindow
+        if (window !== undefined && !window.isDestroyed() && !window.webContents.isDestroyed()) {
+          window.webContents.send(DESKTOP_IPC.machinesChanged, snapshot)
+        }
+      },
+      // A loading machine page shows the window's own fill, not white over a dark window.
+      background: () => chromeFallbackFill(),
+      // F12 and Ctrl+Shift+I inside a machine view toggle the DevTools of the page in front, like everywhere else; the
+      // desktop's own shortcuts (Ctrl+B for the left sidebar...) act on that page too.
+      onView: (contents) => {
+        attachDevToolsShortcut(contents, () => { devToolsTarget.toggle() })
+        const window = mainWindow
+        if (window !== undefined && !window.isDestroyed()) shortcuts.attachView(window, contents)
+      },
+      // Machines come online and go offline: read the list every 30 s while the window is in use.
+      pollMs: 30_000,
+      shouldPoll: () => {
+        const window = mainWindow
+        return window !== undefined && !window.isDestroyed() && window.isVisible() && !window.isMinimized()
+      },
+    })
+    // The DevTools of the page in front: the machine view when one is, else the product page.
+    devToolsTarget.set(() => manager.activeContents() ?? (mainWindow?.isDestroyed() === false ? mainWindow.webContents : undefined))
+    // Quitting stops the list and closes the views together with the app's other schedules (finishQuit, the installer's
+    // quit); will-quit covers any other way out. dispose() may run more than once.
+    app.on('will-quit', () => { manager.dispose() })
+    return manager
+  }
   let injections: readonly unknown[] = []
   let welcomeBackend: DesktopWelcomeBackend | undefined
   let reportedLaunch = false
@@ -776,6 +837,7 @@ async function main(): Promise<void> {
         const cookie = ready.authenticationCookie
         hostCookie = cookie
         hostUrl = ready.url
+        void machines?.refresh()
         void removeLegacyHostCookies(session.defaultSession.cookies, ready.url)
           .catch((error: unknown) => { console.error('desktop: legacy Host cookie cleanup failed', error) })
         if (ready.injections === undefined) throw new Error('Desktop Host did not provide boot injections')
@@ -1129,6 +1191,21 @@ async function main(): Promise<void> {
   ipcMain.handle(DESKTOP_IPC.browserRelease, (event, lease: unknown) => {
     assertProductSender(event)
     return browserGuests.release(event.sender, lease)
+  })
+
+  // VibeDev: machine tabs (machines.ts); the caption only shows a snapshot and asks for a switch.
+  ipcMain.handle(DESKTOP_IPC.machinesState, (event) => {
+    assertProductSender(event)
+    return machines?.snapshot() ?? NO_MACHINES
+  })
+  ipcMain.handle(DESKTOP_IPC.machinesOpen, (event, id: unknown) => {
+    assertProductSender(event)
+    if (id !== null && (typeof id !== 'string' || !MACHINE_ID.test(id))) throw new Error('dsh desktop: invalid machine id')
+    machines?.open(id)
+  })
+  ipcMain.handle(DESKTOP_IPC.machinesSignIn, (event) => {
+    assertProductSender(event)
+    machines?.signIn()
   })
 
   session.defaultSession.webRequest.onBeforeSendHeaders({ urls: ['ws://127.0.0.1/*', 'wss://127.0.0.1/*'] }, (details, callback) => {
@@ -1520,7 +1597,13 @@ async function main(): Promise<void> {
         quitWithoutConfirmation()
       } },
     ] : [],
-    { role: 'toggleDevTools', label: currentDesktopLocale().messages.toggleDevToolsMenu },
+    // VibeDev: off macOS an explicit click on the page in front (devToolsTarget) replaces the role, which would run on
+    // webContents.getFocusedWebContents(), the first attached <webview> guest. The accelerator is only a label; the
+    // keys are read by attachDevToolsShortcut and the hidden menu. macOS sends roles to the first responder.
+    darwin
+      ? { role: 'toggleDevTools', label: currentDesktopLocale().messages.toggleDevToolsMenu }
+      : { label: currentDesktopLocale().messages.toggleDevToolsMenu, accelerator: 'Ctrl+Shift+I', registerAccelerator: false,
+        click: () => { devToolsTarget.toggle() } },
     { type: 'separator' },
     ...hideCommands,
     { role: 'quit', ...(darwin ? { label: currentDesktopLocale().messages.quitApplication }
@@ -1573,29 +1656,12 @@ async function main(): Promise<void> {
       assertDesktopSender(event, ['app'])
       if (mainWindow === undefined || event.sender !== mainWindow.webContents
         || event.senderFrame !== mainWindow.webContents.mainFrame) throw new Error('desktop menu: rejected sender')
-      if ((name !== 'application' && name !== 'edit')
+      // VibeDev: the caption bar has one icon entry; editing commands stay on keyboard shortcuts and the page's context menu.
+      if (name !== 'application'
         || typeof x !== 'number' || typeof y !== 'number' || !Number.isFinite(x) || !Number.isFinite(y)
         || x < 0 || y < 0 || x > 100_000 || y > 100_000) throw new Error('desktop menu: invalid popup request')
       const window = mainWindow
-      // Editor-owned history listens to key events rather than Chromium's native undo stack.
-      const editItem = (label: string, keyCode: string, modifiers: Array<'control'>, accelerator?: string): MenuItemConstructorOptions => ({
-        label,
-        ...(accelerator === undefined ? {} : { accelerator }),
-        click: () => {
-          shortcuts.sendEditingKey(keyCode, modifiers)
-        },
-      })
-      const items: MenuItemConstructorOptions[] = name === 'application' ? applicationItems() : [
-        editItem(currentDesktopLocale().messages.undo, 'Z', ['control'], 'Ctrl+Z'),
-        editItem(currentDesktopLocale().messages.redo, 'Y', ['control'], 'Ctrl+Y'),
-        { type: 'separator' },
-        editItem(currentDesktopLocale().messages.cut, 'X', ['control'], 'Ctrl+X'),
-        editItem(currentDesktopLocale().messages.copy, 'C', ['control'], 'Ctrl+C'),
-        editItem(currentDesktopLocale().messages.paste, 'V', ['control'], 'Ctrl+V'),
-        editItem(currentDesktopLocale().messages.delete, 'Delete', []),
-        { type: 'separator' },
-        editItem(currentDesktopLocale().messages.selectAll, 'A', ['control'], 'Ctrl+A'),
-      ]
+      const items = applicationItems()
       const zoom = mainWindow.webContents.getZoomFactor()
       return new Promise<void>((resolve) => {
         Menu.buildFromTemplate(items).popup({ window, x: Math.round(x * zoom), y: Math.round(y * zoom), callback: resolve })
@@ -1625,11 +1691,22 @@ async function main(): Promise<void> {
   const createMainWindow = (): BrowserWindow => {
     const window = createWindow(appPreload, false, true, messagesController === undefined ? [] : [DESKTOP_MESSAGES_ARGUMENT])
     mainWindow = window
-    browserGuests.bind(window, (guest, name) => shortcuts.attachGuest(window, guest, name))
+    browserGuests.bind(window, (guest, name) => {
+      const releaseInput = shortcuts.attachGuest(window, guest, name)
+      // VibeDev: keys pressed inside a guest go to the guest, never to the product page.
+      if (process.platform === 'darwin') return releaseInput
+      const releaseDevTools = attachDevToolsShortcut(guest, () => { devToolsTarget.toggle() })
+      return () => { releaseInput(); releaseDevTools() }
+    })
+    // VibeDev: machine views lie over this window below the caption; a returning window reads the machine list again.
+    if (machines !== undefined) {
+      machines.bind(window)
+      window.on('focus', () => { void machines.refresh() })
+    }
     shortcuts.attach(window)
     // VibeDev: off macOS a page that consumes F12 or Ctrl+Shift+I would hide the menu accelerators, and packaged
     // builds have no other way into the client's DevTools; the overlay and user shortcuts still take the key first.
-    if (process.platform !== 'darwin') attachDevToolsShortcut(window.webContents)
+    if (process.platform !== 'darwin') attachDevToolsShortcut(window.webContents, () => { devToolsTarget.toggle() })
     window.on('focus', automaticCheck)
     // VibeDev: a taskbar button flashing for new chat messages stops once the window is in front.
     if (process.platform !== 'darwin') window.on('focus', () => { windowAttention.set(window, 'messages', false) })
@@ -1842,6 +1919,7 @@ async function main(): Promise<void> {
     if (welcomeWindow !== undefined && !welcomeWindow.isDestroyed()) welcomeWindow.hide()
     if (mainWindow !== undefined && !mainWindow.isDestroyed()) mainWindow.hide()
     updateSchedule.dispose()
+    machines?.dispose()
     updateDialog.dispose()
     mandatoryUI?.dispose()
     void Promise.all([stopOperationReports(), Promise.resolve(mandatoryPolicy?.dispose()).then(() => policyAuth?.dispose()),
@@ -1861,6 +1939,7 @@ async function main(): Promise<void> {
       backgroundNotice?.dispose()
       updateJournal?.action('quit-requested')
       tray?.dispose()
+      machines?.dispose()
       updateDialog.dispose()
       mandatoryUI?.dispose()
       // Installation preparation already awaited Platform storage cleanup.

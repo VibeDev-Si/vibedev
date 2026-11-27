@@ -6,6 +6,24 @@ import type { DesktopBrowserLeaseId } from '@deepseek-ai/dsh-client-ui-sidebar-b
 import { desktopKeybindings } from './keybindings.ts'
 import { DESKTOP_IPC, assertDesktopSender } from './ipc.ts'
 
+/** VibeDev: Electron key names for the non-letter physical codes a shortcut may use (binding.ts accepts no others). */
+const VIEW_KEY_NAMES: Readonly<Record<string, string>> = {
+  Slash: '/', Comma: ',', Period: '.', Backslash: '\\', Backquote: '`', Minus: '-', Equal: '=',
+  BracketLeft: '[', BracketRight: ']', Semicolon: ';', Quote: "'", Enter: 'Enter', Escape: 'Escape', Space: 'Space',
+  Tab: 'Tab', Backspace: 'Backspace', Delete: 'Delete', ArrowUp: 'Up', ArrowDown: 'Down', ArrowLeft: 'Left', ArrowRight: 'Right',
+}
+
+/**
+ * VibeDev: the `sendInputEvent` key name of a shortcut's physical code.
+ * @param code - physical code of a normalized binding.
+ * @returns the Electron key name, or undefined for a code no shortcut uses.
+ */
+export function viewKeyCode(code: string): string | undefined {
+  const match = /^(?:Key([A-Z])|Digit([0-9])|(F(?:[1-9]|1[0-9]|2[0-4])))$/u.exec(code)
+  if (match !== null) return match[1] ?? match[2] ?? match[3]
+  return Object.hasOwn(VIEW_KEY_NAMES, code) ? VIEW_KEY_NAMES[code] : undefined
+}
+
 /**
  * Install application-owned configuration handlers and attach each product window's input lifecycle.
  * @param getWindow - current product window.
@@ -39,6 +57,16 @@ export function installDesktopShortcuts(
    * @returns idempotent listener disposer.
    */
   attachGuest(window: BrowserWindow, guest: WebContents, name: DesktopBrowserLeaseId): () => void
+  /**
+   * VibeDev: keep the desktop's shortcuts on another machine's page in a machine view (machines.ts). That page is the
+   * web client, whose defaults avoid the keys a browser reserves (its left sidebar is Ctrl+Alt+B, not Ctrl+B): a key
+   * that is a command's desktop binding here goes in as the same command's web binding, and every other key passes
+   * unchanged. The remote page's own key preferences are not known here, so its defaults are assumed.
+   * @param window - owning product window.
+   * @param contents - the machine view's page.
+   * @returns idempotent listener disposer.
+   */
+  attachView(window: BrowserWindow, contents: WebContents): () => void
   dispose(): void
 } {
   let definitions: readonly ShortcutDefinition[] = []
@@ -60,6 +88,8 @@ export function installDesktopShortcuts(
     window.webContents.send(DESKTOP_IPC.shortcutsInput, { kind: 'menu', commandId: 'page.close', revision })
   }
   let keys = new Set<string>()
+  /** VibeDev: desktop binding key -> the same command's web binding, where the two differ (attachView). */
+  let translations = new Map<string, NormalizedBinding>()
   const publish = (snapshot: ShortcutConfigSnapshot): void => {
     const wasCloseEnabled = revision !== undefined
     const wasSettingsEnabled = settingsEnabled
@@ -70,6 +100,17 @@ export function installDesktopShortcuts(
     const rows = snapshot.status === 'loading' ? [] : effectiveShortcuts(definitions, snapshot.document, 'desktop', platform)
     keys = new Set(rows.flatMap(row => row.binding !== null && row.issue === null && row.conflicts.length === 0
       ? [bindingKey(row.binding)] : []))
+    // Single keys only: a two-key chord has no web equivalent worth replaying.
+    const usable = (row: (typeof rows)[number] | undefined): NormalizedBinding | undefined =>
+      row !== undefined && row.binding !== null && row.issue === null && row.conflicts.length === 0
+        && row.binding.secondCode === undefined ? row.binding : undefined
+    const webRows = snapshot.status === 'loading' ? [] : effectiveShortcuts(definitions, snapshot.document, 'web', platform)
+    translations = new Map(rows.flatMap((row) => {
+      const desktop = usable(row)
+      const web = usable(webRows.find(entry => entry.id === row.id))
+      return desktop === undefined || web === undefined || bindingKey(web) === bindingKey(desktop)
+        || viewKeyCode(web.code) === undefined ? [] : [[bindingKey(desktop), web] as const]
+    }))
     const activeBinding = (id: string): NormalizedBinding | null => {
       const row = rows.find(entry => entry.id === id)
       return row?.issue === null && row.conflicts.length === 0 ? row.binding : null
@@ -135,7 +176,7 @@ export function installDesktopShortcuts(
     const clear = (): void => {
       resetInput()
       if (guestName !== undefined) return
-      definitions = []; keys.clear(); recording = false; settingsEnabled = false
+      definitions = []; keys.clear(); translations.clear(); recording = false; settingsEnabled = false
       persistence.setDefinitions(null)
     }
     const navigation = (event: Electron.Event<Electron.WebContentsDidStartNavigationEventParams>): void => {
@@ -245,6 +286,42 @@ export function installDesktopShortcuts(
     return dispose
   }
 
+  function attachView(window: BrowserWindow, contents: WebContents): () => void {
+    let delivering = false
+    const beforeInput = (event: Electron.Event, input: Input): void => {
+      // The replayed web binding comes back through this listener; it belongs to the page.
+      if (delivering) return
+      // An update overlay that blocks the window blocks the machine page under it as well.
+      if (overlayInput(window).blocked) { event.preventDefault(); return }
+      if (event.defaultPrevented || input.type !== 'keyDown' || recording || revision === undefined) return
+      if (input.isComposing || input.key === 'Dead' || input.modifiers.includes('altgr')) return
+      if (window !== getWindow() || !window.isFocused() || !window.isEnabled()) return
+      const modifiers = (['control', 'alt', 'shift', 'meta'] as const).filter(modifier => input[modifier])
+      const web = translations.get(bindingKey({ code: input.code, modifiers }))
+      const keyCode = web === undefined ? undefined : viewKeyCode(web.code)
+      if (web === undefined || keyCode === undefined) return
+      event.preventDefault()
+      // A held key runs its command once, as the desktop's own toggles do.
+      if (input.isAutoRepeat) return
+      delivering = true
+      try {
+        contents.sendInputEvent({ type: 'keyDown', keyCode, modifiers: [...web.modifiers] })
+        contents.sendInputEvent({ type: 'keyUp', keyCode, modifiers: [...web.modifiers] })
+      } finally {
+        delivering = false
+      }
+    }
+    const dispose = (): void => {
+      contents.off('before-input-event', beforeInput)
+      contents.off('destroyed', dispose)
+      disposers.delete(dispose)
+    }
+    contents.on('before-input-event', beforeInput)
+    contents.once('destroyed', dispose)
+    disposers.add(dispose)
+    return dispose
+  }
+
   return {
     sendEditingKey(keyCode, modifiers) {
       const window = getWindow()
@@ -295,6 +372,7 @@ export function installDesktopShortcuts(
     },
     attach(window) { attachInput(window, window.webContents) },
     attachGuest: attachInput,
+    attachView,
     dispose() {
       for (const dispose of disposers) dispose()
       persistence.dispose()

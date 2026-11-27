@@ -62,6 +62,11 @@ export const DESKTOP_IPC = {
   windowFullscreen: 'dsh-desktop:window-fullscreen',
   windowsAppearance: 'dsh-desktop:windows-appearance',
   windowsMenu: 'dsh-desktop:windows-menu',
+  // VibeDev: the owner's other machines in the Windows caption (machines.ts, preload-machines.ts).
+  machinesState: 'dsh-desktop:machines-state',
+  machinesChanged: 'dsh-desktop:machines-changed',
+  machinesOpen: 'dsh-desktop:machines-open',
+  machinesSignIn: 'dsh-desktop:machines-sign-in',
 } as const
 
 /** Desktop release update state rendered by desktop-owned UI. */
