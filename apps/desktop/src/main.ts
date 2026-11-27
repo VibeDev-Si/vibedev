@@ -609,6 +609,25 @@ async function main(): Promise<void> {
         const window = mainWindow
         return window !== undefined && !window.isDestroyed() && window.isVisible() && !window.isMinimized()
       },
+      // The caption's connect entry: the owner confirms, in the app's own dialog, before remote access to this computer
+      // is switched on (the only way the machines get a session; no password page opens).
+      confirmConnect: async () => {
+        const messages = locale.messages
+        const { response } = await ordinaryMessageBox({
+          type: 'question', title: messages.machinesConnectTitle, message: messages.machinesConnectMessage,
+          detail: messages.machinesConnectDetail, buttons: [messages.machinesConnectConfirm, messages.cancel],
+          defaultId: 0, cancelId: 1, noLink: true,
+        })
+        return response === 0
+      },
+      connectFailed: (code) => {
+        const messages = locale.messages
+        void ordinaryMessageBox({
+          type: 'warning', title: messages.machinesConnectTitle, message: messages.machinesConnectFailed,
+          detail: formatDesktopMessage(messages.machinesConnectFailedDetail, { code }),
+          buttons: [messages.updateAcknowledge], cancelId: 0,
+        }).catch((error: unknown) => { console.error(error) })
+      },
     })
     // The DevTools of the page in front: the machine view when one is, else the product page.
     devToolsTarget.set(() => manager.activeContents() ?? (mainWindow?.isDestroyed() === false ? mainWindow.webContents : undefined))
@@ -1203,9 +1222,10 @@ async function main(): Promise<void> {
     if (id !== null && (typeof id !== 'string' || !MACHINE_ID.test(id))) throw new Error('dsh desktop: invalid machine id')
     machines?.open(id)
   })
-  ipcMain.handle(DESKTOP_IPC.machinesSignIn, (event) => {
+  ipcMain.handle(DESKTOP_IPC.machinesConnect, (event) => {
     assertProductSender(event)
-    machines?.signIn()
+    // Not awaited: the question, the switch-on and the login run here; the caption follows the snapshots.
+    void machines?.connect()
   })
 
   session.defaultSession.webRequest.onBeforeSendHeaders({ urls: ['ws://127.0.0.1/*', 'wss://127.0.0.1/*'] }, (details, callback) => {

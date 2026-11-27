@@ -156,15 +156,15 @@ it('never takes focus from the page editor on pointer or mouse presses', async (
   }
 })
 
-it('offers sign-in only while the session needs it, and connecting text only while connecting', async () => {
-  await mountWith(snapshot({ session: 'sign-in' }))
+it('offers to connect only while remote access is off, and connecting text only while connecting', async () => {
+  await mountWith(snapshot({ session: 'off' }))
   const button = root().querySelector('button')!
-  expect(button.textContent).toBe('Sign in to open your other machines')
+  expect(button.textContent).toBe('Connect your other machines')
   const pointer = new MouseEvent('pointerdown', { cancelable: true })
   button.dispatchEvent(pointer)
   expect(pointer.defaultPrevented).toBe(true)
   button.click()
-  expect(mocks.invoke).toHaveBeenLastCalledWith(DESKTOP_IPC.machinesSignIn)
+  expect(mocks.invoke).toHaveBeenLastCalledWith(DESKTOP_IPC.machinesConnect)
   expect(root().querySelector('.hint')).toBeNull()
   push(snapshot({ session: 'connecting' }))
   expect(root().querySelector('button')).toBeNull()
@@ -228,13 +228,13 @@ it('flags the page remote while a remote machine is in front, and hides the side
 })
 
 it('relabels the tabs for the new document language on update', async () => {
-  await mountWith(snapshot({ session: 'sign-in' }))
+  await mountWith(snapshot({ session: 'off' }))
   document.documentElement.lang = 'zh-CN'
   tabs!.update()
   expect(tablist().getAttribute('aria-label')).toBe('我的机器')
   expect(tabEls().map(tab => tab.querySelector('.label')!.textContent)).toEqual(['本机', '云端', 'Work laptop', 'Old desktop'])
   expect(tabEls()[3]!.title).toMatch(/^Old desktop · 离线 · 最近在线 /)
-  expect(root().querySelector('button')!.textContent).toBe('登录以打开其他机器')
+  expect(root().querySelector('button')!.textContent).toBe('连接其他机器')
 })
 
 it('removes the host, the listener, the flag and the style on dispose and ignores late answers', async () => {
