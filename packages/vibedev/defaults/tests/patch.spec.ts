@@ -20,8 +20,12 @@ const basePatch = resolve(root, '../../bundle/base/cordis.patch.yml')
 const rootVersion = (JSON.parse(readFileSync(resolve(root, '../../../package.json'), 'utf8')) as { version: string }).version
 /** VibeDev remote access, built in on the desktop. */
 const REMOTE_ACCESS = '@vibedev-si/dsh-vibedev-remote-access'
-/** The activation condition of a row that only the Desktop profile runs, as dsh-web-app writes it. */
-const DESKTOP_ONLY = "ctx.get('profileContext')?.name !== 'desktop'"
+/**
+ * When the remote-access row stays off: outside the Desktop profile (dsh-web-app's condition for Desktop-only rows),
+ * unless the profile selected the plugin's own bundle, which a copy installed by hand is.
+ */
+const REMOTE_ACCESS_OFF = "ctx.get('profileContext')?.name !== 'desktop'"
+  + " && !(ctx.get('profileContext')?.startedBundles ?? []).includes('@vibedev-si/dsh-vibedev-remote-access')"
 
 interface Manifest {
   name?: string
@@ -97,9 +101,10 @@ describe('VibeDev defaults bundle', () => {
       { id: 'vibedev-messages', name: '@vibedev-si/dsh-vibedev-messages' },
       // The guide under the row id that keeps its progress, with the empty config its own patch sets.
       { id: 'dsh-vibedev-super', name: '@vibedev-si/dsh-vibedev-super', config: {} },
-      // Remote access in tunnel mode on the production endpoints, as its own patch inserts it, in the Desktop profile only.
+      // Remote access in tunnel mode on the production endpoints, as its own patch inserts it, in the Desktop profile and
+      // in a profile that selected the plugin's bundle itself.
       {
-        id: 'vibedev-remote-access', name: REMOTE_ACCESS, disabled: { __jsExpr: DESKTOP_ONLY },
+        id: 'vibedev-remote-access', name: REMOTE_ACCESS, disabled: { __jsExpr: REMOTE_ACCESS_OFF },
         config: {
           mode: 'tunnel', portalUrl: 'https://remote.vibedev.studio', hostSuffix: 'h.vibedev.studio', deviceApproval: 'ask',
           tunnel: { relayUrl: 'wss://remote.vibedev.studio/v2/tunnel/host', authority: 'https://vibedev.studio' },
@@ -223,14 +228,16 @@ describe('VibeDev defaults bundle', () => {
       const packageJson = createRequire(resolve(root, 'package.json')).resolve(`${REMOTE_ACCESS}/package.json`)
       return loadPatch(join(dirname(packageJson), 'cordis.patch.yml')) as PatchOptions[]
     }
-    /** Whether the Loader leaves `row` off in a profile of that name; `undefined` is a composition without a profile. */
-    const disabledIn = (row: { disabled?: unknown } | undefined, profile: string | undefined): boolean => {
+    /** The profile facts the activation condition reads; `undefined` is a composition without a profile. */
+    type Started = Pick<ProfileContext, 'name' | 'startedBundles'> | undefined
+    /** Whether the Loader leaves `row` off: it evaluates a `!!js` value against its context, as here. */
+    const disabledIn = (row: { disabled?: unknown } | undefined, context: Started): boolean => {
       const value = row?.disabled
       if (value === null || typeof value !== 'object' || !('__jsExpr' in value)) return value === true
-      const scope = { get: (key: string): unknown => key === 'profileContext' && profile !== undefined ? { name: profile } : undefined }
+      const scope = { get: (key: string): unknown => key === 'profileContext' ? context : undefined }
       return Boolean(evaluate(scope, (value as { __jsExpr: string }).__jsExpr))
     }
-    /** The rows of the plugin that a profile selecting `bundles` composes, as the launcher composes them at startup. */
+    /** The rows of the plugin that a profile selecting `bundles` composes, and its context, as the launcher states them. */
     function composed(name: string, bundles: readonly string[], installationPlugins: readonly string[]) {
       const home = mkdtempSync(join(tmpdir(), 'vibedev-remote-access-'))
       onTestFinished(() => { rmSync(home, { recursive: true, force: true }) })
@@ -240,17 +247,31 @@ describe('VibeDev defaults bundle', () => {
       expect(profile.skippedBundles).toEqual([])
       const context: ProfileContext = {
         name, dir, patchPath: join(dir, PROFILE_PATCH_FILENAME), installAnchor, cwd: home, home,
-        startedBundles: [...bundles], installationPlugins, overlayPaths: [], telemetryDisabledEnv: '1',
+        startedBundles: profile.layers.map(layer => layer.packageName), installationPlugins, overlayPaths: [],
+        telemetryDisabledEnv: '1',
       }
-      return composeEntries([readProfilePatches('dsh', context, profile)])
+      const rows = composeEntries([readProfilePatches('dsh', context, profile)])
         .filter(row => row.id === 'vibedev-remote-access' || row.name === REMOTE_ACCESS)
+      return { rows, context }
     }
 
-    it('runs only in the Desktop profile: the cloud runs the plugin in login mode under its own row', () => {
-      expect(ours().disabled).toEqual({ __jsExpr: DESKTOP_ONLY })
-      expect(disabledIn(ours(), 'desktop')).toBe(false)
-      for (const profile of ['web', 'acp', 'headless', 'sdk', 'tui', undefined]) {
-        expect(disabledIn(ours(), profile), String(profile)).toBe(true)
+    it('runs in the Desktop profile, whether or not it selected the plugin\'s bundle', () => {
+      expect(ours().disabled).toEqual({ __jsExpr: REMOTE_ACCESS_OFF })
+      expect(disabledIn(ours(), { name: 'desktop', startedBundles: shipped })).toBe(false)
+      expect(disabledIn(ours(), { name: 'desktop', startedBundles: [...shipped, REMOTE_ACCESS] })).toBe(false)
+    })
+
+    it('stays off in a web or any other profile that did not select the plugin\'s bundle, as on the cloud', () => {
+      // The cloud's web profile runs the plugin in login mode under its own row, `vibedev-edge-auth`.
+      for (const name of ['web', 'acp', 'headless', 'sdk', 'tui']) {
+        expect(disabledIn(ours(), { name, startedBundles: shipped }), name).toBe(true)
+      }
+      expect(disabledIn(ours(), undefined)).toBe(true)
+    })
+
+    it('runs in a web or any other profile that selected the plugin\'s bundle itself, as a copy installed by hand does', () => {
+      for (const name of ['web', 'acp', 'headless', 'sdk', 'tui']) {
+        expect(disabledIn(ours(), { name, startedBundles: [...shipped, REMOTE_ACCESS] }), name).toBe(false)
       }
     })
 
@@ -271,17 +292,26 @@ describe('VibeDev defaults bundle', () => {
       'composes one running row in a Desktop profile, with or without a copy installed by hand (installation plugins %j)',
       (installationPlugins) => {
         for (const bundles of [shipped, [...shipped, REMOTE_ACCESS]]) {
-          const found = composed('desktop', bundles, installationPlugins)
+          const { rows: found, context } = composed('desktop', bundles, installationPlugins)
           expect(found, bundles.join(', ')).toEqual([ours()])
-          expect(disabledIn(found[0], 'desktop')).toBe(false)
+          expect(disabledIn(found[0], context)).toBe(false)
         }
       },
     )
 
     it('composes the row in a web profile, where it stays off', () => {
-      const found = composed('web', shipped, [])
+      const { rows: found, context } = composed('web', shipped, [])
       expect(found).toEqual([ours()])
-      expect(disabledIn(found[0], 'web')).toBe(true)
+      expect(disabledIn(found[0], context)).toBe(true)
+    })
+
+    it('composes one running row in a web profile that installed the plugin by hand', () => {
+      // `dsh plugin --profile web add @vibedev-si/dsh-vibedev-remote-access`, on a server its owner reaches remotely: the
+      // bundle's own layer drops out as repeating this row, which then runs in its place.
+      const { rows: found, context } = composed('web', [...shipped, REMOTE_ACCESS], [])
+      expect(context.startedBundles).toContain(REMOTE_ACCESS)
+      expect(found).toEqual([ours()])
+      expect(disabledIn(found[0], context)).toBe(false)
     })
   })
 })

@@ -88,14 +88,18 @@
     # 2026-11-27): its page lets the owner open this computer from a phone or
     # another browser. It stays idle until the owner signs in to remote
     # access there (0.3.1 fetches nothing before that), and nothing is
-    # reachable until the owner also turns its switch on. Desktop profile
-    # only: this layer also composes the cloud's `web` profile, where the same
+    # reachable until the owner also turns its switch on. It runs in the
+    # Desktop profile, and in another profile only when that profile selected
+    # the plugin's bundle itself (`startedBundles`, the bundles it started
+    # with), as a copy installed by hand on a server reached remotely does:
+    # this layer also composes the cloud's `web` profile, where the same
     # plugin runs in login mode under its own row, `vibedev-edge-auth`. The
     # row otherwise equals the one the package's own patch inserts, so a copy
-    # a person installed by hand composes no second row.
+    # a person installed by hand composes no second row: its layer drops out
+    # and this row runs in its place.
     - id: vibedev-remote-access
       name: '@vibedev-si/dsh-vibedev-remote-access'
-      disabled: !!js "ctx.get('profileContext')?.name !== 'desktop'"
+      disabled: !!js "ctx.get('profileContext')?.name !== 'desktop' && !(ctx.get('profileContext')?.startedBundles ?? []).includes('@vibedev-si/dsh-vibedev-remote-access')"
       config:
         mode: tunnel
         portalUrl: https://remote.vibedev.studio
