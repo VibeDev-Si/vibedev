@@ -7,6 +7,7 @@ const electron = vi.hoisted(() => ({
   contextBridge: { exposeInMainWorld: vi.fn() },
   ipcRenderer: { invoke: vi.fn(), on: vi.fn(), off: vi.fn(), send: vi.fn() },
   webUtils: { getPathForFile: vi.fn() },
+  sharedTexture: { subtle: { finishTransferSharedTexture: vi.fn() } },
 }))
 vi.mock('electron', () => electron)
 vi.mock('../src/preload-platform.ts', () => ({ markDocumentPlatform: vi.fn(), syncWindowFullscreen: vi.fn() }))
@@ -14,7 +15,11 @@ vi.mock('../src/preload-theme.ts', () => ({ syncNativeTheme: vi.fn() }))
 vi.mock('../src/preload-windows.ts', () => ({ syncWindowsAppearance: vi.fn() }))
 vi.mock('../src/preload-mandatory-overlay.ts', () => ({ installMandatoryUpdateOverlay: vi.fn() }))
 
-beforeEach(() => { vi.stubGlobal('location', new URL('dsh-app://app/')) })
+beforeEach(() => {
+  vi.stubGlobal('location', new URL('dsh-app://app/'))
+  // The application preload cancels about:blank navigations through the Navigation API (dsh 0.2.3-alpha.3).
+  vi.stubGlobal('navigation', new EventTarget())
+})
 afterEach(() => { vi.unstubAllGlobals(); vi.clearAllMocks(); vi.resetModules() })
 
 async function productApi(argv: readonly string[]): Promise<DshDesktopProductApi> {

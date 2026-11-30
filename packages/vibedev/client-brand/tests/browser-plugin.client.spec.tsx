@@ -89,10 +89,12 @@ describe('VibeDev browser-brand plugin', () => {
     expect(mark.container.querySelector('svg')?.getAttribute('width')).toBe('24')
     mark.unmount()
 
-    const hero = render(<VibeDevHeroMark size={56} className="hero-mark" />)
+    // The hero passes only the size: the mark carries no class of the hero's and inherits its ink.
+    const hero = render(<VibeDevHeroMark size={56} />)
     expect(hero.container.querySelector('svg')?.getAttribute('width')).toBe('56')
-    expect(hero.container.querySelector('svg')?.getAttribute('class')).toBe('hero-mark')
+    expect(hero.container.querySelector('svg')?.getAttribute('class')).toBeNull()
     expect(hero.container.querySelector('svg')?.getAttribute('aria-label')).toBe('VibeDev')
+    expect(hero.container.querySelectorAll('path[fill="currentColor"]')).toHaveLength(4)
     hero.unmount()
 
     const name = render(<VibeDevBrandName />)

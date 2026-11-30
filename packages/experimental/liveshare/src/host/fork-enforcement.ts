@@ -25,10 +25,11 @@ import type {
   FsWriteIntent,
 } from '@deepseek-ai/dsh-fs'
 import { FsError } from '@deepseek-ai/dsh-fs'
-import { ToolArgsError, type PreToolDecision, type ToolDefinition, type ToolExecution, type ToolRegistrationOptions } from '@deepseek-ai/dsh-tools'
+import { ToolArgsError, type PreToolDecision, type ToolDefinition, type ToolExecution, type ToolRegistry } from '@deepseek-ai/dsh-tools'
+import { AgentToolRegistry } from '@deepseek-ai/dsh-tools/pipeline'
 import type { Session } from '@deepseek-ai/dsh-session'
 import type { SandboxExecutionPolicy } from '@deepseek-ai/dsh-sandbox'
-import { scopeOf } from '@deepseek-ai/dsh-scope'
+import { scopeOf, type ScopeKey } from '@deepseek-ai/dsh-scope'
 import { forkToolDenial, LiveshareForkDeniedError } from './fork-errors.ts'
 import { forkToolGuard, installChildEnforcement, type ForkToolExecution } from './fork-tool-guard.ts'
 import { READ_ONLY_FORK_CEILING, WRITE_FORK_CEILING } from './fork-policy.ts'
@@ -172,11 +173,6 @@ export function installSourceSessionAccess(target: SourceSessionAccess): SourceS
   /** The definition this Session would run without this layer, wherever the deployment registered it. */
   const deploymentOf = (name: string): ToolDefinition | undefined =>
     context.tools.get(name, target.scope) ?? target.tools.get(name)
-  /** The step-time condition of that same definition, which its replacement must keep. */
-  const conditionOf = (name: string): ToolRegistrationOptions['when'] =>
-    context.tools.get(name, target.scope) === undefined
-      ? registeredCondition(target.tools, name)
-      : registeredCondition(context.tools, name, target.scope)
 
   // Without the deployment's read the layer has no anchor: the guard below permits a viewer-started turn
   // nothing it did not register, so that turn is refused rather than served by the owner's own tools.
@@ -208,10 +204,7 @@ export function installSourceSessionAccess(target: SourceSessionAccess): SourceS
    */
   const register = (name: string, deployment: ToolDefinition, execute: ToolDefinition['execute']): boolean => {
     try {
-      const when = conditionOf(name)
-      disposers.push(when === undefined
-        ? context.tools.register({ ...deployment, execute })
-        : context.tools.register({ ...deployment, execute }, { when }))
+      disposers.push(offerReplacement(context.tools, deployment, { ...deployment, execute }))
       installed.add(name)
       return true
     } catch (error: unknown) {
@@ -435,24 +428,34 @@ function assertGranted(fs: ForkEnforcementFs, root: FsTarget, candidate: FsTarge
 /** The tool registry's definition lookup, as the tool runtime exposes it. */
 export interface ForkToolRegistry {
   readonly get: (name: string, scope?: object) => ToolDefinition | undefined
-  /** The registration's step-time condition, so a replacement keeps the original's visibility. */
-  readonly condition?: (name: string, scope?: object) => ToolRegistrationOptions['when']
 }
 
 /**
- * The step-time condition a registry holds for one visible registration. A registry that cannot report
- * conditions (an older runtime or a lookup-only view) leaves the replacement unconditional, as before.
- * @param registry - Registry whose visible registration is replaced.
- * @param name - Tool name.
- * @param scope - Viewing scope, or omitted for the global view.
- * @returns The registration's condition, or undefined when it has none or the registry cannot say.
+ * Put one confined replacement in a scope, offered exactly where the definition it replaces is offered.
+ * A definition an Agent tool registry holds is offered to individual Agents, so its replacement is
+ * included through a source that answers for an Agent only while that registry offers the original to
+ * it; `read_media` therefore still appears only to models declaring audio or video input. Any other
+ * definition is offered to the whole scope, and so is its replacement.
+ * @param tools - The scope's tool registry, which owns the replacement.
+ * @param deployment - The definition being replaced.
+ * @param replacement - The confined copy of that definition.
+ * @returns The disposer that withdraws the replacement.
+ * @throws ToolCompositionError, or the scope's duplicate-name error, when the scope refuses the replacement.
  */
-function registeredCondition(
-  registry: Pick<ForkToolRegistry, 'condition'>,
-  name: string,
-  scope?: object,
-): ToolRegistrationOptions['when'] {
-  return registry.condition?.(name, scope)
+function offerReplacement(
+  tools: Pick<ToolRegistry, 'register' | 'include'>,
+  deployment: ToolDefinition,
+  replacement: ToolDefinition,
+): () => void {
+  const offers = AgentToolRegistry.registryOf(deployment)
+  if (offers === undefined) return tools.register(replacement)
+  // The unscoped view lists the replacement, as an Agent tool registry lists every definition it holds.
+  const offered = (scope: ScopeKey | undefined): boolean =>
+    scope === undefined || offers.get(deployment.name, scope) === deployment
+  return tools.include({
+    get: (name, scope) => (name === replacement.name && offered(scope) ? replacement : undefined),
+    getAll: scope => (offered(scope) ? [replacement] : []),
+  })
 }
 
 /** Agent registry view: the child's live handle carries the scope and session it was composed with. */
@@ -740,11 +743,6 @@ export function installForkEnforcement(
    */
   const deploymentOf = (name: string): ToolDefinition | undefined =>
     childContext.tools.get(name, childScope) ?? target.tools.get(name)
-  /** The step-time condition of that same definition, which its replacement must keep. */
-  const conditionOf = (name: string): ToolRegistrationOptions['when'] =>
-    childContext.tools.get(name, childScope) === undefined
-      ? registeredCondition(target.tools, name)
-      : registeredCondition(childContext.tools, name, childScope)
   /**
    * Register one confined replacement and record the name this installation now vouches for.
    * @param name - Tool name the guard keys on.
@@ -758,10 +756,7 @@ export function installForkEnforcement(
     execute: ToolDefinition['execute'],
   ): (() => void) | undefined => {
     try {
-      const when = conditionOf(name)
-      const dispose = when === undefined
-        ? childContext.tools.register({ ...deployment, execute })
-        : childContext.tools.register({ ...deployment, execute }, { when })
+      const dispose = offerReplacement(childContext.tools, deployment, { ...deployment, execute })
       vouchedNames.add(name)
       const release = (): void => {
         vouchedNames.delete(name)

@@ -1,5 +1,5 @@
 {
-  "upstream": "upstream/dsh-v0.2.3-alpha.2",
+  "upstream": "upstream/dsh-v0.2.3-alpha.3",
   "reviewed": {
     "packages/boot/plugin-manager/src/types.ts#PluginInfo": {
       "kind": "compatible",
@@ -9,15 +9,15 @@
     },
     "packages/client/ui-chat/src/client/contract/process-groups.ts#ProcessActivity": {
       "kind": "compatible",
-      "reason": "The process-group category union gains `readMedia` for `read_media` calls; Chat\u0027s own seats and locale render it, and a reader of the category that does not know it can treat it like `tools`. FORK-DELTA: native audio/video file delivery (read_media).",
+      "reason": "The process-group category union gains `readMedia` for `read_media` calls; Chat's own seats and locale render it, and a reader of the category that does not know it can treat it like `tools`. FORK-DELTA: native audio/video file delivery (read_media).",
       "fork": "7a4d788aea56",
       "upstream": "7300ab07d630"
     },
     "packages/client/ui-model-selection/src/client/ModelSelect.tsx#ModelSelect": {
       "kind": "internal",
-      "reason": "The model picker component\u0027s props gain the optional `pins` and `collapsed` lists; the package\u0027s own slot registrations render it, plugins do not. FORK-DELTA: model favorites, families and collapsible groups.",
-      "fork": "1a1dc6ff3f47",
-      "upstream": "c176dabc83f7"
+      "reason": "The model picker component's props gain the optional `pins` and `collapsed` lists; the package's own slot registrations render it, plugins do not. FORK-DELTA: model favorites, families and collapsible groups.",
+      "fork": "a08a4bcc645d",
+      "upstream": "92f6ef39cd32"
     },
     "packages/client/ui-plugin-manager/src/client/index.ts#declare module '@deepseek-ai/cordis' Context": {
       "kind": "compatible",
@@ -40,14 +40,14 @@
     "packages/client/ui-plugin-manager/src/client/manager-store.ts#ManagerNotice": {
       "kind": "internal",
       "reason": "Plugins page state: failed notices carry `applicationOwned` so the built-in text survives. FORK-DELTA: Plugins page built-in packages.",
-      "fork": "7a98382ceec0",
-      "upstream": "a5372890f4da"
+      "fork": "bd28876f43d3",
+      "upstream": "f323270105be"
     },
     "packages/client/ui-plugin-manager/src/client/manager-store.ts#PluginManagerFace": {
       "kind": "internal",
       "reason": "The Plugins page's own store face (enable built-in, restore). FORK-DELTA: Plugins page built-in packages.",
-      "fork": "834c9f31415d",
-      "upstream": "caa4c60c7dc2"
+      "fork": "2a275e118aab",
+      "upstream": "658232a0f12b"
     },
     "packages/client/ui-plugin-manager/src/client/PluginsPanelIcon.tsx#PluginsPanelIcon": {
       "kind": "internal",
@@ -58,24 +58,24 @@
     "packages/client/ui-plugin-manager/src/client/presentation.ts#managementText": {
       "kind": "internal",
       "reason": "Plugins page helper; takes `applicationOwned` to choose the built-in text. FORK-DELTA: Plugins page built-in packages.",
-      "fork": "893fe9f54449",
-      "upstream": "11ed2563ad91"
+      "fork": "247e95338180",
+      "upstream": "61728f47e355"
     },
     "packages/client/ui-plugin-manager/src/client/versions.tsx#UpdateDialog": {
       "kind": "internal",
       "reason": "The Plugins page's own update dialog, with the optional `builtIn` prop that words a built-in plugin's update. FORK-DELTA: built-in plugin updates and the entry's update mark.",
-      "fork": "1e60dd5981ac",
-      "upstream": "038a00cd352a"
+      "fork": "4dcace5ea9bc",
+      "upstream": "3ec37b7e5f94"
     },
-    "packages/client/ui-primitives/src/MenuGroup.tsx#MenuGroup": {
+    "packages/client/ui-primitives/src/client/MenuGroup.tsx#MenuGroup": {
       "kind": "compatible",
-      "reason": "Adds the optional `disclosure` prop for collapsible groups; every existing call still type-checks and renders as before. FORK-DELTA: model favorites, families and collapsible groups.",
+      "reason": "Adds the optional `disclosure` prop for collapsible groups; every existing call still type-checks and renders as before. FORK-DELTA: model favorites, families and collapsible groups. Upstream moved the file to src/client/ in dsh 0.2.3-alpha.3.",
       "fork": "7dcaf1ab7e45",
       "upstream": "0e2205762b6d"
     },
     "packages/client/ui-settings-account/src/client/AccountMenu.tsx#AccountMenu": {
       "kind": "internal",
-      "reason": "Account settings component props for the secondary DeepSeek account layout, re-reviewed against dsh 0.2.3-alpha.2\u0027s props (settings shortcut, notices). FORK-DELTA: DeepSeek account as the second account.",
+      "reason": "Account settings component props for the secondary DeepSeek account layout, re-reviewed against dsh 0.2.3-alpha.2's props (settings shortcut, notices). FORK-DELTA: DeepSeek account as the second account.",
       "fork": "2471a86a35ee",
       "upstream": "a2dc0a430ca4"
     },
@@ -105,19 +105,19 @@
     },
     "packages/llm/llm-deepseek/src/listing.ts#ListedFacts": {
       "kind": "compatible",
-      "reason": "The `inputModalities` element type is spelled with the new `DeepSeekModality` (`Extract<ModelModality, \u0027text\u0027 | \u0027image\u0027>`), which is exactly the upstream type (`\u0027text\u0027 | \u0027image\u0027`) now that `ModelModalityMap` also names audio and video. FORK-DELTA: native audio/video file delivery.",
+      "reason": "The `inputModalities` element type is spelled with the new `DeepSeekModality` (`Extract<ModelModality, 'text' | 'image'>`), which is exactly the upstream type (`'text' | 'image'`) now that `ModelModalityMap` also names audio and video. FORK-DELTA: native audio/video file delivery.",
       "fork": "e96e3aa2ac3b",
       "upstream": "9e10bd0f7ff7"
     },
     "packages/llm/llm-deepseek/src/types.ts#DeepSeekCatalogModel": {
       "kind": "compatible",
-      "reason": "Optional `inputModalities` is typed `DeepSeekModality[]` (`\u0027text\u0027 | \u0027image\u0027`), the same set the upstream `ModelModality[]` meant; DeepSeek Messages never carries the new audio/video modalities. FORK-DELTA: native audio/video file delivery.",
+      "reason": "Optional `inputModalities` is typed `DeepSeekModality[]` (`'text' | 'image'`), the same set the upstream `ModelModality[]` meant; DeepSeek Messages never carries the new audio/video modalities. FORK-DELTA: native audio/video file delivery.",
       "fork": "435b9cee2942",
       "upstream": "493bd8e7e3ed"
     },
     "packages/llm/llm/src/content.ts#fileHandleText": {
       "kind": "compatible",
-      "reason": "Gains an optional third parameter `note` (`\u0027earlier-turn\u0027 | \u0027too-large\u0027 | \u0027over-budget\u0027`) whose sentence goes right before the closing bracket; two-argument calls return the upstream text unchanged. FORK-DELTA: native audio/video file delivery.",
+      "reason": "Gains an optional third parameter `note` (`'earlier-turn' | 'too-large' | 'over-budget'`) whose sentence goes right before the closing bracket; two-argument calls return the upstream text unchanged. FORK-DELTA: native audio/video file delivery.",
       "fork": "c81633491510",
       "upstream": "24445739d7a2"
     },
@@ -148,12 +148,12 @@
     "packages/subagent/subagent/src/error.ts#SubagentErrorCode": {
       "kind": "compatible",
       "reason": "Adds `FORK_CONTEXT_TOO_LARGE` to the closed code union dsh 0.2.3-alpha.2 introduced; code that reads or produces the other codes is unchanged, and only an exhaustive switch sees one more member. FORK-DELTA: fork seed admission.",
-      "fork": "ffcab633a59f",
-      "upstream": "bd15a365021b"
+      "fork": "d15cfd8d7fe2",
+      "upstream": "0e2aba0dd1a4"
     },
     "packages/test-support/session-snapshot/src/normalize.ts#tokenizeSessionFixtureCwd": {
       "kind": "internal",
-      "reason": "Test support: an optional runtime context for Fetch snapshot fixtures, re-reviewed with dsh 0.2.3-alpha.2\u0027s section-aware normalization. FORK-DELTA: Fetch facts.",
+      "reason": "Test support: an optional runtime context for Fetch snapshot fixtures, re-reviewed with dsh 0.2.3-alpha.2's section-aware normalization. FORK-DELTA: Fetch facts.",
       "fork": "d42ee4eb7df1",
       "upstream": "dc9aa64123b7"
     }

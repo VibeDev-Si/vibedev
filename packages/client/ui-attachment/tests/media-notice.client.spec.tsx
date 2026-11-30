@@ -6,6 +6,7 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, render } from '@testing-library/react'
+import { createDocumentPortal } from '@deepseek-ai/dsh-client-ui-renderer/src/client/document-portal.tsx'
 import type {
   ComposerAttachment, ComposerAttachmentsProps,
 } from '@deepseek-ai/dsh-client-ui-conversation/client'
@@ -72,6 +73,9 @@ function mediaDraft(id: string, name: string, bytes: number): ComposerAttachment
   return { kind: 'file', id: id as ComposerAttachment['id'], file }
 }
 
+/** The renderer's portal into this test document, as a mounted Slot receives it. */
+const Portal = createDocumentPortal(document)
+
 function renderRail(attachments: readonly ComposerAttachment[], t = translator(zh)) {
   return render(
     <ComposerAttachments
@@ -84,6 +88,7 @@ function renderRail(attachments: readonly ComposerAttachment[], t = translator(z
       uploadFailureText={reason => reason}
       t={t}
       readFileDrag={() => undefined}
+      useDocumentPortal={() => Portal}
     />,
   )
 }

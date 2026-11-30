@@ -22,7 +22,7 @@
 
 ## fork 与其上限
 
-fork 创建查看者拥有的新会话，源会话保持不变。Fork 授权检查分享、其 fork 开关、有效期、查看者准入、源身份与请求的边界。`READ_ONLY_FORK_CEILING` 允许读取与检索面——`read`、`read_image`、`read_media`、`glob`、`grep`、`present`、`todo_write`、`skill`、`web_search`、`web_fetch`——并放行 PTC 传输工具 `run_code`，`WRITE_FORK_CEILING` 增加 Host 的有界 `edit` 与 `write`。每个带路径的工具都有受限替代定义：解析它声明的所有路径并按授予根目录检查，再以规范路径委托，并保留被替代定义的步骤级启用条件，因此 `read_media` 仍只对声明了音频或视频输入的模型出现；`bash`、`pwsh`、`cua`、`plugin_manager`、`schedule_*` 及其他任何未列出的名字一律拒绝。
+fork 创建查看者拥有的新会话，源会话保持不变。Fork 授权检查分享、其 fork 开关、有效期、查看者准入、源身份与请求的边界。`READ_ONLY_FORK_CEILING` 允许读取与检索面——`read`、`read_image`、`read_media`、`glob`、`grep`、`present`、`todo_write`、`skill`、`web_search`、`web_fetch`——并放行 PTC 传输工具 `run_code`，`WRITE_FORK_CEILING` 增加 Host 的有界 `edit` 与 `write`。每个带路径的工具都有受限替代定义：解析它声明的所有路径并按授予根目录检查，再以规范路径委托，并只在被替代定义被提供的地方提供：由 Agent 工具注册表按 Agent 提供的定义，其替代保持同样的按 Agent 提供范围，因此 `read_media` 仍只对声明了音频或视频输入的模型出现；`bash`、`pwsh`、`cua`、`plugin_manager`、`schedule_*` 及其他任何未列出的名字一律拒绝。
 
 每个分叉会话都会记录授权它的分享、Liveshare 服务端断言的可信 viewer，以及它起始的边界，因此 viewer 的列表只显示它自己的分叉会话，被移除的分享会终止它们。只有在分叉会话自身作用域上安装好上限之后它才会被驱动：`ForkRegistry` 会拒绝每个上限未安装的分叉会话的 prompt（`fork-ceiling-uninstalled`），且安装是按分叉会话逐个验证，而非按宿主机验证。若分叉会话作用域拒绝注册受限替换或上限，就拒绝该分叉会话，而不是让它带着部署自身的工具发布。
 
@@ -96,6 +96,13 @@ The Gateway decides each call through remote access, so a `share-viewer` Peer is
 @Remote('list') list(): Promise<OwnerShareList>
 
 /**
+ * Reconnect an unexpired owner share at its original address. An online share needs no registration.
+ * @param request - Share whose existing link is to be reconnected.
+ * @returns Completion when connected; rejects if the share is gone, expired, or cannot reconnect.
+ */
+@Remote('reconnect') reconnect(request: ReconnectShareRequest): Promise<void>
+
+/**
  * Stop one share locally, revoke its forks, and delete its row on the Liveshare server when reachable.
  * @param request - Share to stop.
  * @returns Whether the row on the Liveshare server still needs a retry.
@@ -156,8 +163,8 @@ The Gateway decides each call through remote access, so a `share-viewer` Peer is
 @Remote('testRelay') testRelay(): Promise<RelayConnectivityView>
 
 /**
- * Register one throwaway share to check whether this host may publish.
- * @param request - Session the throwaway registration names.
+ * Ask the Liveshare server whether this host may publish one Session's share.
+ * @param request - Session the check names.
  * @returns The Liveshare server's decision about this host's credential.
  */
 @Remote('testPublish') testPublish(request: TestPublishRequest): Promise<RelayPublishView>
