@@ -140,7 +140,7 @@ Windows 上由 `dsh-cua-windows.exe`（.NET 10、WPF/WinForms 的自包含发布
 
 更新源只在打包时写入，运行时不能改：
 
-- 打包读 `.env.windows`（或 `.env.macos`）里的 `DSH_DESKTOP_AUTO_UPDATE_ENV`。`production` 把 `https://download.vibedev.studio/dsh-desk/feeds/<target>/`（`nightly` 渠道，`DSH_DESKTOP_UPDATE_CHANNEL` 缺省值）写进安装包的 `resources/app-update.yml`；`test` 用 `DOWNLOAD_TEST_ORIGIN` 和 `DOWNLOAD_TEST_RELEASE_ID`（见[发布说明](apps/desktop/publishing/README.zh.md)）。CI 的三个打包 job 都是 `production`。
+- 打包读 `.env.windows`（或 `.env.macos`）里的 `DSH_DESKTOP_AUTO_UPDATE_ENV`。`production` 把 `https://download.vibedev.studio/dsh-desk/feeds/<target>/`（`stable` 渠道：dsh 0.2.3-alpha.3 起 `DSH_DESKTOP_UPDATE_CHANNEL` 缺省为 `stable`，工作流不设它，所以打包产出 `stable.yml` / `stable-mac.yml`）写进安装包的 `resources/app-update.yml`；`test` 用 `DOWNLOAD_TEST_ORIGIN` 和 `DOWNLOAD_TEST_RELEASE_ID`（见[发布说明](apps/desktop/publishing/README.zh.md)）。CI 的三个打包 job 都是 `production`。
 - `--unsigned`（`DSH_DESKTOP_UNSIGNED=1`）的包和开发运行没有 `app-update.yml`，「检查更新」会说「当前安装没有配置更新源，无法检查更新」并给出官网安装包地址。`DSH_DESKTOP_WINDOWS_SIGNING=off` 不算 `--unsigned`，照样写更新源。
 - 不提供运行时改更新源的环境变量：Windows 包没有代码签名，更新器不校验发布者，谁能改源谁就能让应用下载并运行任意安装包。
 
@@ -151,7 +151,7 @@ Windows 上由 `dsh-cua-windows.exe`（.NET 10、WPF/WinForms 的自包含发布
 1. 看线上清单里的版本：`curl -s https://download.vibedev.studio/dsh-desk/feeds/win-x64/nightly.yml`（macOS 是 `feeds/mac-arm64/nightly-mac.yml` 或 `mac-x64`；同目录的 `stable.yml` / `stable-mac.yml` 内容相同）。
 2. 用 `production` 环境打包，把版本号压到线上版本之下，例如 `pnpm --dir apps/desktop run package:win:x64 --build-version 0.2.3-alpha.2.0.local`。版本必须以产品版本 `0.2.3-alpha.2.` 开头（`desktop-build-version.mjs` 会校验），`0` 比任何日期都小。
 3. 安装后点「检查更新…」：应提示发现线上版本，下载、安装后重启到线上版本。装上的是真正的线上包；本地包不要上传。
-4. 两个本地包之间互升（不碰线上）用 `test` 环境和自己的 HTTPS 源，按[安装版升级验收](apps/desktop/tests/installed-update/README.zh.md)准备两个版本。只测更新器逻辑、不打包时，跑 `node apps/desktop/node_modules/pnpm/bin/pnpm.mjs --dir apps/desktop run test:updates:local`（本机回环清单，不需要凭据）。
+4. 两个本地包之间互升（不碰线上）用 `test` 环境和自己的 HTTPS 源，按[真实安装升级专项手测](apps/desktop/tests/README.zh.md#verification-installed)准备两个版本。只测更新器逻辑、不打包时，跑 `node apps/desktop/node_modules/pnpm/bin/pnpm.mjs --dir apps/desktop run test:updates:local`（本机回环清单，不需要凭据）。
 
 ## 推下载服务器
 
