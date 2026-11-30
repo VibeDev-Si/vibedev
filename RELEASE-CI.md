@@ -12,11 +12,16 @@
 | `macos` | `macos-14`（Apple 芯片） | 签名 + 公证的 arm64 DMG/ZIP |
 | `macos-x64` | `macos-15-intel`（原生 Intel） | 签名 + 公证的 x64 DMG/ZIP |
 
-> ⚠️ **更新清单在 Release 里的名字带目标名**：两个 mac 架构的清单都叫 `nightly-mac.yml`，
-> 同名上传会互相覆盖，发布脚本也就分不清拿到的是哪个架构。所以三个 job 分别上传
-> `win-x64-nightly.yml`、`mac-arm64-nightly-mac.yml`、`mac-x64-nightly-mac.yml`。
+> ⚠️ **更新清单在 Release 里的名字带目标名**：两个 mac 架构的清单同名（`nightly-mac.yml` 或 `stable-mac.yml`），
+> 同名上传会互相覆盖，发布脚本也就分不清拿到的是哪个架构。所以三个 job 都把清单上传成 `<目标名>-<清单名>`，
+> 例如 `win-x64-nightly.yml`、`mac-arm64-nightly-mac.yml`、`mac-x64-nightly-mac.yml`。
 > 服务器上的目录不变（仍是 `dsh-desk/feeds/<target>/`）。`publish-release.ts` 优先找带目标名的，
 > 找不到才退回原名——20261013.4 之前发布的 Release 里只有原名，仍然可用。
+>
+> **Release 里每个目标一份清单，推下载服务器时发两个渠道**：electron-builder 只写安装包自己那个渠道的清单——
+> 0.2.3-alpha.2 及以前是 nightly；合入上游 0.2.3-alpha.3 后打包默认渠道是 stable，清单变成 `stable.yml` / `stable-mac.yml`。
+> 三个 job 两种都收，但必须正好一份。`publish-release.ts` 用这一份同时写出 nightly 和 stable 两个更新源，
+> 见[两个更新渠道](#two-channels)。
 
 ## 一次性配置
 
@@ -143,7 +148,7 @@ Windows 上由 `dsh-cua-windows.exe`（.NET 10、WPF/WinForms 的自包含发布
 
 要在本地包上走一遍「发现 → 下载 → 安装 → 重启」：
 
-1. 看线上清单里的版本：`curl -s https://download.vibedev.studio/dsh-desk/feeds/win-x64/nightly.yml`（macOS 是 `feeds/mac-arm64/nightly-mac.yml` 或 `mac-x64`）。
+1. 看线上清单里的版本：`curl -s https://download.vibedev.studio/dsh-desk/feeds/win-x64/nightly.yml`（macOS 是 `feeds/mac-arm64/nightly-mac.yml` 或 `mac-x64`；同目录的 `stable.yml` / `stable-mac.yml` 内容相同）。
 2. 用 `production` 环境打包，把版本号压到线上版本之下，例如 `pnpm --dir apps/desktop run package:win:x64 --build-version 0.2.3-alpha.2.0.local`。版本必须以产品版本 `0.2.3-alpha.2.` 开头（`desktop-build-version.mjs` 会校验），`0` 比任何日期都小。
 3. 安装后点「检查更新…」：应提示发现线上版本，下载、安装后重启到线上版本。装上的是真正的线上包；本地包不要上传。
 4. 两个本地包之间互升（不碰线上）用 `test` 环境和自己的 HTTPS 源，按[安装版升级验收](apps/desktop/tests/installed-update/README.zh.md)准备两个版本。只测更新器逻辑、不打包时，跑 `node apps/desktop/node_modules/pnpm/bin/pnpm.mjs --dir apps/desktop run test:updates:local`（本机回环清单，不需要凭据）。
@@ -153,7 +158,7 @@ Windows 上由 `dsh-cua-windows.exe`（.NET 10、WPF/WinForms 的自包含发布
 CI 只负责打包和建 Release。你在页面上点了 **Publish release** 之后，用 `publish-release.ts`
 把 Release 里的资产推到下载服务器——它读的是 Release，**不需要本地有构建产物**：
 
-Mac 资产包含安装包、ZIP、blockmap、`nightly-mac.yml` 和记录 commit 与版本的 `mac-arm64-release.json`。
+Mac 资产包含安装包、ZIP、blockmap、带架构名的更新清单（`mac-arm64-nightly-mac.yml`，构建默认渠道是 stable 时为 `mac-arm64-stable-mac.yml`）和记录 commit 与版本的 `mac-arm64-release.json`。
 
 在与这个 Release **同一产品版本**的检出里运行（先 `git checkout` 到这个 tag 或同版本的提交，并 `pnpm install`），脚本和清单格式才对得上。
 
@@ -187,18 +192,68 @@ corepack pnpm --dir apps/desktop run upload:release:win:x64 \
 
 - 服务器用 GitHub 给的一次性签名链接拉取每个文件（服务器仍然不需要 GitHub 凭据），中途存成临时名；
 - **校验**：更新载荷对比清单里承诺的 SHA-512，其余文件对比 GitHub 记录的 SHA-256（两处都是服务器本机算的）；
-- 通过后改名到位；**更新清单最后发布**，保证清单不会先指向还不存在的文件；
+- 通过后改名到位；**更新清单最后发布**（先 nightly 后 stable，两份字节相同），保证清单不会先指向还不存在的文件；
 - 已发布的带版本文件不可修改：字节相同＝跳过，字节不同＝报错停下；清单是唯一允许变的；
+- 清单只往前走：服务器上的清单如果已经是更新的版本，脚本在替换它之前报错停下，后面的清单和固定下载名都不动；
 - `--latest` 把同一个安装包复制到固定下载地址（服务器端 cp，不重新传）；
 - 最后在服务器本机用 nginx 回读每个地址，确认真的能下。
 
 > 为什么清单必须改写：electron-builder 写的是**相对**载荷名，而应用会把它解析到清单所在目录
 > （`feeds/win-x64/`）。二进制实际在 `bin/win-x64/`，不改写就会 404。脚本发布前把它改成绝对地址。
 
+<a id="two-channels"></a>
+
+### 两个更新渠道（nightly 和 stable）
+
+每次推送都把**同一份**改写后的清单写成两个更新源，都指向 `bin/<target>/` 里的同一个安装包：
+
+| 目标 | 更新源（`dsh-desk/feeds/<target>/`） |
+|---|---|
+| `win-x64` | `nightly.yml`、`stable.yml` |
+| `mac-arm64`、`mac-x64` | `nightly-mac.yml`、`stable-mac.yml` |
+
+为什么：0.2.3-alpha.2 及以前的客户端读安装包里写的渠道，我们发过的版本都是 nightly；上游 0.2.3-alpha.3 起，
+客户端只要没在设置里解锁渠道，就固定读 stable，不看安装包里的渠道
+（上游 `docs/upgrade-guide/v0.2.3-alpha.2/desktop-channel-convergence/guide.zh.md`）。下载站原来只有 nightly，
+alpha.3 版本发出后升级上来的用户会去读 stable，读到 404 就再也收不到更新。两边内容相同，新老客户端都能收到每一次发版。
+
+- 清单从 Release 里来：`<target>-nightly*.yml` 或 `<target>-stable*.yml` 哪一份都行；两份都在时必须逐字节相同，否则报错停下。
+  所以已经发布、只有 nightly 那份的 Release（比如 `desktop-v0.2.3-alpha.2.20261127.1`）也能补出 stable，
+  以后只产出 stable 那份的构建也照样发两个渠道。
+- 二进制只有一份，在 `bin/<target>/`。上游给 stable 用的 `bin/<target>/stable/` 不用：两个清单写的都是绝对载荷地址，
+  老版本的 blockmap 也都在 `bin/<target>/`，差分下载不受影响。
+- `--dry-run` 列出两个更新源（标出渠道）、它们共同的 SHA-512 和载荷地址，例如：
+
+  ```text
+  desktop release publish: win-x64 0.2.3-alpha.2.20261127.1 -> https://download.vibedev.studio (feed from release asset win-x64-nightly.yml)
+    binary dsh-desk/bin/win-x64/vibedev-0.2.3-alpha.2.20261127.1-win-x64.exe
+    binary dsh-desk/bin/win-x64/vibedev-0.2.3-alpha.2.20261127.1-win-x64.exe.blockmap
+    feed   dsh-desk/feeds/win-x64/nightly.yml (nightly channel)
+    feed   dsh-desk/feeds/win-x64/stable.yml (stable channel)
+    feeds  2 files with the same bytes: sha512 <…>, payload https://download.vibedev.studio/dsh-desk/bin/win-x64/vibedev-0.2.3-alpha.2.20261127.1-win-x64.exe
+  ```
+
+- `upload:server:*`（从本地构建目录上传）仍然只发安装包自己那个渠道的清单，不用于发版。
+
+**给已发布的版本补 stable**（只需要一次：在第一个 alpha.3 版本发出之前，让 stable 先指向当前版本）：
+
+1. 用 nightly 现在指向的那个版本，不要用更早的 tag（`curl -s https://download.vibedev.studio/dsh-desk/feeds/win-x64/nightly.yml` 看 `version`）。
+   脚本不会把清单退回旧版本，用错了会在替换前停下。
+2. 在包含本改动、产品版本与 tag 相同（目前是 `0.2.3-alpha.2`）的检出里运行；合入 alpha.3 后产品版本变了，
+   `publish-release.ts` 会拒绝 alpha.2 的 tag。
+3. 先 `--dry-run`，再去掉它真跑；不要加 `--latest`，固定下载名保持原样。预期每个平台：二进制和 nightly 清单都是 unchanged，
+   只上传 stable 清单，nginx 回读全部 200。
+
 ### 这个脚本验证到什么程度
 
-- 16 个单元测试：标签解析、两个平台的清单改写与路径规划、缺文件/清单不匹配的报错、
-  固定下载名、按目标挑清单、服务器返回相同/不同字节时的行为。
+- `apps/desktop/tests/publish-release.spec.ts` 31 个单元测试：标签解析、两个平台的清单改写与路径规划（两个渠道、同一目录）、
+  缺文件/清单不匹配的报错、固定下载名、按目标和渠道挑清单（只有 nightly、只有 stable、两份相同、两份不同）、
+  服务器返回相同/不同字节时的行为、补 stable、清单不退回旧版本、dry-run 输出。
+- `apps/desktop/tests/vibedev-release-workflow-feeds.spec.ts`：三个 job 的上传脚本在真的 bash / PowerShell 里跑，
+  只有 nightly、只有 stable 时都上传 `<target>-<清单名>`，没有或两份都有时不上传。
+- 2026-11-30 对 `desktop-v0.2.3-alpha.2.20261127.1` 的三个目标跑过 `--dry-run`：都从 `<target>-nightly*.yml` 读清单，
+  列出 nightly 和 stable 两个更新源；改写后的清单与下载站上现在的 nightly 清单逐字节相同（SHA-512 一致），
+  所以给它补 stable 时 nightly 会是 unchanged，只新增 stable。
 - 对真实 Release（`desktop-v0.2.1-alpha.2.20261013.2`）跑过一次幂等流程：服务器上三个文件
   全部识别为「未变」（字节确实一致），`--latest` 复制成功，nginx 回读 4 个地址都是 200。
 - **从零上传这条路已于 2026-10-13 实测通过**（见下一节的表格）。
@@ -238,10 +293,13 @@ corepack pnpm --dir apps/desktop run upload:release:win:x64 \
 | macOS arm64 job 排队 15 分钟后显示「cancelled」，没有任何步骤日志 | 不是 workflow 取消的：注解是「The job was not acquired by Runner of type hosted even after multiple attempts」和「Due to capacity constraints, jobs targeting macOS arm64 runners may experience longer queue times」，GitHub 托管的 Apple 芯片 runner 没排上。各平台 job 只依赖 `prepare`，没有 matrix 和 fail-fast，一个失败不影响其他 | 等其他 job 结束后 `gh run rerun <run-id> --failed`（失败和取消的 job 都会重跑），已经上传的产物保留 |
 | Windows helper 用了 .NET 11 SDK（`.20261123.2`） | `setup-dotnet` 装好 10.0，但没有 `global.json` 时 dotnet 选机器上最新的 SDK | 步骤里临时写只接受 10.0 的 `global.json` |
 | 两个 mac 架构的更新清单在 Release 里互相覆盖 | 两个架构的清单都叫 `nightly-mac.yml` | 各 job 上传时改名为 `<target>-<清单名>`，发布脚本优先取带目标名的（见「推下载服务器」一节） |
+| 上游 0.2.3-alpha.3 起客户端只读 stable，下载站的 `stable.yml` / `stable-mac.yml` 是 404 | 我们一直只发 nightly | 每次推送同时写 nightly 和 stable（内容相同）；已发布的版本按「两个更新渠道」一节补 stable |
 | Windows 旧装反复下载却装不上 | 换过 appId（见上一节） | 先卸载再安装；feed 在旧装清理干净前不推 |
 
 ## 还没验证过的地方
 
+- **两个渠道的真推**（2026-11-30 加入）：只跑过 dry-run 和本机模拟（服务器命令在本机 bash 里执行），还没往下载站真推过；
+  第一次是给 `0.2.3-alpha.2.20261127.1` 补 stable，之后核对 `download-verify-release.sh` 的 stable 项和公网回读。
 - 未签名的 Windows 包自动更新正常；已签名的 macOS 包自动更新**待实测**（Squirrel.Mac 会校验签名，我们的包有签名）。
 - **macOS Intel(x64)**：`--check` 与整条打包链已经通过（首次运行到公证完成，只在最后的装订步骤遇到 Apple 网络抖动），
   等重跑成功即视为打通；之后还要在真 Intel 机器上装一次确认能启动。
