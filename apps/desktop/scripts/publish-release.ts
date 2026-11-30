@@ -4,8 +4,14 @@
  * The release workflow builds each platform and attaches the installers plus the electron-builder feed
  * to release `desktop-v<version>`. This script takes those assets instead of a local build directory:
  * the server pulls each file through the short-lived URL GitHub answers for it, verifies the bytes and
- * renames it into place, and the feed goes last — rewritten, because electron-builder writes a relative
+ * renames it into place, and the feeds go last — rewritten, because electron-builder writes a relative
  * payload name that would otherwise resolve below the feed directory instead of the binary directory.
+ *
+ * Every release reaches both update channels. electron-builder writes only the feed of the channel the installer
+ * was built for (nightly up to dsh 0.2.3-alpha.2, stable once alpha.3 made stable the packaging default); that one
+ * feed, rewritten, is published as the target's nightly and its stable feed alike, both naming the same payload in
+ * `bin/<target>/`. Clients of 0.2.3-alpha.2 and earlier read nightly; from alpha.3 a client reads stable until its
+ * owner unlocks the channel choice. So whichever feed a client reads, it receives every release.
  *
  * `publish-release.ts --tag desktop-v<version> --target <win-x64|mac-arm64|mac-x64>
  *   --ssh user@host --identity <key> --known-hosts <file> --root <dir> [--latest] [--dry-run]`
@@ -20,7 +26,7 @@ import { tmpdir } from 'node:os'
 import { basename, join, posix, resolve } from 'node:path'
 import { parseArgs, promisify } from 'node:util'
 import { dump, load } from 'js-yaml'
-import { prerelease } from 'semver'
+import { gt, prerelease, valid } from 'semver'
 import { desktopUpdateMetadataFilename, resolveDesktopAutoUpdateConfig } from '@deepseek-ai/dsh-desktop-publisher/desktop-auto-update-environment.mjs'
 import { validateDesktopBuildVersion } from './desktop-build-version.mjs'
 import type { DesktopPackageTargetName } from './package-target.ts'
@@ -35,12 +41,23 @@ const TARGET_PLATFORM: Readonly<Record<DesktopPackageTargetName, { platform: 'da
   'mac-x64': { platform: 'darwin', arch: 'x64' },
 }
 
+/**
+ * The update channels every release is published to, in publication order. Their feeds hold the same bytes and
+ * name the same payload, so a client receives each release whichever channel it reads.
+ */
+export const RELEASE_CHANNELS = ['nightly', 'stable'] as const
+
+/** One update channel a release is published to. */
+export type ReleaseChannel = typeof RELEASE_CHANNELS[number]
+
 /** One file to put on the server: a release asset, or contents generated here. */
 export interface ReleasePublishStep {
   /** Destination path below the server root. */
   readonly key: string
   /** Binaries are cached as immutable; the feed is meant to change. */
   readonly kind: 'binary' | 'feed'
+  /** The channel a feed serves; `latest` is electron-updater's default channel, written for release versions only. */
+  readonly channel?: ReleaseChannel | 'latest'
   /** Release asset to fetch; absent for generated contents. */
   readonly assetName?: string
   /** Generated file contents (the rewritten feed). */
@@ -58,6 +75,8 @@ export interface ReleasePublishPlan {
   readonly version: string
   readonly target: DesktopPackageTargetName
   readonly origin: string
+  /** The absolute payload URL every feed of the plan names. */
+  readonly payloadUrl: string
   readonly steps: readonly ReleasePublishStep[]
   /** The fixed-name download rebuilt from the versioned installer, when requested. */
   readonly latest?: { readonly key: string; readonly source: string }
@@ -121,9 +140,23 @@ function feedPayloadSha512(
 }
 
 /**
+ * The feed files one release is published as, in publication order.
+ * @param version - the release version.
+ * @param platform - the target's platform.
+ * @returns each channel with the file electron-updater reads for it below the feed directory.
+ */
+function releaseFeedFiles(version: string, platform: 'darwin' | 'win32'): { channel: ReleaseChannel | 'latest'; name: string }[] {
+  return [
+    ...RELEASE_CHANNELS.map(channel => ({ channel, name: desktopUpdateMetadataFilename(version, platform, channel) })),
+    // electron-updater's default channel, read by a client that names none; it offers release versions only.
+    ...prerelease(version) === null ? [{ channel: 'latest' as const, name: `latest${platform === 'darwin' ? '-mac' : ''}.yml` }] : [],
+  ]
+}
+
+/**
  * Turn one release's assets into the steps that publish them, rewriting the feed so its payload points
- * at the download server.
- * @param input - release assets, tag, target, options and the already-read feed text.
+ * at the download server, and writing that one feed for every channel.
+ * @param input - release assets, tag, target, options, the already-read feed text and, for diagnostics, its name.
  * @returns the plan to execute.
  * @throws When the release lacks an asset this target needs, or its feed does not describe it.
  */
@@ -135,12 +168,15 @@ export function planReleasePublish(input: {
   readonly environment: 'test' | 'production'
   readonly latest: boolean
   readonly feedText: string
+  readonly feedName?: string
 }): ReleasePublishPlan {
   const { platform, arch } = TARGET_PLATFORM[input.target]
   const version = releaseVersionFromTag(input.tag, input.productVersion)
-  const update = resolveDesktopAutoUpdateConfig({ DSH_DESKTOP_AUTO_UPDATE_ENV: input.environment }, platform, arch)
+  // Both channels share one binary directory, so the layout is resolved for nightly explicitly: upstream's stable
+  // layout adds `bin/<target>/stable/`, and dsh 0.2.3-alpha.3 makes stable the default channel.
+  const update = resolveDesktopAutoUpdateConfig(
+    { DSH_DESKTOP_AUTO_UPDATE_ENV: input.environment, DSH_DESKTOP_UPDATE_CHANNEL: 'nightly' }, platform, arch)
   const base = `vibedev-${version}-${input.target}`
-  const metadataFilename = desktopUpdateMetadataFilename(version, platform)
   const updaterFilename = platform === 'darwin' ? `${base}.zip` : `${base}.exe`
   const installerFilename = platform === 'darwin' ? `${base}.dmg` : `${base}.exe`
   const binaryNames = platform === 'darwin'
@@ -157,7 +193,7 @@ export function planReleasePublish(input: {
   const digestOf = (asset: GitHubAsset): string | undefined =>
     asset.digest?.startsWith('sha256:') === true ? asset.digest.slice('sha256:'.length) : undefined
 
-  const { sha512, entry, metadata } = feedPayloadSha512(input.feedText, updaterFilename, version, metadataFilename)
+  const { sha512, entry, metadata } = feedPayloadSha512(input.feedText, updaterFilename, version, input.feedName ?? 'feed')
   const payloadUrl = `${update.origin}/${update.binaryKeyPrefix}/${updaterFilename}`
   const published = {
     ...metadata,
@@ -177,15 +213,15 @@ export function planReleasePublish(input: {
       ...asset.size === undefined ? {} : { size: asset.size },
     }
   })
-  steps.push({ key: `${update.keyPrefix}/${metadataFilename}`, kind: 'feed', contents: rewritten })
-  if (prerelease(version) === null) {
-    const stable = metadataFilename.replace('nightly', 'latest')
-    steps.push({ key: `${update.keyPrefix}/${stable}`, kind: 'feed', contents: rewritten })
+  // The feeds come last, so none names a payload that is not public yet; every one holds the same bytes.
+  for (const feed of releaseFeedFiles(version, platform)) {
+    steps.push({ key: `${update.keyPrefix}/${feed.name}`, kind: 'feed', channel: feed.channel, contents: rewritten })
   }
   return {
     version,
     target: input.target,
     origin: update.origin,
+    payloadUrl,
     steps,
     ...input.latest ? {
       latest: {
@@ -198,11 +234,14 @@ export function planReleasePublish(input: {
 
 /**
  * Execute one plan against the server: fetch each asset through a signed URL, verify the bytes on the
- * server, then rename into place; the feed is last, so it never points at a binary that is not there.
+ * server, then rename into place; the feeds are last, so none points at a binary that is not there.
+ * A feed may change, but never back: one that already offers a newer version stops the publish before it is
+ * replaced, so publishing an older tag (to fill in a missing channel, say) cannot take a channel back.
  * @param plan - the plan to execute.
  * @param options - how to reach GitHub and the server.
  * @returns the keys written and the keys already identical.
- * @throws When the server root is not absolute, a versioned file is already public with other bytes, or a check fails.
+ * @throws When the server root is not absolute, a versioned file is already public with other bytes, a feed
+ *   already offers a newer version, or a check fails.
  */
 export async function publishReleasePlan(plan: ReleasePublishPlan, options: {
   readonly assets: readonly GitHubAsset[]
@@ -230,9 +269,13 @@ export async function publishReleasePlan(plan: ReleasePublishPlan, options: {
       // the feed's SHA-512 for the updater payload, GitHub's SHA-256 for everything else.
       const algorithm = expected !== undefined ? 'sha512' as const : step.sha256 === undefined ? undefined : 'sha256' as const
       const wanted = algorithm === 'sha512' ? expected : algorithm === 'sha256' ? step.sha256 : undefined
-      const existing = algorithm === undefined
+      // The same connection reads the version a feed offers now, from its top-level `version:` line.
+      const answer = algorithm === undefined
         ? ''
-        : (await remote.ssh(`${algorithm}sum -- ${quote(target)} 2>/dev/null || true`)).trim().split(/\s+/u)[0] ?? ''
+        : await remote.ssh(`${algorithm}sum -- ${quote(target)} 2>/dev/null || true${step.kind === 'feed'
+          ? `; grep -m 1 '^version:' -- ${quote(target)} 2>/dev/null || true`
+          : ''}`)
+      const existing = answer.trim().split(/\s+/u)[0] ?? ''
       if (wanted !== undefined && existing === wanted) {
         unchanged.push(step.key)
         say(`desktop release publish: unchanged ${step.key}`)
@@ -240,6 +283,10 @@ export async function publishReleasePlan(plan: ReleasePublishPlan, options: {
       }
       if (step.kind === 'binary' && existing !== '' && wanted !== undefined && existing !== wanted) {
         throw new Error(`desktop release publish: ${step.key} is already public with different bytes; published files are immutable`)
+      }
+      const offered = step.kind === 'feed' ? /^version:[ \t]*["']?([^"'\s]+)["']?[ \t]*$/mu.exec(answer)?.[1] : undefined
+      if (offered !== undefined && valid(offered) !== null && gt(offered, plan.version)) {
+        throw new Error(`desktop release publish: ${step.key} already offers ${offered}, newer than ${plan.version}; a feed never moves back to an older release`)
       }
       const staged = `${target}.uploading-${randomBytes(6).toString('hex')}`
       await remote.ssh(`mkdir -p -- ${quote(posix.dirname(target))}`)
@@ -280,9 +327,9 @@ export async function publishReleasePlan(plan: ReleasePublishPlan, options: {
 /**
  * The feed asset of one target inside a release.
  *
- * Both macOS architectures build a feed named `nightly-mac.yml`, so each job attaches its copy under
- * `<target>-<feed name>`; taking the plain name would silently hand an Intel user an Apple-silicon
- * payload. Releases published before 20261013.4 hold only the plain name, so that stays accepted.
+ * Both macOS architectures build a feed of the same name (`nightly-mac.yml`, or `stable-mac.yml`), so each job
+ * attaches its copy under `<target>-<feed name>`; taking the plain name would silently hand an Intel user an
+ * Apple-silicon payload. Releases published before 20261013.4 hold only the plain name, so that stays accepted.
  * @param assets - the release's assets.
  * @param target - the target being published.
  * @param metadataFilename - the feed name electron-builder wrote.
@@ -296,7 +343,77 @@ export function feedAssetFor(
 }
 
 /**
- * Publish a release's installers and feed to the download server, then read every key back through nginx.
+ * The feed assets of one target inside a release, at most one per channel.
+ *
+ * electron-builder writes only the feed of the channel the installer was built for: `nightly.yml` /
+ * `nightly-mac.yml` up to dsh 0.2.3-alpha.2 (every release published so far), `stable.yml` / `stable-mac.yml`
+ * once alpha.3 made stable the packaging default. Either one publishes both channels.
+ * @param assets - the release's assets.
+ * @param target - the target being published.
+ * @param version - the release version.
+ * @returns the feed asset of each channel the release holds one for, in channel order.
+ */
+export function feedAssetsFor(
+  assets: readonly GitHubAsset[], target: DesktopPackageTargetName, version: string,
+): { readonly channel: ReleaseChannel; readonly asset: GitHubAsset }[] {
+  const { platform } = TARGET_PLATFORM[target]
+  return RELEASE_CHANNELS.flatMap((channel) => {
+    const asset = feedAssetFor(assets, target, desktopUpdateMetadataFilename(version, platform, channel))
+    return asset === undefined ? [] : [{ channel, asset }]
+  })
+}
+
+/**
+ * Read the one feed a target's release publishes to every channel.
+ * @param input - the release's assets and tag, the target, the release version, and how to read one asset.
+ * @returns the feed text and the names of the assets it was read from.
+ * @throws When the release holds no feed for the target, or holds a nightly and a stable feed that differ:
+ *   both channels must offer one build.
+ */
+export async function readReleaseFeed(input: {
+  readonly assets: readonly GitHubAsset[]
+  readonly tag: string
+  readonly target: DesktopPackageTargetName
+  readonly version: string
+  readonly read: (asset: GitHubAsset) => Promise<string>
+}): Promise<{ readonly text: string; readonly sources: readonly string[] }> {
+  const found = feedAssetsFor(input.assets, input.target, input.version)
+  if (found.length === 0) {
+    const { platform } = TARGET_PLATFORM[input.target]
+    const names = RELEASE_CHANNELS.map(channel => desktopUpdateMetadataFilename(input.version, platform, channel))
+    throw new Error(`desktop release publish: release ${input.tag} has no ${names.map(name => `${input.target}-${name}`).join(' or ')} (nor ${
+      names.join(' or ')}) to rewrite; it holds ${input.assets.map(asset => asset.name).join(', ')}`)
+  }
+  const texts: string[] = []
+  for (const { asset } of found) texts.push(await input.read(asset))
+  const [text] = texts
+  if (text === undefined || texts.some(other => other !== text)) {
+    throw new Error(`desktop release publish: release ${input.tag} holds ${found.map(entry => entry.asset.name).join(' and ')
+    } with different contents; both channels must offer the same build`)
+  }
+  return { text, sources: found.map(entry => entry.asset.name) }
+}
+
+/**
+ * What a publish prints before it starts, and all a dry run prints: every key in publication order, the channel of
+ * each feed, and the one feed (its SHA-512, which the server's copy must equal afterwards) and payload they share.
+ * @param plan - the plan to describe.
+ * @param sources - the release assets the feed was read from.
+ * @returns the lines to print.
+ */
+export function describeReleasePlan(plan: ReleasePublishPlan, sources: readonly string[]): string[] {
+  const feeds = plan.steps.filter(step => step.kind === 'feed')
+  const contents = feeds[0]?.contents
+  return [
+    `desktop release publish: ${plan.target} ${plan.version} -> ${plan.origin} (feed from release asset ${sources.join(', ')})`,
+    ...plan.steps.map(step => `  ${step.kind.padEnd(6)} ${step.key}${step.channel === undefined ? '' : ` (${step.channel} channel)`}`),
+    `  feeds  ${feeds.length} files with the same bytes: sha512 ${contents === undefined ? 'none' : createHash('sha512').update(contents).digest('hex')}, payload ${plan.payloadUrl}`,
+    ...plan.latest === undefined ? [] : [`  latest ${plan.latest.key} (copy of ${plan.latest.source})`],
+  ]
+}
+
+/**
+ * Publish a release's installers and feeds to the download server, then read every key back through nginx.
  * @param args - CLI arguments: `--tag`, `--target`, `--ssh`, `--identity`, `--known-hosts`, `--root`,
  *   optional `--repo`, `--port`, `--environment`, `--latest`, `--dry-run`.
  * @throws When a required argument is missing or any step fails.
@@ -325,23 +442,20 @@ export async function publishReleaseToServer(args: string[]): Promise<void> {
   const token = (await promisify(execFile)('gh', ['auth', 'token'], { windowsHide: true })).stdout.trim()
   const release = await githubRelease({ repo, tag, token })
   const version = releaseVersionFromTag(tag, productVersion)
-  const metadataFilename = desktopUpdateMetadataFilename(version, TARGET_PLATFORM[target].platform)
-  const feed = feedAssetFor(release.assets, target, metadataFilename)
-  if (feed === undefined) {
-    throw new Error(`desktop release publish: release ${tag} has no ${target}-${metadataFilename} (nor ${metadataFilename}) to rewrite; it holds ${
-      release.assets.map(asset => asset.name).join(', ')}`)
-  }
-  const feedUrl = await githubAssetDownloadUrl({ repo, token }, feed.id)
-  const feedResponse = await fetch(feedUrl)
-  if (!feedResponse.ok) throw new Error(`desktop release publish: cannot read ${metadataFilename} (${feedResponse.status})`)
+  const feed = await readReleaseFeed({
+    assets: release.assets, tag, target, version,
+    read: async (asset) => {
+      const response = await fetch(await githubAssetDownloadUrl({ repo, token }, asset.id))
+      if (!response.ok) throw new Error(`desktop release publish: cannot read ${asset.name} (${response.status})`)
+      return response.text()
+    },
+  })
   const plan = planReleasePublish({
     assets: release.assets, tag, productVersion, target,
     environment: values.environment as 'test' | 'production', latest: values.latest === true,
-    feedText: await feedResponse.text(),
+    feedText: feed.text, feedName: feed.sources.join(' / '),
   })
-  process.stdout.write(`desktop release publish: ${plan.target} ${plan.version} -> ${plan.origin}\n`)
-  for (const step of plan.steps) process.stdout.write(`  ${step.kind.padEnd(6)} ${step.key}\n`)
-  if (plan.latest !== undefined) process.stdout.write(`  latest ${plan.latest.key} (copy of ${plan.latest.source})\n`)
+  for (const line of describeReleasePlan(plan, feed.sources)) process.stdout.write(`${line}\n`)
   if (values['dry-run'] === true) { process.stdout.write('desktop release publish: dry run, nothing sent\n'); return }
   const remote = sshRemote({
     destination: values.ssh as string, identity: resolve(values.identity as string),
