@@ -80,8 +80,8 @@ describe('VibeDev Web defaults bundle', () => {
     expect(sessionControl(compose(...webApp, parsed) as Array<{ id?: string; disabled?: boolean }>))
       .toEqual([expect.objectContaining({ id: 'tool-session-control', disabled: true })])
     // An upstream default that switched it on is still overridden by this layer.
-    const enabled = webApp.map(layer => JSON.parse(JSON.stringify(layer, (key, value: unknown) =>
-      key === 'disabled' && value === true ? undefined : value)) as unknown)
+    const enabled = webApp.map((layer): unknown => JSON.parse(JSON.stringify(layer, (key, value: unknown) =>
+      key === 'disabled' && value === true ? undefined : value)))
     expect(sessionControl(compose(...enabled, parsed) as Array<{ id?: string; disabled?: boolean }>))
       .toEqual([expect.objectContaining({ id: 'tool-session-control', disabled: true })])
   })

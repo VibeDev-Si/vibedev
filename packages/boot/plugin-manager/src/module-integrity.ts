@@ -131,6 +131,9 @@ function lockedVersions(profileDir: string): Map<string, string> {
 /**
  * The package directories a pnpm run's output says it was importing when it failed, such as
  * `[ERR_PNPM_EPERM] [importPackage C:\…\node_modules\dsh-film]`, kept only inside `node_modules`.
+ * @param output The failed run's output.
+ * @param modulesDir The profile's `node_modules` directory; a named directory outside it is dropped.
+ * @returns The absolute directories, each once, in the order the output first names them.
  */
 export function importedPackageDirs(output: string, modulesDir: string): string[] {
   const dirs = new Set<string>()
@@ -151,8 +154,11 @@ export function importedPackageDirs(output: string, modulesDir: string): string[
 export function incompletePackages(profileDir: string, outputs: readonly string[] = []): IncompletePackage[] {
   const modulesDir = join(profileDir, 'node_modules')
   let manifest: Record<string, unknown> = {}
-  try { manifest = JSON.parse(readFileSync(join(profileDir, 'package.json'), 'utf8')) as Record<string, unknown> } catch {
-    // An unreadable profile manifest names no dependencies; the operation reports it on its own.
+  try {
+    manifest = JSON.parse(readFileSync(join(profileDir, 'package.json'), 'utf8')) as Record<string, unknown>
+  } catch (_profileManifestUnreadable) {
+    // An unreadable profile manifest names no dependencies, so only the packages the failed runs name are checked; the
+    // next profile read reports the manifest itself.
   }
   const locked = lockedVersions(profileDir)
   const found = new Map<string, IncompletePackage>()
@@ -168,11 +174,14 @@ export function incompletePackages(profileDir: string, outputs: readonly string[
     for (const name of Object.keys(entries)) check(name, join(modulesDir, name), field === 'optionalDependencies')
   }
   for (const dir of outputs.flatMap(output => importedPackageDirs(output, modulesDir))) {
-    let name = relative(modulesDir, dir).replaceAll('\\', '/')
+    let declared: unknown
     try {
-      const declared = (JSON.parse(readFileSync(join(dir, 'package.json'), 'utf8')) as { name?: unknown }).name
-      if (typeof declared === 'string') name = declared
-    } catch { /* named by its path */ }
+      declared = (JSON.parse(readFileSync(join(dir, 'package.json'), 'utf8')) as { name?: unknown }).name
+    } catch (_packageManifestUnreadable) {
+      // The package is named by its path below node_modules instead: `check` reports a present directory whose manifest
+      // cannot be read as incomplete, and skips a missing one.
+    }
+    const name = typeof declared === 'string' ? declared : relative(modulesDir, dir).replaceAll('\\', '/')
     // A directory that does not exist was a package the failed run was adding; the restored lockfile does not name it.
     check(name, dir, true)
   }
@@ -211,13 +220,19 @@ export async function quarantinePackages(profileDir: string, packages: readonly 
   return quarantine
 }
 
-/** Put a quarantined directory back where it was, when nothing has taken its place. */
+/**
+ * Put a quarantined directory back where it was, when nothing has taken its place.
+ * @param entry The moved package and where it was moved to.
+ */
 export async function returnFromQuarantine(entry: Quarantine['moved'][number]): Promise<void> {
   if (existsSync(entry.pkg.dir)) return
   await rename(entry.to, entry.pkg.dir)
 }
 
-/** Delete the quarantine; what cannot be deleted now stays for a later attempt. */
+/**
+ * Delete the quarantine; what cannot be deleted now stays for a later attempt.
+ * @param quarantine The quarantine whose root directory is deleted.
+ */
 export async function discardQuarantine(quarantine: Quarantine): Promise<void> {
   await rm(quarantine.root, { recursive: true, force: true, maxRetries: 2 }).catch(() => undefined)
 }

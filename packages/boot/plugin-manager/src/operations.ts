@@ -72,7 +72,11 @@ export interface PackageOperationOptions {
 /** pnpm commands that read or write `node_modules` and so may re-import any installed package. */
 const MODULES_COMMANDS = new Set(['add', 'install', 'i', 'remove', 'rm', 'uninstall', 'un', 'update', 'up', 'upgrade'])
 
-/** Whether a pnpm command line may rewrite `node_modules`. */
+/**
+ * Whether a pnpm command line may rewrite `node_modules`.
+ * @param args The pnpm arguments; the first one that is not an option names the command.
+ * @returns Whether that command reads or writes `node_modules`; false when no command is named.
+ */
 export function changesModules(args: readonly string[]): boolean {
   const command = args.find(argument => !argument.startsWith('-'))
   return command !== undefined && MODULES_COMMANDS.has(command)

@@ -43,6 +43,10 @@
     "46197efe57255c9d92d64476470c89d0602c7333bf98ad75509bf43c1b357a3b": 1,
     "f6c86f29edc554d5fda72589a77b006468b174a428a5345ce7e88dec698b9829": 1
   },
+  "apps/desktop/tests/machines.spec.ts": {
+    "b2200bf563d41ed507e006ecb11633db785ffe0a2eb6d4fbf62c5080e826d452": 1,
+    "e055d579504831a1a8770b2e742fddf205153c9ec0da6200f054e9800eb8a3ea": 1
+  },
   "apps/desktop/tests/main-startup.spec.ts": {
     "4fb87a7468d8632606fe338680cfcdec41051b543052a0ec14c55862b43ed928": 1,
     "bb108d5dfeed36030bc4cf80fbbef2ef0cbcc72ab603bad208560b55bbf54875": 1
@@ -59,7 +63,8 @@
     "f76fc5f3f654253a0809300c7f3b30ee69a2bcc187a83890f8aeba6adae63f12": 1
   },
   "apps/desktop/tests/messages-guest-protocol.spec.ts": {
-    "6e577c500419ffd7676baa34dcf202209b553b478c2dca921aa5c36f9ac5d187": 1
+    "6e577c500419ffd7676baa34dcf202209b553b478c2dca921aa5c36f9ac5d187": 1,
+    "f7d40e8f74ac75ea3d81bafe097f7298651d28344d5a97e9e2aac4fbb12022d6": 1
   },
   "apps/desktop/tests/messages-session.spec.ts": {
     "3eb17b5d57447f3889d169a1de78756a16de0d86281ab370fb3465469f88da83": 1,
@@ -666,6 +671,9 @@
     "1a5ae4c2528dae3d43a3decbe30410647b6e60104341e070fd4de2c6a668a607": 1,
     "7266b2c682605ac318dad266d9371b6061a73746beac20f2fd94e9391eca5d4a": 1,
     "a4968fcd795d3444b0896dcd7e9688e84335d4fcc72e138c46f951d157a421c7": 1
+  },
+  "packages/client/ui-tool/tests/media-card.client.spec.tsx": {
+    "47b1b340009a660bac7b2272d55a94e86631b1fd198067f0c9eb7ed9f6b9e091": 1
   },
   "packages/client/ui-tool/tests/read-card.client.spec.tsx": {
     "ad325101d9586299adfd569b444e203060197b4613a9ca3b36671b96a635c569": 1

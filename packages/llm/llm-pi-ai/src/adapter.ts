@@ -43,8 +43,8 @@ import {
   contentHasImage,
   LlmAdapter,
   LlmError,
-  NATIVE_FILE_MAX_BYTES,
 } from '@deepseek-ai/dsh-llm'
+import { NATIVE_FILE_MAX_BYTES } from '@deepseek-ai/dsh-llm/native-files'
 import type {
   GenerateOptions,
   ImageAttachmentAccess,

@@ -983,7 +983,7 @@ it('replays a desktop binding on a machine view as the same command\'s web bindi
   ])
   const { view, press, sendInputEvent } = machineView()
   const dispose = f.keyboard.attachView(f.window, view)
-  const sent = () => sendInputEvent.mock.calls.map(([input]) => input as unknown)
+  const sent = () => sendInputEvent.mock.calls.map(([input]) => input)
 
   expect(press('KeyB', { control: true })).toBe(true)
   expect(sent()).toEqual([{ type: 'keyDown', keyCode: 'B', modifiers: ['control', 'alt'] }, { type: 'keyUp', keyCode: 'B', modifiers: ['control', 'alt'] }])

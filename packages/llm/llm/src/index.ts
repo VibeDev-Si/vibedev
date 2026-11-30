@@ -37,9 +37,9 @@ import { HarnessError } from './error.ts'
 import type { BuiltinLlmFailureCode } from './error.ts'
 import { normalizeLlmFailure } from './adapter-failure.ts'
 import {
-  contentHasFile, contentHasImage, fileHandleText, projectFilesForRoute, projectFilesToText, projectImagesForTextModel,
-  projectToolUpdates,
+  contentHasFile, contentHasImage, fileHandleText, projectFilesToText, projectImagesForTextModel, projectToolUpdates,
 } from './content.ts'
+import { projectFilesForRoute } from './native-files.ts'
 import type {
   FileAttachmentRef, FileRequestTarget, ImageAttachmentRef, ImageRequestTarget,
 } from '@deepseek-ai/dsh-attachment'

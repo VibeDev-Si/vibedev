@@ -108,10 +108,11 @@ it.each([false, true])('retains helper packaging outcome and restores the inheri
       // architecture and rejected the binary placed there (desktop-v0.2.3-alpha.2.20261123.4).
       const lipo = state.commands.filter(({ command }) => command === '/usr/bin/lipo').map(({ args }) => args)
       expect(lipo.length).toBeGreaterThan(0)
+      const architecture: unknown = expect.stringMatching(/^(?:arm64|x86_64)$/u)
       for (const args of lipo) {
         expect(args).toHaveLength(3)
         expect(args[0]).toMatch(/Contents[\\/]MacOS[\\/]dsh-cua-native$/u)
-        expect(args.slice(1)).toEqual(['-verify_arch', expect.stringMatching(/^(?:arm64|x86_64)$/u) as unknown])
+        expect(args.slice(1)).toEqual(['-verify_arch', architecture])
       }
     }
     expect(process.env.DSH_DESKTOP_PACKAGING_RUN_DIR).toBe(inherited)

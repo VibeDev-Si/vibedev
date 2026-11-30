@@ -125,6 +125,7 @@ const configure = (maxTokens: number): ConfigureCall =>
 | [`src/retry-policy.ts`](src/retry-policy.ts) | 提供方自有重试策略解析（normal 与 always 模式） |
 | [`src/error.ts`](src/error.ts) | `HarnessError`/`LlmError` 分类体系与提供方无关失败 code |
 | [`src/content.ts`](src/content.ts) | 生成文件和图片的句柄文本，并转换请求历史 |
+| [`src/native-files.ts`](src/native-files.ts) | 原生音视频文件投递：按扩展名判定媒体类型、单文件与单次请求上限、按路由的投影；适配器和其他包从 `@deepseek-ai/dsh-llm/native-files` 导入 |
 | [`src/adapter-failure.ts`](src/adapter-failure.ts) | 把失败归一化为终止 finish 分片 |
 
 ### 主流程

@@ -85,6 +85,10 @@ function shellDialog() {
   return { ask, answer, asked, isOpen: () => open !== undefined }
 }
 const sleep = (ms: number) => new Promise((resolve) => { setTimeout(resolve, ms) })
+/** A request as Electron reports it to the request filter: a GET with the fields a test names. */
+const requestDetails = (fields: Pick<Electron.OnBeforeRequestListenerDetails, 'url' | 'resourceType'>
+  & Partial<Pick<Electron.OnBeforeRequestListenerDetails, 'frame' | 'webContents'>>): Electron.OnBeforeRequestListenerDetails =>
+  ({ id: 1, method: 'GET', referrer: '', timestamp: 0, uploadData: [], ...fields })
 
 function fixture(options: FixtureOptions = {}) {
   const partition = {
@@ -206,7 +210,7 @@ describe('requests', () => {
     const f = fixture()
     // A worker's requests reach the request filter without a frame; they get no exemption for it.
     const worker = (url: string) => new Promise<Electron.CallbackResponse>((resolve) => {
-      f.beforeRequest({ url, resourceType: 'other', frame: null } as unknown as Electron.OnBeforeRequestListenerDetails, resolve)
+      f.beforeRequest(requestDetails({ url, resourceType: 'other', frame: null }), resolve)
     })
     for (const url of ['vibedev-embed://blocked/1', 'file:///C:/Windows/win.ini', 'blob:https://evil.example/5d0c3b9e-1f9a-4e9b-8a7c-0e6f1b2c3d4e',
       'https://matrix.example.org/livekit/jwt/sfu/get', 'wss://matrix.example.org/livekit/sfu/rtc/v1', 'http://127.0.0.1:3080/api/session']) {
@@ -663,7 +667,7 @@ describe('Element Call', () => {
     expect(asked).toEqual([])
     // The chat page reloads while the question waits for the other dialog: the guest's call approvals are dropped.
     await new Promise((resolve) => {
-      f.beforeRequest({ url: `${CHAT}/#/home`, resourceType: 'mainFrame', webContents: guest } as unknown as Electron.OnBeforeRequestListenerDetails, resolve)
+      f.beforeRequest(requestDetails({ url: `${CHAT}/#/home`, resourceType: 'mainFrame', webContents: guest }), resolve)
     })
     open = false
     // The old call page's request ends without a question; the new call page asks for itself.
@@ -718,7 +722,7 @@ describe('Element Call', () => {
     expect(f.host.ask).toHaveBeenCalledTimes(2)
     // The same frame loading the call page again asks for the camera again.
     await new Promise<Electron.CallbackResponse>((resolve) => {
-      f.beforeRequest({ url: CALL, resourceType: 'subFrame', frame: call } as unknown as Electron.OnBeforeRequestListenerDetails, resolve)
+      f.beforeRequest(requestDetails({ url: CALL, resourceType: 'subFrame', frame: call }), resolve)
     })
     await expect(f.permission(guest, 'media', media(['video']))).resolves.toBe(true)
     expect(f.host.ask).toHaveBeenCalledTimes(3)

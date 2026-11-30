@@ -1,8 +1,8 @@
 /** VibeDev: DevTools of the page in front, toggled from the menu item, F12 and Ctrl+Shift+I. */
 import { EventEmitter } from 'node:events'
-import type { Input, WebContents } from 'electron'
+import type { Input } from 'electron'
 import { describe, expect, it, vi } from 'vitest'
-import { attachDevToolsShortcut, DevToolsTarget, isDevToolsShortcut, toggleDevTools } from '../src/devtools-shortcut.ts'
+import { attachDevToolsShortcut, DevToolsTarget, isDevToolsShortcut, toggleDevTools, type DevToolsPage } from '../src/devtools-shortcut.ts'
 
 function page(opened = false) {
   const state = { opened, destroyed: false }
@@ -13,13 +13,13 @@ function page(opened = false) {
     closeDevTools: vi.fn(() => { state.opened = false }),
   })
   const off = vi.spyOn(fake, 'off')
-  return { fake: fake as unknown as WebContents, state, spies: Object.assign(fake, { off }) }
+  return { fake, state, spies: Object.assign(fake, { off }) }
 }
 
 const input = (overrides: Partial<Input>): Input => ({ type: 'keyDown', key: '', code: '', control: false, shift: false,
   alt: false, meta: false, isAutoRepeat: false, ...overrides }) as Input
 
-function press(contents: WebContents, overrides: Partial<Input>, defaultPrevented = false) {
+function press(contents: EventEmitter, overrides: Partial<Input>, defaultPrevented = false) {
   const event = { defaultPrevented, preventDefault: vi.fn(() => { event.defaultPrevented = true }) }
   contents.emit('before-input-event', event, input(overrides))
   return event.preventDefault
@@ -54,7 +54,7 @@ describe('DevToolsTarget', () => {
   it('toggles the page its resolver names now, not the one it named at construction', () => {
     const product = page()
     const remote = page()
-    let front: WebContents = product.fake
+    let front: DevToolsPage = product.fake
     const target = new DevToolsTarget(() => front)
     target.toggle()
     expect(product.spies.openDevTools).toHaveBeenCalledOnce()

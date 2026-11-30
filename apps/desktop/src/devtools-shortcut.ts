@@ -7,6 +7,15 @@
  */
 import type { Input, WebContents } from 'electron'
 
+/** The part of a page whose DevTools these functions open and close; Electron's WebContents is one. */
+export type DevToolsPage = Pick<WebContents, 'isDestroyed' | 'isDevToolsOpened' | 'openDevTools' | 'closeDevTools'>
+
+/** A page whose keys the DevTools shortcut reads; Electron's WebContents is one. */
+export interface DevToolsKeyPage extends DevToolsPage {
+  on(event: 'before-input-event', listener: (event: Electron.Event, input: Input) => void): unknown
+  off(event: 'before-input-event', listener: (event: Electron.Event, input: Input) => void): unknown
+}
+
 /**
  * Whether one key event is a DevTools shortcut: F12 alone, or Ctrl+Shift+I.
  * @param input - Electron input event of a product page.
@@ -22,7 +31,7 @@ export function isDevToolsShortcut(input: Pick<Input, 'type' | 'key' | 'code' | 
  * Open detached DevTools for one page, or close them when they are open.
  * @param contents - Product page to inspect.
  */
-export function toggleDevTools(contents: WebContents): void {
+export function toggleDevTools(contents: DevToolsPage): void {
   if (contents.isDestroyed()) return
   if (contents.isDevToolsOpened()) contents.closeDevTools()
   else contents.openDevTools({ mode: 'detach' })
@@ -37,12 +46,12 @@ export function toggleDevTools(contents: WebContents): void {
  * at whichever page is in front.
  */
 export class DevToolsTarget {
-  #resolve: () => WebContents | undefined
+  #resolve: () => DevToolsPage | undefined
 
   /**
    * @param resolve - Page in front now, or none while there is no page.
    */
-  constructor(resolve: () => WebContents | undefined) {
+  constructor(resolve: () => DevToolsPage | undefined) {
     this.#resolve = resolve
   }
 
@@ -50,7 +59,7 @@ export class DevToolsTarget {
    * Replace the resolver, for example when a remote page comes in front of the product page.
    * @param resolve - Page in front now, or none while there is no page.
    */
-  set(resolve: () => WebContents | undefined): void {
+  set(resolve: () => DevToolsPage | undefined): void {
     this.#resolve = resolve
   }
 
@@ -68,7 +77,7 @@ export class DevToolsTarget {
  * @param toggle - What a press does; defaults to toggling DevTools of `contents` itself.
  * @returns Listener disposer.
  */
-export function attachDevToolsShortcut(contents: WebContents, toggle: () => void = () => { toggleDevTools(contents) }): () => void {
+export function attachDevToolsShortcut(contents: DevToolsKeyPage, toggle: () => void = () => { toggleDevTools(contents) }): () => void {
   const listener = (event: Electron.Event, input: Input): void => {
     if (event.defaultPrevented || !isDevToolsShortcut(input)) return
     // The page and the menu accelerator never see the key, so one press toggles once.

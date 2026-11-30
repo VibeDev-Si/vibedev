@@ -10,8 +10,6 @@ import {
   createToolResultMessage,
   createUserMessage,
   fileHandleText,
-  fileMediaKind,
-  projectFilesForRoute,
   projectFilesToText,
   offloadedImageText,
   projectImagesForTextModel,
@@ -22,9 +20,10 @@ import {
   requestImageHandleText,
 } from '../src/index.ts'
 import type {
-  ContentBlock, FileHandleNote, FileRouteProjectionPolicy, MessageId, ModelModality, RequestMessage, RequestUserInput,
-  ToolHistory, ToolSchema,
+  ContentBlock, FileHandleNote, MessageId, ModelModality, RequestMessage, RequestUserInput, ToolHistory, ToolSchema,
 } from '../src/index.ts'
+import { fileMediaKind, projectFilesForRoute } from '../src/native-files.ts'
+import type { FileRouteProjectionPolicy } from '../src/native-files.ts'
 
 const source = { kind: 'test' as const }
 

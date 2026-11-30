@@ -30,6 +30,10 @@
       "types": "./lib/types/assistant-stream.d.ts",
       "default": "./lib/types/assistant-stream.js"
     },
+    "./native-files": {
+      "types": "./lib/types/native-files.d.ts",
+      "default": "./lib/types/native-files.js"
+    },
     "./typert": {
       "types": "./lib/typert.host.d.ts",
       "default": "./lib/typert.host.js"

@@ -1496,7 +1496,8 @@ describe('desktop main startup', () => {
     listener(event, 'zh-CN', 'rgb(249, 250, 251)', '#0f1115')
     expect(window.setTitleBarOverlay).toHaveBeenCalledWith({ color: 'rgb(249, 250, 251)', symbolColor: '#0f1115' })
     window.webContents.emit('context-menu', {}, { isEditable: false, selectionText: 'text', editFlags: { canCopy: true } })
-    const copyItem = (label: string): unknown[] => [{ label, enabled: true, accelerator: '', click: expect.any(Function) as unknown }]
+    const click: unknown = expect.any(Function)
+    const copyItem = (label: string): unknown[] => [{ label, enabled: true, accelerator: '', click }]
     expect(harness.menu.buildFromTemplate).toHaveBeenLastCalledWith(copyItem('复制'))
     harness.ipcOn.mock.calls.find(([channel]) => channel === DESKTOP_IPC.localeChanged)![1](event, 'en')
     listener(event, 'en', '#1b1b1c', '#f9fafb')
