@@ -1,11 +1,15 @@
+import { createHash } from 'node:crypto'
 import { describe, expect, it } from 'vitest'
 import { load } from 'js-yaml'
-import { feedAssetFor, planReleasePublish, publishReleasePlan, releaseVersionFromTag } from '../scripts/publish-release.ts'
+import {
+  describeReleasePlan, feedAssetFor, feedAssetsFor, planReleasePublish, publishReleasePlan, readReleaseFeed, releaseVersionFromTag,
+} from '../scripts/publish-release.ts'
 import type { GitHubAsset, ServerRemote } from '../scripts/upload-server.ts'
 
 const PRODUCT = '0.2.1-alpha.2'
 const VERSION = '0.2.1-alpha.2.20261013.4'
 const TAG = `desktop-v${VERSION}`
+const ROOT = '/data/vibedev-download/public'
 /** electron-builder writes the payload digest as base64; the server's sha512sum answers hexadecimal. */
 const PAYLOAD_HEX = 'a1'.repeat(64)
 const PAYLOAD_BASE64 = Buffer.from(PAYLOAD_HEX, 'hex').toString('base64')
@@ -25,6 +29,10 @@ function feed(version: string, payload: string, path = true): string {
     'releaseDate: \'2026-10-13T09:00:00.000Z\'',
     '',
   ].join('\n')
+}
+
+function sha512(text: string): string {
+  return createHash('sha512').update(text).digest('hex')
 }
 
 const WINDOWS_ASSETS = [
@@ -51,7 +59,7 @@ describe('releaseVersionFromTag', () => {
 })
 
 describe('planReleasePublish', () => {
-  it('publishes the Windows installer, its blockmap and the rewritten feed, feed last', () => {
+  it('publishes the Windows installer, its blockmap, then the rewritten feed as the nightly and the stable feed', () => {
     const plan = planReleasePublish({
       assets: WINDOWS_ASSETS, tag: TAG, productVersion: PRODUCT, target: 'win-x64',
       environment: 'production', latest: false, feedText: feed(VERSION, `vibedev-${VERSION}-win-x64.exe`),
@@ -60,20 +68,25 @@ describe('planReleasePublish', () => {
       `dsh-desk/bin/win-x64/vibedev-${VERSION}-win-x64.exe`,
       `dsh-desk/bin/win-x64/vibedev-${VERSION}-win-x64.exe.blockmap`,
       'dsh-desk/feeds/win-x64/nightly.yml',
+      'dsh-desk/feeds/win-x64/stable.yml',
     ])
-    expect(plan.steps.map(step => step.kind)).toEqual(['binary', 'binary', 'feed'])
+    expect(plan.steps.map(step => step.kind)).toEqual(['binary', 'binary', 'feed', 'feed'])
+    expect(plan.steps.map(step => step.channel)).toEqual([undefined, undefined, 'nightly', 'stable'])
     // electron-builder writes a relative payload name; below the feed directory it would 404.
     const rewritten = load(plan.steps[2]?.contents as string) as { files: { url: string; sha512: string }[]; path?: string }
     const payload = `https://download.vibedev.studio/dsh-desk/bin/win-x64/vibedev-${VERSION}-win-x64.exe`
+    expect(plan.payloadUrl).toBe(payload)
     expect(rewritten.files[0]?.url).toBe(payload)
     expect(rewritten.path).toBe(payload)
     expect(rewritten.files[0]?.sha512).toBe(PAYLOAD_BASE64)
+    // Clients up to 0.2.3-alpha.2 read nightly, alpha.3 clients read stable: both get the same bytes.
+    expect(plan.steps[3]?.contents).toBe(plan.steps[2]?.contents)
     // The feed's digest is the strongest check the server can make on the payload.
     expect(plan.steps[0]?.sha512).toBe(PAYLOAD_HEX)
     expect(plan.steps[0]?.sha256).toBe('b'.repeat(64))
   })
 
-  it('publishes the DMG, the update ZIP, its blockmap and the mac feed', () => {
+  it('publishes the DMG, the update ZIP, its blockmap, then the mac feed as the nightly and the stable feed', () => {
     const plan = planReleasePublish({
       assets: MAC_ASSETS, tag: TAG, productVersion: PRODUCT, target: 'mac-arm64',
       environment: 'production', latest: false, feedText: feed(VERSION, `vibedev-${VERSION}-mac-arm64.zip`),
@@ -83,10 +96,37 @@ describe('planReleasePublish', () => {
       `dsh-desk/bin/mac-arm64/vibedev-${VERSION}-mac-arm64.zip`,
       `dsh-desk/bin/mac-arm64/vibedev-${VERSION}-mac-arm64.zip.blockmap`,
       'dsh-desk/feeds/mac-arm64/nightly-mac.yml',
+      'dsh-desk/feeds/mac-arm64/stable-mac.yml',
     ])
+    expect(plan.steps[4]?.contents).toBe(plan.steps[3]?.contents)
     // macOS updates run through the ZIP, so that is the file the feed names.
     expect(plan.steps[1]?.sha512).toBe(PAYLOAD_HEX)
     expect(plan.steps[0]?.sha512).toBeUndefined()
+    const rewritten = load(plan.steps[4]?.contents as string) as { files: { url: string }[] }
+    expect(rewritten.files[0]?.url).toBe(`https://download.vibedev.studio/dsh-desk/bin/mac-arm64/vibedev-${VERSION}-mac-arm64.zip`)
+  })
+
+  it('keeps the binaries of both channels in bin/<target>/, not in upstream\'s separate stable directory', () => {
+    for (const target of ['win-x64', 'mac-arm64', 'mac-x64'] as const) {
+      const windows = target === 'win-x64'
+      const base = `vibedev-${VERSION}-${target}`
+      const plan = planReleasePublish({
+        assets: windows
+          ? [asset(`${base}.exe`), asset(`${base}.exe.blockmap`)]
+          : [asset(`${base}.dmg`), asset(`${base}.zip`), asset(`${base}.zip.blockmap`)],
+        tag: TAG, productVersion: PRODUCT, target, environment: 'production', latest: true,
+        feedText: feed(VERSION, `${base}.${windows ? 'exe' : 'zip'}`),
+      })
+      const binaries = plan.steps.filter(step => step.kind === 'binary').map(step => step.key)
+      expect(binaries.every(key => key.startsWith(`dsh-desk/bin/${target}/vibedev-`)), binaries.join()).toBe(true)
+      expect(plan.payloadUrl).toBe(`https://download.vibedev.studio/dsh-desk/bin/${target}/${base}.${windows ? 'exe' : 'zip'}`)
+      expect(plan.latest?.source).toBe(`dsh-desk/bin/${target}/${base}.${windows ? 'exe' : 'dmg'}`)
+      const feeds = plan.steps.filter(step => step.kind === 'feed')
+      expect(feeds.map(step => step.key)).toEqual(windows
+        ? [`dsh-desk/feeds/${target}/nightly.yml`, `dsh-desk/feeds/${target}/stable.yml`]
+        : [`dsh-desk/feeds/${target}/nightly-mac.yml`, `dsh-desk/feeds/${target}/stable-mac.yml`])
+      expect(new Set(feeds.map(step => step.contents)).size).toBe(1)
+    }
   })
 
   it('names the fixed download after the platform when asked for it', () => {
@@ -108,13 +148,17 @@ describe('planReleasePublish', () => {
     })
   })
 
-  it('also writes the stable feed name for a release that is not a prerelease', () => {
+  it('also writes electron-updater\'s default feed name for a release that is not a prerelease', () => {
     const plan = planReleasePublish({
       assets: [asset('vibedev-0.3.0-win-x64.exe'), asset('vibedev-0.3.0-win-x64.exe.blockmap'), asset('nightly.yml')],
       tag: 'desktop-v0.3.0', productVersion: '0.3.0', target: 'win-x64',
       environment: 'production', latest: false, feedText: feed('0.3.0', 'vibedev-0.3.0-win-x64.exe'),
     })
-    expect(plan.steps.map(step => step.key)).toContain('dsh-desk/feeds/win-x64/latest.yml')
+    expect(plan.steps.filter(step => step.kind === 'feed').map(step => [step.key, step.channel])).toEqual([
+      ['dsh-desk/feeds/win-x64/nightly.yml', 'nightly'],
+      ['dsh-desk/feeds/win-x64/stable.yml', 'stable'],
+      ['dsh-desk/feeds/win-x64/latest.yml', 'latest'],
+    ])
   })
 
   it('refuses a release that is missing a file the target needs', () => {
@@ -131,33 +175,13 @@ describe('planReleasePublish', () => {
     })).toThrow(/must reference vibedev-.*win-x64\.exe/)
   })
 
-  it('refuses a feed whose version is not the release version', () => {
+  it('refuses a feed whose version is not the release version, naming the asset it came from', () => {
     expect(() => planReleasePublish({
-      assets: WINDOWS_ASSETS, tag: TAG, productVersion: PRODUCT, target: 'win-x64',
-      environment: 'production', latest: false, feedText: feed('0.2.1-alpha.2.20260101.1', `vibedev-${VERSION}-win-x64.exe`),
-    })).toThrow(/holds version/)
+      assets: WINDOWS_ASSETS, tag: TAG, productVersion: PRODUCT, target: 'win-x64', environment: 'production', latest: false,
+      feedText: feed('0.2.1-alpha.2.20260101.1', `vibedev-${VERSION}-win-x64.exe`), feedName: 'win-x64-stable.yml',
+    })).toThrow(/win-x64-stable\.yml holds version/)
   })
 })
-
-/** A server that records what was asked of it and answers the hash queries the publish makes. */
-function fakeServer() {
-  const hashes = new Map<string, string>()
-  const fetched: string[] = []
-  const copied: string[] = []
-  const renamed: string[] = []
-  const remote: ServerRemote = {
-    ssh: async (command) => {
-      const listed = /^(sha256|sha512)sum -- '(.+)'/.exec(command)
-      if (listed !== null) return `${hashes.get(`${listed[1]}:${listed[2]}`) ?? ''}\n`
-      const target = /mv -f -- '[^']+' '(.+)'/.exec(command)
-      if (target !== null) { renamed.push(target[1] as string); return '' }
-      return ''
-    },
-    copy: async (_local, _remotePath) => { copied.push(_remotePath) },
-    fetch: async (url, remotePath) => { fetched.push(`${url} -> ${remotePath}`) },
-  }
-  return { remote, hashes, fetched, copied, renamed }
-}
 
 describe('feedAssetFor', () => {
   const macFeed = asset('mac-x64-nightly-mac.yml')
@@ -178,17 +202,137 @@ describe('feedAssetFor', () => {
   })
 })
 
-describe('publishReleasePlan', () => {
-  const plan = () => planReleasePublish({
-    assets: WINDOWS_ASSETS, tag: TAG, productVersion: PRODUCT, target: 'win-x64',
-    environment: 'production', latest: true, feedText: feed(VERSION, `vibedev-${VERSION}-win-x64.exe`),
+describe('feedAssetsFor', () => {
+  it('finds the nightly feed every release so far holds, for each target', () => {
+    // The assets of desktop-v0.2.3-alpha.2.20261127.1.
+    const assets = ['mac-arm64-nightly-mac.yml', 'mac-x64-nightly-mac.yml', 'win-x64-nightly.yml'].map(name => asset(name))
+    expect(feedAssetsFor(assets, 'win-x64', VERSION).map(found => [found.channel, found.asset.name])).toEqual([['nightly', 'win-x64-nightly.yml']])
+    expect(feedAssetsFor(assets, 'mac-arm64', VERSION).map(found => [found.channel, found.asset.name])).toEqual([['nightly', 'mac-arm64-nightly-mac.yml']])
+    expect(feedAssetsFor(assets, 'mac-x64', VERSION).map(found => [found.channel, found.asset.name])).toEqual([['nightly', 'mac-x64-nightly-mac.yml']])
   })
 
-  it('fetches every binary through GitHub and sends the feed last', async () => {
+  it('finds the stable feed a build from dsh 0.2.3-alpha.3 on attaches, each architecture its own', () => {
+    const assets = ['mac-arm64-stable-mac.yml', 'mac-x64-stable-mac.yml', 'win-x64-stable.yml'].map(name => asset(name))
+    expect(feedAssetsFor(assets, 'win-x64', VERSION).map(found => [found.channel, found.asset.name])).toEqual([['stable', 'win-x64-stable.yml']])
+    expect(feedAssetsFor(assets, 'mac-x64', VERSION).map(found => [found.channel, found.asset.name])).toEqual([['stable', 'mac-x64-stable-mac.yml']])
+  })
+
+  it('lists both channels, nightly first, when the release holds both', () => {
+    const assets = [asset('win-x64-stable.yml'), asset('win-x64-nightly.yml')]
+    expect(feedAssetsFor(assets, 'win-x64', VERSION).map(found => found.channel)).toEqual(['nightly', 'stable'])
+  })
+})
+
+describe('readReleaseFeed', () => {
+  const text = feed(VERSION, `vibedev-${VERSION}-win-x64.exe`)
+  const reader = (contents: Readonly<Record<string, string>>) => async (entry: GitHubAsset): Promise<string> => {
+    const found = contents[entry.name]
+    if (found === undefined) throw new Error(`unexpected read of ${entry.name}`)
+    return found
+  }
+
+  it.each(['win-x64-nightly.yml', 'win-x64-stable.yml', 'nightly.yml'])('publishes both channels from a release that holds only %s', async (name) => {
+    const result = await readReleaseFeed({
+      assets: [...WINDOWS_ASSETS.filter(entry => !entry.name.endsWith('.yml')), asset(name)], tag: TAG, target: 'win-x64', version: VERSION,
+      read: reader({ [name]: text }),
+    })
+    expect(result).toEqual({ text, sources: [name] })
+  })
+
+  it('accepts a nightly and a stable feed that hold the same bytes', async () => {
+    const result = await readReleaseFeed({
+      assets: [asset('win-x64-nightly.yml'), asset('win-x64-stable.yml')], tag: TAG, target: 'win-x64', version: VERSION,
+      read: reader({ 'win-x64-nightly.yml': text, 'win-x64-stable.yml': text }),
+    })
+    expect(result).toEqual({ text, sources: ['win-x64-nightly.yml', 'win-x64-stable.yml'] })
+  })
+
+  it('refuses a nightly and a stable feed that differ: both channels must offer one build', async () => {
+    await expect(readReleaseFeed({
+      assets: [asset('mac-x64-nightly-mac.yml'), asset('mac-x64-stable-mac.yml')], tag: TAG, target: 'mac-x64', version: VERSION,
+      read: reader({ 'mac-x64-nightly-mac.yml': text, 'mac-x64-stable-mac.yml': text.replace('1024', '2048') }),
+    })).rejects.toThrow(/holds mac-x64-nightly-mac\.yml and mac-x64-stable-mac\.yml with different contents/)
+  })
+
+  it('names both channels when the release holds no feed for the target', async () => {
+    await expect(readReleaseFeed({
+      assets: [asset('mac-arm64-nightly-mac.yml')], tag: TAG, target: 'mac-x64', version: VERSION, read: reader({}),
+    })).rejects.toThrow('has no mac-x64-nightly-mac.yml or mac-x64-stable-mac.yml (nor nightly-mac.yml or stable-mac.yml) to rewrite; it holds mac-arm64-nightly-mac.yml')
+  })
+})
+
+describe('describeReleasePlan', () => {
+  it('lists both feeds, their channels and the one payload they name, which a dry run prints', () => {
+    const plan = planReleasePublish({
+      assets: WINDOWS_ASSETS, tag: TAG, productVersion: PRODUCT, target: 'win-x64',
+      environment: 'production', latest: true, feedText: feed(VERSION, `vibedev-${VERSION}-win-x64.exe`),
+    })
+    const payload = `https://download.vibedev.studio/dsh-desk/bin/win-x64/vibedev-${VERSION}-win-x64.exe`
+    expect(describeReleasePlan(plan, ['win-x64-nightly.yml'])).toEqual([
+      `desktop release publish: win-x64 ${VERSION} -> https://download.vibedev.studio (feed from release asset win-x64-nightly.yml)`,
+      `  binary dsh-desk/bin/win-x64/vibedev-${VERSION}-win-x64.exe`,
+      `  binary dsh-desk/bin/win-x64/vibedev-${VERSION}-win-x64.exe.blockmap`,
+      '  feed   dsh-desk/feeds/win-x64/nightly.yml (nightly channel)',
+      '  feed   dsh-desk/feeds/win-x64/stable.yml (stable channel)',
+      `  feeds  2 files with the same bytes: sha512 ${sha512(plan.steps[2]?.contents as string)}, payload ${payload}`,
+      `  latest desktop/vibedev-latest-windows-x64.exe (copy of dsh-desk/bin/win-x64/vibedev-${VERSION}-win-x64.exe)`,
+    ])
+  })
+})
+
+/** The query for a file's hash, and the version query a feed adds to it, exactly as the publish sends them. */
+const HASH_QUERY = String.raw`^(sha256|sha512)sum -- '([^']+)' 2>/dev/null \|\| true`
+const VERSION_QUERY = String.raw`; grep -m 1 '\^version:' -- '([^']+)' 2>/dev/null \|\| true`
+const QUERY = new RegExp(`${HASH_QUERY}(${VERSION_QUERY})?$`, 'u')
+
+/**
+ * A server that records what was asked of it and answers the queries the publish makes: the hash of a file and,
+ * for a feed, its top-level `version:` line.
+ */
+function fakeServer() {
+  const hashes = new Map<string, string>()
+  const versions = new Map<string, string>()
+  const commands: string[] = []
+  const queries: string[] = []
+  const fetched: string[] = []
+  const copied: string[] = []
+  const renamed: string[] = []
+  const remote: ServerRemote = {
+    ssh: async (command) => {
+      commands.push(command)
+      const query = QUERY.exec(command)
+      if (query !== null) {
+        const [, algorithm, path = '', versionQuery, versionPath] = query
+        queries.push(command)
+        if (versionQuery !== undefined) expect(versionPath).toBe(path)
+        const hash = hashes.get(`${algorithm}:${path}`)
+        const version = versionQuery === undefined ? undefined : versions.get(path)
+        return `${hash === undefined ? '' : `${hash}  ${path}\n`}${version === undefined ? '' : `version: ${version}\n`}`
+      }
+      const target = /mv -f -- '[^']+' '([^']+)'/.exec(command)
+      if (target !== null) { renamed.push(target[1] as string); return '' }
+      return ''
+    },
+    copy: async (_local, _remotePath) => { copied.push(_remotePath) },
+    fetch: async (url, remotePath) => { fetched.push(`${url} -> ${remotePath}`) },
+  }
+  return { remote, hashes, versions, commands, queries, fetched, copied, renamed }
+}
+
+describe('publishReleasePlan', () => {
+  const plan = (latest = true) => planReleasePublish({
+    assets: WINDOWS_ASSETS, tag: TAG, productVersion: PRODUCT, target: 'win-x64',
+    environment: 'production', latest, feedText: feed(VERSION, `vibedev-${VERSION}-win-x64.exe`),
+  })
+  const publish = (planValue: ReturnType<typeof plan>, remote: ServerRemote) => publishReleasePlan(planValue, {
+    assets: WINDOWS_ASSETS, remote, root: ROOT, downloadUrl: async () => 'https://github.test/x', say: () => {},
+  })
+
+  it('fetches every binary through GitHub and sends the feeds last, nightly before stable', async () => {
     const server = fakeServer()
     const order: string[] = []
     const result = await publishReleasePlan(plan(), {
-      assets: WINDOWS_ASSETS, remote: server.remote, root: '/data/vibedev-download/public',
+      assets: WINDOWS_ASSETS, remote: server.remote, root: ROOT,
       downloadUrl: async (assetId) => { order.push(`url:${assetId}`); return `https://github.test/${assetId}` },
       say: () => {},
     })
@@ -197,33 +341,77 @@ describe('publishReleasePlan', () => {
       `dsh-desk/bin/win-x64/vibedev-${VERSION}-win-x64.exe`,
       `dsh-desk/bin/win-x64/vibedev-${VERSION}-win-x64.exe.blockmap`,
       'dsh-desk/feeds/win-x64/nightly.yml',
+      'dsh-desk/feeds/win-x64/stable.yml',
       'desktop/vibedev-latest-windows-x64.exe',
     ])
     expect(server.fetched).toHaveLength(2)
-    expect(server.copied).toHaveLength(1)
-    expect(server.copied[0]).toMatch(/nightly\.yml\.uploading-/)
+    expect(server.copied).toHaveLength(2)
+    expect(server.copied[0]).toMatch(/\/feeds\/win-x64\/nightly\.yml\.uploading-/)
+    expect(server.copied[1]).toMatch(/\/feeds\/win-x64\/stable\.yml\.uploading-/)
+    expect(server.renamed).toEqual(result.uploaded.slice(0, 4).map(key => `${ROOT}/${key}`))
+    // Only a feed query reads the version the file offers.
+    expect(server.queries.map(query => query.includes('grep'))).toEqual([false, false, true, true])
   })
 
   it('leaves a file alone when the server already holds exactly those bytes', async () => {
     const server = fakeServer()
     const planValue = plan()
-    server.hashes.set(`sha512:/data/vibedev-download/public/${planValue.steps[0]?.key}`, planValue.steps[0]?.sha512 as string)
-    const result = await publishReleasePlan(planValue, {
-      assets: WINDOWS_ASSETS, remote: server.remote, root: '/data/vibedev-download/public',
-      downloadUrl: async () => 'https://github.test/x', say: () => {},
-    })
+    server.hashes.set(`sha512:${ROOT}/${planValue.steps[0]?.key}`, planValue.steps[0]?.sha512 as string)
+    const result = await publish(planValue, server.remote)
     expect(result.unchanged).toEqual([planValue.steps[0]?.key])
     expect(result.uploaded).not.toContain(planValue.steps[0]?.key)
+  })
+
+  it('fills in the stable feed of a release whose binaries and nightly feed are already public', async () => {
+    const server = fakeServer()
+    const planValue = plan(false)
+    const [installer, blockmap, nightly, stable] = planValue.steps
+    server.hashes.set(`sha512:${ROOT}/${installer?.key}`, installer?.sha512 as string)
+    server.hashes.set(`sha256:${ROOT}/${blockmap?.key}`, blockmap?.sha256 as string)
+    server.hashes.set(`sha512:${ROOT}/${nightly?.key}`, sha512(nightly?.contents as string))
+    server.versions.set(`${ROOT}/${nightly?.key}`, VERSION)
+    const result = await publish(planValue, server.remote)
+    expect(result.unchanged).toEqual([installer?.key, blockmap?.key, nightly?.key])
+    expect(result.uploaded).toEqual([stable?.key])
+    expect(server.fetched).toEqual([])
+    expect(server.copied).toHaveLength(1)
+    expect(server.copied[0]).toMatch(/\/feeds\/win-x64\/stable\.yml\.uploading-/)
+  })
+
+  it('replaces a feed that offers an older release, or the same release with other bytes', async () => {
+    const server = fakeServer()
+    const planValue = plan(false)
+    const [, , nightly, stable] = planValue.steps
+    server.hashes.set(`sha512:${ROOT}/${nightly?.key}`, '1'.repeat(128))
+    server.versions.set(`${ROOT}/${nightly?.key}`, '0.2.1-alpha.2.20261012.9')
+    server.hashes.set(`sha512:${ROOT}/${stable?.key}`, '2'.repeat(128))
+    server.versions.set(`${ROOT}/${stable?.key}`, VERSION)
+    const result = await publish(planValue, server.remote)
+    expect(result.uploaded).toContain(nightly?.key)
+    expect(result.uploaded).toContain(stable?.key)
+  })
+
+  it.each([0, 1])('never takes a channel back: a feed offering a newer release stops the publish before it is replaced (feed %i)', async (newer) => {
+    const server = fakeServer()
+    const planValue = plan()
+    const feeds = planValue.steps.filter(step => step.kind === 'feed')
+    const offered = feeds[newer]?.key as string
+    server.hashes.set(`sha512:${ROOT}/${offered}`, '3'.repeat(128))
+    server.versions.set(`${ROOT}/${offered}`, '0.2.1-alpha.2.20261014.1')
+    await expect(publish(planValue, server.remote))
+      .rejects.toThrow(`${offered} already offers 0.2.1-alpha.2.20261014.1, newer than ${VERSION}; a feed never moves back to an older release`)
+    expect(server.renamed).not.toContain(`${ROOT}/${offered}`)
+    expect(server.copied.some(path => path.startsWith(`${ROOT}/${offered}.uploading-`))).toBe(false)
+    // Nothing after it happens either: no later feed, no fixed download.
+    expect(server.copied).toHaveLength(newer)
+    expect(server.commands.some(command => command.includes('cp -f'))).toBe(false)
   })
 
   it('refuses to replace a versioned file that is already public with other bytes', async () => {
     const server = fakeServer()
     const planValue = plan()
-    server.hashes.set(`sha512:/data/vibedev-download/public/${planValue.steps[0]?.key}`, '0'.repeat(128))
-    await expect(publishReleasePlan(planValue, {
-      assets: WINDOWS_ASSETS, remote: server.remote, root: '/data/vibedev-download/public',
-      downloadUrl: async () => 'https://github.test/x', say: () => {},
-    })).rejects.toThrow(/already public with different bytes/)
+    server.hashes.set(`sha512:${ROOT}/${planValue.steps[0]?.key}`, '0'.repeat(128))
+    await expect(publish(planValue, server.remote)).rejects.toThrow(/already public with different bytes/)
   })
 
   it('requires an absolute server root', async () => {
