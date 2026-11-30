@@ -568,6 +568,10 @@ describe('#41 review: rtc validation', () => {
   })
 })
 
+/** A frame's navigation to `url`, as Electron reports it to the request filter. */
+const subFrameRequest = (url: string, frame: WebFrameMain): Electron.OnBeforeRequestListenerDetails =>
+  ({ id: 1, url, method: 'GET', resourceType: 'subFrame', frame, referrer: '', timestamp: 0, uploadData: [] })
+
 // Second review of #41: a camera question nobody answered counted as the person's refusal in that call page.
 describe('#41 review: unanswered device questions', () => {
   it('asks again for the camera after a question nobody answered (another shell dialog, a mandatory update)', async () => {
@@ -588,11 +592,12 @@ describe('#41 review: unanswered device questions', () => {
       cookies: { get: vi.fn(async () => []) },
     } satisfies MessagesPartitionSession
     const main = { detached: false, parent: null, url: 'https://chat.example.org/#/home', origin: 'https://chat.example.org',
-      frameTreeNodeId: 1, frames: [] as WebFrameMain[] }
-    const call = { detached: false, parent: main, url: CALL, origin: 'https://chat.example.org', frameTreeNodeId: 2, frames: [] as WebFrameMain[] }
+      frameTreeNodeId: 1, frames: [] as WebFrameMain[] } as Partial<WebFrameMain> as WebFrameMain
+    const call = { detached: false, parent: main, url: CALL, origin: 'https://chat.example.org', frameTreeNodeId: 2,
+      frames: [] as WebFrameMain[] } as Partial<WebFrameMain> as WebFrameMain
     Object.defineProperty(main, 'framesInSubtree', { get: () => [main, ...main.frames] })
     Object.defineProperty(call, 'framesInSubtree', { get: () => [call] })
-    const guest = { id: 7, isDestroyed: () => false, getURL: () => main.url, mainFrame: main } as unknown as WebContents
+    const guest = { id: 7, isDestroyed: () => false, getURL: () => main.url, mainFrame: main } as Partial<WebContents> as WebContents
     const queue: Array<number | undefined> = [undefined, 0]
     const ask = vi.fn(async () => queue.length > 0 ? queue.shift() : 1)
     configureMessagesSession(partition, '8451', { approved: () => true, mismatch: vi.fn(), download: () => false, downloadDismissed: vi.fn() }, {
@@ -600,8 +605,8 @@ describe('#41 review: unanswered device questions', () => {
       locale: () => resolveDesktopLocale('en'), sources: vi.fn(async () => []), pickShareSource: vi.fn(async () => undefined), systemAccess: vi.fn(async () => true),
       contentsOf: () => guest, contentsById: () => guest, embeds: () => new Set(), guestPreload: 'p.cjs',
     })
-    main.frames.push(call as unknown as WebFrameMain)
-    partition.webRequest.onBeforeRequest.mock.calls[0]![0]({ url: CALL, resourceType: 'subFrame', frame: call } as unknown as Electron.OnBeforeRequestListenerDetails, () => {})
+    main.frames.push(call)
+    partition.webRequest.onBeforeRequest.mock.calls[0]![0](subFrameRequest(CALL, call), () => {})
     const request = partition.setPermissionRequestHandler.mock.calls[0]![0]!
     const camera = () => new Promise<boolean>((resolve) => {
       request(guest, 'media', resolve, { isMainFrame: false, requestingUrl: CALL, securityOrigin: 'https://chat.example.org', mediaTypes: ['video'] } as never)
@@ -634,11 +639,12 @@ describe('#42 review: device questions of one guest', () => {
       cookies: { get: vi.fn(async () => []) },
     } satisfies MessagesPartitionSession
     const main = { detached: false, parent: null, url: 'https://chat.example.org/#/home', origin: 'https://chat.example.org',
-      frameTreeNodeId: 1, frames: [] as WebFrameMain[] }
-    const call = { detached: false, parent: main, url: CALL, origin: 'https://chat.example.org', frameTreeNodeId: 2, frames: [] as WebFrameMain[] }
+      frameTreeNodeId: 1, frames: [] as WebFrameMain[] } as Partial<WebFrameMain> as WebFrameMain
+    const call = { detached: false, parent: main, url: CALL, origin: 'https://chat.example.org', frameTreeNodeId: 2,
+      frames: [] as WebFrameMain[] } as Partial<WebFrameMain> as WebFrameMain
     Object.defineProperty(main, 'framesInSubtree', { get: () => [main, ...main.frames] })
     Object.defineProperty(call, 'framesInSubtree', { get: () => [call] })
-    const guest = { id: 7, isDestroyed: () => false, getURL: () => main.url, mainFrame: main } as unknown as WebContents
+    const guest = { id: 7, isDestroyed: () => false, getURL: () => main.url, mainFrame: main } as Partial<WebContents> as WebContents
     let open: { readonly resolve: (value: number | undefined) => void } | undefined
     const asked: string[] = []
     const ask = vi.fn(async (options: { readonly message: string }) => await new Promise<number | undefined>((resolve) => {
@@ -652,8 +658,8 @@ describe('#42 review: device questions of one guest', () => {
       locale: () => resolveDesktopLocale('en'), sources: vi.fn(async () => []), pickShareSource: vi.fn(async () => undefined), systemAccess: vi.fn(async () => true),
       contentsOf: () => guest, contentsById: () => guest, embeds: () => new Set(), guestPreload: 'p.cjs',
     })
-    main.frames.push(call as unknown as WebFrameMain)
-    partition.webRequest.onBeforeRequest.mock.calls[0]![0]({ url: CALL, resourceType: 'subFrame', frame: call } as unknown as Electron.OnBeforeRequestListenerDetails, () => {})
+    main.frames.push(call)
+    partition.webRequest.onBeforeRequest.mock.calls[0]![0](subFrameRequest(CALL, call), () => {})
     const request = partition.setPermissionRequestHandler.mock.calls[0]![0]!
     const media = (mediaTypes: Array<'audio' | 'video'>) => new Promise<boolean>((resolve) => {
       request(guest, 'media', resolve, { isMainFrame: false, requestingUrl: CALL, securityOrigin: 'https://chat.example.org', mediaTypes })

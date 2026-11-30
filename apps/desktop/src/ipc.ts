@@ -7,6 +7,7 @@ import type { DesktopKeyboardApi, DesktopShortcutsApi } from '@deepseek-ai/dsh-c
 import type { IpcMainInvokeEvent } from 'electron'
 import type { DesktopBrowserBridge, DesktopBrowserLeaseId } from '@deepseek-ai/dsh-client-ui-sidebar-browser/types'
 import type { DesktopFileDrag } from '@deepseek-ai/dsh-util-file-drag'
+import type { SharedTextureClientExport } from '@deepseek-ai/dsh-shared-texture/types'
 
 /** IPC channel names kept private to the desktop application bundle. */
 export const DESKTOP_IPC = {
@@ -62,6 +63,9 @@ export const DESKTOP_IPC = {
   windowFullscreen: 'dsh-desktop:window-fullscreen',
   windowsAppearance: 'dsh-desktop:windows-appearance',
   windowsMenu: 'dsh-desktop:windows-menu',
+  sharedTexture: 'dsh-desktop:shared-texture',
+  sharedTextureImported: 'dsh-desktop:shared-texture-imported',
+  sharedTextureReleased: 'dsh-desktop:shared-texture-released',
   // VibeDev: the owner's other machines in the Windows caption (machines.ts, preload-machines.ts).
   machinesState: 'dsh-desktop:machines-state',
   machinesChanged: 'dsh-desktop:machines-changed',
@@ -198,9 +202,13 @@ export interface DshDesktopProductApi {
    * @returns `name=value` fields separated by `; `, with no hostname, user name, or serial number.
    */
   deviceInfo(): Promise<string>
+  /**
+   * Textures the Desktop Host presents in this window; see {@link SharedTextureClientExport}. Desktop-internal: frame
+   * forwarding consumes it for the document's whole life, so plugins use frame forwarding instead.
+   */
+  readonly textures: SharedTextureClientExport
   readonly updates: {
-    /** VibeDev fork: optional, and the VibeDev preload offers none: one update feed is published. */
-    readonly channels?: DesktopChannelBridge
+    readonly channels: DesktopChannelBridge
     status(): Promise<DesktopUpdatePresentation>
     open(): Promise<void>
     subscribe(listener: (state: DesktopUpdatePresentation) => void): () => void

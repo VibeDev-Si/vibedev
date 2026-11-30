@@ -37,9 +37,9 @@ import { HarnessError } from './error.ts'
 import type { BuiltinLlmFailureCode } from './error.ts'
 import { normalizeLlmFailure } from './adapter-failure.ts'
 import {
-  contentHasFile, contentHasImage, fileHandleText, projectFilesForRoute, projectFilesToText, projectImagesForTextModel,
-  projectToolUpdates,
+  contentHasFile, contentHasImage, fileHandleText, projectFilesToText, projectImagesForTextModel, projectToolUpdates,
 } from './content.ts'
+import { projectFilesForRoute } from './native-files.ts'
 import type {
   FileAttachmentRef, FileRequestTarget, ImageAttachmentRef, ImageRequestTarget,
 } from '@deepseek-ai/dsh-attachment'
@@ -759,6 +759,19 @@ export class LlmRuntime extends TypertRemoteService {
         } },
       }
     })
+  }
+
+  /**
+   * Report whether a registered provider advertises a model in its current
+   * catalog. Catalog-driven entry points use it to accept only listed models.
+   * @param provider - provider route to inspect.
+   * @param model - provider-owned model id.
+   * @returns false when the provider is unregistered or its catalog omits the model.
+   * @throws the provider's catalog failure, unchanged.
+   */
+  async isModelInCatalog(provider: string, model: string): Promise<boolean> {
+    if (!this.adapters.has(provider)) return false
+    return (await this.listModels(provider)).some(entry => entry.id === model)
   }
 
   /**

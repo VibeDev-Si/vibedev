@@ -5,9 +5,10 @@
  * file extension is identified from its container signature. The mounted
  * `ctx.fs` backend owns path resolution and read access.
  *
- * The tool participates only in steps whose selected model declares audio or
- * video input (`when`), and execution re-checks the exact calling route the
- * way `read_image` does. Every refusal that needs no I/O runs first, an
+ * The tool is offered to an Agent only while the model route of its next step
+ * declares audio or video input (an `AgentToolRegistry` that `ctx.tools`
+ * includes), and execution re-checks the exact calling route the way
+ * `read_image` does. Every refusal that needs no I/O runs first, an
  * oversized file is refused from its `stat` size before any byte is read, and
  * the attachment write happens only after every check passed, so a refusal
  * never leaves a partial read or an orphaned attachment behind.
@@ -16,11 +17,13 @@
 
 import { basename, extname } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
+import type { Agent, ModelSelection } from '@deepseek-ai/dsh-agent'
 import { fileMediaTypeFromName, sniffFileMediaType } from '@deepseek-ai/dsh-attachment'
 import type { AttachmentId, FileAttachmentRef } from '@deepseek-ai/dsh-attachment'
 import type { ContentBlock, ModelModality } from '@deepseek-ai/dsh-llm'
 import { defineTool, ToolArgsError, ToolContextUnavailableError } from '@deepseek-ai/dsh-tools'
-import type { GenericCallView, ToolActivationContext, ToolExecution } from '@deepseek-ai/dsh-tools'
+import type { GenericCallView, ToolExecution } from '@deepseek-ai/dsh-tools'
+import { AgentToolRegistry } from '@deepseek-ai/dsh-tools/pipeline'
 import { FsError } from '@deepseek-ai/dsh-fs'
 import { brandString } from '@deepseek-ai/dsh-brand'
 import { MediaInputError } from './media-error.ts'
@@ -79,7 +82,11 @@ export function acceptsMedia(modalities: readonly ModelModality[] | undefined): 
   return modalities !== undefined && (modalities.includes('audio') || modalities.includes('video'))
 }
 
-/** Human-readable byte size for the model-facing summary. */
+/**
+ * Human-readable byte size for the model-facing summary.
+ * @param bytes - size in bytes.
+ * @returns the size in bytes, KiB, or MiB, with one decimal for the binary units.
+ */
 export function formatMediaBytes(bytes: number): string {
   if (bytes < 1024) return `${bytes} bytes`
   if (bytes < MIB) return `${(bytes / 1024).toFixed(1)} KiB`
@@ -203,39 +210,111 @@ export async function assertMediaCapableRoute(
   return { model, modalities }
 }
 
+/** Name of the tool this module registers. */
+const READ_MEDIA = 'read_media'
+
 /**
- * Step-time visibility: the tool is offered only when the step's selected
- * model declares audio or video input. A failed capability lookup hides the
- * tool for that step rather than failing step preparation, because the tool
- * is optional and execution re-checks the route; cancellation still rejects.
+ * Whether `read_media` may be offered on one model route: the route's model
+ * declares audio or video input. A failed capability lookup answers false
+ * rather than failing the caller, because the tool is optional and execution
+ * re-checks the route; cancellation still rejects.
  * @param ctx - the registration scope whose optional `llm` service answers.
- * @param context - the step's captured model selection and cancellation.
- * @returns whether `read_media` participates in the step.
+ * @param route - provider and model of an Agent's next step; undefined when the Agent has none.
+ * @param signal - cancellation of the caller, when it has one.
+ * @returns whether the route accepts audio or video input.
  */
-export async function readMediaAvailable(ctx: Context, context: ToolActivationContext): Promise<boolean> {
+export async function mediaRouteAvailable(
+  ctx: Context,
+  route: Readonly<ModelSelection> | undefined,
+  signal?: AbortSignal,
+): Promise<boolean> {
   const llm = ctx.get('llm')
-  if (llm === undefined) return false
-  const { provider, model } = context.modelSelection
+  if (route === undefined || llm === undefined) return false
   try {
-    return acceptsMedia((await llm.resolveModelInfo(provider, model, context.signal)).inputModalities)
+    return acceptsMedia((await llm.resolveModelInfo(route.provider, route.model, signal)).inputModalities)
   } catch {
-    context.signal.throwIfAborted()
+    signal?.throwIfAborted()
     return false
   }
+}
+
+/** Whether two routes name the same provider and model; reasoning effort does not change input modalities. */
+function sameRoute(left: Readonly<ModelSelection> | undefined, right: Readonly<ModelSelection> | undefined): boolean {
+  return left === right
+    || (left !== undefined && right !== undefined && left.provider === right.provider && left.model === right.model)
+}
+
+/**
+ * Keep `read_media` offered to each Agent while the model route of its next
+ * step, `agent.model.current()`, declares audio or video input. An Agent is
+ * checked when it is created, which awaits the check; when its Session records
+ * a model selection or a request on another route, or a preset change; for
+ * every live Agent when this context loads and when the provider topology
+ * changes; and for the Agents on a provider whose model catalog changes. A
+ * step that starts while a check runs uses the previous answer, and a newer
+ * check for the same Agent discards the answer of an older one that settles
+ * later.
+ * @param ctx - context owning the listeners and the `agents` service.
+ * @param registry - the registry holding `read_media`.
+ */
+function offerOnMediaRoutes(ctx: Context, registry: AgentToolRegistry): void {
+  let closed = false
+  ctx.effect(() => () => { closed = true }, 'tool-fs.read_media.checks')
+  // The route each Agent's latest check read, keyed by identity so a newer check supersedes it.
+  const checks = new WeakMap<Agent, { readonly route: Readonly<ModelSelection> | undefined }>()
+  const check = async (agent: Agent, signal?: AbortSignal): Promise<void> => {
+    const latest = { route: agent.model.current() }
+    checks.set(agent, latest)
+    const offered = await mediaRouteAvailable(ctx, latest.route, signal)
+    if (!closed && checks.get(agent) === latest) registry.set(agent, offered ? [READ_MEDIA] : [])
+  }
+  // Only a fault outside the capability lookup, which answers false itself, rejects a background check.
+  const checkInBackground = (agent: Agent): void => {
+    check(agent).catch((error: unknown) => {
+      ctx.logger.error(`tool-fs: cannot update read_media for Session ${agent.id}: %o`, error)
+    })
+  }
+  const checkAll = (): void => {
+    for (const agent of ctx.agents.list()) checkInBackground(agent)
+  }
+  ctx.on('agent/created', async ({ agent, signal }) => { await check(agent, signal) })
+  ctx.on('session/event', (session, event) => {
+    // A string comparison: the preset registry that declares `agent-preset/selected` is not a dependency.
+    const type: string = event.type
+    if (type !== 'model/selection' && type !== 'request/header' && type !== 'agent-preset/selected') return
+    const agent = ctx.agents.get(session.id)
+    if (agent === undefined) return
+    // A recorded selection or request changes the route only when it names another provider or model.
+    if (type !== 'agent-preset/selected' && sameRoute(checks.get(agent)?.route, agent.model.current())) return
+    checkInBackground(agent)
+  })
+  ctx.on('llm/adapters-updated', checkAll)
+  ctx.on('llm/models-updated', (provider) => {
+    for (const agent of ctx.agents.list()) {
+      if (agent.model.current()?.provider === provider) checkInBackground(agent)
+    }
+  })
+  checkAll()
 }
 
 /**
  * Register the `read_media` tool into the given context. The composing plugin
  * owns the attachments gate: `src/index.ts` calls this inside
  * `ctx.inject(['attachments'], …)` so the tool exists only while a durable
- * store is mounted. Execution still re-checks `ctx.get('attachments')` for
- * direct callers and gates on the calling route's declared audio/video input.
+ * store is mounted. The tool lives in an `AgentToolRegistry` that `ctx.tools`
+ * includes: the unscoped view lists it, and an Agent sees it only while
+ * `ctx.agents` is mounted and the route of the Agent's next step declares
+ * audio or video input. Execution still re-checks `ctx.get('attachments')`
+ * for direct callers and gates on the calling route's declared audio/video
+ * input.
  * @param ctx - the registration scope; execution uses its `fs` service plus
  *   the optional `attachments`/`llm` services.
+ * @returns the registry holding the tool; `get('read_media', agent)` reports whether that Agent currently has it.
  */
-export function applyReadMediaTool(ctx: Context): void {
-  ctx.tools.register(defineTool({
-    name: 'read_media',
+export function applyReadMediaTool(ctx: Context): AgentToolRegistry {
+  const registry = new AgentToolRegistry()
+  ctx.effect(() => registry.register(defineTool({
+    name: READ_MEDIA,
     description: `Watch or listen to an audio/video file (${SUPPORTED_FORMATS}), up to 14 MiB, and see it yourself for the rest of this turn. `
       + 'Use it to see or hear media again — for example a file the user attached in an earlier turn, whose saved path appears in the conversation — or a media file in the workspace. '
       + 'Your earlier observations are still in the conversation; call this only when you need to re-examine the media itself.',
@@ -321,5 +400,8 @@ export function applyReadMediaTool(ctx: Context): void {
         locations: [{ path: args.file_path }],
       }
     },
-  }), { when: context => readMediaAvailable(ctx, context) })
+  })), 'tool-fs.read_media')
+  ctx.tools.include(registry)
+  ctx.inject(['agents'], (agentsCtx) => { offerOnMediaRoutes(agentsCtx, registry) })
+  return registry
 }

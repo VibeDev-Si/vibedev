@@ -1,25 +1,27 @@
 /**
  * The `read_media` tool over the REAL local filesystem and attachment store:
- * step-time visibility by declared audio/video input, the attachments
+ * per-Agent visibility by declared audio/video input, the attachments
  * registration gate, every pre-save refusal in order (empty path, extension,
  * route, 14 MiB without reading, container sniffing, inline-format allowlist),
  * the verbatim commit and file-block rendering, and its presentation surface.
  */
 import SessionProjectionRegistry from '@deepseek-ai/dsh-session-projection'
-import { ToolExecutionPipeline } from '@deepseek-ai/dsh-tools/pipeline'
+import { AgentToolRegistry, ToolExecutionPipeline, ToolStep } from '@deepseek-ai/dsh-tools/pipeline'
 import { executeToolFixture } from '@deepseek-ai/dsh-tool-testkit'
-import * as NativeToolExecutor from '@deepseek-ai/dsh-tool-executor-native'
-import { provideWorkingDirectoryFixture } from '@deepseek-ai/dsh-agent-loop-testkit'
+import * as NativeToolRegistry from '@deepseek-ai/dsh-tool-registry-native'
+import { mountAgentLoopTestDependencies, mountAgentLoopTestHarness, provideWorkingDirectoryFixture } from '@deepseek-ai/dsh-agent-loop-testkit'
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { mkdtemp, realpath, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Context } from '@deepseek-ai/cordis'
+import AgentRegistry, { agentEvents } from '@deepseek-ai/dsh-agent'
 import { type ToolCallId, LlmAdapter, LlmRuntime } from '@deepseek-ai/dsh-llm'
-import type { GenerateOptions, LlmModelInfo, LlmResolvedModelInfo, StreamChunk } from '@deepseek-ai/dsh-llm'
+import type { GenerateOptions, LlmModelInfo, LlmResolvedModelInfo, ReasoningEffortId, StreamChunk } from '@deepseek-ai/dsh-llm'
+import { createScope } from '@deepseek-ai/dsh-scope'
+import type { SessionId } from '@deepseek-ai/dsh-session'
 import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
 import ToolRuntime from '@deepseek-ai/dsh-tools'
-import type { ResolvedToolSet } from '@deepseek-ai/dsh-tools'
 import LocalFileSystem from '@deepseek-ai/dsh-fs-local'
 import LocalAttachmentStore from '@deepseek-ai/dsh-attachment-local'
 import type { AttachmentStore, FileAttachmentRef } from '@deepseek-ai/dsh-attachment'
@@ -32,9 +34,9 @@ import {
   formatMediaReadOutput,
   mediaKindOf,
   mediaRefFromValue,
+  mediaRouteAvailable,
   READ_MEDIA_MAX_BYTES,
   READ_MEDIA_TYPES,
-  readMediaAvailable,
 } from '../src/read-media.ts'
 
 const MIB = 1024 * 1024
@@ -78,13 +80,31 @@ class CatalogAdapter extends LlmAdapter {
   }
 }
 
-const MODELS: LlmModelInfo[] = [
-  { provider: 'gem', id: 'media-model', name: 'Media', inputModalities: ['text', 'image', 'audio', 'video'] },
-  { provider: 'gem', id: 'audio-model', name: 'Audio', inputModalities: ['text', 'audio'] },
-  { provider: 'gem', id: 'video-model', name: 'Video', inputModalities: ['text', 'video'] },
-  { provider: 'gem', id: 'image-model', name: 'Image', inputModalities: ['text', 'image'] },
-  { provider: 'gem', id: 'legacy-model', name: 'Legacy' },
-]
+/** A catalog that counts lookups and, while holding, answers each one only when the test releases it. */
+class HeldCatalogAdapter extends CatalogAdapter {
+  readonly asked: string[] = []
+  readonly held: { readonly model: string; readonly release: () => void }[] = []
+  holding = false
+
+  override resolveModel(provider: string, model: string): Promise<LlmResolvedModelInfo> {
+    this.asked.push(model)
+    if (!this.holding) return super.resolveModel(provider, model)
+    return new Promise((resolve, reject) => {
+      this.held.push({ model, release: () => { super.resolveModel(provider, model).then(resolve, reject) } })
+    })
+  }
+}
+
+/** A fresh copy of the catalog, so a test can change a model's declared input. */
+function catalog(): LlmModelInfo[] {
+  return [
+    { provider: 'gem', id: 'media-model', name: 'Media', inputModalities: ['text', 'image', 'audio', 'video'] },
+    { provider: 'gem', id: 'audio-model', name: 'Audio', inputModalities: ['text', 'audio'] },
+    { provider: 'gem', id: 'video-model', name: 'Video', inputModalities: ['text', 'video'] },
+    { provider: 'gem', id: 'image-model', name: 'Image', inputModalities: ['text', 'image'] },
+    { provider: 'gem', id: 'legacy-model', name: 'Legacy' },
+  ]
+}
 
 let dir: string
 let home: string
@@ -111,49 +131,70 @@ async function setup(options: SetupOptions = {}) {
   await ctx.plugin(SessionProjectionRegistry)
   await ctx.plugin(SystemPrompt)
   await ctx.plugin(ToolRuntime)
-  await ctx.plugin(NativeToolExecutor)
+  await ctx.plugin(NativeToolRegistry)
+  await ctx.plugin(AgentRegistry)
   await ctx.plugin(LocalFileSystem, { cwd: dir })
   if (options.attachments !== false) await ctx.plugin(LocalAttachmentStore, { dshHome: home })
   if (options.llm !== false) {
     await ctx.plugin(LlmRuntime)
-    ctx.llm.registerAdapter(['gem'], new CatalogAdapter(MODELS))
+    ctx.llm.registerAdapter(['gem'], new CatalogAdapter(catalog()))
   }
   await ctx.plugin(ToolFs, options.toolFs ?? {})
   return ctx
 }
 
-/** A fake calling agent pinned to one routed provider/model. */
-function agentOn(model: string | undefined, provider = 'gem'): object {
+let agentCounter = 0
+/**
+ * A fake Agent whose Session last routed a request to `routed`, while its next
+ * step uses `next` (the routed model by default): visibility follows `next`,
+ * the execution-time gate follows `routed`.
+ */
+function agentOn(routed: string | undefined, next: string | undefined = routed, provider = 'gem'): object {
   return {
+    id: brandString<SessionId>(`read-media-agent-${++agentCounter}`),
     options: {},
+    model: { current: () => (next === undefined ? undefined : { provider, model: next }) },
     session: {
       header: { cwd: dir },
-      requestHeader: () => (model === undefined ? undefined : { config: { provider, model } }),
+      requestHeader: () => (routed === undefined ? undefined : { config: { provider, model: routed } }),
       deriveMessages: () => [],
       append: () => undefined,
     },
   }
 }
 
-/** Resolve one step's tool admission for an agent and model selection. */
-function admit(ctx: Context, agent: object, model: string, provider = 'gem', abort = signal): Promise<ResolvedToolSet> {
-  return ctx.tools.resolve({ agent: agent as never, modelSelection: { provider, model }, signal: abort })
+/** Announce an Agent as the agent loop does; tool-fs checks its next route and offers read_media before this settles. */
+async function announce(ctx: Context, agent: object): Promise<void> {
+  await ctx.plugin(Object.assign((inner: Context) => { createScope(inner, agent) }, { inject: ['tools'] }))
+  await agentEvents(ctx, agent as never).serial('agent/created', { source: 'startup' })
+}
+
+/** Let checks started by a Session or catalog event settle. */
+async function settle(): Promise<void> {
+  await new Promise<void>((resolve) => { setImmediate(resolve) })
+}
+
+/** The tool names a model step of the Agent declares. */
+function declared(ctx: Context, agent: object): string[] {
+  return ToolStep.capture(ctx.tools, agent as never).declarations.map(tool => tool.name)
 }
 
 let callCounter = 0
 /**
- * Run `read_media` the way a model step does: admitted by the step's selection
- * (`stepModel`, the routed model by default), executed for the routed agent.
+ * Run `read_media` the way a model step does: declared by the step of an Agent
+ * whose next route is `next` (the routed model by default), executed for that
+ * Agent, whose Session routed its latest request to `routed`.
  */
-async function readMedia(ctx: Context, args: unknown, routed = 'media-model', stepModel = routed) {
-  const agent = agentOn(routed)
+async function readMedia(ctx: Context, args: unknown, routed = 'media-model', next = routed) {
+  const agent = agentOn(routed, next)
+  await announce(ctx, agent)
   return executeToolFixture(ctx, {
     signal,
     callId: brandString<ToolCallId>(`media-call-${++callCounter}`),
     name: 'read_media',
     arguments: args,
     agent: agent as never,
-    toolSet: await admit(ctx, agent, stepModel),
+    toolStep: ToolStep.capture(ctx.tools, agent as never),
   })
 }
 
@@ -195,29 +236,32 @@ describe('helpers', () => {
   })
 })
 
-describe('step-time visibility', () => {
+describe('per-Agent visibility', () => {
   it.each([
     ['media-model', true], ['audio-model', true], ['video-model', true],
     ['image-model', false], ['legacy-model', false], ['unknown-model', false], ['broken-model', false],
   ])('offers read_media on %s: %s', async (model, offered) => {
     const ctx = await setup()
     const agent = agentOn(model)
-    const toolSet = await admit(ctx, agent, model)
-    expect(toolSet.view(agent as never).has('read_media')).toBe(offered)
+    await announce(ctx, agent)
+    expect(declared(ctx, agent).includes('read_media')).toBe(offered)
     // read_image keeps its own unconditional registration either way.
-    expect(toolSet.view(agent as never).has('read_image')).toBe(true)
+    expect(declared(ctx, agent)).toContain('read_image')
   })
 
   it('hides read_media for an unregistered provider and without an llm service', async () => {
     const ctx = await setup()
-    const agent = agentOn('media-model', 'nowhere')
-    expect((await admit(ctx, agent, 'media-model', 'nowhere')).view(agent as never).has('read_media')).toBe(false)
+    const elsewhere = agentOn('media-model', 'media-model', 'nowhere')
+    await announce(ctx, elsewhere)
+    expect(declared(ctx, elsewhere)).not.toContain('read_media')
 
     const bare = await setup({ llm: false })
-    expect((await admit(bare, agent, 'media-model')).view(agent as never).has('read_media')).toBe(false)
+    const agent = agentOn('media-model')
+    await announce(bare, agent)
+    expect(declared(bare, agent)).not.toContain('read_media')
   })
 
-  it('switches with the step selection, so a text-only step cannot dispatch it', async () => {
+  it('follows the next route, so a text-only step cannot dispatch it', async () => {
     await writeFile(join(dir, 'clip.mp4'), MP4)
     const ctx = await setup()
     const hidden = await readMedia(ctx, { file_path: 'clip.mp4' }, 'media-model', 'image-model')
@@ -225,22 +269,131 @@ describe('step-time visibility', () => {
     expect(text(hidden)).toContain('unknown tool "read_media"')
   })
 
-  it('hides on a failed lookup but rejects when the step was cancelled', async () => {
+  it('answers false for a failed lookup but rejects when the caller was cancelled', async () => {
     const ctx = await setup()
-    const agent = agentOn('broken-model')
-    const modelSelection = { provider: 'gem', model: 'broken-model' }
-    await expect(readMediaAvailable(ctx, { agent: agent as never, modelSelection, signal })).resolves.toBe(false)
+    const route = { provider: 'gem', model: 'broken-model' }
+    await expect(mediaRouteAvailable(ctx, route, signal)).resolves.toBe(false)
+    await expect(mediaRouteAvailable(ctx, route)).resolves.toBe(false)
+    await expect(mediaRouteAvailable(ctx, undefined)).resolves.toBe(false)
     const controller = new AbortController()
-    controller.abort(new Error('step cancelled'))
-    await expect(readMediaAvailable(ctx, { agent: agent as never, modelSelection, signal: controller.signal }))
-      .rejects.toThrow('step cancelled')
+    controller.abort(new Error('creation cancelled'))
+    await expect(mediaRouteAvailable(ctx, route, controller.signal)).rejects.toThrow('creation cancelled')
+  })
+
+  /** Real Agents from the agent loop over the held catalog, with tool-fs mounted before the loop. */
+  async function liveAgents() {
+    const ctx = new Context()
+    onTestFinished(async () => { await ctx.fiber.dispose() })
+    provideWorkingDirectoryFixture(ctx)
+    await mountAgentLoopTestDependencies(ctx)
+    await ctx.plugin(LocalFileSystem, { cwd: dir })
+    await ctx.plugin(LocalAttachmentStore, { dshHome: home })
+    const models = catalog()
+    const adapter = new HeldCatalogAdapter(models)
+    ctx.llm.registerAdapter(['gem'], adapter)
+    const fiber = await ctx.plugin(ToolFs)
+    const loop = await mountAgentLoopTestHarness(ctx)
+    const create = (id: string, model: string) => loop.create(brandString<SessionId>(id), { provider: 'gem', model })
+    const offered = async (agent: object): Promise<boolean> => {
+      await settle()
+      return declared(ctx, agent).includes('read_media')
+    }
+    return { ctx, fiber, models, adapter, create, offered }
+  }
+
+  it('checks a live Agent again when its model, its provider\'s catalog, or the providers change', async () => {
+    const { ctx, models, create, offered: offeredTo } = await liveAgents()
+    const agent = await create('read-media-route', 'image-model')
+    const offered = () => offeredTo(agent)
+    expect(await offered()).toBe(false)
+    agent.model.select({ provider: 'gem', model: 'media-model' })
+    expect(await offered()).toBe(true)
+    agent.model.select({ provider: 'gem', model: 'legacy-model' })
+    expect(await offered()).toBe(false)
+
+    // The provider now declares video input for the selected model.
+    models.find(model => model.id === 'legacy-model')!.inputModalities = ['text', 'video']
+    ctx.emit('llm/models-updated', 'gem')
+    expect(await offered()).toBe(true)
+
+    // A route whose provider registers after the Agent was checked.
+    agent.model.select({ provider: 'late', model: 'media-model' })
+    expect(await offered()).toBe(false)
+    ctx.llm.registerAdapter(['late'], new CatalogAdapter(catalog()))
+    expect(await offered()).toBe(true)
+  })
+
+  it('asks again only when a recorded event can change the answer', async () => {
+    const { ctx, adapter, create } = await liveAgents()
+    const agent = await create('read-media-events', 'media-model')
+    const asked = adapter.asked.length
+    // Another reasoning effort on the checked route, a Session without an Agent, and another provider's catalog.
+    agent.model.select({ provider: 'gem', model: 'media-model', reasoningEffort: brandString<ReasoningEffortId>('high') })
+    ctx.sessions.create(brandString<SessionId>('read-media-orphan')).append('model/selection', { provider: 'gem', model: 'video-model' })
+    ctx.emit('llm/models-updated', 'elsewhere')
+    await settle()
+    expect(adapter.asked).toHaveLength(asked)
+    // A preset change can move the Agent into another composition, so it is checked whatever its route. The
+    // preset registry that records it is not composed here; sequence 0 keeps the projections from folding it.
+    ctx.emit('session/event', agent.session, { type: 'agent-preset/selected', seq: 0, data: { agentPreset: 'standard' } } as never)
+    await settle()
+    expect(adapter.asked).toHaveLength(asked + 1)
+    expect(declared(ctx, agent)).toContain('read_media')
+  })
+
+  it('keeps the newest check\'s answer when an older one settles later', async () => {
+    const { adapter, create, offered } = await liveAgents()
+    const agent = await create('read-media-race', 'image-model')
+    adapter.holding = true
+    agent.model.select({ provider: 'gem', model: 'media-model' })
+    agent.model.select({ provider: 'gem', model: 'legacy-model' })
+    await settle()
+    expect(adapter.held.map(held => held.model)).toEqual(['media-model', 'legacy-model'])
+    adapter.held[1]!.release()
+    await settle()
+    adapter.held[0]!.release()
+    expect(await offered(agent)).toBe(false)
+  })
+
+  it('reports a check that fails outside the catalog lookup, and drops answers that settle after unload', async () => {
+    const { ctx, fiber, adapter, create } = await liveAgents()
+    const agent = await create('read-media-faults', 'media-model')
+    const error = vi.spyOn(ctx.logger, 'error').mockImplementation(() => undefined)
+    const failure = new Error('model selection unreadable')
+    const current = vi.spyOn(agent.model, 'current').mockImplementationOnce(() => { throw failure })
+    ctx.emit('llm/adapters-updated')
+    await settle()
+    expect(error).toHaveBeenCalledWith('tool-fs: cannot update read_media for Session read-media-faults: %o', failure)
+    current.mockRestore()
+
+    error.mockClear()
+    adapter.holding = true
+    ctx.emit('llm/adapters-updated')
+    await settle()
+    expect(adapter.held).toHaveLength(1)
+    await fiber.dispose()
+    adapter.held[0]!.release()
+    await settle()
+    expect(error).not.toHaveBeenCalled()
   })
 })
 
 describe('registration surface', () => {
   it('registers read_media beside read_image while an attachment store is mounted', async () => {
     const ctx = await setup()
-    expect(ctx.tools.schemas().map(tool => tool.name).sort()).toEqual(['edit', 'read', 'read_image', 'read_media', 'write'])
+    expect(ctx.tools.getAll().map(tool => tool.name).sort()).toEqual(['apply_patch', 'edit', 'read', 'read_image', 'read_media', 'write'])
+  })
+
+  it('holds read_media in an Agent tool registry, which wrappers of the definition can follow', async () => {
+    const ctx = await setup()
+    const definition = ctx.tools.get('read_media')
+    if (definition === undefined) throw new Error('read_media is not registered')
+    const registry = AgentToolRegistry.registryOf(definition)
+    expect(registry).toBeDefined()
+    const agent = agentOn('media-model')
+    expect(registry?.get('read_media', agent as never)).toBeUndefined()
+    await announce(ctx, agent)
+    expect(registry?.get('read_media', agent as never)).toBe(definition)
   })
 
   it('does not register without an attachment service, and withdraws with it', async () => {
@@ -261,9 +414,10 @@ describe('registration surface', () => {
   it('declares read_media parallel-safe, presents a read-family card, and persists the path only', async () => {
     const ctx = await setup()
     const agent = agentOn('media-model')
-    expect(new ToolExecutionPipeline(ctx).executionMode({
+    await announce(ctx, agent)
+    expect(new ToolExecutionPipeline(ctx, { get: (name, scope) => ctx.tools.get(name, scope) }).executionMode({
       signal, callId: brandString<ToolCallId>('media-parallel'), name: 'read_media', arguments: { file_path: 'a.mp4' },
-      agent: agent as never, toolSet: await admit(ctx, agent, 'media-model'),
+      agent: agent as never, toolStep: ToolStep.capture(ctx.tools, agent as never),
     })).toEqual({ kind: 'parallel' })
     const definition = ctx.tools.get('read_media')
     expect(definition?.presentCall?.({ file_path: 'clip.mp4' })).toEqual({
@@ -275,7 +429,7 @@ describe('registration surface', () => {
 
   it('describes the formats, the limit, and when to call it', async () => {
     const ctx = await setup()
-    const description = ctx.tools.schemas().find(tool => tool.name === 'read_media')?.description
+    const description = ctx.tools.getAll().find(tool => tool.name === 'read_media')?.description
     expect(description).toBe('Watch or listen to an audio/video file (MP4, MOV, WebM, MPEG, AVI, FLV, WMV, 3GP; MP3, WAV, AAC, OGG, FLAC, AIFF), up to 14 MiB, and see it yourself for the rest of this turn. '
       + 'Use it to see or hear media again — for example a file the user attached in an earlier turn, whose saved path appears in the conversation — or a media file in the workspace. '
       + 'Your earlier observations are still in the conversation; call this only when you need to re-examine the media itself.')
@@ -380,7 +534,7 @@ describe('refusals, in order', () => {
   })
 
   it.each(['image-model', 'legacy-model', 'unknown-model'])('refuses on %s before any I/O', async (model) => {
-    // The step admitted the tool for a media model; the routed model changed since.
+    // The step declared the tool for a media model; the routed model changed since.
     const ctx = await setup()
     const stat = vi.spyOn(ctx.fs, 'stat')
     const result = await readMedia(ctx, { file_path: 'clip.mp4' }, model, 'media-model')
@@ -409,10 +563,12 @@ describe('refusals, in order', () => {
 
   it('refuses when the route cannot be resolved', async () => {
     const ctx = await setup()
-    const agent = agentOn(undefined)
+    // The next step uses a media model, but the Session has routed no request and the Agent names no model.
+    const agent = agentOn(undefined, 'media-model')
+    await announce(ctx, agent)
     const noRoute = await executeToolFixture(ctx, {
       signal, callId: brandString<ToolCallId>('media-no-route'), name: 'read_media', arguments: { file_path: 'clip.mp4' },
-      agent: agent as never, toolSet: await admit(ctx, agent, 'media-model'),
+      agent: agent as never, toolStep: ToolStep.capture(ctx.tools, agent as never),
     })
     expect(noRoute.error?.info).toEqual({ name: 'ToolContextUnavailableError', code: 'TOOL_CONTEXT_UNAVAILABLE' })
     expect(text(noRoute)).toContain('cannot read "clip.mp4" as audio/video: the current model route could not be resolved')
@@ -462,6 +618,17 @@ describe('refusals, in order', () => {
     const result = await readMedia(ctx, { file_path: name })
     expect(result.error?.info).toEqual({ name: 'MediaInputError', code: 'MEDIA_UNSUPPORTED_FORMAT' })
     expect(text(result)).toBe(`Error: cannot read "${join(dir, name)}": ${detail}, which the model cannot be shown; convert it to MP4 (video) or MP3 (audio) and read the converted copy`)
+    expect(save).not.toHaveBeenCalled()
+  })
+
+  it('passes any other read failure through with its fs code', async () => {
+    await writeFile(join(dir, 'clip.mp4'), MP4)
+    const ctx = await setup()
+    const { FsError } = await import('@deepseek-ai/dsh-fs')
+    vi.spyOn(ctx.fs, 'readBytes').mockRejectedValue(new FsError('the disk stopped answering', 'FS_IO_ERROR'))
+    const save = vi.spyOn(mountedStore(ctx), 'saveFile')
+    const result = await readMedia(ctx, { file_path: 'clip.mp4' })
+    expect(result.error?.info).toEqual({ name: 'FsError', code: 'FS_IO_ERROR' })
     expect(save).not.toHaveBeenCalled()
   })
 

@@ -118,7 +118,7 @@ try {
       { id: 'system-prompt', name: pathToFileURL(createRequire(require.resolve('@deepseek-ai/dsh-tools')).resolve('@deepseek-ai/dsh-system-prompt')).href },
       { id: 'llm', name: pathToFileURL(require.resolve('@deepseek-ai/dsh-llm')).href },
       { id: 'tools', name: pathToFileURL(require.resolve('@deepseek-ai/dsh-tools')).href },
-      { id: 'tool-executor-native', name: pathToFileURL(require.resolve('@deepseek-ai/dsh-tool-executor-native')).href },
+      { id: 'tool-registry-native', name: pathToFileURL(require.resolve('@deepseek-ai/dsh-tool-registry-native')).href },
       { id: 'web', name: pathToFileURL(require.resolve('@deepseek-ai/dsh-web')).href, config: { searchProvider: 'vibedev-gateway' } },
     ]
     await writeFile(config, '[]\n')

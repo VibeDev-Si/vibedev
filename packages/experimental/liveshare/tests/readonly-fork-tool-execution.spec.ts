@@ -32,6 +32,7 @@ import { brandString } from '@deepseek-ai/dsh-brand'
 import type { ToolCallId } from '@deepseek-ai/dsh-llm'
 import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
 import ToolRuntime, { defineTool, type ParameterSchemaSpec } from '@deepseek-ai/dsh-tools'
+import { AgentToolRegistry } from '@deepseek-ai/dsh-tools/pipeline'
 import LocalFileSystem from '@deepseek-ai/dsh-fs-local'
 import * as ToolFs from '@deepseek-ai/dsh-tool-fs'
 import * as FsObservationPolicy from '@deepseek-ai/dsh-fs-observation-policy'
@@ -41,7 +42,7 @@ import { forkToolGuard, installChildEnforcement, type ForkToolExecution } from '
 import { READ_ONLY_FORK_CEILING } from '../src/host/fork-policy.ts'
 import { describeSharedTool } from '../src/host/shared-tools.ts'
 import { executeOneTool } from './tool-call.ts'
-import * as NativeToolExecutor from '@deepseek-ai/dsh-tool-executor-native'
+import * as NativeToolRegistry from '@deepseek-ai/dsh-tool-registry-native'
 
 const childSessionId = 'child-1'
 const viewer = { providerId: 'feishu', tenantId: 'tenant-a', subjectId: 'ou_viewer' }
@@ -125,6 +126,17 @@ function text(result: { readonly content: readonly { readonly type: string; read
   return result.content.filter(block => block.type === 'text').map(block => block.text).join('')
 }
 
+/** A deployment `read_media` stand-in that a per-Agent registry offers, as tool-fs does for media models. */
+function mediaFixture() {
+  return defineTool({
+    name: 'read_media',
+    description: 'a deployment read_media fixture',
+    parameters: { file_path: { type: 'string', required: true } },
+    output: { schema: { type: 'string' }, render: (_args, value) => [{ type: 'text', text: value }] },
+    execute: () => Promise.resolve('read_media ran'),
+  })
+}
+
 beforeEach(async () => {
   // The granted root is nested so its own ancestor can be replaced in one of the tests below.
   tree = mkdtempSync(join(tmpdir(), 'liveshare-child-'))
@@ -141,7 +153,7 @@ beforeEach(async () => {
   await ctx.plugin(SessionProjectionRegistry)
   await ctx.plugin(SystemPrompt)
   await ctx.plugin(ToolRuntime)
-  await ctx.plugin(NativeToolExecutor)
+  await ctx.plugin(NativeToolRegistry)
   await ctx.plugin(LocalFileSystem, { cwd: root })
   await ctx.plugin(ToolFs)
 
@@ -378,29 +390,26 @@ describe('fork child tool execution', () => {
     }
   })
 
-  it('keeps a conditional tool conditional behind its confined replacement', async () => {
-    // read_media is offered only to steps whose model declares audio or video input. Its confined
-    // replacement shadows the deployment registration in the child's scope, so it must carry the
-    // deployment's condition or every model would see it.
-    const original = defineTool({
-      name: 'read_media',
-      description: 'a deployment read_media fixture',
-      parameters: { file_path: { type: 'string', required: true } },
-      output: { schema: { type: 'string' }, render: (_args, value) => [{ type: 'text', text: value }] },
-      execute: () => Promise.resolve('read_media ran'),
-    })
-    ctx.tools.register(original, { when: ({ modelSelection }) => modelSelection.model === 'media-model' })
+  it('offers the confined replacement of a per-Agent tool only while the deployment offers the tool to the child', async () => {
+    // read_media is offered only to Agents whose model declares audio or video input, from an Agent tool
+    // registry. Its confined replacement shadows the deployment definition in the child's scope, so it
+    // must follow that registry's offer for the child or every model would see it.
+    const original = mediaFixture()
+    const offers = new AgentToolRegistry()
+    offers.register(original)
+    ctx.tools.include(offers)
     expect(installLimit()).toBeDefined()
+    expect(ctx.tools.get('read_media', child)).toBeUndefined()
+    offers.set(child, ['read_media'])
     const replacement = ctx.tools.get('read_media', child)
     expect(replacement).toBeDefined()
     expect(replacement).not.toBe(original)
-    const offered = async (model: string) => {
-      const toolSet = await ctx.tools.resolve({ agent: child, modelSelection: { provider: 'p', model }, signal: testToolSignal })
-      return toolSet.view(child).has('read_media')
-    }
-    expect(await offered('media-model')).toBe(true)
-    expect(await offered('text-model')).toBe(false)
-    expect(ctx.tools.condition('read_media', child)).toBeDefined()
+    // The unscoped view still answers with the deployment's own definition.
+    expect(ctx.tools.get('read_media')).toBe(original)
+    expect(text(await call('read_media', { file_path: join(root, 'inside.ts') }))).toBe('read_media ran')
+    expect((await call('read_media', { file_path: join(outside, 'secret.txt') })).isError).toBe(true)
+    offers.set(child, [])
+    expect(ctx.tools.get('read_media', child)).toBeUndefined()
   })
 
   it('refuses every capability the shared surface does not name', async () => {
@@ -733,17 +742,13 @@ describe('fork child tool execution', () => {
     access.dispose()
   })
 
-  it('keeps a conditional tool conditional behind a shared source Session\'s confined replacement', async () => {
+  it('offers a shared source Session\'s confined replacement of a per-Agent tool only while the deployment offers it', async () => {
     // The source-session path registers its replacements in the shared Session's own scope, the same
-    // shadowing the fork path does, so it must also carry the deployment's step-time condition.
-    const original = defineTool({
-      name: 'read_media',
-      description: 'a deployment read_media fixture',
-      parameters: { file_path: { type: 'string', required: true } },
-      output: { schema: { type: 'string' }, render: (_args, value) => [{ type: 'text', text: value }] },
-      execute: () => Promise.resolve('read_media ran'),
-    })
-    ctx.tools.register(original, { when: ({ modelSelection }) => modelSelection.model === 'media-model' })
+    // shadowing the fork path does, so it must also follow the deployment's per-Agent offer.
+    const original = mediaFixture()
+    const offers = new AgentToolRegistry()
+    offers.register(original)
+    ctx.tools.include(offers)
     const key = standInAgent(brandString<SessionId>('session-cond-live'), root)
     let sourceScope!: Scope
     await ctx.plugin(Object.assign(
@@ -764,17 +769,17 @@ describe('fork child tool execution', () => {
       confinedExecution: () => true,
     })
     expect(access.readConfined).toBe(true)
+    expect(ctx.tools.get('read_media', source)).toBeUndefined()
+    offers.set(source, ['read_media'])
     const replacement = ctx.tools.get('read_media', source)
     expect(replacement).toBeDefined()
     expect(replacement).not.toBe(original)
-    const offered = async (model: string) => {
-      const toolSet = await ctx.tools.resolve({ agent: source, modelSelection: { provider: 'p', model }, signal: testToolSignal })
-      return toolSet.view(source).has('read_media')
-    }
-    expect(await offered('media-model')).toBe(true)
-    expect(await offered('text-model')).toBe(false)
-    expect(ctx.tools.condition('read_media', source)).toBeDefined()
+    offers.set(source, [])
+    expect(ctx.tools.get('read_media', source)).toBeUndefined()
     access.dispose()
+    // Without the layer the Session sees the deployment's own definition again, under the same offer.
+    offers.set(source, ['read_media'])
+    expect(ctx.tools.get('read_media', source)).toBe(original)
   })
 
   it('writes inside the granted workspace and refuses everything outside it', async () => {

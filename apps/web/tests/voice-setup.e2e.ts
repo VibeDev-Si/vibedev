@@ -1,4 +1,7 @@
-/** Empty local caches guide explicit enablement to plugin setup without starting installation. */
+/**
+ * With empty local caches, enabling voice input offers local setup without starting installation. VibeDev's bundle
+ * defaults to local SenseVoice, so the prompt offers no DeepSeek sign-in; upstream's Automatic default offers one.
+ */
 import { fileURLToPath } from 'node:url'
 import { chromium, type Browser } from 'playwright'
 import { expect, it, onTestFinished } from 'vitest'
@@ -8,7 +11,7 @@ import { newEnglishPage } from './support.ts'
 const bundle = fileURLToPath(new URL('../../../packages/experimental/voice-input-bundle', import.meta.url))
 const expected = fileURLToPath(new URL('./expected/voice-setup.expected.md', import.meta.url))
 
-it('guides a newly enabled voice plugin to installation and lets the user postpone it', async () => {
+it('guides a newly enabled voice plugin to local setup and lets the user postpone it', async () => {
   const resources: { scaffold?: WebScaffold; browser?: Browser } = {}
   onTestFinished(async () => {
     try { await resources.browser?.close() } finally { await resources.scaffold?.close() }
@@ -44,9 +47,9 @@ it('guides a newly enabled voice plugin to installation and lets the user postpo
   expect(await source.inputValue()).toBe('')
   expect(await source.getByRole('option').allTextContents()).toEqual(['Automatic (recommended)', 'Hugging Face', 'HF-Mirror (China mirror)'])
   await compareOrRefreshGolden(fileURLToPath(new URL('./expected/voice-source-auto.expected.md', import.meta.url)),
-    await captureStableAria(page, '[data-speech-provider]', scaffold.workspaceCwd), webSnapshotMode())
+    await captureStableAria(page, '[data-speech-provider="sensevoice-local"]', scaffold.workspaceCwd), webSnapshotMode())
   await source.selectOption('https://hf-mirror.com')
   await compareOrRefreshGolden(fileURLToPath(new URL('./expected/voice-source-manual.expected.md', import.meta.url)),
-    await captureStableAria(page, '[data-speech-provider]', scaffold.workspaceCwd), webSnapshotMode())
+    await captureStableAria(page, '[data-speech-provider="sensevoice-local"]', scaffold.workspaceCwd), webSnapshotMode())
   expect(tripwire.pageErrors).toEqual([])
 })

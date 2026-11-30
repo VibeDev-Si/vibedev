@@ -23,10 +23,11 @@ import type {
 } from '@deepseek-ai/dsh-llm'
 import { PtcRuntime, type PtcBindingFunction, type PtcRunRequest, type PtcRunResult, type PtcRunSpec } from '@deepseek-ai/dsh-ptc-runtime'
 import type { SessionId } from '@deepseek-ai/dsh-session'
-import { createRunCodeTool } from '@deepseek-ai/dsh-tool-executor-ptc/run-code'
+import { PtcToolRegistry } from '@deepseek-ai/dsh-tool-registry-ptc'
 import { defineTool } from '@deepseek-ai/dsh-tools'
 import * as ToolFs from '@deepseek-ai/dsh-tool-fs'
 import { afterEach, beforeEach, describe, expect, it, onTestFinished } from 'vitest'
+import { applyReadMediaTool } from '../src/read-media.ts'
 
 const MIB = 1024 * 1024
 const MEDIA: readonly ModelModality[] = ['text', 'image', 'audio', 'video']
@@ -104,7 +105,7 @@ afterEach(async () => {
   await rm(home, { recursive: true, force: true })
 })
 
-async function setup(calls: readonly (string | undefined)[]) {
+async function setup(calls: readonly (string | undefined)[], toolFs: ToolFs.Config = {}) {
   const ctx = new Context()
   onTestFinished(async () => { await ctx.fiber.dispose() })
   await ctx.plugin(LocalFileSystem, { cwd: dir })
@@ -114,7 +115,7 @@ async function setup(calls: readonly (string | undefined)[]) {
   await ctx.plugin(ProgramRuntime)
   const runtime = ctx.ptcRuntime as ProgramRuntime
   runtime.cwd = dir
-  await ctx.plugin(ToolFs)
+  await ctx.plugin(ToolFs, toolFs)
   const model = new MediaModel(calls)
   ctx.llm.registerAdapter(['gem'], model)
   const handle = await ctx.agents.create({
@@ -246,12 +247,15 @@ describe('read_media in PTC programs', () => {
   })
 
   it('counts media read by a program nested in a program tool as the current turn, and only that turn', async () => {
-    const { ctx, runtime, model, agent, ask } = await setup(['outer', undefined, undefined])
-    const readMedia = ctx.tools.get('read_media')
+    // A PTC root answers lookups with run_code only, so the test registers read_media itself to hold its definition.
+    const { ctx, runtime, model, agent, ask } = await setup(['outer', undefined, undefined], { readMedia: false })
+    const readMedia = applyReadMediaTool(ctx).get('read_media')
     if (readMedia === undefined) throw new Error('read_media is not registered')
-    ctx.tools.register(createRunCodeTool(ctx, {
-      name: 'media_program', description: 'Run a program over media tools.', runtime, tools: [readMedia],
-    }))
+    // Let the check for the existing Agent settle before its first step captures the tools.
+    await new Promise<void>((resolve) => { setImmediate(resolve) })
+    const programs = new PtcToolRegistry(ctx, { name: 'media_program', description: 'Run a program over media tools.', runtime })
+    programs.register(readMedia)
+    ctx.tools.include(programs)
     runtime.programs.set('outer', async (tools) => {
       await tools.media_program!({ code: 'inner', description: 'Read the clip in a nested program' })
       return 'outer done'

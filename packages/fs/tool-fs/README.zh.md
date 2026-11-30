@@ -39,7 +39,7 @@ kind: "package-reference"
 - name: '@deepseek-ai/dsh-tool-fs'
 ```
 
-策略插件是可选的：省略时，工具直接使用裸提供方（无条件写入、覆盖、编辑与补丁，无已观察状态），随发行版交付的组合就是这样运行的——[`dsh-base`](../../bundle/base/cordis.patch.yml) 中的 `fs-observation-policy` 行写着 `disabled: true`；改为 `false` 即对所有修改工具要求先读并拒绝过期版本。`read_image` 只在持久 `ctx.attachments` 服务已挂载时注册；执行时还拒绝确切模型未声明图像输入的路由，因此文本路由的持久历史不会出现图像块。`read_media` 走同一个附件门禁，只在所选模型声明了音频或视频输入的步骤中提供，执行时还会再次检查确切的路由模型。
+策略插件是可选的：省略时，工具直接使用裸提供方（无条件写入、覆盖、编辑与补丁，无已观察状态），随发行版交付的组合就是这样运行的——[`dsh-base`](../../bundle/base/cordis.patch.yml) 中的 `fs-observation-policy` 行写着 `disabled: true`；改为 `false` 即对所有修改工具要求先读并拒绝过期版本。`read_image` 只在持久 `ctx.attachments` 服务已挂载时注册；执行时还拒绝确切模型未声明图像输入的路由，因此文本路由的持久历史不会出现图像块。`read_media` 走同一个附件门禁，注册在 `AgentToolRegistry` 中，只在某个 Agent 下一步骤的模型路由声明了音频或视频输入时向该 Agent 提供，执行时还会再次检查确切的路由模型。
 
 ### 工具
 
@@ -56,16 +56,16 @@ kind: "package-reference"
 
 ### 配置
 
-所有键均为可选。`read`、`readImage`、`readMedia`、`write` 和 `edit` 开关默认为 `true`；将开关设为 `false` 可省略对应工具及其指导文本。`applyPatch` 默认为 `false`；[`dsh-base`](../../bundle/base/cordis.patch.yml) 与 Web 的 `standard` preset 在各自的 `tool-fs` 行上开启它，而 Web 的 `ptc`、`cordis` preset 显式写出 `applyPatch: false`，改这一行即可在 `edit` 旁加入或去掉该工具。允许关闭全部五个工具。启用 `readImage` 仍需要附件存储和支持图片输入的模型；`readMedia` 需要附件存储和声明了音频或视频输入的模型。Web 的 `minimal` preset 与 `sdk-minimal` profile 设置 `readMedia: false`，保持各自固定的工具面。关闭 `read` 时仍会校验读取上限。
+所有键均为可选。`read`、`readImage`、`readMedia`、`write` 和 `edit` 开关默认为 `true`；将开关设为 `false` 可省略对应工具及其指导文本。`applyPatch` 默认取解析后的 `edit` 值，因此保留 `edit` 的行也会提供 `apply_patch`；设为 `false` 可在 `edit` 旁去掉它，设为 `true` 可在没有 `edit` 时保留它。允许关闭全部六个工具。启用 `readImage` 仍需要附件存储和支持图片输入的模型；`readMedia` 需要附件存储和声明了音频或视频输入的模型。关闭 `read` 时仍会校验读取上限。
 
 | 键 | 默认值 | 含义 |
 |---|---|---|
 | `read` | `true` | 注册 `read` 及其指导文本 |
 | `readImage` | `true` | 附件存储挂载时注册 `read_image` |
-| `readMedia` | `true` | 附件存储挂载时注册 `read_media`；只在模型声明了音频或视频输入的步骤中提供 |
+| `readMedia` | `true` | 附件存储挂载时注册 `read_media`；只在 Agent 的模型声明了音频或视频输入时向它提供 |
 | `write` | `true` | 注册 `write` 及其指导文本 |
 | `edit` | `true` | 注册 `edit` 及其指导文本 |
-| `applyPatch` | `false` | 注册 `apply_patch` 及其提示 |
+| `applyPatch` | `edit` 的值 | 注册 `apply_patch` 及其提示 |
 | `readLimit` | `2000` | 一次 `read` 调用返回的默认和最大行数 |
 | `readMaxLineLength` | `2000` | 每行截断前保留的字符数 |
 | `readMaxBytes` | `51200` | 一次 `read` 调用所选行的字节上限；溢出时以「已达上限」footer 结束窗口 |
@@ -79,7 +79,7 @@ kind: "package-reference"
 
 `read`、`read_image` 与 `read_media` 的路径授权完全由 `ctx.fs` 负责；媒体类型声明和文件签名只决定 `read_image` 或 `read_media` 是否接受该后端返回的字节。
 
-挂载策略插件后，`write` 与 `edit` 从 `fs/*` 意图槽位取得防护，因此未读目标或陈旧观察会以 `FS_NOT_OBSERVED` 或 `FS_STALE_VERSION` 及恢复指令失败。使用施加沙箱限制的后端（`fs-sandbox`）时，`write`/`edit` 还会公开 `sandbox_permissions` 与 `justification`；被拒绝的变更返回 `[sandbox: file access denied under <mode> mode]` 标记与同轮次升级提示，获批的重试可以在该次调用中加盖严格更宽的模式。省略 `sandbox_permissions` 或重复当前调用的生效模式时，`justification` 可以省略、为空字符串或仅含空白，且不会请求审批。不同模式仍需非空理由，升权还需审批。没有模式却提供非空理由会被拒绝。这些例外不会绕过观察检查或文件系统拒绝。理由字段提示模型使用用户当前提问的语言。
+挂载策略插件后，`write` 与 `edit` 从 `fs/*` 意图槽位取得防护，因此未读目标或陈旧观察会以 `FS_NOT_OBSERVED` 或 `FS_STALE_VERSION` 及恢复指令失败。使用施加沙箱限制的后端（`fs-sandbox`）时，`write`/`edit` 还会公开 `sandbox_permissions` 与 `justification`；被拒绝的变更返回 `[sandbox: file access denied under <mode> mode]` 标记与同轮次升级提示，获批的重试可以在该次调用中加盖严格更宽的模式。省略 `sandbox_permissions` 或重复当前调用的生效模式时，`justification` 可以省略、为空字符串或仅含空白，且不会请求审批。不同模式仍需非空理由，升权还需审批。更弱的模式是空操作：沙箱永远不会收窄一次调用，因此变更无需审批即以生效模式执行。没有模式却提供非空理由会被拒绝。这些例外不会绕过观察检查或文件系统拒绝。理由字段提示模型使用用户当前提问的语言。
 
 ### 失败与恢复
 
@@ -113,7 +113,7 @@ kind: "package-reference"
 | [`src/read.ts`](src/read.ts) | `read` 执行器：一次 stat、流式决策、窗口构建、观察 |
 | [`src/read-image.ts`](src/read-image.ts) | `read_image` 执行器：路由与媒体类型门禁、有界字节、附件保存 |
 | [`src/image-error.ts`](src/image-error.ts) | `ImageInputError` 及 `read_image` 自行拒绝时使用的封闭错误码 |
-| [`src/read-media.ts`](src/read-media.ts) | `read_media` 执行器：步骤级可见性、路由、大小与内联格式门禁、原样保存附件 |
+| [`src/read-media.ts`](src/read-media.ts) | `read_media` 执行器：按 Agent 的可见性、路由、大小与内联格式门禁、原样保存附件 |
 | [`src/media-error.ts`](src/media-error.ts) | `MediaInputError` 及 `read_media` 自行拒绝时使用的封闭错误码 |
 | [`src/write.ts`](src/write.ts) | `write` 执行器：意图 waterfall、原子写入、观察 |
 | [`src/apply-patch.ts`](src/apply-patch.ts)、[`apply-patch-output.ts`](src/apply-patch-output.ts) | `apply_patch` 注册、严格提交值与精简诊断 |
@@ -167,7 +167,7 @@ kind: "package-reference"
 
 #### 模型看到的内容
 
-组装时，每个指导段落通过 `ctx.tools.get(name, scope)` 检查对应工具，仅在该 agent 可见时输出。write 段落仅在 edit 可见时推荐 edit。三个工具都可用时，下方原文保持不变；限制的施加、解除和工具注册变化在下次组装时生效。同一检查适用于直接限制 agent 和从历史 descriptor 恢复的 subagent 过滤器，也适用于通过 `run_code` 暴露的 PTC 能力。 write/edit 中的先读后改句子描述观察策略，并非要求调用名为 `read` 的工具。隐藏 `read` 时仍保留这些句子：策略继续保护修改操作，其他产生观察记录的操作（例如 `str_replace_editor` 的 `command: view`）也能建立同一文件观察记录。工具可见性不会禁用该前置条件。
+每个使用指引段落都是该工具的 `guidance`，因此会在每个可以调用该工具的作用域中渲染，包括通过 `run_code` 暴露的 PTC 能力。直接施加于 agent 的限制，或从 descriptor 恢复的历史 subagent 过滤器，会隐藏工具及其段落。插件配置启用 edit 时，write 段落推荐 edit。write/edit 中的先读后改句子描述观察策略，并非要求调用名为 `read` 的工具。隐藏 `read` 时仍保留这些句子：策略继续保护修改操作，其他产生观察记录的操作（例如 `str_replace_editor` 的 `command: view`）也能建立同一文件观察记录。工具可见性不会禁用该前置条件。
 
 ##### Read 指导
 
@@ -189,17 +189,17 @@ Read a file before editing it unless you just created or edited it in this sessi
 
 #### Token 影响
 
-指导成本取决于可见工具及其适用的跨工具推荐。
+使用指引成本取决于 Agent 可以调用的工具和该插件的跨工具推荐；限制会移除受限工具的段。
 
 #### KV Cache 影响
 
-可见工具集合、插件作用域和指导文本不变时，前缀保持稳定。限制或插件生命周期变化可能从首个变化的段落开始使复用失效。
+已注册的工具、插件作用域、限制和使用指引文本不变时，前缀保持稳定；限制会移除被限制工具的段落。插件生命周期变化可能从首个变化的段落开始使复用失效。
 
 ### 工具 schema
 
 #### 模型看到的内容
 
-模型会看到已生成的 [`read`、`read_image`、`read_media`、`write` 和 `edit` schema](../../../docs/tool-catalog.zh.md#deepseek-aidsh-tool-fs)，参数使用 snake_case。图片工具只在持久附件存储已挂载时出现；schema 本身与路由无关，严格门禁在执行时拒绝。媒体工具还只在所选模型声明了音频或视频输入的步骤中出现。作用域工具限制可以为某个 agent 移除任一定义。
+模型会看到已生成的 [`read`、`read_image`、`read_media`、`write` 和 `edit` schema](../../../docs/tool-catalog.zh.md#deepseek-aidsh-tool-fs)，参数使用 snake_case。图片工具只在持久附件存储已挂载时出现；schema 本身与路由无关，严格门禁在执行时拒绝。媒体工具还只向下一步骤的模型路由声明了音频或视频输入的 Agent 出现。插件在以下时机检查某个 Agent：Agent 创建时（创建会等待检查完成）；其会话记录模型选择、记录使用另一路由的请求或预设变化时；插件加载时以及适配器注册或注销路由时，检查每个活跃 Agent；某个提供方的模型目录变化时，检查使用该提供方的 Agent。步骤使用它开始之前已得出的结果；没有 `ctx.agents` 时，任何 Agent 都看不到该工具。作用域工具限制可以为某个 agent 移除任一定义。
 
 #### Token 影响
 
@@ -330,7 +330,7 @@ Patch rejected before any change (1 problems):
 - **补丁提交不回滚**——后续失败后，先前成功操作和已发布的移动目标仍保留在磁盘上，`unknown` 结果要求重读受影响文件后再重试。
 - **未交付面向模型的目录列表工具**：`ctx.fs.listDir` 服务于 skill（技能）发现等提供方代码，同级 `dsh-tool-fs-search` 包则提供基于 ripgrep 的 `glob` 与 `grep`，而不是扩展文件系统 seam。
 - **`read` 只处理 UTF-8 文本文件**：图像使用独立的 `read_image` 工具，音视频使用独立的 `read_media` 工具；PDF 仍延期处理。目录目标为 `FS_NOT_REGULAR_FILE`。
-- **`read_media` 只在原生模式下生效**：`run_code` 程序拿到结构化值，但媒体块不会进入模型。
+- **在 `run_code` 程序中，`read_media` 只返回结构化值**：媒体在程序结束后，以紧随 `run_code` 结果的 `ptc-mode` 消息进入模型（见 [`dsh-tool-registry-ptc`](../../core/tool-registry-ptc/README.zh.md)）。
 - **14 MiB 与 14 种内联类型**：更大的文件和其他容器（MKV、M4A、Opus、AMR、WMA 等）会被拒绝并给出补救办法；不会尝试服务商文件上传。
 - **媒体类型按扩展名声明**：扩展名选择声明类型，附件存储的魔数校验保持权威；扩展名错误但格式正确的图像会得到改名修复提示，而不是被嗅探接受。只有没有扩展名的路径按文件签名识别格式。
 - **对象路径重新走源准入**：对规范化附件对象调用 `read_image` 会把其字节作为新来源重新准入，因此把 `maxImageBytes`/`maxMessageImageBytes` 配置得低于规范化图片字节预算的部署可能拒绝 `ctx.attachments.readImage` 仍可读取的对象路径；默认配置下规范化预算（4 MiB）远低于源上限（50 MiB）。

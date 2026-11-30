@@ -163,19 +163,25 @@ export function verifyWindowsCuaHelper(
   const record = raw as Record<string, unknown>
   const keys = Object.keys(record).join(',')
   if (keys !== 'schemaVersion,platform,buildKey,version,commit,architecture,executable,sha256,signing,files') throw new Error(`Windows CUA helper: unexpected record fields ${keys}`)
-  if (record.schemaVersion !== 1 || record.platform !== 'windows' || record.architecture !== 'x64'
-    || record.executable !== WINDOWS_CUA_EXECUTABLE || !['unsigned', 'authenticode'].includes(String(record.signing))
-    || typeof record.version !== 'string' || typeof record.sha256 !== 'string') {
+  const { schemaVersion, platform, buildKey, version, commit, architecture, executable, sha256, signing, files: digests } = record
+  if (schemaVersion !== 1 || platform !== 'windows' || architecture !== 'x64' || executable !== WINDOWS_CUA_EXECUTABLE
+    || (signing !== 'unsigned' && signing !== 'authenticode') || typeof version !== 'string' || typeof sha256 !== 'string') {
     throw new Error('Windows CUA helper: record does not describe the win-x64 helper')
   }
-  if (typeof record.buildKey !== 'string' || !/^[a-f0-9]{64}$/u.test(record.buildKey)
-    || typeof record.commit !== 'string' || !/^[a-f0-9]{40}$/u.test(record.commit)) throw new Error('Windows CUA helper: invalid build key or commit')
-  const digests = record.files
-  if (digests === null || typeof digests !== 'object' || Array.isArray(digests)
-    || !Object.values(digests).every(value => typeof value === 'string' && /^[a-f0-9]{64}$/u.test(value))) {
+  if (typeof buildKey !== 'string' || !/^[a-f0-9]{64}$/u.test(buildKey)
+    || typeof commit !== 'string' || !/^[a-f0-9]{40}$/u.test(commit)) throw new Error('Windows CUA helper: invalid build key or commit')
+  if (digests === null || typeof digests !== 'object' || Array.isArray(digests)) {
     throw new Error('Windows CUA helper: files must map paths to SHA-256 digests')
   }
-  const manifest = record as unknown as WindowsCuaHelperManifest
+  const recordedFiles: Record<string, string> = {}
+  for (const [file, digest] of Object.entries(digests as Record<string, unknown>)) {
+    if (typeof digest !== 'string' || !/^[a-f0-9]{64}$/u.test(digest)) throw new Error('Windows CUA helper: files must map paths to SHA-256 digests')
+    recordedFiles[file] = digest
+  }
+  // Built from the checked fields, in upstream's field order, which the record was checked to have.
+  const manifest: WindowsCuaHelperManifest = {
+    schemaVersion, platform, buildKey, version, commit, architecture, executable, sha256, signing, files: recordedFiles,
+  }
   if (expected.commit !== undefined && manifest.commit !== expected.commit) throw new Error(`Windows CUA helper: built from ${manifest.commit}, expected ${expected.commit}`)
   const files = publishedFiles(directory)
   const recorded = Object.keys(manifest.files)

@@ -19,7 +19,7 @@ export type BrandText = (key: 'name') => string
  * The VibeDev mark without its tile. It paints with `currentColor`, so it
  * reads as ink in light themes and as the theme's text color in dark ones.
  */
-function VibeDevGlyph({ size, label, className }: { size: number; label: string; className?: string | undefined }) {
+function VibeDevGlyph({ size, label }: { size: number; label: string }) {
   return (
     <svg
       width={size}
@@ -28,7 +28,6 @@ function VibeDevGlyph({ size, label, className }: { size: number; label: string;
       fill="none"
       role="img"
       aria-label={label}
-      className={className}
       xmlns="http://www.w3.org/2000/svg"
     >
       {CHEVRONS.map(chevron => <path key={chevron.d} d={chevron.d} fill="currentColor" fillOpacity={chevron.opacity} />)}
@@ -64,12 +63,13 @@ export function brandComponents(text: BrandText) {
   }
 
   /**
-   * Mark before the blank-session headline, replacing the animated fish.
-   * @param props - Host-supplied size and geometry class.
+   * Mark before the blank-session headline, replacing the animated fish. It takes the headline's ink through
+   * `currentColor` and stays still: the hero styles and moves only its own fallback fish.
+   * @param props - Host-supplied size.
    * @returns the VibeDev glyph.
    */
-  function VibeDevHeroMark({ size, className }: HeroBrandMarkOwnerProps) {
-    return <VibeDevGlyph size={size} label={text('name')} className={className} />
+  function VibeDevHeroMark({ size }: HeroBrandMarkOwnerProps) {
+    return <VibeDevGlyph size={size} label={text('name')} />
   }
 
   return { VibeDevBrandMark, VibeDevBrandName, VibeDevHeroMark }

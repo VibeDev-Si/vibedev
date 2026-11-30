@@ -88,7 +88,7 @@ describe('right-click on a selection', () => {
       const event = { type: 'contextmenu', isTrusted, clientX: x, clientY: y, target, composedPath: () => [target],
         stopImmediatePropagation: vi.fn(() => { stopped = true }), preventDefault: vi.fn() }
       for (const listener of listeners) {
-        listener(event as unknown as Event)
+        listener(event as Partial<MouseEvent> as MouseEvent)
         if (stopped) break
       }
       return event

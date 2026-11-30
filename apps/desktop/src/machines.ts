@@ -288,10 +288,13 @@ function parseEdge(status: LocalRemoteStatus): Edge | undefined {
   if (portal.protocol !== 'https:' || portal.username !== '' || portal.password !== '') return undefined
   let hostSuffix = DEFAULT_HOST_SUFFIX
   if (status.address !== undefined) {
+    let host = ''
     try {
-      const host = new URL(status.address).hostname
-      if (host.startsWith(`${status.hostId}.`) && host.length > status.hostId.length + 1) hostSuffix = host.slice(status.hostId.length + 1)
-    } catch { /* The default suffix stays. */ }
+      host = new URL(status.address).hostname
+    } catch (_addressNotUrl) {
+      // An address that is not a URL names no host suffix; the default suffix stays, as for a plugin that states none.
+    }
+    if (host.startsWith(`${status.hostId}.`) && host.length > status.hostId.length + 1) hostSuffix = host.slice(status.hostId.length + 1)
   }
   return { portal: portal.origin, portalHost: portal.host, hostId: status.hostId, hostSuffix }
 }
@@ -714,14 +717,13 @@ export class DesktopMachines {
       reloginAt: Number.NEGATIVE_INFINITY, dropped: false }
     view.setBackgroundColor(this.background())
     contents.setWindowOpenHandler(({ url }) => { this.sendExternal(entry, url); return { action: 'deny' } })
-    const emitter = contents as unknown as EventEmitter
     const guard = (event: NavigationEvent, url?: string): void => { this.guard(entry, event, url) }
-    emitter.on('will-navigate', guard)
-    emitter.on('will-redirect', guard)
-    emitter.on('render-process-gone', (_event: unknown, details: { reason?: string }) => {
+    contents.on('will-navigate', guard)
+    contents.on('will-redirect', guard)
+    contents.on('render-process-gone', (_event, details) => {
       if (details.reason !== 'clean-exit') this.dropEntry(entry)
     })
-    emitter.on('destroyed', () => { this.dropEntry(entry, false) })
+    contents.on('destroyed', () => { this.dropEntry(entry, false) })
     if (attach) {
       // Below the overlays that are added later (update document, platform view).
       this.owner?.contentView.addChildView(view, 0)
@@ -870,7 +872,9 @@ export class DesktopMachines {
     if (entry.kind === 'hidden' || !/^https?:\/\//i.test(url)) return
     try {
       void Promise.resolve(this.native.openExternal(url)).catch(() => undefined)
-    } catch { /* The system browser is best effort. */ }
+    } catch (_openRefused) {
+      // Handing a link to the system browser is best effort: a refusal changes no view, tab or session here.
+    }
   }
 
   // ---- permissions ----

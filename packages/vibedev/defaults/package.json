@@ -1,7 +1,7 @@
 {
   "name": "@vibedev/dsh-defaults",
   "description": "VibeDev product defaults over dsh-base: no data uploads to DeepSeek, the model is told it runs in VibeDev, the VibeDev account plugin leads beside the DeepSeek account, VibeDev Messages and the VibeDev guide are built in, and so is VibeDev remote access on the desktop",
-  "version": "0.2.3-alpha.2",
+  "version": "0.2.3-alpha.3",
   "type": "module",
   "main": "lib/index.js",
   "types": "lib/types/index.d.ts",
@@ -39,7 +39,7 @@
     "@deepseek-ai/dsh-credentials": "workspace:*",
     "@deepseek-ai/dsh-llm": "workspace:*",
     "@deepseek-ai/dsh-timeout": "workspace:*",
-    "@deepseek-ai/dsh-tool-executor-native": "workspace:*",
+    "@deepseek-ai/dsh-tool-registry-native": "workspace:*",
     "@deepseek-ai/dsh-tools": "workspace:*",
     "@deepseek-ai/dsh-web": "workspace:*",
     "@deepseek-ai/schemastery": "workspace:~",

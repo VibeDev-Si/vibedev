@@ -30,6 +30,8 @@ interface FakeContents extends EventEmitter {
 
 function fixture(initial: { status?: LocalRemoteStatus | undefined; list?: unknown[] } = {},
   extra: Pick<DesktopMachinesOptions, 'background' | 'onView' | 'pollMs' | 'shouldPoll' | 'confirmConnect' | 'connectFailed'> = {}) {
+  // Tests replace the Edge's answer with other bodies, malformed ones included.
+  const deviceLoginBody: unknown = { code: 'CODE1', finish: FINISH, expiresIn: 60 }
   const state = {
     status: 'status' in initial ? initial.status : ONLINE_STATUS,
     session: false,
@@ -41,7 +43,7 @@ function fixture(initial: { status?: LocalRemoteStatus | undefined; list?: unkno
     ] as unknown[],
     listStatus: 200,
     listError: undefined as Error | undefined,
-    deviceLoginPost: { status: 200, body: { code: 'CODE1', finish: FINISH, expiresIn: 60 } as unknown },
+    deviceLoginPost: { status: 200, body: deviceLoginBody },
     ticketError: undefined as string | undefined,
     /** What switching remote access on does: connect the tunnel (default), fail with a code, or leave it offline. */
     enableResult: 'connect' as 'connect' | 'offline' | { code: string },
@@ -65,7 +67,8 @@ function fixture(initial: { status?: LocalRemoteStatus | undefined; list?: unkno
     get: vi.fn(async (_filter: { url: string; name: string }) => [] as { value: string }[]),
   }
   const handlers: { request?: (...args: unknown[]) => void; check?: (...args: unknown[]) => boolean } = {}
-  const fetch = vi.fn(async (url: string, init?: { method?: string; body?: string }) => {
+  type FetchInit = { method?: string; body?: string; credentials?: string; headers?: Record<string, string> }
+  const fetch = vi.fn(async (url: string, init?: FetchInit) => {
     if (url === `${PORTAL}/__vibedev_edge/machines`) {
       if (state.listError !== undefined) throw state.listError
       if (!state.session) return response(401)
@@ -184,9 +187,9 @@ it('runs the device login on 401: bind cookie, bind hash, finish loaded in a hid
   expect(cookie.domain).toBeUndefined()
   expect(Buffer.from(cookie.value, 'base64url')).toHaveLength(32)
   const post = f.fetch.mock.calls.find(call => call[0] === `${PORTAL}/device-login`)!
-  const init = post[1] as unknown as { body: string; credentials: string; headers: Record<string, string> }
-  expect(init.credentials).toBe('omit')
-  expect(JSON.parse(init.body)).toEqual({
+  const init = post[1]
+  expect(init?.credentials).toBe('omit')
+  expect(JSON.parse(init?.body ?? '')).toEqual({
     host: 'home', request: 'REQ', secret: 'SEC', bind_hash: createHash('sha256').update(cookie.value).digest('base64url'),
   })
   // The cookie is set before the post; the finish load comes last.
@@ -210,7 +213,7 @@ it("sends the partition's device id with the device login, so it stays the same 
     })
     await f.machines.refresh()
     const post = f.fetch.mock.calls.find(call => call[0] === `${PORTAL}/device-login`)!
-    expect((JSON.parse((post[1] as unknown as { body: string }).body) as { device?: string }).device).toBe(sent)
+    expect((JSON.parse(post[1]?.body ?? '') as { device?: string }).device).toBe(sent)
   }
 })
 
@@ -680,7 +683,8 @@ it('switches remote access on through the local plugin settings, with the plugin
   const requests: { path: string; method: string | undefined; body: unknown }[] = []
   const answers = [{ status: 200, body: { enabled: true } }, { status: 401, body: { code: 'REMOTE_AUTH_REQUIRED' } }, undefined]
   const access = createLocalRemoteAccess(async (path, init) => {
-    requests.push({ path, method: init?.method, body: init?.body === undefined ? undefined : JSON.parse(init.body) as unknown })
+    const body: unknown = init?.body === undefined ? undefined : JSON.parse(init.body)
+    requests.push({ path, method: init?.method, body })
     const answer = answers.shift()
     return answer === undefined ? undefined : { status: answer.status, json: async () => answer.body }
   })

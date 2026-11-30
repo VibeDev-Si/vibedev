@@ -22,7 +22,7 @@ The plugin manager lists the card under **Experimental plugins** only while at l
 
 ## Forks and their ceiling
 
-A fork creates a new Session the viewer owns and leaves the source untouched. Fork authorization checks the share, its fork switch, expiry, viewer admission, source identity, and the requested boundary. `READ_ONLY_FORK_CEILING` permits the view surface — `read`, `read_image`, `read_media`, `glob`, `grep`, `present`, `todo_write`, `skill`, `web_search`, `web_fetch` — admits the PTC transport `run_code`, and `WRITE_FORK_CEILING` adds the Host’s bounded `edit` and `write`. Each path-bearing tool gets a confined replacement that resolves every declared path against the granted root and delegates with its canonical form, and keeps the step-time condition of the definition it replaces, so `read_media` still appears only to models declaring audio or video input; `bash`, `pwsh`, `cua`, `plugin_manager`, the `schedule_*` tools, and every other name is refused.
+A fork creates a new Session the viewer owns and leaves the source untouched. Fork authorization checks the share, its fork switch, expiry, viewer admission, source identity, and the requested boundary. `READ_ONLY_FORK_CEILING` permits the view surface — `read`, `read_image`, `read_media`, `glob`, `grep`, `present`, `todo_write`, `skill`, `web_search`, `web_fetch` — admits the PTC transport `run_code`, and `WRITE_FORK_CEILING` adds the Host’s bounded `edit` and `write`. Each path-bearing tool gets a confined replacement that resolves every declared path against the granted root and delegates with its canonical form, and is offered where the definition it replaces is: a definition an Agent tool registry offers to individual Agents keeps that per-Agent offer, so `read_media` still appears only to models declaring audio or video input; `bash`, `pwsh`, `cua`, `plugin_manager`, the `schedule_*` tools, and every other name is refused.
 
 Each child is recorded with the share that authorized it, the trusted viewer the Liveshare server asserted, and the boundary it started from, so a viewer's list shows only its own children and a removed share stops them. A child is driven only after its ceiling is installed on its own scope: `ForkRegistry` refuses every prompt for a child whose guard is not installed (`fork-ceiling-uninstalled`), and installation is verified per child rather than per host. A child whose scope refuses the confined replacement or the limit is refused instead of being published with the deployment's own tools.
 
@@ -96,6 +96,13 @@ The Gateway decides each call through remote access, so a `share-viewer` Peer is
 @Remote('list') list(): Promise<OwnerShareList>
 
 /**
+ * Reconnect an unexpired owner share at its original address. An online share needs no registration.
+ * @param request - Share whose existing link is to be reconnected.
+ * @returns Completion when connected; rejects if the share is gone, expired, or cannot reconnect.
+ */
+@Remote('reconnect') reconnect(request: ReconnectShareRequest): Promise<void>
+
+/**
  * Stop one share locally, revoke its forks, and delete its row on the Liveshare server when reachable.
  * @param request - Share to stop.
  * @returns Whether the row on the Liveshare server still needs a retry.
@@ -156,8 +163,8 @@ The Gateway decides each call through remote access, so a `share-viewer` Peer is
 @Remote('testRelay') testRelay(): Promise<RelayConnectivityView>
 
 /**
- * Register one throwaway share to check whether this host may publish.
- * @param request - Session the throwaway registration names.
+ * Ask the Liveshare server whether this host may publish one Session's share.
+ * @param request - Session the check names.
  * @returns The Liveshare server's decision about this host's credential.
  */
 @Remote('testPublish') testPublish(request: TestPublishRequest): Promise<RelayPublishView>

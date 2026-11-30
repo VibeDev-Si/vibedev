@@ -1,14 +1,19 @@
 /** Updating an application-owned package in the profile, and returning to the shipped copy. */
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { realpath } from 'node:fs/promises'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import type { Context } from '@deepseek-ai/cordis'
 import { expect, it, onTestFinished, vi } from 'vitest'
+import { parse } from 'yaml'
 import { boot, initProfile, loadProfileDirectory, readProfileManifest, readProfilePatches, type ProfileContext } from '@deepseek-ai/dsh-app-boot'
 import Hmr from '@deepseek-ai/dsh-hmr'
 import Timer from '@deepseek-ai/cordis-plugin-timer'
+import { agentEvents, type Agent } from '@deepseek-ai/dsh-agent'
+import { createUserMessage } from '@deepseek-ai/dsh-llm'
+import { Session, SessionId, SESSION_FORMAT_VERSION } from '@deepseek-ai/dsh-session'
 import PluginManager, { type PluginInstallRequestId } from '../src/index.ts'
+import { formatPluginMention } from '../src/grammar.ts'
 import * as operations from '../src/operations.ts'
 import * as githubConnection from '../src/github-connection.ts'
 
@@ -96,6 +101,34 @@ it('shows the document of the copy the profile runs, not the shipped copy\'s', a
   const shipped = await fixture()
   readme(shippedDir(shipped.dir), '# Shipped 0.1.12\n')
   expect(await shipped.manager.readBundleDetail(OWNED, 'en')).toMatchObject({ markdown: '# Shipped 0.1.12\n' })
+})
+
+it('describes the copy the profile runs when a message cites a built-in plugin', async () => {
+  /** The package files the plugin reference context names for the owned package. */
+  const cited = async (ctx: Context, cwd: string): Promise<unknown> => {
+    const id = SessionId('cited-built-in-plugin')
+    const session = Session.create(id, undefined, { version: SESSION_FORMAT_VERSION, id, createdAt: 0, isSeeded: false, cwd })
+    const message = createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text: formatPluginMention({ packageName: OWNED }) }] })
+    const decision = await agentEvents(ctx, { id, ctx, session } as Agent).waterfall('agent/pre-step', {
+      messages: [message], turn: 1, step: 1, signal: new AbortController().signal, modelSelection: { provider: 'mock', model: 'mock' },
+    }, () => Promise.resolve({ kind: 'enter' as const, messages: [message] }))
+    if (decision.kind !== 'enter') throw new Error('expected the step to enter')
+    const block = decision.messages[1]?.content[0]
+    if (block?.type !== 'text') throw new Error('expected plugin context text')
+    return JSON.parse(block.text.split('<referenced-plugins>\n')[1]!.split('\n</referenced-plugins>')[0]!)
+  }
+  // A selected profile update is described from its own files, like the version the list reports.
+  const updated = await fixture({ version: '0.1.13' })
+  const local = join(updated.dir, 'node_modules', OWNED)
+  expect(await cited(updated.ctx, updated.dir)).toMatchObject({
+    plugins: [{ packageName: OWNED, version: '0.1.13', packageDir: local, manifestPath: join(local, 'package.json') }],
+  })
+  // A copy the profile does not run leaves the shipped files in place.
+  const leftover = await fixture({ version: '0.1.8' })
+  const shipped = join(leftover.dir, '..', '..', 'node_modules', OWNED)
+  expect(await cited(leftover.ctx, leftover.dir)).toMatchObject({
+    plugins: [{ packageName: OWNED, version: '0.1.12', packageDir: join(shipped), manifestPath: join(shipped, 'package.json') }],
+  })
 })
 
 it('inspects only an exact version above the shipped one as an update of an application-owned package', async () => {
@@ -273,6 +306,25 @@ it('updates an application-owned package by installing its profile copy, removin
   pnpm.mockClear()
   expect(await manager.updateBundle(OWNED, '0.1.14')).toMatchObject({ from: '0.1.13', to: '0.1.14', step: 'install', result: { application: 'restart-required' } })
   expect(pnpm.mock.calls.map(call => call[1])).toEqual([['add', `${OWNED}@0.1.14`, '--save-exact']])
+})
+
+it('allows pending build scripts before installing a built-in update, which still removes nothing', async () => {
+  const { manager, dir, ctx } = await fixture()
+  await withHmr(ctx)
+  ownedRegistry()
+  const pnpm = ownedPnpm(dir)
+  const policy = join(dir, 'pnpm-workspace.yaml')
+  writeFileSync(policy, `${readFileSync(policy, 'utf8')}allowBuilds:\n  native: set this to true or false\n`)
+  // A name no longer pending refuses the update before anything changes.
+  expect(await manager.updateBundle(OWNED, '0.1.13', { approvedBuilds: ['other'] })).toMatchObject({
+    step: 'check', result: { application: 'failed', error: { code: 'stale-approval' } },
+  })
+  expect(pnpm).not.toHaveBeenCalled()
+  const updated = await manager.updateBundle(OWNED, '0.1.13', { approvedBuilds: ['native'] })
+  expect(updated).toMatchObject({ step: 'install', result: { application: 'restart-required', approvedBuilds: ['native'] } })
+  expect(updated.restore).toBeUndefined()
+  expect(pnpm.mock.calls.map(call => call[1][0])).toEqual(['add'])
+  expect((parse(readFileSync(policy, 'utf8')) as { allowBuilds?: unknown }).allowBuilds).toEqual({ native: true })
 })
 
 it('leaves the profile as it was when an application-owned update is refused or fails', async () => {

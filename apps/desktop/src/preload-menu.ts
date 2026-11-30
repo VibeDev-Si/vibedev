@@ -16,6 +16,7 @@ export function installWindowsMenu(): { update(): void; dispose(): void } {
     :host { position: fixed; top: 0; left: var(--dsh-windows-menu-start, 48px); z-index: 1100;
       height: var(--dsh-windows-titlebar-height); display: flex; align-items: center;
       font-family: var(--dsw-font-family); -webkit-app-region: no-drag; }
+    :host-context(html[data-fullscreen]) { display: none; }
     [role=menubar] { display: flex; gap: 2px; }
     button { display: flex; align-items: center; justify-content: center; box-sizing: border-box;
       width: 32px; height: 28px; padding: 0; border: 0; border-radius: 6px;

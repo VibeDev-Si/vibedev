@@ -64,7 +64,7 @@ async function start(onFailure: (error: Error) => void): Promise<DesktopHostProc
   mkdirSync(join(packageRoot, 'lib'), { recursive: true })
   writeFileSync(join(packageRoot, 'package.json'), '{"name":"@deepseek-ai/dsh-desktop-host","type":"module"}\n')
   writeFileSync(join(packageRoot, 'lib', 'index.js'), HOST)
-  const host = new DesktopHostProcess(process.execPath, project, project, undefined, process.env, onFailure)
+  const host = new DesktopHostProcess(process.execPath, project, project, { environment: process.env, onFailure })
   hosts.push(host)
   await host.start()
   return host

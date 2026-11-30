@@ -107,7 +107,8 @@ describe('Windows update publisher', () => {
       DSH_DESKTOP_AUTO_UPDATE_ENV: 'production',
       DSH_DESKTOP_WINDOWS_SIGNING: 'off',
     }, 'win32', 'x64')
-    expect(config.publish).toEqual([{ provider: 'generic', url: 'https://download.vibedev.studio/dsh-desk/feeds/win-x64/', channel: 'nightly' }])
+    // The release workflow sets no DSH_DESKTOP_UPDATE_CHANNEL, so its builds embed and emit the stable feed (stable.yml).
+    expect(config.publish).toEqual([{ provider: 'generic', url: 'https://download.vibedev.studio/dsh-desk/feeds/win-x64/', channel: 'stable' }])
     expect(config.artifactName).toBe('vibedev-${version}-${os}-${arch}.${ext}')
     expect(config.win.forceCodeSigning).toBe(false)
     expect(config.win.signtoolOptions.sign).toBeUndefined()
