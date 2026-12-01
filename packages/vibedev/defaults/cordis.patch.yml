@@ -36,12 +36,13 @@
   disabled: true
 
 # New sessions start on a VibeDev model: the cheap, fast, vision-capable
-# DeepSeek V4 Flash on the gateway. Signed out of VibeDev, a request asks for
-# the VibeDev sign-in.
+# DeepSeek V4.1 Flash on the gateway (its catalog dropped `deepseek-v4-flash`
+# in favour of `deepseek-v4.1-flash`). Signed out of VibeDev, a request asks
+# for the VibeDev sign-in.
 - id: agent-default-model
   config:
     provider: vibedev-gateway
-    model: deepseek-v4-flash
+    model: deepseek-v4.1-flash
 
 # Web search goes through the gateway with the VibeDev sign-in (the plugin's
 # `vibedev-gateway` provider), like the models. The DeepSeek provider would need
