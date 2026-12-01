@@ -121,7 +121,7 @@ git push origin desktop-v0.2.1-alpha.2.20261013.3
 发布构建内置「消息」：三个打包 job 写的 `.env.windows`、`.env.macos` 里都有 `DSH_DESKTOP_MESSAGES=production`，打包时把 `apps/desktop/config/messages/production.json`（`https://chat.vibedev.studio/`、`https://matrix.vibedev.studio`）写进安装包。带消息的 macOS 构建改用含摄像头权限的 `scripts/macos-entitlements-messages.plist` 签名，证书和公证照常，不需要新的 secrets。
 
 - 打 tag 前确认正式聊天站和网关的正式聊天客户端都已上线（`design/messages-port/production.md`），否则新版本里的「消息」只能打开错误页。
-- 原生一次授权要求内置的账号插件提供 `vibedevDesktopChatConsent`，且其默认回调是正式回调 `https://matrix.vibedev.studio/_synapse/client/oidc/callback`；内置的 0.11.6 满足这两点。换成不带该服务的账号插件时，「消息」改走网页授权，其他功能不受影响。
+- 原生一次授权要求内置的账号插件提供 `vibedevDesktopChatConsent`，且其默认回调是正式回调 `https://matrix.vibedev.studio/_synapse/client/oidc/callback`；内置的 0.12.0 满足这两点。换成不带该服务的账号插件时，「消息」改走网页授权，其他功能不受影响。
 - 要临时发不带消息的版本，把三处 `DSH_DESKTOP_MESSAGES` 改成 `off`，并同步修改 `apps/desktop/tests/messages-deployment.spec.ts` 里对发布目标的检查。
 
 ### Computer Use helper（macOS）
