@@ -84,7 +84,8 @@ it('follows availability as one state with the provider\'s voices and reports ea
     for await (const status of api.follow(stop.signal)) { statuses.push(status); seen.push(status.state) }
   })()
   await expect.poll(() => seen).toEqual(['unavailable'])
-  expect(statuses[0]).toEqual({ state: 'unavailable' })
+  // The configured provider is named while it is not registered, so a Client can tell whose provider is missing.
+  expect(statuses[0]).toEqual({ state: 'unavailable', provider: providerId })
   const subscribe = (listener: () => void) => {
     listeners.add(listener)
     return () => { listeners.delete(listener) }
@@ -98,7 +99,7 @@ it('follows availability as one state with the provider\'s voices and reports ea
     async* synthesize() { /* Availability only. */ },
   })
   await expect.poll(() => seen).toEqual(['unavailable', 'sign-in-required'])
-  expect(statuses[1]).toEqual({ state: 'sign-in-required', synthesis: { voices: ['solo'], voice: 'solo', sampleRate: 1000 } })
+  expect(statuses[1]).toEqual({ state: 'sign-in-required', synthesis: { voices: ['solo'], voice: 'solo', sampleRate: 1000 }, provider: providerId })
   change({ phase: 'unavailable', reason: 'sign-in-required' })
   change({ phase: 'ready' })
   await expect.poll(() => seen).toEqual(['unavailable', 'sign-in-required', 'ready'])

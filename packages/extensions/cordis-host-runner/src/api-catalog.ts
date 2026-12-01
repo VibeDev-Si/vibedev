@@ -10351,7 +10351,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'ReadAloudStatus',
-    declaration: 'export interface ReadAloudStatus {\n    readonly state: \'ready\' | \'sign-in-required\' | \'unavailable\';\n    readonly synthesis?: SynthesisFacts;\n}',
+    declaration: 'export interface ReadAloudStatus {\n    readonly state: \'ready\' | \'sign-in-required\' | \'unavailable\';\n    readonly synthesis?: SynthesisFacts;\n    readonly provider?: SynthesisProviderId;\n}',
   },
   {
     name: 'ReadFileLine',
@@ -11795,7 +11795,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'SpeechSnapshot',
-    declaration: 'export interface SpeechSnapshot {\n    readonly providers: readonly SpeechProviderView[];\n    readonly selection: SpeechSelection;\n}',
+    declaration: 'export interface SpeechSnapshot {\n    readonly providers: readonly SpeechProviderView[];\n    readonly selection: SpeechSelection;\n    readonly autoOrder?: readonly SpeechProviderId[];\n}',
   },
   {
     name: 'SpeechSpec',

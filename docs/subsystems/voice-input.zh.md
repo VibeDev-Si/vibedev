@@ -8,13 +8,13 @@
 
 `SpeechProviderId` 为注册标识添加类型品牌。`SpeechProviderInfo` 携带显示名称、支持的 `languages` 语言提示及 `host-local` 或 `cloud` 处理位置。`SpeechRequest` 包含 WAV 字节和可选的 Provider、语言选择；`resolve()` 生成捕获一个 Provider 实例的 `SpeechSpec`。缺失的 Provider 或不支持的语言会报错；替换或撤销会使已解析的任务失效。音频不会回退到其他 Provider。
 
-`defaultProvider: auto` 在录音前选择 `autoOrder` 中第一个无需准备即可录音的已注册 Provider；没有时选择第一个既不是 `unavailable` 也不是 `failed` 的。Bundle 把 [DeepSeek 云端 Provider](../../packages/experimental/speech-to-text-deepseek/README.zh.md) 排在 SenseVoice 之前，因此已登录 DeepSeek 账号或配置了 DeepSeek API Key 时使用云端识别。云端 Provider 用 `ctx.deepseekAuth` 发放的凭据把录音发送到 `/v1/tools/asr`，账号登录优先于 API Key；两者都没有时处于带 `sign-in-required` 的 `unavailable`。服务自行判断语言，因此云端 Provider 只声明 `auto`；未列出已保存语言的 Provider 收到 `auto`。可预期的失败通过 Remote 携带 `SpeechFailureCode`，供界面本地化恢复提示。
+`defaultProvider: auto` 在录音前选择 `autoOrder` 中第一个无需准备即可录音的已注册 Provider；没有时选择第一个既不是 `unavailable` 也不是 `failed` 的。在 VibeDev 中，Bundle 把 VibeDev 账号插件的云端 Provider（`vibedev-asr`，需要登录 VibeDev）排在 SenseVoice 之前，[DeepSeek 云端 Provider](../../packages/experimental/speech-to-text-deepseek/README.zh.md) 不在顺序中（上游把 DeepSeek 排在 SenseVoice 之前），因此登录 VibeDev 时使用 VibeDev 云端识别，否则由 SenseVoice 在本地识别；DeepSeek 云端识别向已登录的 DeepSeek 账号或 API Key 计费，只有被明确选择时才会录音。DeepSeek 云端 Provider 用 `ctx.deepseekAuth` 发放的凭据把录音发送到 `/v1/tools/asr`，账号登录优先于 API Key；两者都没有时处于带 `sign-in-required` 的 `unavailable`。服务自行判断语言，因此云端 Provider 只声明 `auto`；未列出已保存语言的 Provider 收到 `auto`。可预期的失败通过 Remote 携带 `SpeechFailureCode`，供界面本地化恢复提示。
 
 `SpeechProvider.transcribe()` 接收完整的 `SpeechInput` 与 `AbortSignal`。`Transcript` 返回纯文本 `text`、`audioSeconds` 和 `inferenceSeconds`。Provider 响应取消，并在注销完成前结束其任务。本地 Provider 串行执行调用、限制队列，并独立于 Session 管理工作进程生命周期。
 
 ## 浏览器与 Host 所有权
 
-浏览器拥有麦克风轨道与未发送的草稿。`TranscriptionRequest` 通过带认证的 Remote 发送规范 base64 PCM16 WAV。`SpeechCatalog` 公布可用 Provider、默认选择及录音字节和时长限制。API 在识别前校验这些进程输入。
+浏览器拥有麦克风轨道与未发送的草稿。`TranscriptionRequest` 通过带认证的 Remote 发送规范 base64 PCM16 WAV。`SpeechCatalog` 公布可用 Provider、默认选择、自动顺序及录音字节和时长限制；浏览器只为该顺序中的云端 Provider 在本地下载旁提供登录，并在“自动”下说明云端费用。API 在识别前校验这些进程输入。
 
 输入门面在录音前捕获带版本的选区。`InputActions.insertText()` 仅在选区版本仍有效且提交状态允许编辑时，插入一次可撤销的纯文本编辑。插入被拒绝时，转写文字保留以供显式插入。切换 Session 或释放插件使迟到结果失效。识别本身不写入 Session 事件；普通用户提交拥有最终的模型可见文字。
 

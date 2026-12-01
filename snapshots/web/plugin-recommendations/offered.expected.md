@@ -2,7 +2,7 @@
   - text: Recommended plugin Official
   - 'button "View details: Voice input"':
     - strong: Voice input
-    - text: Dictate with DeepSeek cloud recognition through a DeepSeek account or API key, or download the local SenseVoice model.
+    - text: Dictate with VibeDev cloud recognition after signing in to VibeDev, or with the local SenseVoice model otherwise; DeepSeek cloud recognition can be chosen in the details.
   - text: Available in all conversations when enabled
   - button "Not now"
   - button "Enable"

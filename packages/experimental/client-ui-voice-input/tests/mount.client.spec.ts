@@ -86,7 +86,7 @@ it('starts without the Plugins page navigation and follows its presence', async 
   }
 })
 
-it('follows the account sign-in entry and opens it only while present', async () => {
+it('follows each account\'s sign-in entry and opens the one named, only while it is present', async () => {
   hostApply()
   const b = await fixture()
   try {
@@ -94,13 +94,24 @@ it('follows the account sign-in entry and opens it only while present', async ()
     const actions = b.ctx.slots.entries('conversation.input.activity').find(item => item.component === VoiceInput)!.inject!()
     assertVoiceActions(actions)
     expect(actions.hooks.accountSignIn.getSnapshot()).toBe(false)
-    expect(() => { actions.signIn() }).not.toThrow()
-    const open = vi.fn()
+    expect(actions.hooks.vibedevSignIn.getSnapshot()).toBe(false)
+    expect(() => { actions.signIn('deepseek'); actions.signIn('vibedev') }).not.toThrow()
+    const open = vi.fn(), openVibeDev = vi.fn()
     const account = b.ctx.plugin({ apply: (ctx: Context) => { ctx.provide('accountSignIn', { open } as never) } })
     await account
     await vi.waitFor(() => { expect(actions.hooks.accountSignIn.getSnapshot()).toBe(true) })
-    actions.signIn()
+    actions.signIn('deepseek')
     expect(open).toHaveBeenCalledOnce()
+    // Without the VibeDev entry, a VibeDev sign-in opens nothing, DeepSeek's dialog included.
+    actions.signIn('vibedev')
+    expect(open).toHaveBeenCalledOnce()
+    const vibedev = b.ctx.plugin({ apply: (ctx: Context) => { ctx.provide('vibedevSignIn', { open: openVibeDev } as never) } })
+    await vibedev
+    await vi.waitFor(() => { expect(actions.hooks.vibedevSignIn.getSnapshot()).toBe(true) })
+    actions.signIn('vibedev')
+    expect([open.mock.calls.length, openVibeDev.mock.calls.length]).toEqual([1, 1])
+    await vibedev.dispose()
+    expect(actions.hooks.vibedevSignIn.getSnapshot()).toBe(false)
     await account.dispose()
     expect(actions.hooks.accountSignIn.getSnapshot()).toBe(false)
   } finally {

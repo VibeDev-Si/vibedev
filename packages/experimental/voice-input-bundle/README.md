@@ -9,7 +9,7 @@ English | [中文](README.zh.md)
 
 ## Summary
 
-This optional bundle composes a speech Service Definition, DeepSeek cloud and local SenseVoice providers, authenticated Remote and browser microphone control. Shipped profiles leave it disabled.
+This optional bundle composes a speech Service Definition, local SenseVoice and DeepSeek cloud providers, authenticated Remote and browser microphone control; in VibeDev, Automatic tries the VibeDev account plugin's cloud provider first. Shipped profiles leave it disabled.
 
 ## Table of Contents
 
@@ -25,9 +25,9 @@ This optional bundle composes a speech Service Definition, DeepSeek cloud and lo
 <a id="use-this-package"></a>
 ## Use this package
 
-Open Plugins in the Web sidebar and enable Voice Input, marked by a blue waveform icon. When the local models need preparation, a dialog offers Go to setup and Later; Go to setup opens the bundle details. Complete caches need no setup prompt. In the details, choose Download and prepare; the collapsed current-step summary expands to the complete step list. Downloads report actual bytes; verification and loading show elapsed time. Once ready, click the microphone between the model selector and Send, then Stop to insert a transcript. Bundle details store the recognizer and language through the Settings service. Disabling the bundle cancels active work; cached assets remain on disk.
+Open Plugins in the Web sidebar and enable Voice Input, marked by a blue waveform icon. While the recognizer Automatic picks is ready, no prompt appears. When Automatic falls back to local models that need preparation, a dialog offers Sign in to VibeDev, Download local model, and Later while the VibeDev cloud provider waits for a sign-in, and Go to setup and Later without that provider; both buttons open the bundle details. Complete caches need no setup prompt. In the details, choose Download and prepare; the collapsed current-step summary expands to the complete step list. Downloads report actual bytes; verification and loading show elapsed time. Once ready, click the microphone between the model selector and Send, then Stop to insert a transcript. Bundle details store the recognizer and language through the Settings service. Disabling the bundle cancels active work; cached assets remain on disk.
 
-In VibeDev, recognition defaults to the local SenseVoice provider, so recordings stay on the machine running VibeDev and no DeepSeek credential is billed. The bundle details also offer the DeepSeek cloud provider and Automatic, which uses the cloud provider while a DeepSeek account is signed in or a DeepSeek API key is configured and the local provider otherwise. The cloud provider sends recordings to the DeepSeek service, billed to that credential, as its [README](../speech-to-text-deepseek/README.md) describes.
+Recognition defaults to Automatic. In VibeDev it uses the VibeDev cloud provider, which the VibeDev account plugin registers and which needs a VibeDev sign-in, and otherwise the local SenseVoice provider. The DeepSeek cloud provider takes no part in Automatic: it records only once chosen in the bundle details, then needs a DeepSeek account sign-in or a DeepSeek API key, bills that credential, and sends recordings to the DeepSeek service as its [README](../speech-to-text-deepseek/README.md) describes. A recognizer chosen in the bundle details replaces Automatic.
 
 -----
 
@@ -37,7 +37,7 @@ In VibeDev, recognition defaults to the local SenseVoice provider, so recordings
 <details>
 <summary>Maintainer details — click to expand</summary>
 
-The static `cordis.patch.yml` adds the five voice rows, sets `defaultProvider: sensevoice-local` and, for a person who chooses Automatic, `autoOrder: [deepseek-asr, sensevoice-local]`, and supplies the local provider cache directory with `dshHomePath`. VibeDev keeps the local default until its gateway proxies speech recognition; upstream sets `defaultProvider: auto`. Optional-bundle installation makes the package available to management without selecting it in default profiles. The browser contribution owns its generated Remote mount; stable API Remotes do not import experimental code.
+The static `cordis.patch.yml` adds the five voice rows, sets `defaultProvider: auto` with `autoOrder: [vibedev-asr, sensevoice-local]`, and supplies the local provider cache directory with `dshHomePath`. `vibedev-asr` comes from the VibeDev account plugin (`@vibedev-si/dsh-vibedev` 0.12.0 and later); automatic selection skips it while it is not registered, which leaves local SenseVoice as the whole order. Upstream orders `[deepseek-asr, sensevoice-local]`; VibeDev leaves DeepSeek's recognizer, billed to the person's own DeepSeek credential, to an explicit choice. Optional-bundle installation makes the package available to management without selecting it in default profiles. The browser contribution owns its generated Remote mount; stable API Remotes do not import experimental code.
 
 </details>
 

@@ -1,7 +1,7 @@
 {
   "meta": {
     "title": "Leitura em voz alta",
-    "description": "Lê em voz alta as respostas do assistente com a síntese de voz na nuvem da DeepSeek através de uma conta DeepSeek ou de uma API Key. A síntese é faturada por carácter.",
+    "description": "Lê em voz alta as respostas do assistente com a síntese de voz na nuvem do VibeDev depois de iniciar sessão no VibeDev. A síntese é faturada por carácter à sua conta VibeDev.",
     "detail": "docs/DETAIL.md"
   }
 }

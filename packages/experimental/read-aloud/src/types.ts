@@ -1,7 +1,7 @@
 /** JSON-safe inputs and results of the experimental read-aloud Remote namespace. */
 import type { MessageId } from '@deepseek-ai/dsh-llm/types'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
-import type { SynthesisFailureCode } from '@deepseek-ai/dsh-text-to-speech/types'
+import type { SynthesisFailureCode, SynthesisProviderId } from '@deepseek-ai/dsh-text-to-speech/types'
 import type {} from '@deepseek-ai/dsh-typert-protocol'
 
 declare module '@deepseek-ai/dsh-typert-protocol' {
@@ -19,14 +19,19 @@ declare module '@deepseek-ai/dsh-typert-protocol' {
 }
 
 /**
- * Whether a reading can start now, and the voices to choose from. `sign-in-required`: neither a DeepSeek account
- * sign-in nor a DeepSeek API key is available. `unavailable`: the configured provider is not registered or its
- * settings do not resolve.
+ * Whether a reading can start now, and the voices to choose from. `sign-in-required`: the account the configured
+ * provider uses is not signed in; for DeepSeek's provider, neither a DeepSeek account sign-in nor a DeepSeek API key
+ * is available. `unavailable`: the configured provider is not registered or its settings do not resolve.
  */
 export interface ReadAloudStatus {
   readonly state: 'ready' | 'sign-in-required' | 'unavailable'
   /** Voices and audio rate of the configured provider; absent while it is not registered. */
   readonly synthesis?: SynthesisFacts
+  /**
+   * Id of the configured provider, registered or not, so a Client can name the account a sign-in needs. VibeDev Hosts
+   * always send it; upstream Hosts do not.
+   */
+  readonly provider?: SynthesisProviderId
 }
 
 /** What the configured provider speaks with. */

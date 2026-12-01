@@ -3,23 +3,23 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/experimental/read-aloud-bundle/README.md
 /:
-  en: 71be3d2fac3c6d15
-  zh: 021bb88de3386053
+  en: a9b3d93d26848916
+  zh: 1104d8cd26cca0ff
 /deepseek-ai-dsh-read-aloud-bundle:
   en: 10a619955107bc35
   zh: bfdaa0fee9d0ae7e
 /deepseek-ai-dsh-read-aloud-bundle/summary:
-  en: 4d1ef4df3f7bf809
-  zh: 99166da75096033c
+  en: bc490dc7ea174ff6
+  zh: 2e3d70133bd293d3
 /deepseek-ai-dsh-read-aloud-bundle/table-of-contents:
   en: d152484eb41ac6b4
   zh: 364c80ee00a374ff
 /deepseek-ai-dsh-read-aloud-bundle/use-this-package:
-  en: a93631ead57d4aaa
-  zh: 4d3c1820873900ea
+  en: ef232518d3b8b230
+  zh: 0462177ad6bac30e
 /deepseek-ai-dsh-read-aloud-bundle/understand-the-implementation:
-  en: 8b847cbf840f0ae2
-  zh: 13b91bf4aec4676d
+  en: ab910348009a795c
+  zh: 3c6ec703b13b46e1
 /deepseek-ai-dsh-read-aloud-bundle/further-exploration:
   en: 7539dbf48d383ed4
   zh: c5c0eb80c41ba421
@@ -30,8 +30,8 @@
   en: 66be37e1b3abcae7
   zh: a4b8524ebbb39ca9
 /deepseek-ai-dsh-read-aloud-bundle/known-limitations-and-deferred-work:
-  en: c4a19c3f3ce02a9c
-  zh: 9859129b4b18f4f9
+  en: 40f088dad36a8922
+  zh: 1c9b0423ee895459
 /deepseek-ai-dsh-read-aloud-bundle/known-limitations-and-deferred-work/dev-note:
-  en: bbb48fe248ccc511
-  zh: 1dc2e2efe8b48a4e
+  en: 3d889fd399e6ab64
+  zh: 88327b18d3bfc2fe

@@ -1,7 +1,7 @@
 {
   "meta": {
     "title": "音声入力",
-    "description": "DeepSeek アカウントまたは API キーでクラウド認識を使って音声入力できます。ローカルの SenseVoice モデルをダウンロードすることもできます。",
+    "description": "VibeDev にログインすると VibeDev のクラウド認識で、それ以外はローカルの SenseVoice モデルで音声入力できます。DeepSeek のクラウド認識は詳細で選択できます。",
     "detail": "docs/DETAIL.md"
   }
 }

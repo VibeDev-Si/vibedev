@@ -143,7 +143,7 @@ export default class SpeechToText extends Service {
   snapshot(): SpeechSnapshot {
     return { providers: [...this.providers.values()].map(({ provider }) => ({ ...provider.info,
       preparation: provider.preparation?.snapshot() ?? { phase: 'ready' },
-    })), selection: this.selection() }
+    })), selection: this.selection(), autoOrder: this.config.autoOrder.map(id => id as SpeechProviderId) }
   }
 
   /**

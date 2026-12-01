@@ -34,6 +34,13 @@ export const zh = {
   'voice.tide': '暗潮（男声）',
   'sample.unavailable': '试听失败，语音合成服务暂时不可用',
   'sample.credential': '试听失败，请检查 DeepSeek 账号登录、API Key 或账户余额',
+  'vibedev.notice.sign-in-required': '朗读需要登录 VibeDev 账号',
+  'vibedev.notice.quota-exceeded': 'VibeDev 账户余额不足，无法继续朗读',
+  'vibedev.notice.api-key-invalid': 'VibeDev API Key 无效，请检查配置',
+  'vibedev.settings.signInRequired': '登录 VibeDev 账号后，回复下方会显示朗读按钮',
+  'vibedev.settings.signIn': '登录 VibeDev',
+  'vibedev.settings.billing': '朗读使用 VibeDev 云端语音合成，按提交合成的字符计费，由 VibeDev 账号支付。回复按段提交，停止朗读后不再提交后面的段落。',
+  'vibedev.sample.credential': '试听失败，请检查 VibeDev 账号登录或账户余额',
 }
 
 /** Every dictionary key. */
@@ -69,6 +76,13 @@ export const en: Record<ReadAloudKey, string> = {
   'voice.tide': 'Tide (male)',
   'sample.unavailable': 'The sample could not be played. Speech synthesis is unavailable right now',
   'sample.credential': 'The sample could not be played. Check your DeepSeek sign-in, API key, or balance',
+  'vibedev.notice.sign-in-required': 'Reading aloud requires a VibeDev account sign-in',
+  'vibedev.notice.quota-exceeded': 'Your VibeDev balance is too low to continue reading',
+  'vibedev.notice.api-key-invalid': 'The VibeDev API key is invalid. Check its configuration',
+  'vibedev.settings.signInRequired': 'Sign in to your VibeDev account to show the Read aloud button under replies',
+  'vibedev.settings.signIn': 'Sign in to VibeDev',
+  'vibedev.settings.billing': 'Reading aloud uses VibeDev cloud speech synthesis, billed per submitted character to your VibeDev account. A reply is submitted one segment at a time, and stopping a reading submits no further segments.',
+  'vibedev.sample.credential': 'The sample could not be played. Check your VibeDev sign-in or balance',
 }
 
 declare module '@deepseek-ai/dsh-client-ui-slots/client' {
@@ -108,6 +122,13 @@ export const ja = {
   'voice.tide': 'Tide（男性）',
   'sample.unavailable': '試聴できませんでした。音声合成サービスは現在利用できません',
   'sample.credential': '試聴できませんでした。DeepSeek のサインイン、API Key、残高を確認してください',
+  'vibedev.notice.sign-in-required': '読み上げには VibeDev アカウントへのサインインが必要です',
+  'vibedev.notice.quota-exceeded': 'VibeDev アカウントの残高が不足しているため、読み上げを続けられません',
+  'vibedev.notice.api-key-invalid': 'VibeDev の API Key が無効です。設定を確認してください',
+  'vibedev.settings.signInRequired': 'VibeDev アカウントにサインインすると、返信の下に読み上げボタンが表示されます',
+  'vibedev.settings.signIn': 'VibeDev にサインイン',
+  'vibedev.settings.billing': '読み上げは VibeDev のクラウド音声合成を使用し、送信した文字数に応じて VibeDev アカウントに課金されます。返信は区間ごとに送信され、読み上げを停止すると以降の区間は送信されません。',
+  'vibedev.sample.credential': '試聴できませんでした。VibeDev のサインインと残高を確認してください',
 } satisfies Record<keyof typeof en, string>
 
 /** Spanish copy, checked against the English keys. */
@@ -140,6 +161,13 @@ export const es = {
   'voice.tide': 'Tide (masculina)',
   'sample.unavailable': 'No se pudo reproducir la muestra. La síntesis de voz no está disponible en este momento',
   'sample.credential': 'No se pudo reproducir la muestra. Comprueba tu inicio de sesión en DeepSeek, la API Key o el saldo',
+  'vibedev.notice.sign-in-required': 'La lectura en voz alta requiere iniciar sesión en tu cuenta de VibeDev',
+  'vibedev.notice.quota-exceeded': 'El saldo de VibeDev es insuficiente para continuar la lectura',
+  'vibedev.notice.api-key-invalid': 'La VibeDev API Key no es válida. Revisa su configuración',
+  'vibedev.settings.signInRequired': 'Inicia sesión en tu cuenta de VibeDev para mostrar el botón Leer en voz alta debajo de las respuestas',
+  'vibedev.settings.signIn': 'Iniciar sesión en VibeDev',
+  'vibedev.settings.billing': 'La lectura en voz alta usa la síntesis de voz en la nube de VibeDev y se factura por carácter enviado a tu cuenta de VibeDev. La respuesta se envía por segmentos, y al detener la lectura no se envían más segmentos.',
+  'vibedev.sample.credential': 'No se pudo reproducir la muestra. Comprueba tu inicio de sesión en VibeDev o el saldo',
 } satisfies Record<keyof typeof en, string>
 
 /** French copy, checked against the English keys. */
@@ -172,6 +200,13 @@ export const fr = {
   'voice.tide': 'Tide (masculine)',
   'sample.unavailable': 'Impossible de lire l’extrait. La synthèse vocale est indisponible pour le moment',
   'sample.credential': 'Impossible de lire l’extrait. Vérifiez votre connexion à DeepSeek, votre API Key ou votre solde',
+  'vibedev.notice.sign-in-required': 'La lecture à voix haute nécessite une connexion à votre compte VibeDev',
+  'vibedev.notice.quota-exceeded': 'Le solde VibeDev est insuffisant pour poursuivre la lecture',
+  'vibedev.notice.api-key-invalid': 'La VibeDev API Key est invalide. Vérifiez sa configuration',
+  'vibedev.settings.signInRequired': 'Connectez-vous à votre compte VibeDev pour afficher le bouton Lire à voix haute sous les réponses',
+  'vibedev.settings.signIn': 'Se connecter à VibeDev',
+  'vibedev.settings.billing': 'La lecture à voix haute utilise la synthèse vocale cloud de VibeDev, facturée par caractère envoyé à votre compte VibeDev. La réponse est envoyée segment par segment, et l’arrêt de la lecture n’envoie aucun autre segment.',
+  'vibedev.sample.credential': 'Impossible de lire l’extrait. Vérifiez votre connexion à VibeDev ou votre solde',
 } satisfies Record<keyof typeof en, string>
 
 /** German copy, checked against the English keys. */
@@ -204,6 +239,13 @@ export const de = {
   'voice.tide': 'Tide (männlich)',
   'sample.unavailable': 'Die Hörprobe konnte nicht abgespielt werden. Die Sprachsynthese ist gerade nicht verfügbar',
   'sample.credential': 'Die Hörprobe konnte nicht abgespielt werden. Prüfe deine DeepSeek-Anmeldung, den API Key oder dein Guthaben',
+  'vibedev.notice.sign-in-required': 'Zum Vorlesen ist eine Anmeldung bei deinem VibeDev-Konto erforderlich',
+  'vibedev.notice.quota-exceeded': 'Das VibeDev-Guthaben reicht nicht aus, um weiter vorzulesen',
+  'vibedev.notice.api-key-invalid': 'Der VibeDev API Key ist ungültig. Prüfe seine Konfiguration',
+  'vibedev.settings.signInRequired': 'Melde dich bei deinem VibeDev-Konto an, damit die Schaltfläche Vorlesen unter Antworten erscheint',
+  'vibedev.settings.signIn': 'Bei VibeDev anmelden',
+  'vibedev.settings.billing': 'Vorlesen nutzt die Cloud-Sprachsynthese von VibeDev und wird pro übermitteltem Zeichen über dein VibeDev-Konto abgerechnet. Eine Antwort wird abschnittsweise übermittelt, und nach dem Beenden werden keine weiteren Abschnitte übermittelt.',
+  'vibedev.sample.credential': 'Die Hörprobe konnte nicht abgespielt werden. Prüfe deine VibeDev-Anmeldung oder dein Guthaben',
 } satisfies Record<keyof typeof en, string>
 
 /** Russian copy, checked against the English keys. */
@@ -236,6 +278,13 @@ export const ru = {
   'voice.tide': 'Tide (мужской)',
   'sample.unavailable': 'Не удалось воспроизвести образец. Синтез речи сейчас недоступен',
   'sample.credential': 'Не удалось воспроизвести образец. Проверьте вход в DeepSeek, API Key или баланс',
+  'vibedev.notice.sign-in-required': 'Для чтения вслух нужен вход в аккаунт VibeDev',
+  'vibedev.notice.quota-exceeded': 'На балансе VibeDev недостаточно средств, чтобы продолжить чтение',
+  'vibedev.notice.api-key-invalid': 'VibeDev API Key недействителен. Проверьте его настройку',
+  'vibedev.settings.signInRequired': 'Войдите в аккаунт VibeDev, чтобы под ответами появилась кнопка «Прочитать вслух»',
+  'vibedev.settings.signIn': 'Войти в VibeDev',
+  'vibedev.settings.billing': 'Чтение вслух использует облачный синтез речи VibeDev и оплачивается за каждый отправленный символ с аккаунта VibeDev. Ответ отправляется по сегментам, и после остановки чтения следующие сегменты не отправляются.',
+  'vibedev.sample.credential': 'Не удалось воспроизвести образец. Проверьте вход в VibeDev или баланс',
 } satisfies Record<keyof typeof en, string>
 
 /** Portuguese copy, checked against the English keys. */
@@ -268,4 +317,11 @@ export const pt = {
   'voice.tide': 'Tide (masculina)',
   'sample.unavailable': 'Não foi possível reproduzir a amostra. A síntese de voz está indisponível neste momento',
   'sample.credential': 'Não foi possível reproduzir a amostra. Verifique o início de sessão na DeepSeek, a API Key ou o saldo',
+  'vibedev.notice.sign-in-required': 'A leitura em voz alta requer o início de sessão na sua conta VibeDev',
+  'vibedev.notice.quota-exceeded': 'O saldo do VibeDev é insuficiente para continuar a leitura',
+  'vibedev.notice.api-key-invalid': 'A VibeDev API Key é inválida. Verifique a sua configuração',
+  'vibedev.settings.signInRequired': 'Inicie sessão na sua conta VibeDev para mostrar o botão Ler em voz alta por baixo das respostas',
+  'vibedev.settings.signIn': 'Iniciar sessão no VibeDev',
+  'vibedev.settings.billing': 'A leitura em voz alta usa a síntese de voz na nuvem do VibeDev e é faturada por carácter enviado à sua conta VibeDev. A resposta é enviada segmento a segmento, e parar a leitura não envia mais segmentos.',
+  'vibedev.sample.credential': 'Não foi possível reproduzir a amostra. Verifique o início de sessão no VibeDev ou o saldo',
 } satisfies Record<keyof typeof en, string>

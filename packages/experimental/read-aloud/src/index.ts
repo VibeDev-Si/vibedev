@@ -59,9 +59,10 @@ function stateOf(provider: SynthesisProviderView): ReadAloudStatus['state'] {
 
 function statusOf(snapshot: SynthesisSnapshot): ReadAloudStatus {
   const provider = selected(snapshot)
-  return provider === undefined ? { state: 'unavailable' } : {
+  return provider === undefined ? { state: 'unavailable', provider: snapshot.selected } : {
     state: stateOf(provider),
     synthesis: { voices: provider.voices, voice: provider.voice, sampleRate: provider.audio.sampleRate },
+    provider: snapshot.selected,
   }
 }
 

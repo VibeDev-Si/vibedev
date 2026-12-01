@@ -97,6 +97,66 @@
       "fork": "ae63dcbaaf22",
       "upstream": "ae1e2c3a7c34"
     },
+    "packages/experimental/client-ui-read-aloud/src/client/ReadAloudNotice.tsx#ReadAloudNotice": {
+      "kind": "internal",
+      "reason": "The read-aloud notice component also reads the status hook, to name the configured synthesizer's account; only this package's slot registration renders it. FORK-DELTA: sign-in by provider in the voice UIs.",
+      "fork": "751fe85e4edc",
+      "upstream": "ebe118cc2da8"
+    },
+    "packages/experimental/client-ui-read-aloud/src/client/ReadAloudNotice.tsx#ReadAloudNoticeInjected": {
+      "kind": "internal",
+      "reason": "The notice entry's injected hooks gain `readAloudStatus`; only this package's mount builds the face. FORK-DELTA: sign-in by provider in the voice UIs.",
+      "fork": "698fe84d488f",
+      "upstream": "1b735cafd417"
+    },
+    "packages/experimental/client-ui-read-aloud/src/client/ReadAloudSettings.tsx#ReadAloudSettingsInjected": {
+      "kind": "internal",
+      "reason": "The details entry's injected face gains the `vibedevSignIn` presence hook and `signIn(account)`; only this package's mount builds it. FORK-DELTA: sign-in by provider in the voice UIs.",
+      "fork": "a575ea87e61e",
+      "upstream": "2439a8f3df22"
+    },
+    "packages/experimental/client-ui-voice-input/src/client/PreparationCard.tsx#VoicePreparation": {
+      "kind": "internal",
+      "reason": "The bundle details component also takes `useVibedevSignIn`; only this package's slot registration renders it. FORK-DELTA: sign-in by provider in the voice UIs.",
+      "fork": "93beb8337d8a",
+      "upstream": "37fd028376e6"
+    },
+    "packages/experimental/client-ui-voice-input/src/client/VoiceInput.tsx#VoiceInput": {
+      "kind": "internal",
+      "reason": "The composer microphone also takes `useVibedevSignIn`; only this package's slot registration renders it. FORK-DELTA: sign-in by provider in the voice UIs.",
+      "fork": "dfbb48134a81",
+      "upstream": "228bb08ac6b1"
+    },
+    "packages/experimental/client-ui-voice-input/src/client/VoiceInput.tsx#VoiceInputActions": {
+      "kind": "internal",
+      "reason": "`signIn` takes the account the provider needs (`vibedev` or `deepseek`); only this package's mount builds the actions. FORK-DELTA: sign-in by provider in the voice UIs.",
+      "fork": "e72c9ea458c9",
+      "upstream": "003115829e43"
+    },
+    "packages/experimental/client-ui-voice-input/src/client/VoiceInput.tsx#VoiceInputInjected": {
+      "kind": "internal",
+      "reason": "The injected hooks gain `vibedevSignIn`; only this package's mount builds the face. FORK-DELTA: sign-in by provider in the voice UIs.",
+      "fork": "5ce136d0388a",
+      "upstream": "977386f96c54"
+    },
+    "packages/experimental/client-ui-voice-input/src/client/VoiceSetupDialog.tsx#VoiceSetupDialog": {
+      "kind": "internal",
+      "reason": "The shared voice dialog takes the account its sign-in copy and button name; only this package's components render it. FORK-DELTA: sign-in by provider in the voice UIs.",
+      "fork": "1952b80f2af7",
+      "upstream": "2898b4f4334d"
+    },
+    "packages/experimental/client-ui-voice-input/src/client/VoiceSetupPrompt.tsx#VoiceSetupPrompt": {
+      "kind": "internal",
+      "reason": "The activation prompt also takes `useVibedevSignIn`; only this package's slot registration renders it. FORK-DELTA: sign-in by provider in the voice UIs.",
+      "fork": "618ae8adf07a",
+      "upstream": "d32f7ee099e4"
+    },
+    "packages/experimental/client-ui-voice-input/src/client/VoiceSetupPrompt.tsx#VoiceSetupPromptProps": {
+      "kind": "internal",
+      "reason": "The activation prompt's props gain `useVibedevSignIn`; only this package registers the prompt. FORK-DELTA: sign-in by provider in the voice UIs.",
+      "fork": "2047c13bd01a",
+      "upstream": "e3fdee230a08"
+    },
     "packages/fs/tool-fs/src/index.ts#Config": {
       "kind": "compatible",
       "reason": "Optional `readMedia` switch with a default (`true`), the kind of configuration field the policy names as compatible. FORK-DELTA: native audio/video file delivery (read_media).",

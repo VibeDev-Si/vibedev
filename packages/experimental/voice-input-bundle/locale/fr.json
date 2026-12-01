@@ -1,7 +1,7 @@
 {
   "meta": {
     "title": "Saisie vocale",
-    "description": "Dictez avec la reconnaissance cloud DeepSeek via un compte ou une clé API DeepSeek, ou téléchargez le modèle local SenseVoice.",
+    "description": "Dictez avec la reconnaissance cloud VibeDev après vous être connecté à VibeDev, sinon avec le modèle local SenseVoice ; la reconnaissance cloud DeepSeek peut être choisie dans les détails.",
     "detail": "docs/DETAIL.md"
   }
 }

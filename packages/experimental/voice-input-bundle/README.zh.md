@@ -9,7 +9,7 @@ kind: "package-bundle"
 
 ## 概述
 
-此可选 Bundle 组合语音服务定义、DeepSeek 云端与本地 SenseVoice Provider、带认证的 Remote 与浏览器麦克风控件。随包配置默认禁用。
+此可选 Bundle 组合语音服务定义、本地 SenseVoice 与 DeepSeek 云端 Provider、带认证的 Remote 与浏览器麦克风控件；在 VibeDev 中，“自动”首先尝试 VibeDev 账号插件的云端 Provider。随包配置默认禁用。
 
 ## 目录
 
@@ -25,9 +25,9 @@ kind: "package-bundle"
 <a id="use-this-package"></a>
 ## 使用此包
 
-打开 Web 侧栏的插件管理页并启用带蓝色声波图标的“语音输入”。本地模型需要准备时，弹窗提供“前往安装”和“稍后”；“前往安装”打开 Bundle 详情。缓存完整时不会提示安装。在详情中选择“下载并准备”；默认折叠的当前步骤摘要可展开为完整步骤列表。下载报告真实字节，校验和加载显示等待时间。就绪后点击模型选择器与发送按钮之间的麦克风，再点击停止以插入转写文字。Bundle 详情通过 Settings 服务保存识别器和语言。禁用 Bundle 会取消当前任务；缓存资源保留在磁盘上。
+打开 Web 侧栏的插件管理页并启用带蓝色声波图标的“语音输入”。“自动”选中的识别服务已就绪时不弹提示。“自动”退到需要准备的本地模型时，如果 VibeDev 云端 Provider 正在等待登录，弹窗提供“登录 VibeDev”、“下载本地模型”和“稍后”；没有该 Provider 时提供“前往安装”和“稍后”；两个按钮都打开 Bundle 详情。缓存完整时不会提示安装。在详情中选择“下载并准备”；默认折叠的当前步骤摘要可展开为完整步骤列表。下载报告真实字节，校验和加载显示等待时间。就绪后点击模型选择器与发送按钮之间的麦克风，再点击停止以插入转写文字。Bundle 详情通过 Settings 服务保存识别器和语言。禁用 Bundle 会取消当前任务；缓存资源保留在磁盘上。
 
-在 VibeDev 中，识别服务默认为本地 SenseVoice Provider，录音留在运行 VibeDev 的机器上，不向任何 DeepSeek 凭据计费。Bundle 详情还提供 DeepSeek 云端 Provider 和“自动”：“自动”在已登录 DeepSeek 账号或配置了 DeepSeek API Key 时使用云端 Provider，否则使用本地 Provider。云端 Provider 按其 [README](../speech-to-text-deepseek/README.zh.md) 所述把录音发送到 DeepSeek 服务，并由该凭据付费。
+识别服务默认为“自动”。在 VibeDev 中，它使用 VibeDev 云端 Provider（由 VibeDev 账号插件注册，需要登录 VibeDev），否则使用本地 SenseVoice Provider。DeepSeek 云端 Provider 不参与“自动”：只有在 Bundle 详情中选择它后才会录音，此时需要登录 DeepSeek 账号或配置 DeepSeek API Key，由该凭据付费，并按其 [README](../speech-to-text-deepseek/README.zh.md) 所述把录音发送到 DeepSeek 服务。在 Bundle 详情中选择的识别服务取代“自动”。
 
 -----
 
@@ -37,7 +37,7 @@ kind: "package-bundle"
 <details>
 <summary>维护者信息 — 点击展开</summary>
 
-静态 `cordis.patch.yml` 添加五个语音条目，设置 `defaultProvider: sensevoice-local` 和用户选择“自动”时使用的 `autoOrder: [deepseek-asr, sensevoice-local]`，并通过 `dshHomePath` 提供本地 Provider 缓存目录。VibeDev 在其网关代理语音识别之前保持本地默认；上游设置 `defaultProvider: auto`。可选 Bundle 安装使插件管理器能够发现此包，但不会在默认配置中选择它。浏览器贡献拥有其生成 Remote 的挂载；稳定 API Remotes 不导入实验性代码。
+静态 `cordis.patch.yml` 添加五个语音条目，设置 `defaultProvider: auto` 与 `autoOrder: [vibedev-asr, sensevoice-local]`，并通过 `dshHomePath` 提供本地 Provider 缓存目录。`vibedev-asr` 来自 VibeDev 账号插件（`@vibedev-si/dsh-vibedev` 0.12.0 及以上）；它未注册时自动选择会跳过它，顺序里只剩本地 SenseVoice。上游的顺序是 `[deepseek-asr, sensevoice-local]`；VibeDev 把向用户自己的 DeepSeek 凭据计费的 DeepSeek 识别留给手动选择。可选 Bundle 安装使插件管理器能够发现此包，但不会在默认配置中选择它。浏览器贡献拥有其生成 Remote 的挂载；稳定 API Remotes 不导入实验性代码。
 
 </details>
 

@@ -2,7 +2,7 @@
 
 [English](read-aloud.md) | 中文
 
-实验性朗读把一条已完成的助手回复读出来。它包含三个角色：[服务定义](../../packages/experimental/text-to-speech/README.zh.md)把文本路由到具名的合成 Provider，[DeepSeek Provider](../../packages/experimental/text-to-speech-deepseek/README.zh.md)调用云端接口，[Remote 消费者](../../packages/experimental/read-aloud/README.zh.md)为浏览器规划并合成回复。[可选 Bundle](../../packages/experimental/read-aloud-bundle/README.zh.md)把它们与[消息按钮](../../packages/experimental/client-ui-read-aloud/README.zh.md)组合起来。
+实验性朗读把一条已完成的助手回复读出来。它包含三个角色：[服务定义](../../packages/experimental/text-to-speech/README.zh.md)把文本路由到具名的合成 Provider，[DeepSeek Provider](../../packages/experimental/text-to-speech-deepseek/README.zh.md)调用云端接口，[Remote 消费者](../../packages/experimental/read-aloud/README.zh.md)为浏览器规划并合成回复。[可选 Bundle](../../packages/experimental/read-aloud-bundle/README.zh.md)把它们与[消息按钮](../../packages/experimental/client-ui-read-aloud/README.zh.md)组合起来；在 VibeDev 中，它选用 VibeDev 账号插件的合成服务 `vibedev-tts`，而不是 DeepSeek 的。
 
 ## 合成 Provider
 
@@ -26,7 +26,7 @@ Host 拥有文本和凭据。`ReadingTarget` 指明一个 Session 和一条消�
 
 浏览器拥有播放和控速。每次朗读使用一个 `AudioContext` 首尾相接地播放各帧，它的时钟决定下一段何时到期。同一时间只有一次朗读；离开 Session 会停止它的朗读。朗读不追加 Session 事件，也不改变模型输入。
 
-`ReadAloudStatus` 报告现在能否开始朗读。只有状态为 `ready`，并且当前 Peer 可以调用朗读方法时，才提供消息按钮；这些方法把所指的 Session 声明为访问资源。
+`ReadAloudStatus` 报告现在能否开始朗读，并给出配置的 Provider，客户端据此决定登录提示指向哪个账号。只有状态为 `ready`，并且当前 Peer 可以调用朗读方法时，才提供消息按钮；这些方法把所指的 Session 声明为访问资源。
 
 ## 失败
 

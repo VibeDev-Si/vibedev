@@ -12,7 +12,7 @@ import type { RemoteResult } from '@deepseek-ai/dsh-typert-protocol'
 import { VoiceInput, type VoiceInputProps } from '../src/client/VoiceInput.tsx'
 import { VoicePreparation } from '../src/client/PreparationCard.tsx'
 import { VoiceSetupPrompt, type VoiceSetupPromptProps } from '../src/client/VoiceSetupPrompt.tsx'
-import { offeredLanguages, providerLabel, voiceGuidance } from '../src/client/guidance.ts'
+import { automaticProviders, guidanceAccount, offeredLanguages, providerLabel, speechAccount, voiceGuidance } from '../src/client/guidance.ts'
 import { Recording } from '../src/client/audio.ts'
 import type { SpeechReadiness } from '../src/client/readiness.ts'
 import { zh } from '../src/client/locales.ts'
@@ -22,14 +22,32 @@ afterEach(() => { cleanup(); vi.unstubAllGlobals() })
 
 const t = makeTranslate(zh, commonZh)
 const CLOUD = 'deepseek-asr' as SpeechProviderId, LOCAL = 'sensevoice-local' as SpeechProviderId
+/** The VibeDev account plugin's recognizer, which VibeDev's voice bundle tries first. */
+const VIBEDEV = 'vibedev-asr' as SpeechProviderId
+/** The automatic order VibeDev's voice bundle configures: DeepSeek's recognizer is used only when chosen. */
+const VIBEDEV_ORDER = [VIBEDEV, LOCAL]
 const signedOut: SpeechPreparationState = { phase: 'unavailable', reason: 'sign-in-required' }
 
-function catalog(options: { cloud?: SpeechPreparationState; local?: SpeechPreparationState; mode?: 'auto' | 'explicit'; selected?: SpeechProviderId; language?: string }): SpeechCatalog {
+/** Providers present in a test catalog by their states, and the selection the Host reports. */
+interface CatalogOptions {
+  cloud?: SpeechPreparationState
+  local?: SpeechPreparationState
+  vibedev?: SpeechPreparationState
+  mode?: 'auto' | 'explicit'
+  selected?: SpeechProviderId
+  language?: string
+  /** The automatic order the Host reports; absent, as from an upstream Host. */
+  order?: readonly SpeechProviderId[]
+}
+
+function catalog(options: CatalogOptions): SpeechCatalog {
   const providers: SpeechProviderView[] = []
   if (options.local) providers.push({ id: LOCAL, name: 'SenseVoiceSmall (INT8)', location: 'host-local', languages: ['auto', 'zh', 'en', 'yue', 'ja', 'ko'], preparation: options.local,
     setupEstimate: { recommendedDiskBytes: 1e9, expectedMemoryBytes: 1e9, minimumMinutes: 1, maximumMinutes: 10 } })
   if (options.cloud) providers.push({ id: CLOUD, name: 'DeepSeek', location: 'cloud', languages: ['auto'], preparation: options.cloud })
-  return { providers, maxAudioBytes: 1000, maxDurationSeconds: 120,
+  // Registered last, as an account plugin that loads after the bundle would, so the card order cannot come from registration.
+  if (options.vibedev) providers.push({ id: VIBEDEV, name: 'VibeDev', location: 'cloud', languages: ['auto'], preparation: options.vibedev })
+  return { providers, maxAudioBytes: 1000, maxDurationSeconds: 120, ...options.order === undefined ? {} : { autoOrder: options.order },
     selection: { mode: options.mode ?? 'auto', providerId: options.selected ?? CLOUD, language: options.language ?? 'zh' } }
 }
 
@@ -46,6 +64,38 @@ describe('guidance', () => {
     expect(voiceGuidance(catalog({ local: { phase: 'checking', startedAt: 0 }, selected: LOCAL }), true)).toBe('unavailable')
   })
 
+  it('lists the providers of the automatic order the Host reports, or every provider for a Host that reports none', () => {
+    const all = { cloud: signedOut, local: { phase: 'unprepared' }, vibedev: signedOut } as const
+    expect(automaticProviders(catalog({ ...all, order: VIBEDEV_ORDER })).map(row => row.id)).toEqual([VIBEDEV, LOCAL])
+    // An ordered id that is not registered, as with an account plugin without VibeDev's recognizer, is skipped.
+    expect(automaticProviders(catalog({ cloud: signedOut, local: { phase: 'unprepared' }, order: VIBEDEV_ORDER })).map(row => row.id)).toEqual([LOCAL])
+    expect(automaticProviders(catalog(all)).map(row => row.id)).toEqual([LOCAL, CLOUD, VIBEDEV])
+    expect(automaticProviders(null)).toEqual([])
+  })
+
+  it('offers a sign-in beside the local download only for a cloud provider of the automatic order, naming its account', () => {
+    expect(speechAccount(catalog({ vibedev: signedOut }).providers[0]!)).toBe('vibedev')
+    expect(speechAccount(catalog({ cloud: signedOut }).providers[0]!)).toBe('deepseek')
+    expect(guidanceAccount(catalog({ vibedev: signedOut, mode: 'explicit', selected: VIBEDEV }), 'sign-in')).toBe('vibedev')
+    expect(guidanceAccount(catalog({ vibedev: signedOut, cloud: signedOut, mode: 'explicit' }), 'sign-in')).toBe('deepseek')
+    const unprepared = { local: { phase: 'unprepared' }, selected: LOCAL, order: VIBEDEV_ORDER } as const
+    // Signed in to neither account, or to DeepSeek only: VibeDev's recognizer waits, DeepSeek's is outside the order.
+    for (const cloud of [signedOut, { phase: 'ready' }] as const) {
+      const fallback = catalog({ ...unprepared, vibedev: signedOut, cloud })
+      expect(voiceGuidance(fallback, true)).toBe('install-or-sign-in')
+      expect(guidanceAccount(fallback, 'install-or-sign-in')).toBe('vibedev')
+    }
+    // Without VibeDev's recognizer, or while it waits for no sign-in, a DeepSeek sign-in would not change Automatic.
+    expect(voiceGuidance(catalog({ ...unprepared, cloud: signedOut }), true)).toBe('install')
+    expect(voiceGuidance(catalog({ ...unprepared, cloud: signedOut, vibedev: { phase: 'failed', message: 'gateway' } }), true)).toBe('install')
+    // An upstream Host, or a saved order that still lists DeepSeek first, offers DeepSeek's sign-in as upstream does.
+    expect(guidanceAccount(catalog({ cloud: signedOut, local: { phase: 'unprepared' }, selected: LOCAL }), 'install-or-sign-in')).toBe('deepseek')
+    const saved = catalog({ ...unprepared, cloud: signedOut, vibedev: signedOut, order: [CLOUD, LOCAL] })
+    expect([voiceGuidance(saved, true), guidanceAccount(saved, 'install-or-sign-in')]).toEqual(['install-or-sign-in', 'deepseek'])
+    expect(guidanceAccount(catalog({ ...unprepared, vibedev: signedOut }), 'install')).toBe('deepseek')
+    expect(guidanceAccount(null, null)).toBe('deepseek')
+  })
+
   it('labels providers by processing location and offers every listed language in menu order', () => {
     const both = catalog({ cloud: { phase: 'ready' }, local: { phase: 'ready' } })
     expect(both.providers.map(row => providerLabel(row, t))).toEqual(['SenseVoiceSmall (INT8) 本地识别', 'DeepSeek 云端识别'])
@@ -55,7 +105,7 @@ describe('guidance', () => {
   })
 })
 
-function composer(initial: SpeechCatalog, options: { signIn?: boolean; navigable?: boolean } = {}) {
+function composer(initial: SpeechCatalog, options: { signIn?: boolean; vibedevSignIn?: boolean; navigable?: boolean } = {}) {
   const capture = Object.assign(new Recording(() => {}), { start: vi.fn<Recording['start']>(async () => {}), stop: vi.fn(async () => new Uint8Array(48)),
     amplitude: () => 0, dispose: vi.fn(async () => {}) })
   const inputActions = { notify: vi.fn(), insertQuote: () => false, captureInsertion: vi.fn(() => ({ start: 0, end: 0, draftRev: 1 })),
@@ -69,7 +119,8 @@ function composer(initial: SpeechCatalog, options: { signIn?: boolean; navigable
     selectMicrophone: vi.fn(), useMicrophoneDevice: bindSnapshotSelector(createSnapshotStore({ id: '', label: '' })),
     useSpeechReadiness: bindSnapshotSelector(readiness), createRecording: () => capture,
     usePluginNavigation: bindSnapshotSelector(createSnapshotStore(options.navigable ?? true)),
-    useAccountSignIn: bindSnapshotSelector(createSnapshotStore(options.signIn ?? true)), signIn: vi.fn(), t }
+    useAccountSignIn: bindSnapshotSelector(createSnapshotStore(options.signIn ?? true)),
+    useVibedevSignIn: bindSnapshotSelector(createSnapshotStore(options.vibedevSignIn ?? true)), signIn: vi.fn(), t }
   render(<VoiceInput {...props} />)
   return { props, settle, transcribe, inputActions, readiness }
 }
@@ -112,8 +163,38 @@ describe('composer', () => {
     await fail(b, 'sign-in-required')
     expect(await screen.findByText(zh['failure.sign-in-required'])).toBeTruthy()
     fireEvent.click(screen.getByRole('button', { name: zh.signIn }))
-    expect(b.props.signIn).toHaveBeenCalledOnce()
+    expect(b.props.signIn).toHaveBeenCalledExactlyOnceWith('deepseek')
     expect(screen.queryByText(zh['failure.sign-in-required'])).toBeNull()
+  })
+
+  it('names the VibeDev account after its recognizer rejects the sign-in, and opens only its entry', async () => {
+    const b = composer(catalog({ vibedev: { phase: 'ready' }, cloud: { phase: 'ready' }, mode: 'explicit', selected: VIBEDEV }))
+    await fail(b, 'sign-in-required')
+    expect(await screen.findByText('VibeDev 登录已失效，请重新登录')).toBeTruthy()
+    expect(screen.queryByRole('button', { name: zh.signIn })).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: zh['vibedev.signIn'] }))
+    expect(b.props.signIn).toHaveBeenCalledExactlyOnceWith('vibedev')
+    cleanup()
+    // DeepSeek's entry does not stand in for a missing VibeDev one.
+    const absent = composer(catalog({ vibedev: { phase: 'ready' }, mode: 'explicit', selected: VIBEDEV }), { vibedevSignIn: false })
+    await fail(absent, 'sign-in-required')
+    expect(await screen.findByText(zh['vibedev.failure.sign-in-required'])).toBeTruthy()
+    expect(screen.queryByRole('button', { name: /^登录/ })).toBeNull()
+  })
+
+  it('names the VibeDev balance and offers local recognition once VibeDev\'s allowance is used up', async () => {
+    const b = composer(catalog({ vibedev: { phase: 'ready' }, local: { phase: 'standby' }, mode: 'explicit', selected: VIBEDEV }))
+    await fail(b, 'quota-exceeded')
+    expect(await screen.findByText(zh['vibedev.failure.quota-exceeded'])).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: zh.useLocal }))
+    await waitFor(() => { expect(b.props.configure).toHaveBeenCalledWith({ providerId: LOCAL }) })
+  })
+
+  it('names VibeDev\'s key, not DeepSeek\'s, when VibeDev\'s recognizer rejects an API key', async () => {
+    const b = composer(catalog({ vibedev: { phase: 'ready' }, mode: 'explicit', selected: VIBEDEV }))
+    await fail(b, 'api-key-invalid')
+    expect(await screen.findByText(zh['vibedev.failure.api-key-invalid'])).toBeTruthy()
+    expect(screen.queryByText(zh['failure.api-key-invalid'])).toBeNull()
   })
 
   it('omits sign-in recovery while the account UI offers no entry and keeps unclassified messages', async () => {
@@ -195,9 +276,58 @@ describe('composer', () => {
     expect(within(dialog).getByText(zh['signInPrompt.body'])).toBeTruthy()
     expect(within(dialog).getByRole('button', { name: zh.useLocal })).toBeTruthy()
     fireEvent.click(within(dialog).getByRole('button', { name: zh.signIn }))
-    expect(b.props.signIn).toHaveBeenCalledOnce()
+    expect(b.props.signIn).toHaveBeenCalledExactlyOnceWith('deepseek')
     expect(screen.queryByRole('dialog')).toBeNull()
     expect(b.transcribe).not.toHaveBeenCalled()
+  })
+
+  it('asks a signed-out user of VibeDev cloud recognition to sign in to VibeDev before recording', () => {
+    const b = composer(catalog({ vibedev: signedOut, cloud: signedOut, local: { phase: 'ready' }, mode: 'explicit', selected: VIBEDEV }))
+    fireEvent.click(screen.getByRole('button', { name: zh['setupPrompt.trigger'] }))
+    const dialog = screen.getByRole('dialog', { name: '云端识别需要登录 VibeDev 账号' })
+    expect(within(dialog).getByText(zh['vibedev.signInPrompt.body'])).toBeTruthy()
+    expect(within(dialog).queryByRole('button', { name: zh.signIn })).toBeNull()
+    fireEvent.click(within(dialog).getByRole('button', { name: zh['vibedev.signIn'] }))
+    expect(b.props.signIn).toHaveBeenCalledExactlyOnceWith('vibedev')
+    expect(b.transcribe).not.toHaveBeenCalled()
+  })
+
+  it('offers the VibeDev sign-in beside the local download when automatic selection falls back to an unprepared model', () => {
+    const b = composer(catalog({ vibedev: signedOut, cloud: signedOut, local: { phase: 'unprepared' }, selected: LOCAL, order: VIBEDEV_ORDER }))
+    fireEvent.click(screen.getByRole('button', { name: zh['setupPrompt.trigger'] }))
+    const dialog = screen.getByRole('dialog', { name: zh['choicePrompt.title'] })
+    expect(within(dialog).getByText('登录 VibeDev 账号后即可使用云端识别，无需下载模型。也可以下载本地模型，录音只在运行 VibeDev 的机器上识别。')).toBeTruthy()
+    expect(within(dialog).getByRole('button', { name: zh['choicePrompt.download'] })).toBeTruthy()
+    fireEvent.click(within(dialog).getByRole('button', { name: zh['vibedev.signIn'] }))
+    expect(b.props.signIn).toHaveBeenCalledExactlyOnceWith('vibedev')
+    cleanup()
+    // Without the VibeDev entry the prompt still names VibeDev and offers the download, but no sign-in.
+    composer(catalog({ vibedev: signedOut, cloud: signedOut, local: { phase: 'unprepared' }, selected: LOCAL, order: VIBEDEV_ORDER }), { vibedevSignIn: false })
+    fireEvent.click(screen.getByRole('button', { name: zh['setupPrompt.trigger'] }))
+    const without = screen.getByRole('dialog', { name: zh['choicePrompt.title'] })
+    expect(within(without).getByText(zh['vibedev.choicePrompt.body'])).toBeTruthy()
+    expect(within(without).queryByRole('button', { name: /^登录/ })).toBeNull()
+  })
+
+  it('signed in to DeepSeek only with no local model, offers the local download or the VibeDev sign-in and never DeepSeek', () => {
+    const b = composer(catalog({ vibedev: signedOut, cloud: { phase: 'ready' }, local: { phase: 'unprepared' }, selected: LOCAL, order: VIBEDEV_ORDER }))
+    fireEvent.click(screen.getByRole('button', { name: zh['setupPrompt.trigger'] }))
+    const dialog = screen.getByRole('dialog', { name: zh['choicePrompt.title'] })
+    expect(within(dialog).getByText(zh['vibedev.choicePrompt.body'])).toBeTruthy()
+    expect(within(dialog).queryByRole('button', { name: zh.signIn })).toBeNull()
+    fireEvent.click(within(dialog).getByRole('button', { name: zh['choicePrompt.download'] }))
+    expect(b.props.openSettings).toHaveBeenCalledOnce()
+    expect([b.props.signIn, b.props.configure, b.transcribe].map(spy => vi.mocked(spy).mock.calls.length)).toEqual([0, 0, 0])
+  })
+
+  it('offers only the local setup when no cloud provider of the automatic order waits, as with an older account plugin', () => {
+    const b = composer(catalog({ cloud: signedOut, local: { phase: 'unprepared' }, selected: LOCAL, order: VIBEDEV_ORDER }))
+    fireEvent.click(screen.getByRole('button', { name: zh['setupPrompt.trigger'] }))
+    const dialog = screen.getByRole('dialog', { name: zh['setupPrompt.title'] })
+    expect(within(dialog).getByText(zh['setupPrompt.body'])).toBeTruthy()
+    expect(within(dialog).queryByRole('button', { name: /^登录/ })).toBeNull()
+    fireEvent.click(within(dialog).getByRole('button', { name: zh['setupPrompt.open'] }))
+    expect(b.props.openSettings).toHaveBeenCalledOnce()
   })
 
   it('omits the sign-in button without a sign-in entry and offers both paths for automatic selection', () => {
@@ -216,12 +346,13 @@ describe('composer', () => {
   })
 })
 
-function preferences(initial: SpeechCatalog, signIn = true) {
+function preferences(initial: SpeechCatalog, signIn = true, vibedevSignIn = signIn) {
   const store = createSnapshotStore<SpeechReadiness>({ connected: true, error: null, catalog: initial })
   const props = { useSpeechReadiness: bindSnapshotSelector(store), configure: vi.fn(async () => {}), t,
     useMicrophoneDevice: bindSnapshotSelector(createSnapshotStore({ id: '', label: '' })), selectMicrophone: vi.fn(),
     createRecording: () => new Recording(() => {}), prepare: vi.fn(async () => {}), cancelPreparation: vi.fn(async () => {}),
-    useAccountSignIn: bindSnapshotSelector(createSnapshotStore(signIn)), signIn: vi.fn() }
+    useAccountSignIn: bindSnapshotSelector(createSnapshotStore(signIn)),
+    useVibedevSignIn: bindSnapshotSelector(createSnapshotStore(vibedevSignIn)), signIn: vi.fn() }
   render(<VoicePreparation {...props} />)
   return { props, store }
 }
@@ -244,7 +375,7 @@ describe('preferences', () => {
     expect(cardIds()).toEqual([CLOUD, LOCAL])
     expect(screen.getByText(zh['unavailable.sign-in-required'])).toBeTruthy()
     fireEvent.click(screen.getByRole('button', { name: zh.signIn }))
-    expect(b.props.signIn).toHaveBeenCalledOnce()
+    expect(b.props.signIn).toHaveBeenCalledExactlyOnceWith('deepseek')
     fireEvent.change(service, { target: { value: CLOUD } })
     await waitFor(() => { expect(b.props.configure).toHaveBeenCalledWith({ providerId: CLOUD }) })
     fireEvent.change(service, { target: { value: 'auto' } })
@@ -279,14 +410,70 @@ describe('preferences', () => {
     preferences(catalog({ cloud: signedOut, mode: 'explicit' }), false)
     expect(screen.queryByRole('button', { name: zh.signIn })).toBeNull()
   })
+
+  it('leads Automatic with VibeDev: its card, its cost, its sign-in, and DeepSeek last and unbilled', () => {
+    const b = preferences(catalog({ cloud: signedOut, local: { phase: 'unprepared' }, vibedev: signedOut, selected: LOCAL, order: VIBEDEV_ORDER }))
+    // Automatic's own providers come in its order; DeepSeek's recognizer, outside it, follows them.
+    expect(cardIds()).toEqual([VIBEDEV, LOCAL, CLOUD])
+    expect(screen.getByText('自动：已登录 VibeDev 时使用 VibeDev 云端识别，否则使用本地识别；DeepSeek 云端识别不参与自动选择，需要时请在识别服务中手动选择')).toBeTruthy()
+    expect(screen.queryByText(zh['selection.autoHelp'])).toBeNull()
+    // Automatic never picks DeepSeek's recognizer, so only VibeDev's cost shows.
+    expect(screen.getByText(zh['vibedev.cloudBilling'])).toBeTruthy()
+    expect(screen.queryByText(zh.cloudBilling)).toBeNull()
+    expect(screen.queryByRole('link', { name: zh.cloudGuide })).toBeNull()
+    const vibedevCard = document.querySelector<HTMLElement>(`[data-speech-provider="${VIBEDEV}"]`)!
+    expect(within(vibedevCard).getByText('登录 VibeDev 账号后即可使用，无需下载模型')).toBeTruthy()
+    fireEvent.click(within(vibedevCard).getByRole('button', { name: zh['vibedev.signIn'] }))
+    expect(b.props.signIn).toHaveBeenLastCalledWith('vibedev')
+    const deepSeekCard = document.querySelector<HTMLElement>(`[data-speech-provider="${CLOUD}"]`)!
+    expect(within(deepSeekCard).getByText(zh['unavailable.sign-in-required'])).toBeTruthy()
+    fireEvent.click(within(deepSeekCard).getByRole('button', { name: zh.signIn }))
+    expect(b.props.signIn).toHaveBeenLastCalledWith('deepseek')
+  })
+
+  it('states only VibeDev\'s cost for an explicit VibeDev choice and offers each sign-in only while its entry exists', () => {
+    preferences(catalog({ cloud: { phase: 'ready' }, vibedev: { phase: 'ready' }, mode: 'explicit', selected: VIBEDEV }))
+    expect(screen.getByText(zh['vibedev.cloudBilling'])).toBeTruthy()
+    expect(screen.queryByText(zh.cloudBilling)).toBeNull()
+    expect(screen.queryByRole('link', { name: zh.cloudGuide })).toBeNull()
+    cleanup()
+    preferences(catalog({ cloud: signedOut, vibedev: signedOut, local: { phase: 'ready' } }), true, false)
+    expect(screen.queryByRole('button', { name: zh['vibedev.signIn'] })).toBeNull()
+    expect(screen.getByRole('button', { name: zh.signIn })).toBeTruthy()
+    cleanup()
+    // Chosen explicitly, DeepSeek's recognizer states its own cost and guide.
+    preferences(catalog({ cloud: { phase: 'ready' }, vibedev: { phase: 'ready' }, mode: 'explicit', selected: CLOUD, order: VIBEDEV_ORDER }))
+    expect(screen.getByText(zh.cloudBilling)).toBeTruthy()
+    expect(screen.getByRole('link', { name: zh.cloudGuide })).toBeTruthy()
+    expect(screen.queryByText(zh['vibedev.cloudBilling'])).toBeNull()
+  })
+
+  it('describes a local-only Automatic without any cloud cost when no VibeDev recognizer is registered', () => {
+    const b = preferences(catalog({ cloud: { phase: 'ready' }, local: { phase: 'unprepared' }, selected: LOCAL, order: VIBEDEV_ORDER }))
+    expect(screen.getByText(zh['selection.autoHelpLocal'])).toBeTruthy()
+    expect(screen.queryByText(zh.cloudBilling)).toBeNull()
+    expect(cardIds()).toEqual([LOCAL, CLOUD])
+    // DeepSeek stays one choice away.
+    fireEvent.change(screen.getByLabelText<HTMLSelectElement>(zh.provider), { target: { value: CLOUD } })
+    expect(b.props.configure).toHaveBeenCalledWith({ providerId: CLOUD })
+  })
+
+  it('states DeepSeek\'s cost under Automatic while a saved order still lists DeepSeek', () => {
+    preferences(catalog({ cloud: { phase: 'ready' }, local: { phase: 'ready' }, vibedev: signedOut, selected: CLOUD, order: [CLOUD, LOCAL] }))
+    expect(screen.getByText(zh['selection.autoHelp'])).toBeTruthy()
+    expect(screen.getByText(zh.cloudBilling)).toBeTruthy()
+    expect(screen.queryByText(zh['vibedev.cloudBilling'])).toBeNull()
+    expect(cardIds()).toEqual([CLOUD, LOCAL, VIBEDEV])
+  })
 })
 
 describe('activation prompt', () => {
-  function prompt(initial: SpeechCatalog) {
+  function prompt(initial: SpeechCatalog, vibedevSignIn = true) {
     const onDismiss = vi.fn(), onOpenDetails = vi.fn(), signIn = vi.fn()
     const props = { packageName: 'voice-bundle', t, onDismiss, onOpenDetails, signIn,
       useSpeechReadiness: bindSnapshotSelector(createSnapshotStore<SpeechReadiness>({ connected: true, error: null, catalog: initial })),
-      useAccountSignIn: bindSnapshotSelector(createSnapshotStore(true)) } as VoiceSetupPromptProps
+      useAccountSignIn: bindSnapshotSelector(createSnapshotStore(true)),
+      useVibedevSignIn: bindSnapshotSelector(createSnapshotStore(vibedevSignIn)) } as VoiceSetupPromptProps
     render(<VoiceSetupPrompt {...props} />)
     return { onDismiss, onOpenDetails, signIn }
   }
@@ -304,6 +491,39 @@ describe('activation prompt', () => {
     expect(primary.hasAttribute('data-modal-autofocus')).toBe(true)
     fireEvent.click(primary)
     expect(b.onDismiss).toHaveBeenCalled()
-    expect(b.signIn).toHaveBeenCalledOnce()
+    expect(b.signIn).toHaveBeenCalledExactlyOnceWith('deepseek')
+  })
+
+  it('makes the VibeDev sign-in the primary choice while VibeDev\'s recognizer waits for it', () => {
+    const b = prompt(catalog({ cloud: signedOut, vibedev: signedOut, local: { phase: 'unprepared' }, selected: LOCAL, order: VIBEDEV_ORDER }))
+    const dialog = screen.getByRole('dialog', { name: zh['choicePrompt.title'] })
+    expect(within(dialog).getByText(zh['vibedev.choicePrompt.body'])).toBeTruthy()
+    expect(within(dialog).queryByRole('button', { name: zh.signIn })).toBeNull()
+    const primary = within(dialog).getByRole('button', { name: zh['vibedev.signIn'] })
+    expect(primary.hasAttribute('data-modal-autofocus')).toBe(true)
+    fireEvent.click(primary)
+    expect(b.signIn).toHaveBeenCalledExactlyOnceWith('vibedev')
+    cleanup()
+    prompt(catalog({ cloud: signedOut, vibedev: signedOut, local: { phase: 'unprepared' }, selected: LOCAL, order: VIBEDEV_ORDER }), false)
+    const without = screen.getByRole('dialog', { name: zh['choicePrompt.title'] })
+    expect(within(without).queryByRole('button', { name: /^登录/ })).toBeNull()
+    expect(within(without).getByRole('button', { name: zh['choicePrompt.download'] }).hasAttribute('data-modal-autofocus')).toBe(true)
+  })
+
+  it('offers only the local setup on activation when DeepSeek, outside the automatic order, is the only one signed out', () => {
+    const b = prompt(catalog({ cloud: signedOut, local: { phase: 'unprepared' }, selected: LOCAL, order: VIBEDEV_ORDER }))
+    const dialog = screen.getByRole('dialog', { name: zh['setupPrompt.title'] })
+    expect(within(dialog).queryByRole('button', { name: /^登录/ })).toBeNull()
+    const primary = within(dialog).getByRole('button', { name: zh['setupPrompt.open'] })
+    expect(primary.hasAttribute('data-modal-autofocus')).toBe(true)
+    fireEvent.click(primary)
+    expect(b.onOpenDetails).toHaveBeenCalledOnce()
+    expect(b.signIn).not.toHaveBeenCalled()
+  })
+
+  it('enables a signed-in VibeDev selection without a prompt', () => {
+    const b = prompt(catalog({ cloud: signedOut, vibedev: { phase: 'ready' }, local: { phase: 'unprepared' }, selected: VIBEDEV }))
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(b.onDismiss).toHaveBeenCalled()
   })
 })

@@ -10,3 +10,9 @@
   config:
     segmentSeconds: 5
     dispatchBelowSeconds: 3
+# VibeDev's bundle selects the VibeDev account plugin's `vibedev-tts`, which the scaffold does not load; this scenario
+# reads through the DeepSeek synthesizer the bundle also mounts. The scaffold composes this row below the profile, so
+# the voice the scenario saves through Settings still applies.
+- id: text-to-speech
+  config:
+    defaultProvider: deepseek-tts

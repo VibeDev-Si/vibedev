@@ -25,11 +25,11 @@ kind: "package-reference"
 <a id="use-this-package"></a>
 ## 使用此包
 
-通过[语音输入 Bundle](../voice-input-bundle/README.zh.md)加载，或组合此服务、Provider 与消费者。`defaultProvider` 为必填项，选择确切的注册 id 或 `auto`；Bundle 配置 `autoOrder: [deepseek-asr, sensevoice-local]`，在 VibeDev 中默认选择 `sensevoice-local`（上游为 `auto`）。自动选择取 `autoOrder` 中第一个无需准备即可录音（`ready`、`standby` 或 `waking`）的已注册 Provider；没有时取第一个既不是 `unavailable` 也不是 `failed` 的；仍没有时取第一个已注册的 Provider，由它的状态说明拒绝原因。选择在录音前确定，失败后也不会换用其他 Provider。`language` 提供省略的语言提示，未列出该提示的 Provider 收到 `auto`，因此一份保存的提示适用于所有 Provider。请求中指定的提示必须至少被一个已注册的 Provider 列出；保存的提示没有任何已注册 Provider 列出时（例如其 Provider 已移除），按 `auto` 报告和使用。每个 Provider 都必须列出 `auto`。缺失或重复的 Provider、没有 `autoOrder` 的 `auto` 偏好，以及注册保留 id `auto` 的 Provider 都会明确报错。
+通过[语音输入 Bundle](../voice-input-bundle/README.zh.md)加载，或组合此服务、Provider 与消费者。`defaultProvider` 为必填项，选择确切的注册 id 或 `auto`；Bundle 提供 `auto`，在 VibeDev 中配置 `autoOrder: [vibedev-asr, sensevoice-local]`（上游为 `[deepseek-asr, sensevoice-local]`）。自动选择只按顺序考虑 `autoOrder` 中已注册的 Provider，所以不在其中的已注册 Provider 只有被明确选择时才会录音；它取第一个无需准备即可录音（`ready`、`standby` 或 `waking`）的；没有时取第一个既不是 `unavailable` 也不是 `failed` 的；仍没有时取第一个已注册的 Provider，由它的状态说明拒绝原因；一个都没有注册时报告 `autoOrder` 的第一个 id，此时录音会因无法解析该 Provider 而失败。选择在录音前确定，失败后也不会换用其他 Provider。`language` 提供省略的语言提示，未列出该提示的 Provider 收到 `auto`，因此一份保存的提示适用于所有 Provider。请求中指定的提示必须至少被一个已注册的 Provider 列出；保存的提示没有任何已注册 Provider 列出时（例如其 Provider 已移除），按 `auto` 报告和使用。每个 Provider 都必须列出 `auto`。缺失或重复的 Provider、没有 `autoOrder` 的 `auto` 偏好，以及注册保留 id `auto` 的 Provider 都会明确报错。
 
 提供方通过 `downloadSources` 公布准备阶段可用的源。`prepare(id, options)` 为单次任务转发可选的 `downloadSource`；提供方校验选择，并拒绝在准备期间改源。省略时沿用提供方策略。下载源选择不属于持久化的识别偏好。
 
-Provider 通过 `SpeechPreparationState` 发布就绪状态；带 `sign-in-required` 的 `unavailable` 表示在用户登录 DeepSeek 或配置 DeepSeek API Key 之前拒绝录音。可预期的识别失败抛出 `SpeechTranscriptionError`，消费者按其中的 `SpeechFailureCode` 本地化提示；错误消息只作为 Host 诊断信息。
+Provider 通过 `SpeechPreparationState` 发布就绪状态；带 `sign-in-required` 的 `unavailable` 表示在用户登录该 Provider 使用的账号之前拒绝录音：DeepSeek 的 Provider 接受 DeepSeek 账号登录或 DeepSeek API Key，VibeDev 的 Provider 需要登录 VibeDev。可预期的识别失败抛出 `SpeechTranscriptionError`，消费者按其中的 `SpeechFailureCode` 本地化提示；错误消息只作为 Host 诊断信息。
 
 -----
 
@@ -41,7 +41,7 @@ Provider 通过 `SpeechPreparationState` 发布就绪状态；带 `sign-in-requi
 
 `resolve()` 捕获 Provider 实例、录音和语言。`transcribe()` 拒绝已撤销或替换的注册。注册的清理函数先拒绝新请求，再取消已接收的请求并等待 Provider 完成；Provider 必须响应取消。服务不会回退到其他识别器或上传音频。
 
-`defaultProvider` 与 `language` 是 volatile Config 字段：`configure()` 通过 `settings` 服务把传入的字段写入本插件的 profile 条目，运行中的实例无需重挂载即可读到更新值；保存覆盖值之前使用组合配置默认值。Settings 使用条目配置中的 id（`entry.options.id`）定位条目，不包含 Loader 的 Include 路径。没有 `settings` 或 profile 条目时 `configure()` 失败，并在保存前拒绝没有任何已注册 Provider 列出的语言。Provider 通过 `languages` 公布支持的语言提示；`resolve()` 在转写前校验所选提示。观察者通过完整 `SpeechSnapshot` 接收 Provider 拥有的准备状态；关闭观察者不会取消准备。
+`defaultProvider` 与 `language` 是 volatile Config 字段：`configure()` 通过 `settings` 服务把传入的字段写入本插件的 profile 条目，运行中的实例无需重挂载即可读到更新值；保存覆盖值之前使用组合配置默认值。Settings 使用条目配置中的 id（`entry.options.id`）定位条目，不包含 Loader 的 Include 路径。没有 `settings` 或 profile 条目时 `configure()` 失败，并在保存前拒绝没有任何已注册 Provider 列出的语言。Provider 通过 `languages` 公布支持的语言提示；`resolve()` 在转写前校验所选提示。观察者通过完整 `SpeechSnapshot` 接收 Provider 拥有的准备状态；关闭观察者不会取消准备。每个快照还带有配置的 `autoOrder`（无论其中的 Provider 是否已注册），供消费者判断“自动”可能使用哪些 Provider；这个可选字段由 VibeDev 加入。
 
 `./wave` 辅助函数为 Remote 消费者与原生识别进程校验规范的 16 kHz 单声道 PCM16 WAV。两者均在解码采样前拒绝不一致的头部和长度。
 

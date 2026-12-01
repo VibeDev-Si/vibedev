@@ -2,7 +2,7 @@
 
 English | [中文](read-aloud.zh.md)
 
-Experimental read-aloud speaks a finalized assistant reply. It has three roles: the [Service Definition](../../packages/experimental/text-to-speech/README.md) routes text to a named synthesis provider, the [DeepSeek provider](../../packages/experimental/text-to-speech-deepseek/README.md) calls the cloud API, and the [Remote consumer](../../packages/experimental/read-aloud/README.md) plans and synthesizes replies for the browser. The [optional bundle](../../packages/experimental/read-aloud-bundle/README.md) composes them with the [message control](../../packages/experimental/client-ui-read-aloud/README.md).
+Experimental read-aloud speaks a finalized assistant reply. It has three roles: the [Service Definition](../../packages/experimental/text-to-speech/README.md) routes text to a named synthesis provider, the [DeepSeek provider](../../packages/experimental/text-to-speech-deepseek/README.md) calls the cloud API, and the [Remote consumer](../../packages/experimental/read-aloud/README.md) plans and synthesizes replies for the browser. The [optional bundle](../../packages/experimental/read-aloud-bundle/README.md) composes them with the [message control](../../packages/experimental/client-ui-read-aloud/README.md); in VibeDev it selects the VibeDev account plugin's synthesizer, `vibedev-tts`, instead of DeepSeek's.
 
 ## Synthesis providers
 
@@ -26,7 +26,7 @@ The Host owns the text and the credentials. `ReadingTarget` names a Session and 
 
 The browser owns playback and pacing. One `AudioContext` per reading plays frames back to back, and its clock decides when the next segment is due. One reading runs at a time; leaving the Session stops its reading. Read-aloud appends no Session event and changes no model input.
 
-`ReadAloudStatus` reports whether a reading can start. The message control is offered only while the state is `ready` and the current Peer may call the reading methods, which name their Session as the access resource.
+`ReadAloudStatus` reports whether a reading can start and names the configured provider, from which the Client picks the account a sign-in prompt names. The message control is offered only while the state is `ready` and the current Peer may call the reading methods, which name their Session as the access resource.
 
 ## Failures
 

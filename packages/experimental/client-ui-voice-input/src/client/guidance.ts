@@ -7,10 +7,24 @@ import type { NS } from './locales.ts'
 /**
  * What a click on the microphone shows instead of recording.
  * `install`: download the selected local model; `install-or-sign-in`: automatic selection fell back to an unprepared local
- * model while signing in would enable cloud recognition; `sign-in`: the selected cloud provider needs a DeepSeek account;
- * `unavailable`: readiness is unknown, progressing or failed.
+ * model while signing in would enable cloud recognition; `sign-in`: the selected cloud provider needs a sign-in to the
+ * account it uses; `unavailable`: readiness is unknown, progressing or failed.
  */
 export type VoiceGuidance = 'install' | 'install-or-sign-in' | 'sign-in' | 'unavailable'
+
+/** The account whose sign-in a cloud provider needs. */
+export type SpeechAccount = 'vibedev' | 'deepseek'
+
+/**
+ * Name the account a cloud provider's sign-in needs. The VibeDev account plugin registers its recognizer under a
+ * `vibedev-` id and authenticates it with the VibeDev sign-in; any other provider, DeepSeek's included, is treated as
+ * needing the DeepSeek account or API key.
+ * @param provider - one provider view.
+ * @returns `vibedev` for VibeDev's recognizer, else `deepseek`.
+ */
+export function speechAccount(provider: SpeechProviderView): SpeechAccount {
+  return provider.id.startsWith('vibedev-') ? 'vibedev' : 'deepseek'
+}
 
 /**
  * Find the provider the saved selection resolves to.
@@ -44,7 +58,25 @@ export function canRecord(provider: SpeechProviderView | undefined): boolean {
 const needsSignIn = (provider: SpeechProviderView): boolean => provider.preparation.phase === 'unavailable'
 
 /**
- * Choose the guidance a microphone click shows instead of recording.
+ * List the registered providers automatic selection may use, in the order the Host reports. A Host that reports no
+ * order is taken to list every provider, as the upstream bundle does.
+ * @param catalog - latest Host catalog.
+ * @returns the registered providers of the automatic order, in that order.
+ */
+export function automaticProviders(catalog: SpeechCatalog | null): SpeechProviderView[] {
+  if (catalog === null) return []
+  const order = catalog.autoOrder
+  if (order === undefined) return [...catalog.providers]
+  return order.flatMap(id => catalog.providers.find(provider => provider.id === id) ?? [])
+}
+
+/** The first cloud provider of the automatic order that waits for a sign-in. */
+const waitingCloud = (catalog: SpeechCatalog | null): SpeechProviderView | undefined =>
+  automaticProviders(catalog).find(row => row.location === 'cloud' && needsSignIn(row))
+
+/**
+ * Choose the guidance a microphone click shows instead of recording. Only a cloud provider that automatic selection
+ * may use makes signing in a choice beside the local download; one outside the order is used only when chosen.
  * @param catalog - latest Host catalog.
  * @param connected - whether the readiness stream is live.
  * @returns guidance for a microphone click, or null when recording can start.
@@ -55,8 +87,20 @@ export function voiceGuidance(catalog: SpeechCatalog | null, connected: boolean)
   if (canRecord(provider)) return null
   if (provider.location === 'cloud' && needsSignIn(provider)) return 'sign-in'
   if (provider.location !== 'host-local' || provider.preparation.phase !== 'unprepared') return 'unavailable'
-  const signInWouldHelp = catalog.selection.mode === 'auto' && catalog.providers.some(row => row.location === 'cloud' && needsSignIn(row))
+  const signInWouldHelp = catalog.selection.mode === 'auto' && waitingCloud(catalog) !== undefined
   return signInWouldHelp ? 'install-or-sign-in' : 'install'
+}
+
+/**
+ * Name the account whose sign-in a guidance offers: for `sign-in`, the one the selected provider needs; for
+ * `install-or-sign-in`, the one the first waiting cloud provider of the automatic order needs.
+ * @param catalog - latest Host catalog.
+ * @param guidance - guidance the click shows.
+ * @returns the account that guidance's sign-in opens; `deepseek` for guidance that offers no sign-in.
+ */
+export function guidanceAccount(catalog: SpeechCatalog | null, guidance: VoiceGuidance | null): SpeechAccount {
+  const provider = guidance === 'sign-in' ? selectedProvider(catalog) : guidance === 'install-or-sign-in' ? waitingCloud(catalog) : undefined
+  return provider === undefined ? 'deepseek' : speechAccount(provider)
 }
 
 /**

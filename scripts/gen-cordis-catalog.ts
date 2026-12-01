@@ -237,6 +237,7 @@ export const SERVICE_WALK_EXEMPTIONS: Record<string, string> = {
   pluginNavigation: 'client-side bundle navigation — packages/client/ui-plugin-manager/README.md owns the API',
   pluginChanges: 'client-side read-only management activity — packages/client/ui-plugin-manager/README.md owns the API',
   accountSignIn: 'client-side account sign-in entry — packages/client/ui-settings-account/README.md owns the API',
+  vibedevSignIn: 'client-side VibeDev sign-in entry that the external VibeDev account plugin (@vibedev-si/dsh-vibedev) provides — packages/experimental/client-ui-voice-input/README.md describes its use',
   locale: 'client-side interface-typed browser service — packages/client/locale/README.md owns the API',
   modelDirectories: 'client-side interface-typed browser service — packages/client/ui-model-selection/README.md owns the API',
   modules: 'client-side interface-typed browser service — packages/client/modules/README.md owns the API',

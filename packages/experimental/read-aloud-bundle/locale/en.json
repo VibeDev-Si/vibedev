@@ -1,7 +1,7 @@
 {
   "meta": {
     "title": "Read aloud",
-    "description": "Read assistant replies aloud with DeepSeek cloud speech synthesis through a DeepSeek account or API key. Synthesis is billed per character.",
+    "description": "Read assistant replies aloud with VibeDev cloud speech synthesis after signing in to VibeDev. Synthesis is billed per character to your VibeDev account.",
     "detail": "docs/DETAIL.md"
   }
 }
