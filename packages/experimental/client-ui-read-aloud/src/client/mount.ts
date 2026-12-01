@@ -7,9 +7,10 @@ import type {} from '@deepseek-ai/dsh-client-ui-conversation/client'
 import type {} from '@deepseek-ai/dsh-client-ui-plugin-manager/client'
 import type {} from '@deepseek-ai/dsh-client-ui-renderer/client'
 import type {} from '@deepseek-ai/dsh-client-ui-settings-account/client'
-import { createSnapshotStore } from '@deepseek-ai/dsh-client-store'
+import { createSnapshotStore, type SnapshotStore } from '@deepseek-ai/dsh-client-store'
 import type {} from '@deepseek-ai/dsh-read-aloud/remote'
 import type { TypertRemoteContribution } from '@deepseek-ai/dsh-typert-protocol'
+import type {} from './account.ts'
 import { ReadAloudAction, type ReadAloudActionInjected } from './ReadAloudAction.tsx'
 import { ReadAloudNotice, type ReadAloudNoticeInjected } from './ReadAloudNotice.tsx'
 import { ReadAloudSettings, type ReadAloudSettingsInjected } from './ReadAloudSettings.tsx'
@@ -22,6 +23,19 @@ export const inject = ['remote', 'slots', 'locale']
 
 /** Package whose bundle details carry the read-aloud section. */
 const BUNDLE = '@deepseek-ai/dsh-read-aloud-bundle'
+
+/** Follow whether an account UI provides its sign-in entry, which it does only while the current Peer may watch that account. */
+function signInPresence(ctx: Context, service: 'accountSignIn' | 'vibedevSignIn'): SnapshotStore<boolean> {
+  const present = createSnapshotStore(false)
+  const effectName = `read-aloud: ${service} presence`
+  ctx.inject([service], (scope: Context) => {
+    scope.effect(() => {
+      present.set(true)
+      return () => { present.set(false) }
+    }, effectName)
+  })
+  return present
+}
 
 function registerUi(ctx: Context): void {
   ctx.effect(() => ctx.locale.register(NS, { zh, en, ja, es, fr, de, ru, pt }))
@@ -38,14 +52,8 @@ function registerUi(ctx: Context): void {
     createPlayer: () => createPcmPlayer(),
   })
   ctx.effect(() => () => { reader.dispose() })
-  // The account UI provides sign-in only while the current Peer may watch the account.
-  const accountSignIn = createSnapshotStore(false)
-  ctx.inject(['accountSignIn'], (scope: Context) => {
-    scope.effect(() => {
-      accountSignIn.set(true)
-      return () => { accountSignIn.set(false) }
-    }, 'read-aloud: account sign-in presence')
-  })
+  // DeepSeek's account UI and the VibeDev account plugin each offer their own sign-in.
+  const accountSignIn = signInPresence(ctx, 'accountSignIn'), vibedevSignIn = signInPresence(ctx, 'vibedevSignIn')
   ctx.slots.inject('conversation.chat.assistant-actions', () => ctx.slots.register({
     name: 'conversation.chat.assistant-actions', id: 'read-aloud', order: 20, locale: NS,
     inject: (sessionId): ReadAloudActionInjected => ({
@@ -56,15 +64,15 @@ function registerUi(ctx: Context): void {
   ctx.slots.inject('conversation.input.overlay', () => ctx.slots.register({
     name: 'conversation.input.overlay', id: 'read-aloud-notice', order: 3, locale: NS,
     inject: (sessionId): ReadAloudNoticeInjected => ({
-      hooks: { reader: reader.state },
+      hooks: { reader: reader.state, readAloudStatus: status.state },
       leave: () => { reader.leave(sessionId) },
       dismissNotice: (seq) => { reader.dismissNotice(seq) },
     }),
   }, ReadAloudNotice))
   // One set of verbs for every rendering of the details, so the section's exit effect runs once per mount.
   const settings: ReadAloudSettingsInjected = {
-    hooks: { readAloudStatus: status.state, reader: reader.state, accountSignIn },
-    signIn: () => { ctx.get('accountSignIn')?.open() },
+    hooks: { readAloudStatus: status.state, reader: reader.state, accountSignIn, vibedevSignIn },
+    signIn: (account) => { (account === 'vibedev' ? ctx.get('vibedevSignIn') : ctx.get('accountSignIn'))?.open() },
     configure: async (voice) => {
       const result = await ctx.remote.readAloud.configure({ voice })
       if (!result.ok) throw result.error

@@ -6,13 +6,17 @@ import { useCallback, useEffect, useState } from 'react'
 import type {} from '@deepseek-ai/dsh-client-ui-conversation/client'
 import { IconWarningOutlineRegular, Toast } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { HostObservable, InjectFace, PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots/client'
-import type { NS } from './locales.ts'
-import type { ReaderState } from './reader.ts'
+import type { ReadAloudStatus } from '@deepseek-ai/dsh-read-aloud/types'
+import { synthesisAccount, type SynthesisAccount } from './account.ts'
+import type { NS, ReadAloudKey } from './locales.ts'
+import type { ReaderState, ReadingNotice } from './reader.ts'
 
 /** Entry-injected reading state and the Session-bound verbs of the notice. */
 export interface ReadAloudNoticeInjected {
   hooks: {
     reader: HostObservable<ReaderState>
+    /** Availability, read for the configured synthesizer that decides whose account a notice names. */
+    readAloudStatus: HostObservable<ReadAloudStatus>
   }
   /** Stop and forget everything read-aloud holds for this entry's Session. */
   leave: () => void
@@ -29,13 +33,20 @@ export type ReadAloudNoticeProps = PropsRuntime<'conversation.input.overlay'> & 
 /** A notice names what to do next, so it stays longer than the default three seconds. */
 const HOLD_MS = 6000
 
+/** A notice's copy; a credential or balance notice of VibeDev's synthesizer names the VibeDev account. */
+function noticeKey(kind: ReadingNotice, account: SynthesisAccount): ReadAloudKey {
+  const named = kind === 'sign-in-required' || kind === 'api-key-invalid' || kind === 'quota-exceeded'
+  return account === 'vibedev' && named ? `vibedev.notice.${kind}` : `notice.${kind}`
+}
+
 /**
  * Render the latest notice of this Session.
- * @param props - the Session identity, the injected state hook and verbs, and the translator.
+ * @param props - the Session identity, the injected state hooks and verbs, and the translator.
  * @returns the toast while a notice is unseen.
  */
-export function ReadAloudNotice({ sessionId, useReader, leave, dismissNotice, t }: ReadAloudNoticeProps) {
+export function ReadAloudNotice({ sessionId, useReader, useReadAloudStatus, leave, dismissNotice, t }: ReadAloudNoticeProps) {
   const notice = useReader(state => state.notice?.sessionId === sessionId ? state.notice : null)
+  const account = useReadAloudStatus(status => synthesisAccount(status.provider))
   // The toast centers over the composer card this entry renders inside of.
   const [card, setCard] = useState<HTMLElement | null>(null)
   const probe = useCallback((node: HTMLSpanElement | null) => {
@@ -49,7 +60,7 @@ export function ReadAloudNotice({ sessionId, useReader, leave, dismissNotice, t 
       {notice !== null && (
         <Toast
           key={notice.seq}
-          text={t(`notice.${notice.kind}`)}
+          text={t(noticeKey(notice.kind, account))}
           icon={<IconWarningOutlineRegular />}
           anchor={card}
           holdMs={HOLD_MS}

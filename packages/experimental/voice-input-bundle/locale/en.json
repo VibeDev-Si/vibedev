@@ -1,7 +1,7 @@
 {
   "meta": {
     "title": "Voice input",
-    "description": "Dictate with DeepSeek cloud recognition through a DeepSeek account or API key, or download the local SenseVoice model.",
+    "description": "Dictate with VibeDev cloud recognition after signing in to VibeDev, or with the local SenseVoice model otherwise; DeepSeek cloud recognition can be chosen in the details.",
     "detail": "docs/DETAIL.md"
   }
 }

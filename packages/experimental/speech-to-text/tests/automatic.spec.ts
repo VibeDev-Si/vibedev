@@ -51,6 +51,8 @@ it('routes automatic selection to the first available provider and follows avail
     const { speech } = await mounted(ctx, { defaultProvider: 'auto', autoOrder: ['cloud', 'local'], language: 'zh' })
     // No registered provider lists the saved hint yet, so it is reported as automatic detection.
     expect(speech.snapshot().selection).toEqual({ mode: 'auto', providerId: 'cloud', language: 'auto' })
+    // The configured order travels with every observation, so a Client knows which providers Automatic may use.
+    expect(speech.snapshot().autoOrder).toEqual(['cloud', 'local'])
     const cloud = provider('cloud', ['auto'], { phase: 'unavailable', reason: 'sign-in-required' })
     const local = provider('local', ['auto', 'zh'], { phase: 'unprepared' })
     speech.register(cloud.value)

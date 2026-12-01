@@ -121,7 +121,8 @@ it('persists settings and reports disconnection in the detail card', async () =>
     useMicrophoneDevice: bindSnapshotSelector(createSnapshotStore({ id: '', label: '' })),
     selectMicrophone: vi.fn(), createRecording: () => new Recording(() => {}),
     prepare: vi.fn(async () => {}), cancelPreparation: vi.fn(async () => {}),
-    useAccountSignIn: bindSnapshotSelector(createSnapshotStore(false)), signIn: vi.fn() }
+    useAccountSignIn: bindSnapshotSelector(createSnapshotStore(false)), useVibedevSignIn: bindSnapshotSelector(createSnapshotStore(false)),
+    signIn: vi.fn() }
   const view = render(<VoicePreparation {...props} />)
   fireEvent.change(screen.getByLabelText(zh.provider), { target: { value: 'cloud' } })
   await waitFor(() => { expect(configure).toHaveBeenCalledWith({ providerId: 'cloud' }) })

@@ -44,8 +44,9 @@ export interface SpeechDownloadFailure {
 }
 
 /**
- * Why a provider refuses recordings until the user acts; automatic selection skips it. `sign-in-required`: neither a
- * DeepSeek account sign-in nor a DeepSeek API key is available.
+ * Why a provider refuses recordings until the user acts; automatic selection skips it. `sign-in-required`: the account
+ * the provider uses is not signed in; for DeepSeek's provider, neither a DeepSeek account sign-in nor a DeepSeek API key
+ * is available.
  */
 export type SpeechUnavailableReason = 'sign-in-required'
 
@@ -99,6 +100,11 @@ export type SpeechFailureCode = 'sign-in-required' | 'api-key-invalid' | 'rate-l
 export interface SpeechSnapshot {
   readonly providers: readonly SpeechProviderView[]
   readonly selection: SpeechSelection
+  /**
+   * The configured automatic order, registered or not; a provider outside it is used only when chosen explicitly.
+   * VibeDev Hosts always send it; a Client treats its absence as an order that lists every provider.
+   */
+  readonly autoOrder?: readonly SpeechProviderId[]
 }
 
 /** Download choice for one preparation task; omission keeps the provider's configured selection policy. */

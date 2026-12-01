@@ -6,6 +6,7 @@ import { createSnapshotStore } from '@deepseek-ai/dsh-client-store'
 import { bindSnapshotSelector, makeTranslate } from '@deepseek-ai/dsh-client-test-runtime'
 import type { ReadAloudStatus } from '@deepseek-ai/dsh-read-aloud/types'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
+import type { SynthesisProviderId } from '@deepseek-ai/dsh-text-to-speech/types'
 import { afterEach, expect, it, vi } from 'vitest'
 import { ReadAloudAction, type ReadAloudActionProps } from '../src/client/ReadAloudAction.tsx'
 import { ReadAloudNotice, type ReadAloudNoticeProps } from '../src/client/ReadAloudNotice.tsx'
@@ -19,6 +20,8 @@ const sessionId = 's1' as SessionId, messageId = 'm1' as MessageId
 const mine = { sessionId, messageId }
 const IDLE: ReaderState = { reading: null, notice: null, sample: null, sampleNotice: null }
 const SYNTHESIS = { voices: ['stella', 'tide'], voice: 'stella', sampleRate: 24_000 }
+/** The VibeDev account plugin's synthesizer, which VibeDev's read-aloud bundle configures. */
+const VIBEDEV = 'vibedev-tts' as SynthesisProviderId
 
 function action(access = true) {
   const reader = createSnapshotStore<ReaderState>(IDLE, { flush: 'sync' })
@@ -30,7 +33,7 @@ function action(access = true) {
   } as Partial<ReadAloudActionProps> as ReadAloudActionProps
   const view = render(<ReadAloudAction {...props} />)
   return {
-    toggle, view,
+    toggle, view, status,
     read: (state: ReaderState) => { act(() => { reader.set(state) }) },
     report: (state: ReadAloudStatus['state']) => { act(() => { status.set({ state, synthesis: SYNTHESIS }) }) },
   }
@@ -74,11 +77,19 @@ it('hides while a reading cannot start, yet stays while this message is being re
   expect(screen.queryByRole('button')).toBeNull()
 })
 
-function notice(initial: ReaderState = IDLE) {
+it('offers no control while the configured VibeDev synthesizer is not registered', () => {
+  const b = action()
+  // An account plugin older than the one that registers `vibedev-tts` leaves the configured provider missing.
+  act(() => { b.status.set({ state: 'unavailable', provider: VIBEDEV }) })
+  expect(screen.queryByRole('button')).toBeNull()
+})
+
+function notice(initial: ReaderState = IDLE, provider?: SynthesisProviderId) {
   const reader = createSnapshotStore<ReaderState>(initial, { flush: 'sync' })
+  const status = createSnapshotStore<ReadAloudStatus>({ state: 'ready', synthesis: SYNTHESIS, ...provider === undefined ? {} : { provider } })
   const leave = vi.fn(), dismissNotice = vi.fn()
-  const useReader = bindSnapshotSelector(reader)
-  const partial: Partial<ReadAloudNoticeProps> = { sessionId, leave, dismissNotice, t: makeTranslate(zh), useReader }
+  const useReader = bindSnapshotSelector(reader), useReadAloudStatus = bindSnapshotSelector(status)
+  const partial: Partial<ReadAloudNoticeProps> = { sessionId, leave, dismissNotice, t: makeTranslate(zh), useReader, useReadAloudStatus }
   const props = partial as ReadAloudNoticeProps
   const view = render(<div data-composer-card=""><ReadAloudNotice {...props} /></div>)
   return { leave, dismissNotice, view, publish: (state: ReaderState) => { act(() => { reader.set(state) }) } }
@@ -111,7 +122,20 @@ it('has a sentence for every notice kind and ends the Session reading when it le
   expect(b.leave).toHaveBeenCalledOnce()
 })
 
-function settings(initial: ReadAloudStatus, account = true) {
+it('names the VibeDev account in the sign-in and balance notices of VibeDev\'s synthesizer', () => {
+  const b = notice(IDLE, VIBEDEV)
+  b.publish({ ...IDLE, notice: { ...mine, seq: 1, kind: 'sign-in-required' } })
+  expect(screen.getByRole('alert').textContent).toBe('朗读需要登录 VibeDev 账号')
+  b.publish({ ...IDLE, notice: { ...mine, seq: 2, kind: 'quota-exceeded' } })
+  expect(screen.getByRole('alert').textContent).toBe(zh['vibedev.notice.quota-exceeded'])
+  b.publish({ ...IDLE, notice: { ...mine, seq: 3, kind: 'api-key-invalid' } })
+  expect(screen.getByRole('alert').textContent).toBe(zh['vibedev.notice.api-key-invalid'])
+  // Notices that name no account read the same for every synthesizer.
+  b.publish({ ...IDLE, notice: { ...mine, seq: 4, kind: 'rate-limited' } })
+  expect(screen.getByRole('alert').textContent).toBe(zh['notice.rate-limited'])
+})
+
+function settings(initial: ReadAloudStatus, account = true, vibedev = account) {
   const status = createSnapshotStore<ReadAloudStatus>(initial, { flush: 'sync' })
   const reader = createSnapshotStore<ReaderState>(IDLE, { flush: 'sync' })
   const signIn = vi.fn(), toggleSample = vi.fn(), stopSample = vi.fn(), dismissSampleNotice = vi.fn()
@@ -121,6 +145,7 @@ function settings(initial: ReadAloudStatus, account = true) {
     signIn, configure, toggleSample, stopSample, dismissSampleNotice, t: makeTranslate(zh),
     useReadAloudStatus: bindSnapshotSelector(status), useReader: bindSnapshotSelector(reader),
     useAccountSignIn: bindSnapshotSelector(createSnapshotStore(account, { flush: 'sync' })),
+    useVibedevSignIn: bindSnapshotSelector(createSnapshotStore(vibedev, { flush: 'sync' })),
   }
   const view = render(<ReadAloudSettings {...props} />)
   return {
@@ -145,8 +170,9 @@ it('states the billing and the supported languages and links the speech synthesi
 it('explains a hidden control and offers sign-in only while the account entry exists', () => {
   const signedOut = settings({ state: 'sign-in-required', synthesis: SYNTHESIS })
   expect(screen.getByRole('status').textContent).toContain(zh['settings.signInRequired'])
+  expect(screen.queryByRole('button', { name: '登录 VibeDev' })).toBeNull()
   fireEvent.click(screen.getByRole('button', { name: '登录 DeepSeek' }))
-  expect(signedOut.signIn).toHaveBeenCalledOnce()
+  expect(signedOut.signIn).toHaveBeenCalledExactlyOnceWith('deepseek')
   // The voice can be chosen before a credential exists; hearing it cannot.
   expect(screen.getByRole<HTMLSelectElement>('combobox', { name: '音色' }).disabled).toBe(false)
   expect(screen.getByRole<HTMLButtonElement>('button', { name: '试听' }).disabled).toBe(true)
@@ -158,6 +184,43 @@ it('explains a hidden control and offers sign-in only while the account entry ex
   expect(screen.getByRole('status').textContent).toBe(zh['settings.unavailable'])
   expect(screen.queryByRole('button')).toBeNull()
   expect(screen.queryByRole('combobox')).toBeNull()
+})
+
+it('names the VibeDev account, opens its sign-in, and states its billing for VibeDev\'s synthesizer', () => {
+  const b = settings({ state: 'sign-in-required', synthesis: SYNTHESIS, provider: VIBEDEV })
+  expect(screen.getByRole('status').textContent).toContain('登录 VibeDev 账号后，回复下方会显示朗读按钮')
+  expect(screen.queryByRole('button', { name: '登录 DeepSeek' })).toBeNull()
+  fireEvent.click(screen.getByRole('button', { name: '登录 VibeDev' }))
+  expect(b.signIn).toHaveBeenCalledExactlyOnceWith('vibedev')
+  // VibeDev bills its own account; DeepSeek's languages and guide do not describe its synthesizer.
+  expect(screen.getByText(zh['vibedev.settings.billing'])).toBeTruthy()
+  expect(screen.queryByText(zh['settings.billing'])).toBeNull()
+  expect(screen.queryByText(zh['settings.languages'])).toBeNull()
+  expect(screen.queryByRole('link')).toBeNull()
+  cleanup()
+  // DeepSeek's sign-in entry does not stand in for a missing VibeDev one.
+  settings({ state: 'sign-in-required', synthesis: SYNTHESIS, provider: VIBEDEV }, true, false)
+  expect(screen.getByRole('status').textContent).toBe(zh['vibedev.settings.signInRequired'])
+  expect(screen.queryByRole('button', { name: /^登录/ })).toBeNull()
+  cleanup()
+  // DeepSeek's own synthesizer keeps the DeepSeek copy and sign-in.
+  const deepSeek = settings({ state: 'sign-in-required', synthesis: SYNTHESIS, provider: 'deepseek-tts' as SynthesisProviderId })
+  fireEvent.click(screen.getByRole('button', { name: '登录 DeepSeek' }))
+  expect(deepSeek.signIn).toHaveBeenCalledExactlyOnceWith('deepseek')
+  cleanup()
+  // An account plugin that registers no `vibedev-tts` leaves reading unavailable, without voices or sign-in.
+  settings({ state: 'unavailable', provider: VIBEDEV })
+  expect(screen.getByRole('status').textContent).toBe(zh['settings.unavailable'])
+  expect(screen.queryByRole('button')).toBeNull()
+  expect(screen.queryByRole('combobox')).toBeNull()
+})
+
+it('asks to check the VibeDev sign-in or balance when an audition of VibeDev\'s synthesizer fails on its credential', () => {
+  const b = settings({ state: 'ready', synthesis: SYNTHESIS, provider: VIBEDEV })
+  b.read({ ...IDLE, sampleNotice: { seq: 1, kind: 'sign-in-required' } })
+  expect(screen.getByRole('alert').textContent).toBe(zh['vibedev.sample.credential'])
+  b.read({ ...IDLE, sampleNotice: { seq: 2, kind: 'service-unavailable' } })
+  expect(screen.getByRole('alert').textContent).toBe(zh['sample.unavailable'])
 })
 
 it('lists the voices by name, saves a choice, and says when a choice was not saved', async () => {

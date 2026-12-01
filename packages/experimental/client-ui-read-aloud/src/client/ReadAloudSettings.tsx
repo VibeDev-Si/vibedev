@@ -1,12 +1,13 @@
 /**
  * Bundle details: the voice preference with its audition, what keeps the read-aloud control hidden, how reading is
- * billed, which languages are read, and where the service is documented.
+ * billed, and, for DeepSeek's synthesizer, which languages are read and where the service is documented.
  */
 import { useEffect, useId, useState } from 'react'
 import { Button, IconWarningOutlineRegular, Toast } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type {} from '@deepseek-ai/dsh-client-ui-plugin-manager/client'
 import type { HostObservable, InjectFace, PropsLocale } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { ReadAloudStatus } from '@deepseek-ai/dsh-read-aloud/types'
+import { synthesisAccount, type SynthesisAccount } from './account.ts'
 import type { NS, ReadAloudKey } from './locales.ts'
 import { ReadControl } from './ReadControl.tsx'
 import type { ReaderState, ReadingNotice, SampleTarget } from './reader.ts'
@@ -17,11 +18,16 @@ export interface ReadAloudSettingsInjected {
   hooks: {
     readAloudStatus: HostObservable<ReadAloudStatus>
     reader: HostObservable<ReaderState>
-    /** Whether the account sign-in service is present; the sign-in action is offered only while it is. */
+    /** Whether DeepSeek's account sign-in service is present; its sign-in action is offered only while it is. */
     accountSignIn: HostObservable<boolean>
+    /** Whether the VibeDev account plugin's sign-in service is present; its sign-in action is offered only while it is. */
+    vibedevSignIn: HostObservable<boolean>
   }
-  /** Open the DeepSeek account sign-in. */
-  signIn: () => void
+  /**
+   * Open a sign-in from the user's click.
+   * @param account - the account the configured synthesizer needs.
+   */
+  signIn: (account: SynthesisAccount) => void
   /**
    * Save the voice that later readings use.
    * @param voice - one of the voices the status lists.
@@ -53,18 +59,23 @@ const CREDENTIAL: ReadonlySet<ReadingNotice> = new Set<ReadingNotice>(['sign-in-
 const HOLD_MS = 6000
 
 /**
- * Render the read-aloud section of the bundle's details.
+ * Render the read-aloud section of the bundle's details. Copy that names an account names the one the configured
+ * synthesizer needs: VibeDev's for VibeDev's synthesizer, DeepSeek's otherwise.
  * @param props - the injected state hooks and verbs, and the translator.
  * @returns the voice preference while the Host reports voices, the availability line while the control is hidden, then
- * the billing and language notes with the guide link.
+ * the billing note, with the language note and the guide link for DeepSeek's synthesizer.
  */
 export function ReadAloudSettings(props: ReadAloudSettingsProps) {
-  const { useReadAloudStatus, useReader, useAccountSignIn, signIn, configure, toggleSample, stopSample, dismissSampleNotice, t } = props
+  const { useReadAloudStatus, useReader, useAccountSignIn, useVibedevSignIn, signIn } = props
+  const { configure, toggleSample, stopSample, dismissSampleNotice, t } = props
   const state = useReadAloudStatus(status => status.state)
   const synthesis = useReadAloudStatus(status => status.synthesis)
+  const account = useReadAloudStatus(status => synthesisAccount(status.provider))
   const phase = useReader(reader => reader.sample?.phase)
   const notice = useReader(reader => reader.sampleNotice)
-  const canSignIn = useAccountSignIn(present => present)
+  const deepSeekSignIn = useAccountSignIn(present => present), vibeDevSignIn = useVibedevSignIn(present => present)
+  const vibedev = account === 'vibedev'
+  const canSignIn = vibedev ? vibeDevSignIn : deepSeekSignIn
   const [saving, setSaving] = useState(false)
   const [unsaved, setUnsaved] = useState(false)
   const field = useId()
@@ -86,8 +97,8 @@ export function ReadAloudSettings(props: ReadAloudSettingsProps) {
     <div className={css.settings}>
       {state === 'sign-in-required' && (
         <p className={css.status} role="status">
-          <span>{t('settings.signInRequired')}</span>
-          {canSignIn && <Button size="sm" onClick={signIn}>{t('settings.signIn')}</Button>}
+          <span>{t(vibedev ? 'vibedev.settings.signInRequired' : 'settings.signInRequired')}</span>
+          {canSignIn && <Button size="sm" onClick={() => { signIn(account) }}>{t(vibedev ? 'vibedev.settings.signIn' : 'settings.signIn')}</Button>}
         </p>
       )}
       {state === 'unavailable' && <p className={css.status} role="status">{t('settings.unavailable')}</p>}
@@ -111,14 +122,14 @@ export function ReadAloudSettings(props: ReadAloudSettingsProps) {
         </div>
       )}
       <p className={css.billing}>
-        <span>{t('settings.billing')}</span>
-        <span>{t('settings.languages')}</span>
-        <a className={css.link} href={t('settings.guideUrl')} target="_blank" rel="noopener noreferrer">{t('settings.guide')}</a>
+        <span>{t(vibedev ? 'vibedev.settings.billing' : 'settings.billing')}</span>
+        {!vibedev && <span>{t('settings.languages')}</span>}
+        {!vibedev && <a className={css.link} href={t('settings.guideUrl')} target="_blank" rel="noopener noreferrer">{t('settings.guide')}</a>}
       </p>
       {notice !== null && (
         <Toast
           key={notice.seq}
-          text={t(CREDENTIAL.has(notice.kind) ? 'sample.credential' : 'sample.unavailable')}
+          text={t(!CREDENTIAL.has(notice.kind) ? 'sample.unavailable' : vibedev ? 'vibedev.sample.credential' : 'sample.credential')}
           icon={<IconWarningOutlineRegular />}
           holdMs={HOLD_MS}
           onDone={() => { dismissSampleNotice(notice.seq) }}

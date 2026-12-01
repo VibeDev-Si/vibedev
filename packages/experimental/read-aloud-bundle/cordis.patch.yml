@@ -2,7 +2,8 @@
     - id: text-to-speech
       name: '@deepseek-ai/dsh-text-to-speech'
       config:
-        defaultProvider: deepseek-tts
+        # VibeDev: the VibeDev account plugin's synthesizer; upstream selects deepseek-tts, which stays mounted below.
+        defaultProvider: vibedev-tts
     - id: text-to-speech-deepseek
       name: '@deepseek-ai/dsh-text-to-speech-deepseek'
     - id: read-aloud

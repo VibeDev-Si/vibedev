@@ -1,7 +1,7 @@
 {
   "meta": {
     "title": "语音输入",
-    "description": "登录 DeepSeek 账号或配置 API Key 后使用云端识别转写录音，也可以下载本地 SenseVoice 模型。",
+    "description": "登录 VibeDev 账号后使用 VibeDev 云端识别转写录音，否则使用本地 SenseVoice 模型；DeepSeek 云端识别可在详情中手动选择。",
     "detail": "docs/DETAIL.zh.md"
   }
 }

@@ -99,6 +99,7 @@ it('registers the control, the notice, and the bundle details, and reads through
     const { action, notice, settings } = b.faces()
     expect(action.hooks.readAloudStatus.getSnapshot().state).toBe('ready')
     expect(settings.hooks.readAloudStatus).toBe(action.hooks.readAloudStatus)
+    expect(notice.hooks.readAloudStatus).toBe(action.hooks.readAloudStatus)
     expect(notice.hooks.reader).toBe(action.hooks.reader)
     action.toggle(messageId)
     expect(action.hooks.reader.getSnapshot().reading).toEqual({ sessionId, messageId, phase: 'loading' })
@@ -158,19 +159,31 @@ it('saves the voice and plays the audition through the mounted Remote', async ()
   }
 })
 
-it('follows the account sign-in entry and opens it only while present', async () => {
+it('follows each account\'s sign-in entry and opens the one named, only while it is present', async () => {
   const b = await fixture(async () => ({ ok: true, value: PLAN }))
   try {
     await b.ctx.plugin({ inject: [...inject], apply: ctx => mountReadAloud(ctx, REMOTE) })
     const { settings } = b.faces()
     expect(settings.hooks.accountSignIn.getSnapshot()).toBe(false)
-    expect(() => { settings.signIn() }).not.toThrow()
-    const open = vi.fn()
+    expect(settings.hooks.vibedevSignIn.getSnapshot()).toBe(false)
+    expect(() => { settings.signIn('deepseek'); settings.signIn('vibedev') }).not.toThrow()
+    const open = vi.fn(), openVibeDev = vi.fn()
     const account = b.ctx.plugin({ apply: (ctx: Context) => { ctx.provide('accountSignIn', { open } as never) } })
     await account
     await vi.waitFor(() => { expect(settings.hooks.accountSignIn.getSnapshot()).toBe(true) })
-    settings.signIn()
+    expect(settings.hooks.vibedevSignIn.getSnapshot()).toBe(false)
+    settings.signIn('deepseek')
     expect(open).toHaveBeenCalledOnce()
+    // Without the VibeDev entry, a VibeDev sign-in opens nothing, DeepSeek's dialog included.
+    settings.signIn('vibedev')
+    expect(open).toHaveBeenCalledOnce()
+    const vibedev = b.ctx.plugin({ apply: (ctx: Context) => { ctx.provide('vibedevSignIn', { open: openVibeDev } as never) } })
+    await vibedev
+    await vi.waitFor(() => { expect(settings.hooks.vibedevSignIn.getSnapshot()).toBe(true) })
+    settings.signIn('vibedev')
+    expect([open.mock.calls.length, openVibeDev.mock.calls.length]).toEqual([1, 1])
+    await vibedev.dispose()
+    expect(settings.hooks.vibedevSignIn.getSnapshot()).toBe(false)
     await account.dispose()
     expect(settings.hooks.accountSignIn.getSnapshot()).toBe(false)
   } finally {

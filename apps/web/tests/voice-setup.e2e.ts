@@ -1,6 +1,8 @@
 /**
- * With empty local caches, enabling voice input offers local setup without starting installation. VibeDev's bundle
- * defaults to local SenseVoice, so the prompt offers no DeepSeek sign-in; upstream's Automatic default offers one.
+ * With empty local caches, enabling voice input offers local setup without starting installation. VibeDev's Automatic
+ * order is `[vibedev-asr, sensevoice-local]`: the scaffold loads no VibeDev account plugin, and DeepSeek's recognizer
+ * is outside the order, so no sign-in would change what Automatic picks and the prompt offers none; upstream's order
+ * puts DeepSeek first and offers a DeepSeek sign-in.
  */
 import { fileURLToPath } from 'node:url'
 import { chromium, type Browser } from 'playwright'

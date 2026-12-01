@@ -14,12 +14,12 @@
   config:
     step: done
     completion: completed
-# VibeDev's voice bundle defaults to local recognition; this scenario chooses Automatic, as the bundle details offer.
-# A row patch replaces the whole config, so both keys are stated.
+# VibeDev's Automatic order leaves DeepSeek's recognizer out, so this scenario chooses it, as a person who dictates
+# through DeepSeek does in the bundle details. A row patch replaces the whole config, so both keys are stated.
 - id: speech-to-text
   config:
-    defaultProvider: auto
-    autoOrder: [deepseek-asr, sensevoice-local]
-# Automatic selection then has only the cloud recognizer to choose.
+    defaultProvider: deepseek-asr
+    autoOrder: [vibedev-asr, sensevoice-local]
+# The cloud recognizer is then the only one registered.
 - id: speech-to-text-sensevoice
   disabled: true

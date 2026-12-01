@@ -36,8 +36,8 @@ function fixture(recording?: Recording, navigable = true) {
     selectMicrophone: vi.fn(), useMicrophoneDevice: bindSnapshotSelector(createSnapshotStore({ id: '', label: '' })),
     useSpeechReadiness: bindSnapshotSelector(readiness), createRecording: () => recording ?? capture,
     usePluginNavigation: bindSnapshotSelector(createSnapshotStore(navigable)),
-    useAccountSignIn: bindSnapshotSelector(createSnapshotStore(false)), signIn: vi.fn(),
-    t: makeTranslate(zh, commonZh) }
+    useAccountSignIn: bindSnapshotSelector(createSnapshotStore(false)), useVibedevSignIn: bindSnapshotSelector(createSnapshotStore(false)),
+    signIn: vi.fn(), t: makeTranslate(zh, commonZh) }
   const view = render(<VoiceInput {...props} />)
   return { props, capture, inputActions, readiness, transcribe, view }
 }

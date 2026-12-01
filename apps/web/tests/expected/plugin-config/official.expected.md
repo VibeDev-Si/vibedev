@@ -24,12 +24,12 @@
 - list:
   - listitem:
     - button "查看 语音输入": 语音输入
-    - text: 实验性 登录 DeepSeek 账号或配置 API Key 后使用云端识别转写录音，也可以下载本地 SenseVoice 模型。
+    - text: 实验性 登录 VibeDev 账号后使用 VibeDev 云端识别转写录音，否则使用本地 SenseVoice 模型；DeepSeek 云端识别可在详情中手动选择。
     - status
     - switch "启用 语音输入"
   - listitem:
     - button "查看 语音朗读": 语音朗读
-    - text: 实验性 登录 DeepSeek 账号或配置 API Key 后，朗读助手回复。使用 DeepSeek 云端语音合成，按字符计费。
+    - text: 实验性 登录 VibeDev 账号后，朗读助手回复。使用 VibeDev 云端语音合成，按字符计费，由 VibeDev 账号付费。
     - status
     - switch "启用 语音朗读"
   - listitem:

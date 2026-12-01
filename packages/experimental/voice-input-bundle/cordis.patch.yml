@@ -2,10 +2,11 @@
     - id: speech-to-text
       name: '@deepseek-ai/dsh-experimental-speech-to-text'
       config:
-        # VibeDev: local SenseVoice stays the default until the VibeDev gateway proxies speech recognition; upstream
-        # defaults to `auto`, which bills a signed-in DeepSeek account. Automatic remains a choice in the bundle details.
-        defaultProvider: sensevoice-local
-        autoOrder: [deepseek-asr, sensevoice-local]
+        defaultProvider: auto
+        # VibeDev: Automatic tries the VibeDev account plugin's cloud recognizer, then local SenseVoice. DeepSeek's cloud
+        # recognizer bills the person's own DeepSeek account or API key, so it stays out of the order and is used only
+        # when chosen in the bundle details; upstream orders [deepseek-asr, sensevoice-local].
+        autoOrder: [vibedev-asr, sensevoice-local]
     - id: speech-to-text-sensevoice
       name: '@deepseek-ai/dsh-experimental-speech-to-text-sensevoice'
       config:
