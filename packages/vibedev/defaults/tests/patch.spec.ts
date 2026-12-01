@@ -92,7 +92,7 @@ describe('VibeDev defaults bundle', () => {
     expect(targeted(parsed).map(row => row.id)).not.toContain('llm-deepseek-account')
     expect(targeted(parsed).slice(4, 6)).toEqual([
       { id: 'llm-deepseek', disabled: true },
-      { id: 'agent-default-model', config: { provider: 'vibedev-gateway', model: 'deepseek-v4-flash' } },
+      { id: 'agent-default-model', config: { provider: 'vibedev-gateway', model: 'deepseek-v4.1-flash' } },
     ])
     expect(inserted(parsed)).toEqual([
       { id: 'dsh-vibedev', name: '@vibedev-si/dsh-vibedev', config: { primary: true, gatewayOrigin: 'https://api.vibedev.studio', apiKeyEnv: '' } },
