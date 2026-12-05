@@ -83,6 +83,21 @@ function messagesText(body: ChatBody) {
 const sourceId = (fileData: string) => digest(Buffer.from(fileData.split(',')[1]!, 'base64'))
 const dataIds = (body: ChatBody) => files(body).map(part => sourceId(part.file_data))
 
+function addUnexpectedFiles(body: ChatBody): void {
+  const rogue: Part = { type: 'file', file: { file_data: 'data:video/mp4;base64,AA==' } }
+  const message = body.messages.at(-1)!
+  message.content = [...typeof message.content === 'string' ? [text(message.content)] : message.content, rogue]
+  body.messages.unshift({ role: 'system', content: [text('Keep SDK text'), rogue] })
+}
+
+function checkReceipt(events: Receipt[], states: string[]): void {
+  expect(events.map(event => event.stage)).toEqual(['payload', 'fetch', 'response'])
+  expect(new Set(events.map(event => event.attemptId)).size).toBe(1)
+  for (const event of events) expect(event).toMatchObject({ fileCount: states.length, files: states.map(state => ({ state })) })
+  expect(events[2]?.httpStatus).toBe(200)
+  expect(JSON.stringify(events)).not.toMatch(/\.mp4|sha256:|base64|!dsh-native-file-|Keep SDK text/u)
+}
+
 export function nativeWireCases(send: Driver): void {
   describe('verified native files in the final HTTP body', () => {
     it.each([7, 8])('ABAA at %i MiB each selects the latest eligible suffix by full ID before encoding', async (size) => {
@@ -150,6 +165,90 @@ export function nativeWireCases(send: Driver): void {
       expect(messagesText(body)).toContain('Media status for this request:')
     })
 
+    it('removes an SDK file when no attachment store is available', async () => {
+      const a = asset('no-store.mp4', 32, 1)
+      const projected = occurrence(a.ref, 'm1', true, 'Unavailable clip')
+      const events: Receipt[] = []
+      const input: WireInput = { nativeFilePolicy: 'unique-v1', nativeFileOccurrences: [projected.entry], messages: [user(projected.blocks)] }
+      const body = await send(input, undefined, addUnexpectedFiles, (event) => { events.push(event) })
+      expect(files(body)).toEqual([])
+      expect(messagesText(body)).toContain('Unavailable clip · attachment m1 — reference only in this request')
+      expect(messagesText(body)).toContain('the attachment service cannot read request files')
+      expect(messagesText(body)).toContain('Keep SDK text')
+      checkReceipt(events, ['reference-only'])
+    })
+
+    it.each(['unique-v1', 'legacy'] as const)('removes SDK files with only omitted occurrences under %s', async (nativeFilePolicy) => {
+      const a = asset('omitted.mp4', 32, 1)
+      const omitted = ['over-budget', 'earlier-turn'].map((status) => {
+        const entry = occurrence(a.ref, 'm1', false, 'Omitted clip').entry
+        return { ...entry, status, handle: text(`${entry.referenceText} Reference only: ${status}.`) }
+      })
+      const events: Receipt[] = []
+      const { store, reads } = storeFor([a])
+      const body = await send({ nativeFilePolicy, nativeFileOccurrences: omitted, messages: [user(omitted.map(item => item.handle))] },
+        store, addUnexpectedFiles, (event) => { events.push(event) })
+      expect(files(body)).toEqual([])
+      expect(reads).toEqual([])
+      for (const { handle } of omitted) expect(messagesText(body)).toContain(handle.text)
+      expect(messagesText(body)).toContain('Keep SDK text')
+      checkReceipt(events, [])
+    })
+
+    it('does not attach a verifier or receipts to ordinary legacy text', async () => {
+      const events: Receipt[] = []
+      const body = await send({ messages: [ask] }, undefined, undefined, (event) => { events.push(event) })
+      expect(messagesText(body)).toBe('Compare the source intervals.')
+      expect(events).toEqual([])
+    })
+
+    it.each(['across a text part', 'after text joined onto the caption'])('rejects a user file moved %s and retains B', async (damage) => {
+      const a = asset('a.mp4', 32, 1)
+      const b = asset('b.mp4', 33, 2)
+      const events: Receipt[] = []
+      const input: WireInput = { nativeFilePolicy: 'unique-v1', messages: [user([file(a.ref), text('Unrelated text.'), file(b.ref)])] }
+      const body = await send(input, storeFor([a, b]).store, (sdkBody) => {
+        const parts = sdkBody.messages.at(-1)!.content as Part[]
+        const i = parts.findIndex(part => /-f0!$/u.test(part.text ?? ''))
+        expect(parts[i + 1]?.text).toBe('Unrelated text.')
+        if (damage === 'across a text part') [parts[i], parts[i + 1]] = [parts[i + 1]!, parts[i]!]
+        else {
+          const [joined] = parts.splice(i + 1, 1)
+          parts[i - 1]!.text += joined!.text!
+        }
+      }, (event) => { events.push(event) })
+      expect(dataIds(body)).toEqual([b.ref.attachmentId])
+      expect(messagesText(body)).toContain('"a.mp4" — reference only in this request')
+      expect(messagesText(body)).toContain('"b.mp4" — included in this request')
+      expect(messagesText(body)).toContain('Unrelated text.')
+      checkReceipt(events, ['reference-only', 'included'])
+    })
+
+    it.each(['metadata', 'tool args'] as const)('does not count an explanation marker hidden in %s', async (location) => {
+      const a = asset('hidden-anchor.mp4', 32, 1)
+      const events: Receipt[] = []
+      const body = await send({ nativeFilePolicy: 'unique-v1', messages: [user([text(userText), file(a.ref)])] }, storeFor([a]).store, (sdkBody) => {
+        const message = sdkBody.messages.at(-1)!
+        const content = message.content as Part[]
+        const i = content.findIndex(part => /-h0!$/u.test(part.text ?? ''))
+        expect(i).toBeGreaterThanOrEqual(0)
+        const { text: marker } = content.splice(i, 1)[0]!
+        if (location === 'metadata') Object.assign(message, { metadata: { marker, keep: 7 } })
+        else sdkBody.messages.unshift({ role: 'assistant', content: '', ...{ tool_calls: [{ id: 'audit', type: 'function',
+          function: { name: 'check', arguments: JSON.stringify({ marker, keep: 7 }) } }] } }, { role: 'tool', content: 'Done', tool_call_id: 'audit' })
+      }, (event) => { events.push(event) })
+      expect(files(body)).toEqual([])
+      expect(messagesText(body)).toContain('"hidden-anchor.mp4" — reference only in this request')
+      expect(messagesText(body)).toContain('verify the attachment position')
+      expect(messagesText(body)).toContain(userText)
+      expect(messagesText(body)).not.toContain('included in this request')
+      expect(JSON.stringify(body)).not.toContain('!dsh-native-file-')
+      const carrying = location === 'metadata' ? body.messages.find(msg => 'metadata' in msg) : body.messages[0]
+      expect(JSON.stringify(carrying)).toContain('keep')
+      expect(JSON.stringify(carrying)).not.toContain('reference only in this request')
+      checkReceipt(events, ['reference-only'])
+    })
+
     it('keeps multi-tool pairing, the SDK image follow-up and the deferred PTC source labels in order', async () => {
       const a = asset(clip(30000, 45000), 35, 1)
       const b = asset(clip(45000, 60000), 42, 2)
@@ -164,12 +263,14 @@ export function nativeWireCases(send: Driver): void {
         content,
       })
       const body = await send({ nativeFilePolicy: 'unique-v1', nativeFileOccurrences: [alias.entry, second.entry, deferred.entry],
-        messages: [ask, called, tool('one', [text('First tool'), ...alias.blocks, image]), tool('two', [text('Second tool'), ...second.blocks]),
+        messages: [ask, called, tool('one', [text('First tool'), ...alias.blocks, image]),
+          tool('two', [text('Second tool'), ...second.blocks, text('Keep trailing tool output.')]),
           { ...user([text('PTC deferred'), ...deferred.blocks]), source: { kind: 'ptc-mode' } } as unknown as RequestMessage] }, storeFor([a, b]).store)
       expect(body.messages.map(item => item.role)).toEqual(['user', 'assistant', 'tool', 'tool', 'user', 'user'])
       expect(body.messages.filter(item => item.role === 'tool').map(item => item.tool_call_id)).toEqual(['one', 'two'])
       expect(body.messages[2]!.content).toContain('30000–45000 ms')
       expect(body.messages[2]!.content).toContain('same content as m1')
+      expect(body.messages[3]!.content).toContain('Keep trailing tool output.')
       expect(dataIds(body)).toEqual([b.ref.attachmentId, a.ref.attachmentId])
       const follow = body.messages[4]!.content as Part[]
       expect(follow.map(part => part.type)).toEqual(['text', 'image_url', 'text', 'file'])

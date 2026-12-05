@@ -74,6 +74,21 @@ async function harness(): Promise<Context> {
 }
 
 describe('catalog-route model discovery', () => {
+  it('reports only the exact catalog model and protocol preset without freezing it into a custom route', async () => {
+    const ctx = await harness()
+    const catalog = getBuiltinModels('openai')
+    const known = catalog.find(model => model.id === 'gpt-5.4')
+    expect(known?.thinkingLevelMap).toMatchObject({ off: 'none', minimal: null })
+    const models = await ctx.llm.discoverModels('llm-pi-ai', { provider: 'openai' })
+    expect(models.find(model => model.id === 'gpt-5.4')?.reasoningPreset).toEqual({
+      source: 'catalog', efforts: { off: 'none', low: 'low', medium: 'medium', high: 'high', xhigh: 'xhigh' },
+    })
+    expect(models.find(model => model.id === 'gpt-4o')?.reasoningPreset).toEqual({ source: 'catalog', efforts: false })
+    const repointed = await ctx.llm.discoverModels('llm-pi-ai', { provider: 'openai', api: 'anthropic-messages' })
+    expect(repointed.find(model => model.id === 'gpt-5.4')?.reasoningPreset).toBeUndefined()
+    await ctx.fiber.dispose()
+  })
+
   it('includes the installed model input types for vision models', async () => {
     const ctx = await harness()
     const models = await ctx.llm.discoverModels('llm-pi-ai', { provider: 'openai' })
@@ -115,6 +130,28 @@ describe('catalog-route model discovery', () => {
 })
 
 describe('draft-provider model discovery', () => {
+  it('adopts only efforts the exact OpenAI-compatible endpoint lists, including its supported default', async () => {
+    const server = await listingServer({ body: JSON.stringify({ data: [
+      { id: 'relay-a', capabilities: { reasoning_levels: ['none', 'low', 'high', 'unrecognized'], default_reasoning: 'high' } },
+      { id: 'relay-b', supported_reasoning_levels: [{ effort: 'medium', description: 'Medium' }], default_reasoning_level: 'high' },
+      { id: 'gpt-5.4' }, { id: 'only-a-flag', reasoning: true }, { id: 'disabled', capabilities: { thinking: false } },
+      { id: 'other-protocol', capabilities: { reasoning_levels: ['high'], allowed_endpoints: ['/v1/messages'] } },
+      { id: 'conflict', reasoning_levels: ['off', 'none', 'high'] }, { id: 'off-only', reasoning_levels: ['none'] },
+      { id: 'contradictory', reasoning: false, reasoning_levels: ['high'] },
+      { id: 'unknown-default', reasoning_levels: ['none', 'low'], default_reasoning: 'off' },
+    ] }) })
+    const ctx = await harness()
+    const models = await ctx.llm.discoverModels('llm-pi-ai', { baseURL: server.url, api: 'openai-completions' })
+    expect(models.map(model => model.reasoningPreset)).toEqual([
+      { source: 'endpoint', efforts: { off: 'none', low: 'low', high: 'high' }, defaultEffort: 'high' },
+      { source: 'endpoint', efforts: { medium: 'medium' } }, undefined, undefined, { source: 'endpoint', efforts: false },
+      undefined, undefined, undefined, undefined, { source: 'endpoint', efforts: { off: 'none', low: 'low' } },
+    ])
+    const anthropic = await ctx.llm.discoverModels('llm-pi-ai', { baseURL: server.url, api: 'anthropic-messages' })
+    expect(anthropic.every(model => model.reasoningPreset === undefined)).toBe(true)
+    await ctx.fiber.dispose()
+  })
+
   it('reads an OpenAI-compatible listing and keeps the capacities it discloses', async () => {
     const server = await listingServer({
       body: JSON.stringify({

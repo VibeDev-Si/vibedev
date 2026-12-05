@@ -19,7 +19,7 @@
  * folded, above the rows the user can still fill in by hand.
  */
 
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import type { LlmDiscoveredModel } from '@deepseek-ai/dsh-api-remotes/client'
 import { AnimatedRows, Button, IconPlusOutlineRegular, Modal } from '@deepseek-ai/dsh-client-ui-primitives/client'
@@ -82,8 +82,6 @@ export interface ModelListEditorProps {
    * escalation order; absent or empty shows no reasoning control.
    */
   reasoningLevels?: readonly string[] | undefined
-  /** Whether the route's protocol accepts only {@link reasoningLevels}, each sent under its own name. */
-  reasoningLevelsOnly?: boolean | undefined
   /** Route input types for models absent from the installed catalog. */
   defaultInput?: readonly string[] | undefined
   /** Whether the user layer currently owns the whole array; absent on a create. */
@@ -146,14 +144,19 @@ function capacitySpelling(value: number | undefined): string {
   return value === undefined ? '' : formatCapacity(value)
 }
 
-/** Adopt a candidate, preserving disclosed capacities and input types. */
+/** Adopt endpoint declarations; an installed model keeps inheriting its catalog instead of freezing it into settings. */
 function adopt(candidate: LlmDiscoveredModel): ModelDraft {
+  const preset = candidate.reasoningPreset
   return {
     id: candidate.id,
     ...candidate.name === undefined ? {} : { name: candidate.name },
     ...candidate.contextWindow === undefined ? {} : { contextWindow: candidate.contextWindow },
     ...candidate.maxTokens === undefined ? {} : { maxTokens: candidate.maxTokens },
     ...candidate.inputModalities === undefined ? {} : { input: [...candidate.inputModalities] },
+    ...preset?.source !== 'endpoint' ? {} : {
+      reasoningEfforts: preset.efforts === false ? false : { ...preset.efforts },
+      ...preset.defaultEffort === undefined ? {} : { defaultReasoningEffort: preset.defaultEffort },
+    },
   }
 }
 
@@ -170,20 +173,28 @@ export function ModelListEditor(props: ModelListEditorProps): ReactNode {
   const [failure, setFailure] = useState<string | undefined>(undefined)
   const [inheritedCatalog, setInheritedCatalog] = useState<{
     provider: string
+    api: string | undefined
     models: readonly LlmDiscoveredModel[]
   } | undefined>(undefined)
   useEffect(() => {
     if (catalogProvider === undefined) return
     let current = true
-    void operations.discoverModels(probe.settingsNs, { provider: catalogProvider }).then((answer) => {
+    void operations.discoverModels(probe.settingsNs, {
+      provider: catalogProvider, ...probe.api === undefined ? {} : { api: probe.api },
+    }).then((answer) => {
       if (!current) return
-      setInheritedCatalog({ provider: catalogProvider, models: answer.kind === 'found' ? answer.models : [] })
+      setInheritedCatalog({ provider: catalogProvider, api: probe.api, models: answer.kind === 'found' ? answer.models : [] })
       setFailure(answer.kind === 'refused' ? answer.message : undefined)
     })
     return () => { current = false }
-  }, [catalogProvider, operations, probe.settingsNs])
-  const catalog = inheritedCatalog?.provider === catalogProvider ? inheritedCatalog?.models : undefined
-  const inputDefaults = useMemo(() => new Map(catalog?.map(model => [model.id, model.inputModalities])), [catalog])
+  }, [catalogProvider, operations, probe.settingsNs, probe.api])
+  const catalog = inheritedCatalog?.provider === catalogProvider && inheritedCatalog?.api === probe.api
+    ? inheritedCatalog?.models : undefined
+  const catalogById = useMemo(() => new Map(catalog?.map(model => [model.id, model])), [catalog])
+  // A listing, including its reasoning declarations, belongs to the endpoint and protocol that answered it.
+  const source = useMemo(() => ({}), [probe.settingsNs, probe.provider, probe.baseURL, probe.api, probe.apiKey])
+  const currentSource = useRef(source)
+  useEffect(() => { currentSource.current = source }, [source])
   const [candidates, setCandidates] = useState<readonly LlmDiscoveredModel[] | undefined>(undefined)
   // Candidates whose checkbox the user flipped from its default. The default
   // is read from the list at render, so a row drafted while the fetch was in
@@ -193,10 +204,9 @@ export function ModelListEditor(props: ModelListEditorProps): ReactNode {
   const failures = modelRowFailures(models)
   // A row whose reasoning levels the adapter refuses explains itself in its own
   // control, so a refused save only has to unfold it.
-  const reasoningOnly = props.reasoningLevelsOnly === true ? props.reasoningLevels : undefined
   const failing = failures.map((row, index): ReadonlySet<ModelRowField> => {
     const reasoningFails = props.reasoningLevels !== undefined && props.reasoningLevels.length > 0
-      && validateReasoningEfforts([models[index]], reasoningOnly) !== undefined
+      && validateReasoningEfforts([models[index]], probe.api) !== undefined
     return new Set<ModelRowField>([...row.keys(), ...reasoningFails ? ['reasoning' as const] : []])
   })
   const rowState = useModelRows(models, onChange, disabled, { attempt: props.attempt, failing })
@@ -236,12 +246,13 @@ export function ModelListEditor(props: ModelListEditorProps): ReactNode {
         ...probe.api === undefined ? {} : { api: probe.api },
         ...probe.apiKey === undefined ? {} : { apiKey: probe.apiKey },
       })
+      if (currentSource.current !== source) return
       if (answer.kind === 'refused') {
         setFailure(answer.message)
         return
       }
       const found = answer.models
-      if (catalogProvider !== undefined) setInheritedCatalog({ provider: catalogProvider, models: found })
+      if (catalogProvider !== undefined) setInheritedCatalog({ provider: catalogProvider, api: probe.api, models: found })
       if (found.length === 0) {
         setFailure(t('fetchEmpty'))
         return
@@ -382,10 +393,11 @@ export function ModelListEditor(props: ModelListEditorProps): ReactNode {
             model={model}
             position={index + 1}
             inputField="input"
-            inputFallback={inputDefaults.get(textOf(model, 'id')) ?? props.defaultInput}
+            inputFallback={catalogById.get(textOf(model, 'id'))?.inputModalities ?? props.defaultInput}
             inputLoading={catalogProvider !== undefined && catalog === undefined}
             reasoningLevels={props.reasoningLevels}
-            reasoningLevelsOnly={props.reasoningLevelsOnly}
+            protocol={probe.api}
+            reasoningPreset={catalogById.get(textOf(model, 'id'))?.reasoningPreset}
             expanded={expanded}
             failures={shownFailures(marked, failures[index] as ModelRowFailures)}
             disabled={disabled}

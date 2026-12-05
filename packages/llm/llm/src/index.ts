@@ -649,6 +649,11 @@ export class LlmRuntime extends TypertRemoteService {
         ...model.contextWindow === undefined ? {} : { contextWindow: model.contextWindow },
         ...model.maxTokens === undefined ? {} : { maxTokens: model.maxTokens },
         ...model.inputModalities === undefined ? {} : { inputModalities: [...model.inputModalities] },
+        ...model.reasoningPreset === undefined ? {} : { reasoningPreset: {
+          source: model.reasoningPreset.source,
+          efforts: model.reasoningPreset.efforts === false ? false : { ...model.reasoningPreset.efforts },
+          ...model.reasoningPreset.defaultEffort === undefined ? {} : { defaultEffort: model.reasoningPreset.defaultEffort },
+        } },
       })
     }
     return models

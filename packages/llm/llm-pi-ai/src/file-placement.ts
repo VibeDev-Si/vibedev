@@ -12,6 +12,44 @@ export interface NativeFilePart {
   file: { file_data: string; filename?: string }
 }
 
+/**
+ * Visit the user and tool text fields in which a generated attachment caption may appear.
+ * @param messages - SDK Chat Completions messages.
+ * @param visit - replace the visible text; content index -1 identifies a scalar string.
+ * @returns messages with only the visited text fields replaced.
+ */
+export function mapMediaText(
+  messages: readonly unknown[],
+  visit: (value: string, role: 'user' | 'tool', messageIndex: number, contentIndex: number) => string,
+): unknown[] {
+  return messages.map((message, index) => {
+    if (!isRecord(message) || (message.role !== 'user' && message.role !== 'tool')) return message
+    const role = message.role
+    if (typeof message.content === 'string') return { ...message, content: visit(message.content, role, index, -1) }
+    if (!Array.isArray(message.content)) return message
+    const content = (message.content as unknown[]).map((part, i) => isRecord(part) && part.type === 'text' && typeof part.text === 'string'
+      ? { ...part, text: visit(part.text, role, index, i) } : part)
+    return { ...message, content }
+  })
+}
+
+/**
+ * Strip every native file from message content, including in an unsupported role.
+ * @param messages - SDK messages before placement of verified files.
+ * @returns the filtered messages, or undefined if the body already has no files.
+ */
+export function stripVisibleNativeFiles(messages: readonly unknown[]): unknown[] | undefined {
+  let changed = false
+  const stripped = messages.map((message) => {
+    if (!isRecord(message) || !Array.isArray(message.content)) return message
+    const content = (message.content as unknown[]).filter(part => !isRecord(part) || part.type !== 'file')
+    if (content.length === message.content.length) return message
+    changed = true
+    return { ...message, content }
+  })
+  return changed ? stripped : undefined
+}
+
 type Part = NativeFilePart | { type: 'text'; text: string }
 type Resolve = (text: string, role: 'user' | 'tool', messageIndex: number) => readonly Part[] | undefined
 

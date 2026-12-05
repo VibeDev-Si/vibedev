@@ -38,7 +38,7 @@ import { validateReasoningEfforts } from './ModelReasoningEfforts.tsx'
 import { deriveKeyRef } from './store.ts'
 import { useInvalidFocus } from './useInvalidFocus.ts'
 import { protocolLabel } from './protocol-label.ts'
-import { protocolNeedsKey, protocolReasoningLevels } from './protocol-rules.ts'
+import { protocolNeedsKey } from './protocol-rules.ts'
 import type { ModelsOperations } from './operations.ts'
 import type { en, ModelsKey } from './locales.ts'
 import styles from './ModelsSection.module.css'
@@ -147,9 +147,7 @@ export function CustomProviderCard(props: CustomProviderCardProps): ReactNode {
   // bad row is named by its position here too. Capacities have route-level
   // fallbacks; what a route cannot default is at least one model. Every row of
   // this hand-declared route edits its reasoning levels, so they are checked too.
-  const reasoning = protocolReasoningLevels(protocol, reasoningLevels)
-  const modelFailure = validateDeepSeekModels(models)
-    ?? validateReasoningEfforts(models, reasoning.levelsOnly ? reasoning.levels : undefined)
+  const modelFailure = validateDeepSeekModels(models) ?? validateReasoningEfforts(models, protocol)
   // A blank key is a legal choice only where the protocol can authenticate without one.
   const keyMissing = protocolNeedsKey(protocol) && keyDraft.trim().length === 0
   const keyFailure = keyMissing ? 'keyRequired' as const : apiKeyFailure(keyDraft)
@@ -320,8 +318,7 @@ export function CustomProviderCard(props: CustomProviderCardProps): ReactNode {
         collapsible={false}
         attempt={refused.attempt}
         listFailure={reported('models') ? t('customNeedsModels') : undefined}
-        reasoningLevels={reasoning.levels}
-        reasoningLevelsOnly={reasoning.levelsOnly}
+        reasoningLevels={reasoningLevels}
         probe={{
           settingsNs: NS,
           baseURL: normalizedBaseURL,

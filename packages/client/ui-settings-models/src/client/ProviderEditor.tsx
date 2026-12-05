@@ -44,7 +44,7 @@ import type { ReasoningEffortsFailure } from './ModelReasoningEfforts.tsx'
 import { deriveKeyRef, protocolChoices, reasoningLevelChoices } from './store.ts'
 import { useInvalidFocus } from './useInvalidFocus.ts'
 import { protocolLabel } from './protocol-label.ts'
-import { protocolNeedsKey, protocolReasoningLevels } from './protocol-rules.ts'
+import { protocolNeedsKey, reasoningWireValues } from './protocol-rules.ts'
 import type { ModelsOperations } from './operations.ts'
 import type { SettingsSchemaOperations } from './schema-operations.ts'
 import type { en } from './locales.ts'
@@ -276,15 +276,14 @@ export function ProviderEditor(props: ProviderEditorProps): ReactNode {
   // What the form currently shows, which is what an interrogation must ask and
   // what decides the protocol's own constraints: an edited-but-unsaved protocol.
   const probeApi = stringAt(draft, 'api') ?? stringAt(fallback, 'api')
-  const reasoning = protocolReasoningLevels(probeApi, schemaReasoningLevels)
-  const editsReasoning = reasoning.levels.length > 0
+  const editsReasoning = schemaReasoningLevels.length > 0
   const validateModels = (value: unknown): DeepSeekModelsValidationFailure | ReasoningEffortsFailure | undefined =>
     validateDeepSeekModels(value)
-    ?? (editsReasoning ? validateReasoningEfforts(value, reasoning.levelsOnly ? reasoning.levels : undefined) : undefined)
+    ?? (editsReasoning ? validateReasoningEfforts(value, probeApi) : undefined)
   // Inherited models are checked too where the protocol narrows their levels:
   // switching an inherited route's protocol must not write a route its own models break.
   const modelFailure = validateModels(schema.getPath(draft, ['models'])
-    ?? (reasoning.levelsOnly ? schema.getPath(fallback, ['models']) : undefined))
+    ?? (reasoningWireValues(probeApi) !== undefined ? schema.getPath(fallback, ['models']) : undefined))
   const retryNode = useMemo(
     () => layout === 'unknown' ? undefined : schema.nodeAtPath(root, [...settingsPath, 'retryPolicy']),
     [layout, root, schema, settingsPath],
@@ -552,8 +551,7 @@ export function ProviderEditor(props: ProviderEditorProps): ReactNode {
                   <ModelListEditor
                     {...catalogProps}
                     catalogProvider={props.declared === true ? undefined : props.provider}
-                    reasoningLevels={reasoning.levels}
-                    reasoningLevelsOnly={reasoning.levelsOnly}
+                    reasoningLevels={schemaReasoningLevels}
                     defaultInput={Array.isArray(defaultInput) ? defaultInput : undefined}
                     probe={probe}
                     probeBlocked={keyRemoval !== undefined ? 'keyRemovePending' : shownKeyFailure}

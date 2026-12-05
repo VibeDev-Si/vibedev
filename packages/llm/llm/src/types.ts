@@ -371,6 +371,14 @@ export interface LlmDiscoveredModel {
   maxTokens?: number
   /** Accepted input types when disclosed by the catalog or endpoint; absent means unknown. */
   inputModalities?: readonly ModelModality[]
+  /** Optional draft preset for this exact model. Catalog defaults are inherited, endpoint declarations may be adopted. */
+  reasoningPreset?: {
+    readonly source: 'catalog' | 'endpoint'
+    /** Selectable effort ids and their configured protocol spellings, or false when explicitly unavailable. */
+    readonly efforts: false | Readonly<Record<string, string | null>>
+    /** A declared default, expressed as one of the keys in efforts. */
+    readonly defaultEffort?: string
+  }
 }
 
 /**

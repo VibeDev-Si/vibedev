@@ -2,7 +2,13 @@
 import { createHash, randomUUID } from 'node:crypto'
 import type { ContentBlock, GenerateOptions, RequestMessage } from '@deepseek-ai/dsh-llm'
 import type { AttachmentStore, FileAttachmentRef } from '@deepseek-ai/dsh-attachment'
-import { isRecord, placeNativeFiles, type NativeFilePart } from './file-placement.js'
+import {
+  isRecord,
+  mapMediaText,
+  placeNativeFiles,
+  stripVisibleNativeFiles,
+  type NativeFilePart,
+} from './file-placement.js'
 
 type FileBlock = Extract<ContentBlock, { type: 'file' }>
 type TextBlock = Extract<ContentBlock, { type: 'text' }>
@@ -204,7 +210,7 @@ export interface VerifiedFiles {
   inject: (payload: unknown, assistantAfterToolResult?: boolean, written?: (files: ReceiptFile[]) => void) => unknown
 }
 
-interface Caption { marker: string; slot: Slot; label: string; duplicate: boolean; anchor: boolean }
+interface Caption { marker: string; slot: Slot; role: MediaRole; label: string; duplicate: boolean; anchor: boolean }
 
 /** Replace only this attempt's tokens, wherever the SDK stored a string. Original payload/history stay immutable. */
 function mapStrings(value: unknown, visit: (value: string) => string): unknown {
@@ -230,17 +236,27 @@ function payloadFiles(payload: unknown): unknown[] {
     ? (message.content as unknown[]).filter(part => isRecord(part) && part.type === 'file') : [])
 }
 
+interface MarkerLocation { role: MediaRole; messageIndex: number; contentIndex: number; offset: number; atEnd: boolean }
+
+function paired(anchor: MarkerLocation, file: MarkerLocation | undefined): boolean {
+  if (!file || anchor.role !== file.role || anchor.messageIndex !== file.messageIndex) return false
+  if (file.role === 'user') return anchor.atEnd && anchor.contentIndex >= 0 && file.contentIndex === anchor.contentIndex + 1
+  // The SDK can join a tool's text and put all of its file lines after it.
+  return anchor.contentIndex < file.contentIndex || (anchor.contentIndex === file.contentIndex && anchor.offset < file.offset)
+}
+
 function reconciler(prefix: string, markers: Map<string, Slot>, captions: readonly Caption[], slots: Slot[], onDegrade: ReadOptions['onDegrade']): VerifiedFiles['inject'] {
   return (payload, assistantAfterToolResult = false, written) => {
     const owners = new Map<Slot, number>()
     const invalid = new Set<Slot>()
     const ordered: Slot[] = []
-    if (!markers.size) {
-      written?.(receiptFiles(slots, invalid))
-      return undefined
-    }
     // A changed envelope might put text outside messages. Do not start a request carrying opaque tokens.
     if (!isRecord(payload) || !Array.isArray(payload.messages)) throw new Error('Unable to verify the Chat Completions message envelope.')
+    if (!markers.size) {
+      const messages = stripVisibleNativeFiles(payload.messages)
+      written?.(receiptFiles(slots, invalid))
+      return messages ? { ...payload, messages } : undefined
+    }
     // First inspect the exact positions the placement routine supports. Never send a best-effort partial substitution.
     placeNativeFiles(payload, (value, role, index) => {
       const slot = markers.get(value)
@@ -251,57 +267,66 @@ function reconciler(prefix: string, markers: Map<string, Slot>, captions: readon
       return []
     })
     const counts = new Map<string, number>()
-    const locations = new Map<string, number>()
+    const locations = new Map<string, MarkerLocation>()
     const tokens = new RegExp(`${prefix}(?:f|h)\\d+!`, 'gu')
-    for (const [index, message] of (payload.messages as unknown[]).entries()) {
-      mapStrings(message, (value) => {
-        if (value.includes(prefix)) for (const token of value.match(tokens) ?? []) {
-          counts.set(token, (counts.get(token) ?? 0) + 1)
-          locations.set(token, index)
-        }
-        return value
-      })
-    }
+    mapMediaText(payload.messages, (value, role, messageIndex, contentIndex) => {
+      if (value.includes(prefix)) for (const match of value.matchAll(tokens)) {
+        const token = match[0]
+        counts.set(token, (counts.get(token) ?? 0) + 1)
+        locations.set(token, { role, messageIndex, contentIndex, offset: match.index, atEnd: match.index + token.length === value.length })
+      }
+      return value
+    })
     for (const [marker, slot] of markers) if (counts.get(marker) !== 1 || !owners.has(slot)) invalid.add(slot)
     const absent: Caption[] = []
+    const fileLocation = new Map([...markers].map(([marker, slot]) => [slot, locations.get(marker)]))
     for (const caption of captions) {
-      if (counts.get(caption.marker) !== 1 || (caption.anchor && locations.get(caption.marker) !== owners.get(caption.slot))) {
+      const anchor = locations.get(caption.marker)
+      if (!anchor || anchor.role !== caption.role) {
         invalid.add(caption.slot)
-        if (!counts.has(caption.marker)) absent.push(caption)
+        absent.push(caption)
+      } else if (counts.get(caption.marker) !== 1 || (caption.anchor && !paired(anchor, fileLocation.get(caption.slot)))) {
+        invalid.add(caption.slot)
       }
     }
     const actual = ordered.filter(slot => !invalid.has(slot))
     if ([...markers.values()].filter(slot => !invalid.has(slot)).some((slot, i) => slot !== actual[i])) {
       for (const slot of markers.values()) invalid.add(slot)
     }
-    let placed = placeNativeFiles(payload, (value, role) => {
+    const placement = placeNativeFiles(payload, (value, role) => {
       const slot = markers.get(value)
       if (!slot) return undefined
       if (invalid.has(slot)) return []
       const part = slot.part
       if (part === undefined) return []
       return role === 'tool' || slot.range ? [text(slot.label), part] : [part]
-    }, assistantAfterToolResult) ?? payload
+    }, assistantAfterToolResult)
+    let messages: unknown[] = isRecord(placement) && Array.isArray(placement.messages) ? placement.messages : payload.messages
     const expected = [...markers.values()].filter(slot => !invalid.has(slot))
-    const materialized = payloadFiles(placed)
+    const materialized = payloadFiles({ messages })
     if (materialized.length !== expected.length || materialized.some((part, index) => part !== expected[index]?.part)) {
       // Unexpected native part or a changed SDK layout. Keep original message and tool structure and clear all media.
       for (const slot of markers.values()) invalid.add(slot)
-      placed = { ...payload, messages: (payload.messages as unknown[]).map(message => isRecord(message) && Array.isArray(message.content)
-        ? { ...message, content: (message.content as unknown[]).filter(part => !isRecord(part) || part.type !== 'file') } : message) }
+      messages = stripVisibleNativeFiles(payload.messages) ?? payload.messages
     }
-    const status = new Map(captions.map(caption => [caption.marker, invalid.has(caption.slot) ? referenceOnly(caption.label, mapping)
-      : `${caption.label} — ${caption.duplicate ? `same content as ${caption.slot.mediaId}, included once` : 'included'} in this request.`]))
+    const status = new Map<string, string>()
+    for (const caption of captions) {
+      const delivery = caption.duplicate ? `same content as ${caption.slot.mediaId}, included once` : 'included'
+      status.set(caption.marker, invalid.has(caption.slot) ? referenceOnly(caption.label, mapping) : `${caption.label} — ${delivery} in this request.`)
+    }
+    for (const caption of absent) status.delete(caption.marker)
     for (const slot of invalid) onDegrade?.(slot.mediaId, mapping)
     const residue = new RegExp(`${prefix.slice(1)}(?:[fh]\\d*!?)?`, 'gu')
-    const cleaned = mapStrings(placed, value => value.includes(prefix.slice(1))
-      ? value.replace(tokens, token => status.get(token) ?? '').replace(residue, '') : value) as Record<string, unknown>
+    messages = mapMediaText(messages, value => value.includes(prefix) ? value.replace(tokens, token => status.get(token) ?? '') : value)
+    // A token copied into metadata or arguments is never expanded into a caption there.
+    const cleaned = mapStrings({ ...payload, messages }, value => value.includes(prefix.slice(1))
+      ? value.replace(tokens, '').replace(residue, '') : value) as Record<string, unknown>
     if (absent.length) {
-      const messages = cleaned.messages as unknown[]
-      if (assistantAfterToolResult && isRecord(messages.at(-1)) && (messages.at(-1) as Record<string, unknown>).role === 'tool') {
-        messages.push({ role: 'assistant', content: 'I have processed the tool results.' })
+      const output = cleaned.messages as unknown[]
+      if (assistantAfterToolResult && isRecord(output.at(-1)) && (output.at(-1) as Record<string, unknown>).role === 'tool') {
+        output.push({ role: 'assistant', content: 'I have processed the tool results.' })
       }
-      messages.push({ role: 'user', content: [...new Set(absent.map(item => referenceOnly(item.label, mapping)))].join('\n') })
+      output.push({ role: 'user', content: [...new Set(absent.map(item => referenceOnly(item.label, mapping)))].join('\n') })
     }
     written?.(receiptFiles(slots, invalid))
     return cleaned
@@ -345,7 +370,7 @@ export async function prepareVerifiedFiles(request: ProjectedRequest, options: R
       return file
     }) }
   })
-  if (!slots.length && !handles.size) return undefined
+  if (!slots.length && !occurrences?.length) return undefined
   const detached = [...missing.values()]
   if (detached.length) {
     const affected = new Set(detached.map(item => item.attachmentId))
@@ -356,11 +381,11 @@ export async function prepareVerifiedFiles(request: ProjectedRequest, options: R
   const prefix = `!dsh-native-file-${randomUUID()}-`
   const markers = new Map<string, Slot>()
   const captions: Caption[] = []
-  const feedback = (slot: Slot | undefined, label: string, duplicate: boolean, anchor: boolean): string => {
+  const feedback = (slot: Slot | undefined, role: MediaRole, label: string, duplicate: boolean, anchor: boolean): string => {
     const rep = slot?.representative ?? slot
     if (!rep?.part) return referenceOnly(label, rep?.reason ?? noSelection)
     const marker = `${prefix}h${captions.length}!`
-    captions.push({ marker, slot: rep, label, duplicate, anchor })
+    captions.push({ marker, slot: rep, role, label, duplicate, anchor })
     return marker
   }
   for (const slot of slots) if (slot.reason) options.onDegrade?.(slot.mediaId, slot.reason)
@@ -370,7 +395,7 @@ export async function prepareVerifiedFiles(request: ProjectedRequest, options: R
       const entry = block.type === 'text' && handles.get(block)
       if (entry) {
         const slot = entry.file ? originalToSlot.get(entry.file) : last.get(entry.attachmentId)
-        return [text(`${entry.referenceText}\n${feedback(slot, entry.label, entry.status === 'duplicate', entry.status === 'selected')}`)]
+        return [text(`${entry.referenceText}\n${feedback(slot, message.role, entry.label, entry.status === 'duplicate', entry.status === 'selected')}`)]
       }
       if (block.type !== 'file') return [block]
       const slot = at.get(block)
@@ -378,7 +403,7 @@ export async function prepareVerifiedFiles(request: ProjectedRequest, options: R
       const parts: TextBlock[] = []
       // Direct adapter calls have no host handle. Give each position its own authoritative status line.
       if (!occurrences || (slot.part === undefined && slot.reason === noSelection)) {
-        parts.push(text(feedback(slot, slot.label, slot.representative !== undefined, slot.representative === undefined)))
+        parts.push(text(feedback(slot, message.role, slot.label, slot.representative !== undefined, slot.representative === undefined)))
       }
       if (slot.part) {
         const marker = `${prefix}f${markers.size}!`

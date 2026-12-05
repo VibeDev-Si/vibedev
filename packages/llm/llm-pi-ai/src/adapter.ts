@@ -64,6 +64,7 @@ import type { ResolvedPiAiProviderProfile } from './config.ts'
 import { requestImageTarget, toPiContext } from './context.ts'
 import { resolveImageRequestBudget } from './image-policy.ts'
 import { conversationUpdates, createModels, getSupportedThinkingLevels } from './models.ts'
+import { reasoningPayload } from './reasoning.ts'
 import { toStreamChunks } from './stream.ts'
 import { bindThinkingToPrefix } from './prefix-binding.ts'
 import { GEMINI_INLINE_MEDIA_TYPES, injectNativeFiles } from './native-files.ts'
@@ -218,8 +219,8 @@ function resolveReasoningLevel(
 /**
  * Selectable reasoning efforts for one model, or nothing at all.
  *
- * A model that carries no reasoning metadata — every hand-declared one, and
- * every catalog model pi-ai marks as non-reasoning — is reported by pi-ai as
+ * A model that carries no reasoning metadata — an undeclared capability on a
+ * custom route, or a catalog model marked non-reasoning — is reported by pi-ai as
  * supporting the single level `off`. Passing that through would offer a control
  * that cannot do what it says: `off` is translated to *omitting* the reasoning
  * option, which for such a model is byte-for-byte the same request as naming no
@@ -228,7 +229,7 @@ function resolveReasoningLevel(
  * capability is unavailable, which leaves the surface offering only the
  * provider's default.
  * @param model - the resolved model descriptor.
- * @param defaultLevel - the profile's configured effort, already validated.
+ * @param defaultLevel - the model or route default, already validated.
  * @returns the `reasoning` field, or an empty object when none can be offered.
  */
 function reasoningInfo(
@@ -406,7 +407,8 @@ export class PiAiAdapter extends LlmAdapter {
   private modelInfo(snapshot: PiAiSnapshot, provider: string, model: string): LlmResolvedModelInfo {
     const profile = this.profileOf(snapshot, provider)
     const resolvedModel = this.modelOf(snapshot, provider, model)
-    const defaultLevel = describableReasoningLevel(resolvedModel, profile.reasoning)
+    const modelDefault = profile.configuredReasoning?.get(model)?.defaultEffort
+    const defaultLevel = describableReasoningLevel(resolvedModel, modelDefault ?? profile.reasoning)
     // Only a cap the deployment configured is a request default; the
     // catalog's `maxTokens` sizes the model and stops there.
     const configuredMaxTokens = profile.configuredMaxTokens.get(model)
@@ -458,9 +460,10 @@ export class PiAiAdapter extends LlmAdapter {
     const request = needsPlaceholder
       ? { ...options, tools: [ANTHROPIC_TOOL_UPDATE_PLACEHOLDER, ...tools] }
       : options
+    const modelReasoning = profile.configuredReasoning?.get(options.model)
     const reasoning = resolveReasoningLevel(
       model,
-      options.reasoningEffort ?? profile.reasoning,
+      options.reasoningEffort ?? modelReasoning?.defaultEffort ?? profile.reasoning,
     )
     const apiKey = await this.config.resolveApiKey(options.provider, profile)
 
@@ -529,6 +532,7 @@ export class PiAiAdapter extends LlmAdapter {
       })
       const receipt = verified && fileReceiptAttempt(this.config.onNativeFileReceipt)
       const bridge = (model as Model<'openai-completions'>).compat?.requiresAssistantAfterToolResult === true
+      const adjustReasoning = reasoningPayload(model, modelReasoning?.declared === true, reasoning)
       const events = snapshot.models.streamSimple(model, context, {
         ...profileOptions(profile, reasoning, apiKey),
         ...options.temperature === undefined ? {} : { temperature: options.temperature },
@@ -536,11 +540,11 @@ export class PiAiAdapter extends LlmAdapter {
         ...options.sessionId === undefined ? {} : { sessionId: String(options.sessionId) },
         signal: watchdog.signal,
         headers: requestHeaders(profile.headers, options, model.baseUrl, this.config.prepareHeaders),
-        ...(verified
-          ? { onPayload: (payload: unknown) => verified.inject(payload, bridge, receipt?.payload) }
-          : nativeFiles.length
-            ? { onPayload: (payload: unknown) => injectNativeFiles(payload, nativeFiles, { assistantAfterToolResult: bridge }) }
-            : {}),
+        ...verified || nativeFiles.length || adjustReasoning ? { onPayload: (payload: unknown) => {
+          const adjusted = adjustReasoning?.(payload) ?? payload
+          if (verified) return verified.inject(adjusted, bridge, receipt?.payload) ?? adjusted
+          return nativeFiles.length ? injectNativeFiles(adjusted, nativeFiles, { assistantAfterToolResult: bridge }) ?? adjusted : adjusted
+        } } : {},
         ...receipt ? { fetch: async (input, init) => {
           receipt.fetching()
           const response = await fetch(input, init)

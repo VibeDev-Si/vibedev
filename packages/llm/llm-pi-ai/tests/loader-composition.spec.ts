@@ -8,7 +8,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
 import Loader from '@deepseek-ai/cordis-plugin-loader'
 import Include from '@deepseek-ai/cordis-plugin-include'
-import LlmRuntime, { createMessage, createUserMessage, userAgent } from '@deepseek-ai/dsh-llm'
+import LlmRuntime, { createMessage, createUserMessage, type ReasoningEffortId, userAgent } from '@deepseek-ai/dsh-llm'
 import type { SessionId } from '@deepseek-ai/dsh-session'
 import AuthorizationService from '@deepseek-ai/dsh-authorization'
 import LocalCredentialProvider from '@deepseek-ai/dsh-credentials-local'
@@ -79,6 +79,26 @@ async function loadComposition(): Promise<{ ctx: Context; settingsPath: string }
 }
 
 describe('llm-pi-ai real dormant composition', () => {
+  it('loads a model default from the settings patch and sends the explicit selection instead on the next call', async () => {
+    const server = await mockServer([{ events: textEvents }, { events: textEvents }])
+    const { ctx, settingsPath } = await loadComposition()
+    await writeFile(settingsPath, [
+      '- id: llm-pi-ai', '  config:', '    providers:', '      private-relay:',
+      '        api: openai-completions', '        apiKeyEnv: PI_COMPOSITION_KEY',
+      `        baseURL: ${server.url}/proxy/gateway.ai.cloudflare.com/v1`,
+      '        models:', '          - id: custom-model', '            defaultReasoningEffort: high',
+      '            reasoningEfforts:', '              off: none', '              high: deep', '',
+    ].join('\n'))
+    await vi.waitFor(async () => {
+      const prepared = await ctx.llm.prepareCall({ provider: 'private-relay', model: 'custom-model' })
+      expect(prepared.config.reasoningEffort).toBe('high')
+    }, { timeout: 5000 })
+    const route = { provider: 'private-relay', model: 'custom-model', messages: [] }
+    expect((await assemble(ctx, route)).finish.kind).toBe('stop')
+    expect((await assemble(ctx, { ...route, reasoningEffort: brandString<ReasoningEffortId>('off') })).finish.kind).toBe('stop')
+    expect(server.requests).toMatchObject([{ reasoning_effort: 'deep' }, { reasoning_effort: 'none' }])
+  })
+
   it('dispatches header contributors through the Loader-mounted adapter', async () => {
     const server = await mockServer([{ events: textEvents }])
     const { ctx, settingsPath } = await loadComposition()

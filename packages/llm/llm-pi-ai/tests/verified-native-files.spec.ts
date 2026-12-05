@@ -25,7 +25,10 @@ nativeWireCases(async (input, store, damage, observer) => {
     const prepare = verifiedFiles.prepareVerifiedFiles
     vi.spyOn(verifiedFiles, 'prepareVerifiedFiles').mockImplementationOnce(async (...args) => {
       const plan = (await prepare(...args))!
-      return { ...plan, inject: (payload, bridge) => { damage(payload as ChatBody); return plan.inject(payload, bridge) } }
+      return { ...plan, inject: (payload, bridge, written) => {
+        damage(payload as ChatBody)
+        return plan.inject(payload, bridge, written)
+      } }
     })
   }
   for await (const chunk of adapter.stream({ provider: 'media', model: 'gem', ...input } as unknown as GenerateOptions)) {

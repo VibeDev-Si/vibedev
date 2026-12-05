@@ -137,9 +137,9 @@ profile 的 `models` 列表会替换而非扩展路由的已安装目录；每�
 
 ### 带推理（reasoning）与协议兼容运行
 
-`reasoningEfforts` 声明模型可选择的 thinking 等级：每个键都是选择器提供的等级，其值是分派时在协议中发送的拼写，因此 `max: ultra` 可以为拥有自有词汇的网关重命名等级。省略该字段时保留已安装目录条目的能力；`false` 声明非推理模型。对于 pi-ai 无法识别的端点，`compat` 开关重塑请求——哪个角色携带系统提示词、哪个字段限制输出、thinking 等级如何传递——可逐路由、逐模型配置。条目与已安装目录都没有尺寸的模型，会采用路由的 `defaultContextWindow` 与 `defaultMaxTokens` 回退值。
+`reasoningEfforts` 把单个模型的可选等级映射为提供方参数值。省略时仅在协议相同的情况下继承当前路由下该模型的已安装目录条目；切换目录路由的协议需重新声明。设为 `false` 时禁用等级选择。普通 Chat Completions 中转将 `max: ultra` 发送为 `reasoning_effort: "ultra"`，不会因 URL 探测而丢弃显式映射；声明的 `compat.supportsReasoningEffort: false` 或其他推理格式仍优先。Responses 改用 `reasoning.effort`。Anthropic 手动思考按所选等级使用 token 预算，自适应思考使用 `output_config.effort`。原生 Gemini 把启用的等级映射为 `minimal`、`low`、`medium` 或 `high`，再按模型发送预算或枚举值。若 pi-ai 不能识别中转使用的模型别名，可能需要显式配置 `thinkingBudgets`。
 
-确切模型元数据将 `reasoning.efforts` 按可选强度从低到高排列。配置函数可从该列表中选择，再由 `prepareCall()` 校验具体强度。适配器只接收解析后的控制项。选择 `off` 不保证禁用推理：以省略推理字段表达该值的协议会沿用网关默认行为。所选等级下产生的推理 token 都计入该请求的输出上限。
+确切模型元数据将 `reasoning.efforts` 按强度从低到高排列。请求显式选择的等级优先，其次是模型的 `defaultReasoningEffort`，最后是路由的 `reasoning`；模型默认值必须是该模型提供的等级，不能填协议别名。没有选择或配置默认值时，四种可配置协议均保留提供方默认行为，不会主动关闭思考。显式 `off` 按相应协议发送：普通 Chat Completions 的 `off: none` 发送 `"none"`，而 `off: null` 省略参数，不能强制默认思考的网关关闭思考。不声明 `off` 则不提供关闭选项。推理 token 计入输出上限。
 
 对于自托管 Chat Completions 端点，`thinkingTokenBudgetField` 选择推理预算参数，`vllmPriority` 在服务端启用优先级调度时设置整数调度优先级。模板参数接受 `$var: thinking.budget`。`openai-responses` 网关可设置 `supportsMaxOutputTokens: false` 来省略 `max_output_tokens`；Azure 与 Codex 传输会忽略这个共享兼容字段。这些控制均需显式启用；目录拥有的 Anthropic effort 和回退能力不是可配置开关。
 

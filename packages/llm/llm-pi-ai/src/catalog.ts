@@ -12,6 +12,7 @@
  * @module dsh-llm-pi-ai/catalog
  */
 
+import { getSupportedThinkingLevels } from '@earendil-works/pi-ai/models'
 import { builtinProviders, getAllBuiltinModels, getBuiltinModels } from '@earendil-works/pi-ai/providers/all'
 import type { BuiltinProvider } from '@earendil-works/pi-ai/providers/all'
 import type {
@@ -629,12 +630,14 @@ export interface PiAiModelProfile {
   input?: PiAiModality[]
   /**
    * Selectable reasoning efforts. Absent inherits the installed catalog
-   * entry's capability (a hand-declared model has none and does not reason);
+   * entry's capability only on its own protocol; other routes have no declared controls.
    * `false` declares a non-reasoning model, which is how a profile strips
    * reasoning from a catalog model its gateway cannot serve; a non-empty dict
    * declares the offered levels and their wire spellings.
    */
   reasoningEfforts?: false | PiAiReasoningEfforts
+  /** Canonical default reasoning level for this model, winning over the route default. */
+  defaultReasoningEffort?: ModelThinkingLevel
   /** pi-ai wire-compatibility switches for this model, winning over the route's per field; one its protocol does not declare is refused. */
   compat?: PiAiCompatProfile
 }
@@ -715,12 +718,14 @@ interface ModelReasoning {
  * @param provider - provider route key, for diagnostics.
  * @param entry - the configured model entry.
  * @param base - the installed catalog entry of the same id, when one exists.
+ * @param api - protocol validating the declared provider values.
  * @returns the reasoning fields the materialized model carries.
  */
 function resolveModelReasoning(
   provider: string,
   entry: PiAiModelProfile,
   base: Model<Api> | undefined,
+  api: string,
 ): ModelReasoning {
   const efforts = entry.reasoningEfforts
   if (efforts === undefined) {
@@ -755,6 +760,8 @@ function resolveModelReasoning(
       }
     } else if (wire.length === 0) {
       invalid(provider, `model "${entry.id}" reasoningEfforts.${level} must not be an empty string`)
+    } else if (api === 'google-generative-ai' && level !== 'off' && !['minimal', 'low', 'medium', 'high'].includes(wire.toLowerCase())) {
+      invalid(provider, `model "${entry.id}" reasoningEfforts.${level} must map to minimal, low, medium or high for ${api}`)
     }
   }
   if (!declared.some(([level]) => level !== 'off')) {
@@ -844,6 +851,8 @@ export interface RouteCatalog {
    * picked, so only an explicit configuration lands here.
    */
   configuredMaxTokens: ReadonlyMap<string, number>
+  /** Model-specific defaults and whether a profile, rather than the installed catalog, declared its wire mappings. */
+  configuredReasoning: ReadonlyMap<string, { readonly declared: boolean; readonly defaultEffort?: ModelThinkingLevel }>
 }
 
 /**
@@ -909,16 +918,24 @@ export function resolveRouteModels(
   assertOfferedCompatFields(provider, 'route', request.compat)
   const seen = new Set<string>()
   const configuredMaxTokens = new Map<string, number>()
+  const configuredReasoning = new Map<string, { declared: boolean; defaultEffort?: ModelThinkingLevel }>()
   const resolveEntry = (entry: PiAiModelProfile): Model<Api> => {
     assertOfferedCompatFields(provider, `model "${entry.id}"`, entry.compat)
     if (entry.id.length === 0) invalid(provider, 'has a model with an empty id')
     if (seen.has(entry.id)) invalid(provider, `lists model "${entry.id}" more than once`)
     seen.add(entry.id)
-    const base = defaults.get(entry.id)
+    let base = defaults.get(entry.id)
     const api = request.api ?? base?.api ?? routeApi
     if (api === undefined) {
       invalid(provider, `model "${entry.id}" needs an api; the installed catalog does not describe it, so set the`
         + ' route\'s api to the wire protocol its endpoint speaks')
+    }
+    if (base !== undefined && base.api !== api) {
+      // Capacities and input types still describe this model. Reasoning parameters and compat flags describe its old protocol.
+      base = { ...base, reasoning: false }
+      delete base.thinkingLevelMap
+      delete base.samplingParamsByThinkingLevel
+      delete base.compat
     }
     const baseUrl = request.baseURL ?? base?.baseUrl ?? providerBaseUrl
     if (baseUrl === undefined) {
@@ -939,7 +956,7 @@ export function resolveRouteModels(
     // Only a value the profile named is a deployment choice; the catalog's is
     // the model's capability and stays out of request defaults.
     if (entry.maxTokens !== undefined) configuredMaxTokens.set(entry.id, entry.maxTokens)
-    return {
+    const resolved: Model<Api> = {
       // The installed entry lays the floor, and the fields below override it.
       // Enumerating instead would silently drop every `Model` field this
       // package does not model — reasoning-level spellings, compatibility
@@ -955,9 +972,24 @@ export function resolveRouteModels(
       cost: base?.cost ?? NO_COST,
       contextWindow,
       maxTokens,
-      ...resolveModelReasoning(provider, entry, base),
+      ...resolveModelReasoning(provider, entry, base, api),
       ...resolveModelCompat(provider, entry, request.compat, base, api),
     }
+    if (entry.defaultReasoningEffort !== undefined) {
+      if (!resolved.reasoning) {
+        invalid(provider, `model "${entry.id}" sets defaultReasoningEffort, but it does not declare reasoning`)
+      }
+      if (!getSupportedThinkingLevels(resolved).includes(entry.defaultReasoningEffort)) {
+        invalid(provider, `model "${entry.id}" defaultReasoningEffort "${entry.defaultReasoningEffort}" is not offered`)
+      }
+    }
+    if (entry.defaultReasoningEffort !== undefined || entry.reasoningEfforts) {
+      configuredReasoning.set(entry.id, {
+        declared: Boolean(entry.reasoningEfforts),
+        ...entry.defaultReasoningEffort === undefined ? {} : { defaultEffort: entry.defaultReasoningEffort },
+      })
+    }
+    return resolved
   }
   const models: Model<Api>[] = []
   for (const entry of entries) {
@@ -983,5 +1015,5 @@ export function resolveRouteModels(
     invalid(provider, `sets compat "${field}", but no model on the route speaks a protocol that takes it;`
       + ` it exists on ${takers.join(', ')}`)
   }
-  return { models: serviceableModels, configuredMaxTokens, modelErrors }
+  return { models: serviceableModels, configuredMaxTokens, configuredReasoning, modelErrors }
 }
