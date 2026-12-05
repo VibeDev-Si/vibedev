@@ -85,7 +85,7 @@ minimumReleaseAgeExclude:
   # The VibeDev account plugin, VibeDev Messages, VibeDev remote access and the VibeDev guide are ours, released together
   # with the app that pins them: exempt at exactly the version apps/cli and @vibedev/dsh-defaults pin (a bump moves the
   # entry with the pin; packages/vibedev/defaults/tests/patch.spec.ts checks it).
-  - '@vibedev-si/dsh-vibedev@0.12.0'
+  - '@vibedev-si/dsh-vibedev@0.13.0'
   - '@vibedev-si/dsh-vibedev-messages@0.2.3'
   - '@vibedev-si/dsh-vibedev-remote-access@0.3.1'
   - '@vibedev-si/dsh-vibedev-super@0.1.9'
