@@ -313,6 +313,7 @@ export function apply(ctx: Context, config: Config): void {
     onNativeFileDegrade: ({ provider, model, file, reason }) => {
       ctx.logger.warn(`llm-pi-ai: sending file ${JSON.stringify(file)} to route "${provider}/${model}" as its handle text only (${reason})`)
     },
+    onNativeFileReceipt: (receipt) => { ctx.logger.debug(`llm-pi-ai native media: ${JSON.stringify(receipt)}`) },
     onThinkingOmitted: ({ provider, model, count }) => {
       ctx.logger.debug(`llm-pi-ai: omitted stale thinking from ${count} assistant message(s) for route "${provider}/${model}"`)
     },

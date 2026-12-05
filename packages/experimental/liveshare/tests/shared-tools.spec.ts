@@ -52,6 +52,13 @@ describe('shared tool surface', () => {
     }
   })
 
+  it('declines local range processing for a shared viewer, including pinned source revisions', () => {
+    const media = sharedToolProfile('read_media')
+    expect(media).toBeDefined()
+    expect(media?.call({ file_path: 'a.mp4', ranges: [] })).toBeUndefined()
+    expect(media?.call({ file_path: 'a.mp4', expected_source_version: 'rev' })).toBeUndefined()
+  })
+
   it('reads a search root and keeps the pathless default distinguishable', () => {
     for (const name of ['glob', 'grep']) {
       const profile = sharedToolProfile(name)

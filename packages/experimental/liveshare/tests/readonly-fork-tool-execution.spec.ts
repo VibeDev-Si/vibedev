@@ -407,6 +407,7 @@ describe('fork child tool execution', () => {
     // The unscoped view still answers with the deployment's own definition.
     expect(ctx.tools.get('read_media')).toBe(original)
     expect(text(await call('read_media', { file_path: join(root, 'inside.ts') }))).toBe('read_media ran')
+    expect((await call('read_media', { file_path: join(root, 'inside.ts'), ranges: [{ start_seconds: 1, end_seconds: 2 }] })).isError).toBe(true)
     expect((await call('read_media', { file_path: join(outside, 'secret.txt') })).isError).toBe(true)
     offers.set(child, [])
     expect(ctx.tools.get('read_media', child)).toBeUndefined()

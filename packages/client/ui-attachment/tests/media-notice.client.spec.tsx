@@ -36,8 +36,13 @@ describe('mediaAttachmentNotice', () => {
 
   it.each([
     'clip.mp4', 'clip.M4V', 'clip.mov', 'clip.webm', 'clip.avi', 'clip.mpeg', 'clip.mpg', 'clip.3gp', 'clip.flv',
-    'clip.wmv', 'song.mp3', 'song.wav', 'song.aac', 'song.flac', 'song.ogg', 'song.oga', 'song.aiff', 'song.aif',
-  ])('accepts %s at and under the ceiling', (name) => {
+    'clip.wmv',
+  ])('describes whole-video delivery for %s at and under the ceiling', (name) => {
+    expect(mediaAttachmentNotice(name, 1)).toBe('whole-video')
+    expect(mediaAttachmentNotice(name, 14 * MIB)).toBe('whole-video')
+  })
+
+  it.each(['song.mp3', 'song.wav', 'song.aac', 'song.flac', 'song.ogg', 'song.oga', 'song.aiff', 'song.aif'])('accepts %s at and under the ceiling', (name) => {
     expect(mediaAttachmentNotice(name, 1)).toBeNull()
     expect(mediaAttachmentNotice(name, 14 * MIB)).toBeNull()
   })
@@ -104,7 +109,7 @@ describe('ComposerAttachments media notice', () => {
     const items = [...view.container.querySelectorAll('[data-media-notice]')]
     expect(items.map(item => item.getAttribute('data-media-notice'))).toEqual(['too-large', 'unsupported-format'])
     expect(items.map(item => item.textContent)).toEqual([
-      'big.mp4：这个文件超过 14 MB，模型只能看到文件名和路径',
+      'big.mp4：这个文件超过 14 MiB，模型只能看到文件名和路径',
       'talk.mkv：这种格式模型无法直接查看，可转成 MP4 或 MP3',
     ])
   })
@@ -112,18 +117,21 @@ describe('ComposerAttachments media notice', () => {
   it('renders the English copy from the same keys', () => {
     const view = renderRail([mediaDraft('a', 'big.mov', 15 * MIB), mediaDraft('b', 'voice.opus', 1)], translator(en))
     expect([...view.container.querySelectorAll('[data-media-notice]')].map(item => item.textContent)).toEqual([
-      'big.mov: This file is over 14 MB, so the model sees only its name and path',
+      'big.mov: This file is over 14 MiB, so the model sees only its name and path',
       "voice.opus: The model can't view this format directly; convert it to MP4 or MP3",
     ])
   })
 
-  it('renders nothing when every media file is viewable, and ignores images', () => {
+  it('explains whole-video delivery once before sending and offers a workspace path for a time range', () => {
     const image: ComposerAttachment = {
       kind: 'image', id: 'img' as ComposerAttachment['id'],
       file: new File([Uint8Array.of(1)], 'shot.png', { type: 'image/png' }), previewUrl: 'blob:img',
     }
-    const view = renderRail([mediaDraft('a', 'clip.mp4', 14 * MIB), image])
-    expect(view.container.querySelector('[data-media-notices]')).toBeNull()
+    const view = renderRail([mediaDraft('a', 'clip.mp4', 14 * MIB), mediaDraft('b', 'other.mov', MIB), image])
+    const notices = view.container.querySelectorAll('[data-whole-video-notice]')
+    expect(notices).toHaveLength(1)
+    expect(notices[0]?.textContent).toBe(zh['file.fullVideoNotice'])
+    expect(view.container.querySelector('[data-media-notice]')).toBeNull()
   })
 
   it('keeps the file card itself unchanged, so sending is not blocked', () => {

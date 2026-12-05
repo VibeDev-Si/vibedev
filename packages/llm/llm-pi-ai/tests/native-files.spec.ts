@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { createHash } from 'node:crypto'
 import { Context } from '@deepseek-ai/cordis'
 import { AttachmentStore, type AttachmentId } from '@deepseek-ai/dsh-attachment'
 import type {
@@ -31,7 +32,7 @@ const MP4_BASE64 = Buffer.from(MP4).toString('base64')
 const MP4_DATA_URL = `data:video/mp4;base64,${MP4_BASE64}`
 
 const VIDEO: FileAttachmentRef = {
-  attachmentId: brandString<AttachmentId>(`sha256:${'d'.repeat(64)}`),
+  attachmentId: brandString<AttachmentId>(`sha256:${createHash('sha256').update(MP4).digest('hex')}`),
   name: 'clip.mp4',
   bytes: MP4.byteLength,
 }
@@ -236,7 +237,7 @@ describe('native file delivery on Chat Completions routes', () => {
   it('never re-sends a video from an earlier user message', async () => {
     const server = await mockServer([{ events: textEvents }])
     const { ctx } = await harness(server.url)
-    const later: FileAttachmentRef = { ...VIDEO, attachmentId: brandString<AttachmentId>(`sha256:${'e'.repeat(64)}`), name: 'later.mp4' }
+    const later: FileAttachmentRef = { ...VIDEO, name: 'later.mp4' }
 
     await assemble(ctx, {
       model: 'deepseek-flash',

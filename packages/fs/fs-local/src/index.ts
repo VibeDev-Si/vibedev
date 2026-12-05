@@ -44,6 +44,7 @@ import {
   resolveLocalTarget,
   restoreLineEndings,
   removeFile,
+  streamLocalFileVersion,
   streamWholeText,
   writeFileAtomic,
 } from './fsio.ts'
@@ -198,6 +199,12 @@ export class LocalFileSystem extends FileSystem {
 
   override async readBytes(target: FsTarget, signal: AbortSignal | undefined, maxBytes: number): Promise<Uint8Array> {
     return readWholeBytes({ displayPath: target.displayPath, targetKey: target.targetKey }, signal, maxBytes, this.internals)
+  }
+
+  override readLocalFileVersion(
+    target: FsTarget, expectedVersion: FsVersion, maxBytes: number, signal: AbortSignal,
+  ): AsyncIterable<Uint8Array> {
+    return streamLocalFileVersion(target, expectedVersion, maxBytes, signal)
   }
 
   override async readByteRange(target: FsTarget, range: { offset: number; length: number }, signal?: AbortSignal): Promise<Uint8Array> {

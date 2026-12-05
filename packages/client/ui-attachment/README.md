@@ -33,7 +33,9 @@ Mount this plugin alongside [`ui-conversation`](../ui-conversation/README.md) an
 
 Images and generic files retain pick order in one non-wrapping horizontal rail. Every item is 64px high: an image is a 64px square thumbnail, while a generic file is a 240px-wide DeepSeek Web card with a 16px radius, blue gradient document glyph, filename, and uppercase extension plus byte size. Edge arrows page hidden overflow, the scrollbar stays hidden, and a newly added item is revealed at the rail's end. Uploading replaces a file glyph with a spinner and shows byte progress when the carrier reports it, with an indeterminate bar before the first report; failure shows retry, and removal controls appear on hover or keyboard focus while remaining visible on touch devices. An uploading image shows the same progress bar along its thumbnail's bottom edge, and a failed image upload turns the thumbnail into its retry control, except an image the Host refused, whose thumbnail explains the refusal in a tooltip that a tap or click also pins and leaves removal as the way out. Clicking an image opens the original.
 
-Below the rail, an advisory line names each audio or video file the model will see only by its name and path: a file over 14 MB, or a format the model cannot view directly (MKV, M4A, Opus, AMR, WMA), with a suggestion to convert it to MP4 or MP3. The line reads only the file's extension and size, never the selected model, and does not block sending.
+Below the rail, an advisory line names each audio or video file the model will see only by its name and path: a file over 14 MiB, or a format the model cannot view directly (MKV, M4A, Opus, AMR, WMA), with a suggestion to convert it to MP4 or MP3. The line reads only the file's extension and size, never the selected model, and does not block sending.
+
+When the draft includes an eligible video, the rail explains once that a normal attachment can send the entire video to the model. To share selected intervals, remove the attachment and provide the local workspace path and times.
 
 ### Message images and the lightbox
 

@@ -54,13 +54,17 @@ export function ComposerAttachments({
     attachment,
   })), [attachments])
 
-  // Audio/video files the model will see only by name and path. Advisory: the
-  // notice never blocks sending, and it reads only the file's name and size.
-  const mediaNotices = useMemo(() => attachments.flatMap((attachment) => {
-    if (attachment.kind !== 'file') return []
-    const notice = mediaAttachmentNotice(attachment.file.name, attachment.file.size)
-    return notice === null ? [] : [{ id: attachment.id, name: attachment.file.name || t('file.label'), notice }]
-  }), [attachments, t])
+  const { mediaNotices, wholeVideo } = useMemo(() => {
+    let wholeVideo = false
+    const mediaNotices = attachments.flatMap((attachment) => {
+      if (attachment.kind !== 'file') return []
+      const notice = mediaAttachmentNotice(attachment.file.name, attachment.file.size)
+      if (notice === 'whole-video') wholeVideo = true
+      if (notice === null || notice === 'whole-video') return []
+      return [{ id: attachment.id, name: attachment.file.name || t('file.label'), notice }]
+    })
+    return { mediaNotices, wholeVideo }
+  }, [attachments, t])
 
   return (
     <>
@@ -168,8 +172,9 @@ export function ComposerAttachments({
           />
         </div>
       )}
-      {mediaNotices.length > 0 && (
+      {(wholeVideo || mediaNotices.length > 0) && (
         <ul className={css.mediaNotices} data-media-notices>
+          {wholeVideo && <li className={css.wholeVideoNotice} data-whole-video-notice>{t('file.fullVideoNotice')}</li>}
           {mediaNotices.map(({ id, name, notice }) => (
             <li key={id} className={css.mediaNotice} data-media-notice={notice}>
               <IconWarningOutlineRegular size={14} className={css.mediaNoticeIcon} aria-hidden />

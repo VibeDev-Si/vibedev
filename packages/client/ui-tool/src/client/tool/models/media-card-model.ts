@@ -2,6 +2,7 @@
 import type { AttachmentId, FileAttachmentRef } from '@deepseek-ai/dsh-attachment/types'
 import type { ToolCallBlock } from './tool-call-model.ts'
 import { parsedToolCall } from './raw-tool-call.ts'
+import { detailRecord, nonempty } from './detail-model-shared.ts'
 
 /** Media kind a `read_media` result carries. */
 export type MediaCardKind = 'audio' | 'video'
@@ -17,6 +18,23 @@ export interface MediaCardFile {
    * comes from the name's extension.
    */
   readonly mediaType: string | null
+  /** Original playback times and processing facts for a prepared clip. */
+  readonly clip?: MediaCardClip
+}
+
+/** Coverage on the original playback timeline, in milliseconds with an exclusive end. */
+export interface SourceSpan { readonly start: number; readonly end: number }
+
+/** Recorded source coordinates, selected streams and output properties of one clip. */
+export interface MediaCardClip {
+  readonly index: number
+  readonly requested: SourceSpan
+  readonly actual: SourceSpan
+  readonly video: SourceSpan & { readonly stream: number }
+  readonly audio: (SourceSpan & { readonly stream: number }) | null
+  readonly width: number
+  readonly height: number
+  readonly processing: string
 }
 
 /**
@@ -34,6 +52,8 @@ export interface MediaCardModel {
   readonly path: string
   /** The media files this result returned, in result order. */
   readonly files: readonly MediaCardFile[]
+  /** Duration of the source of a range read, in milliseconds. */
+  readonly sourceDurationMs?: number
   /**
    * Text blocks other than the model-facing envelope (for example, text a
    * post-execute hook appended), joined in order; null when there are none.
@@ -44,8 +64,8 @@ export interface MediaCardModel {
 /**
  * The envelope `read_media` writes before its file block
  * (`formatMediaReadOutput` in `@deepseek-ai/dsh-tool-fs/src/read-media.ts`):
- * `Read <kind> "<name>" (<mediaType>, <size>) from <path>; it is shown below
- * for the rest of this turn.` Matched by shape; only the kind and media type
+ * `Read <kind> "<name>" (<mediaType>, <size>) from <path>.` Older results
+ * append a promise about the rest of the turn. Only the kind and media type
  * are read from it — the name and size come from the reference, and the path
  * from the persisted metadata. A client plugin cannot import that Host
  * function, so `media-card.client.spec.tsx` runs this pattern over its real
@@ -53,7 +73,7 @@ export interface MediaCardModel {
  */
 const MEDIA_TYPE = '[a-z0-9][a-z0-9.+-]*/[a-z0-9][a-z0-9.+-]*'
 const MEDIA_ENVELOPE = new RegExp(
-  `^Read (audio|video) "[^\\n]*" \\((${MEDIA_TYPE}), [^\\n]*\\) from [^\\n]*; it is shown below for the rest of this turn\\.$`,
+  `^Read (audio|video) "[^\\n]*" \\((${MEDIA_TYPE}), [^\\n]*\\) from [^\\n]+\\.$`,
   'u',
 )
 
@@ -101,8 +121,42 @@ function fileReference(attachment: unknown): FileAttachmentRef | null {
   const { attachmentId, name, bytes } = attachment as Record<string, unknown>
   if (typeof attachmentId !== 'string' || attachmentId === '') return null
   if (typeof name !== 'string' || name === '') return null
-  if (typeof bytes !== 'number' || !Number.isInteger(bytes) || bytes <= 0) return null
+  if (typeof bytes !== 'number' || !Number.isSafeInteger(bytes) || bytes <= 0) return null
   return { attachmentId: attachmentId as AttachmentId, name, bytes }
+}
+
+function natural(value: unknown): value is number {
+  return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0
+}
+
+function sourceSpan(start: unknown, end: unknown, duration: number): SourceSpan | null {
+  return natural(start) && natural(end) && start < end && end <= duration ? { start, end } : null
+}
+
+/** Match metadata to the returned occurrence, including labels that share the same stored bytes. */
+function rangeFile(
+  value: unknown, attachment: FileAttachmentRef, index: number, duration: number,
+): (MediaCardFile & { clip: MediaCardClip }) | null {
+  if (!detailRecord(value) || !detailRecord(value.file)) return null
+  const file = value.file
+  if (file.attachmentId !== attachment.attachmentId || file.name !== attachment.name || file.bytes !== attachment.bytes
+    || file.kind !== 'video' || !nonempty(file.mediaType) || !file.mediaType.startsWith('video/')) return null
+  const requested = sourceSpan(value.requested_start_ms, value.requested_end_ms, duration)
+  const actual = sourceSpan(value.actual_start_ms, value.actual_end_ms, duration)
+  const video = sourceSpan(value.video_start_ms, value.video_end_ms, duration)
+  if (value.range_index !== index || requested === null || actual === null || video === null
+    || !natural(value.video_stream) || !natural(value.width) || value.width === 0
+    || !natural(value.height) || value.height === 0 || !nonempty(value.processing)) return null
+  let audio: MediaCardClip['audio'] = null
+  if (value.audio_stream !== null || value.audio_start_ms !== null || value.audio_end_ms !== null) {
+    const span = sourceSpan(value.audio_start_ms, value.audio_end_ms, duration)
+    if (span === null || !natural(value.audio_stream)) return null
+    audio = { ...span, stream: value.audio_stream }
+  }
+  return { attachment, kind: 'video', mediaType: file.mediaType, clip: {
+    index, requested, actual, video: { ...video, stream: value.video_stream }, audio,
+    width: value.width, height: value.height, processing: value.processing,
+  } }
 }
 
 /**
@@ -112,8 +166,7 @@ function fileReference(attachment: unknown): FileAttachmentRef | null {
  * card renders only text and `file` blocks; any other block (a hook-appended
  * image, reasoning, an extension type) declines the whole card to the generic
  * form so nothing is silently hidden. A root call needs its persisted path;
- * a nested call (dispatched from `run_code`) persists none and falls back to
- * its own `file_path` argument.
+ * an older nested whole-file read without metadata uses its `file_path`.
  * @param block - running or settled Tool block.
  * @returns the media-card props, or null for the generic path.
  */
@@ -123,18 +176,19 @@ export function mediaCardModel(block: ToolCallBlock): MediaCardModel | null {
   if (call?.name !== 'read_media') return null
   const { file_path: filePath } = call.args
   if (typeof filePath !== 'string' || filePath.trim() === '') return null
-  const path = mediaMetaPath(block.meta) ?? (block.parentCallId !== undefined ? filePath : null)
+  const rangeMeta = detailRecord(block.meta) && block.meta.mode === 'ranges' ? block.meta : null
+  const path = mediaMetaPath(block.meta) ?? (block.parentCallId !== undefined && rangeMeta === null ? filePath : null)
   if (path === null) return null
   const envelopes: { kind: MediaCardKind; mediaType: string }[] = []
-  const extra: string[] = []
+  const text: string[] = []
   const refs: FileAttachmentRef[] = []
   for (const part of block.content as readonly unknown[]) {
     if (typeof part !== 'object' || part === null) return null
-    const { type, text, attachment } = part as { type?: unknown; text?: unknown; attachment?: unknown }
+    const { type, text: body, attachment } = part as { type?: unknown; text?: unknown; attachment?: unknown }
     if (type === 'text') {
-      if (typeof text !== 'string') return null
-      const match = MEDIA_ENVELOPE.exec(text)
-      if (match === null) extra.push(text)
+      if (typeof body !== 'string') return null
+      const match = rangeMeta === null ? MEDIA_ENVELOPE.exec(body) : null
+      if (match === null) text.push(body)
       else envelopes.push({ kind: match[1] as MediaCardKind, mediaType: match[2] as string })
     } else if (type === 'file') {
       const ref = fileReference(attachment)
@@ -143,6 +197,27 @@ export function mediaCardModel(block: ToolCallBlock): MediaCardModel | null {
     } else {
       return null
     }
+  }
+  if (rangeMeta !== null) {
+    const { clips, source_duration_ms: duration, source_version: version } = rangeMeta
+    if (!Array.isArray(clips) || refs.length === 0 || clips.length !== refs.length
+      || !natural(duration) || duration === 0 || !nonempty(version)) return null
+    const files: MediaCardFile[] = []
+    const labels = new Set<string>()
+    for (const [index, attachment] of refs.entries()) {
+      const file = rangeFile(clips[index], attachment, index + 1, duration)
+      if (!file) return null
+      const { requested } = file.clip
+      labels.add(`Prepared clip ${index + 1} · source ${requested.start}–${requested.end} ms · ${attachment.name}`)
+      files.push(file)
+    }
+    const sourcePrefix = `From ${JSON.stringify(path)} (version ${JSON.stringify(version)}, duration ${duration} ms). `
+    const extra = text.flatMap((body) => {
+      const [label, facts, ...trailing] = body.split('\n')
+      if (label === undefined || !facts?.startsWith(sourcePrefix) || !labels.delete(label)) return [body]
+      return trailing.length === 0 ? [] : [trailing.join('\n')]
+    })
+    return { path, files, sourceDurationMs: duration, extraText: extra.length > 0 ? extra.join('\n') : null }
   }
   // A result without the envelope or without a file is not a well-formed media read.
   if (envelopes.length === 0 || refs.length === 0) return null
@@ -154,5 +229,5 @@ export function mediaCardModel(block: ToolCallBlock): MediaCardModel | null {
     if (kind === undefined) return null
     files.push({ attachment, kind, mediaType: envelope?.mediaType ?? null })
   }
-  return { path, files, extraText: extra.length > 0 ? extra.join('\n') : null }
+  return { path, files, extraText: text.length > 0 ? text.join('\n') : null }
 }

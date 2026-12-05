@@ -33,6 +33,8 @@ interface ContentBlockMap {
 
 各块接口（完整字段见源码）：`TextBlock`（`text`）、`ReasoningBlock`（thinking，区别于可见文本）、`ImageBlock`（一个持久的[图片附件](attachment.zh.md)）、`FileBlock`（一个持久的原样[文件附件](attachment.zh.md)，请求组装对每条路由都把它投影为 handle 文本；对当前轮用户消息和工具结果中的音视频，路由支持原生投递时还会在该文本后保留此块；当前轮从 `GenerateOptions.turnStartMessageId` 开始，路由接受该类型却没有投递时，句柄文本带 `'earlier-turn'`、`'too-large'` 或 `'over-budget'` 说明）和 `ToolCallBlock`（`id: ToolCallId`、`name`、原始 JSON `arguments`）。工具结果是一等 `ToolResultMessage`，含有 `toolCallId`、结果 `content` 与可选的 `isError`；它不是内容块。`ContentBlock = ContentBlockMap[ContentBlockType]`。仅当适配器、UI、压缩（compaction）和持久回放路径均支持某种新模态时，才将其纳入可合并扩展的 map。 Developer 工具变更块按已解析路由的能力投影。
 
+启用 `nativeMediaDedup`（默认）时，运行时对每个附件 ID 保留最后一次符合条件的位置，再计算单次请求的 20 MiB Base64 预算。如果 A 和 B 都放得下，依次读取 A、B、A、A 后，请求只携带 B、A 各一份。更早的位置保留文字引用，下次请求重新选择。工具结果只表示媒体已准备好，不代表已经发出。声明 `supportsRangeLabels` 的适配器在最终请求中将每个入选片段与对应的原片时间标签放在一起。
+
 图片访问方式属于请求序列化，不属于持久附件或确定性请求图片版本。`resolveImageAttachmentAccess()` 把附件提供方可选的宿主对象路径，与消费方为当前工具执行文件系统提供的映射组合起来。结果只适用于本次请求，不参与 `variantId`。
 
 源码：[`packages/llm/llm/src/content.ts`](../../packages/llm/llm/src/content.ts)
@@ -715,6 +717,10 @@ interface GenerateOptions<Purpose extends string = LlmRequestPurpose> {
    * and prepared-call checks ignore it.
    */
   turnStartMessageId?: MessageId
+  /** Adapter input after file projection. An absent policy uses legacy per-occurrence delivery. */
+  nativeFilePolicy?: NativeFilePolicy
+  /** Attempt-local links from original file locations to the generated blocks in `messages`. */
+  nativeFileOccurrences?: readonly NativeFileOccurrence[]
   /**
    * Provider-neutral classification for an auxiliary model call. Adapters may
    * map the purpose to model-hidden transport metadata. Ordinary conversation
@@ -974,8 +980,9 @@ declare abstract class LlmAdapter {
    * occurrence's `file` block after its handle text only if the model
    * declares the file's modality (`'audio'`/`'video'` in `inputModalities`),
    * the occurrence is in a user or tool message of the current turn
-   * (`GenerateOptions.turnStartMessageId`), the call has no `purpose`, and the
-   * size limits hold (`maxBytes` here, 14 MiB per file, 20 MiB of base64 per
+    * (`GenerateOptions.turnStartMessageId`), the call has no `purpose`, and the
+   * occurrence is selected under the request's native file policy and the
+    * size limits hold (`maxBytes` here, 14 MiB per file, 20 MiB of base64 per
    * request). The adapter then reads the bytes with
    * `ctx.attachments.readFileRequest(file, target, signal)` during request
    * conversion, which also refuses a sniffed media type outside the target's
@@ -1188,6 +1195,16 @@ imageRequestPricing(provider: string, model: string): LlmImageRequestPricing | u
 imageRequestTarget(provider: string, model: string, image: ImageAttachmentRef): ImageRequestTarget
 
 /**
+ * Query the current adapter's native file limits and range-label support.
+ * Check the exact model's input modalities separately before preparing media.
+ * @param provider - provider route for the model step.
+ * @param model - exact model id on that route.
+ * @param file - the file to deliver or the proposed preview's metadata.
+ * @returns the declared target, or undefined when the adapter cannot target this file.
+ */
+fileRequestTarget(provider: string, model: string, file: FileAttachmentRef): FileRequestTarget | undefined
+
+/**
  * Resolve the exact text one durable file occurrence contributes to every
  * provider request in the current execution environment.
  * @param ref - durable verbatim file reference from model history.
@@ -1265,7 +1282,7 @@ async prepareCall( config: LlmCallConfig, signal?: AbortSignal, configure?: Conf
 stream(options: GenerateOptions): AsyncIterable<StreamChunk>
 ```
 
-Types: [FileAttachmentRef](attachment.zh.md) · [ImageAttachmentRef](attachment.zh.md) · [ImageRequestTarget](attachment.zh.md)
+Types: [FileAttachmentRef](attachment.zh.md) · [FileRequestTarget](attachment.zh.md) · [ImageAttachmentRef](attachment.zh.md) · [ImageRequestTarget](attachment.zh.md)
 
 Source: [`packages/llm/llm/src/index.ts`](../../packages/llm/llm/src/index.ts)
 

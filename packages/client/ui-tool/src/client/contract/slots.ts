@@ -58,6 +58,8 @@ export interface ToolCallCommonProps {
   callId: string
   /** Wire Tool name and keyed dispatch value. */
   toolName: string
+  /** Another read in this Turn already owns the Film discovery hint. */
+  suppressFilmDiscovery?: boolean
   /** Session workspace root for relative summaries. */
   cwd?: string | undefined
   /** Host account home; POSIX home-rooted summaries display as `~`. */

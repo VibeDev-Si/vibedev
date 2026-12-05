@@ -33,6 +33,8 @@ interface ContentBlockMap {
 
 The block interfaces (full fields in source): `TextBlock` (`text`), `ReasoningBlock` (thinking, distinct from visible text), `ImageBlock` (a durable [image attachment](attachment.md)), `FileBlock` (a durable verbatim [file attachment](attachment.md) that request assembly projects to handle text for every route, keeping the block after that text for audio/video in the current turn's user and tool messages when the route delivers it natively; the turn starts at `GenerateOptions.turnStartMessageId`, and an accepted kind that is not delivered gets an `'earlier-turn'`, `'too-large'`, or `'over-budget'` note in its handle text), and `ToolCallBlock` (`id: ToolCallId`, `name`, raw-JSON `arguments`). Tool results are first-class `ToolResultMessage` values with `toolCallId`, result `content`, and optional `isError`; they are not content blocks. `ContentBlock = ContentBlockMap[ContentBlockType]`. A new modality belongs in the merge-extensible map only when its adapter, UI, compaction, and durable replay paths honor it. Developer tool-change blocks are projected according to the resolved route capability.
 
+With `nativeMediaDedup` enabled (the default), the runtime selects the last eligible occurrence of each attachment ID before it applies the 20 MiB Base64 request budget. If A and B fit, reading A, B, A, A sends B and A once each. Earlier occurrences remain as text references; the next request makes its own selection. Tool results record preparation, not delivery. Adapters that declare `supportsRangeLabels` keep each selected clip next to its original time interval in the final request.
+
 Image access belongs to request serialization rather than the durable attachment or deterministic request-image version. `resolveImageAttachmentAccess()` combines the attachment provider's optional host object path with a mapping supplied by the consumer for the current tool execution filesystem. The result is available only for that request and does not participate in `variantId`.
 
 Source: [`packages/llm/llm/src/content.ts`](../../packages/llm/llm/src/content.ts)
@@ -715,6 +717,10 @@ interface GenerateOptions<Purpose extends string = LlmRequestPurpose> {
    * and prepared-call checks ignore it.
    */
   turnStartMessageId?: MessageId
+  /** Adapter input after file projection. An absent policy uses legacy per-occurrence delivery. */
+  nativeFilePolicy?: NativeFilePolicy
+  /** Attempt-local links from original file locations to the generated blocks in `messages`. */
+  nativeFileOccurrences?: readonly NativeFileOccurrence[]
   /**
    * Provider-neutral classification for an auxiliary model call. Adapters may
    * map the purpose to model-hidden transport metadata. Ordinary conversation
@@ -974,8 +980,9 @@ declare abstract class LlmAdapter {
    * occurrence's `file` block after its handle text only if the model
    * declares the file's modality (`'audio'`/`'video'` in `inputModalities`),
    * the occurrence is in a user or tool message of the current turn
-   * (`GenerateOptions.turnStartMessageId`), the call has no `purpose`, and the
-   * size limits hold (`maxBytes` here, 14 MiB per file, 20 MiB of base64 per
+    * (`GenerateOptions.turnStartMessageId`), the call has no `purpose`, and the
+   * occurrence is selected under the request's native file policy and the
+    * size limits hold (`maxBytes` here, 14 MiB per file, 20 MiB of base64 per
    * request). The adapter then reads the bytes with
    * `ctx.attachments.readFileRequest(file, target, signal)` during request
    * conversion, which also refuses a sniffed media type outside the target's
@@ -1188,6 +1195,16 @@ imageRequestPricing(provider: string, model: string): LlmImageRequestPricing | u
 imageRequestTarget(provider: string, model: string, image: ImageAttachmentRef): ImageRequestTarget
 
 /**
+ * Query the current adapter's native file limits and range-label support.
+ * Check the exact model's input modalities separately before preparing media.
+ * @param provider - provider route for the model step.
+ * @param model - exact model id on that route.
+ * @param file - the file to deliver or the proposed preview's metadata.
+ * @returns the declared target, or undefined when the adapter cannot target this file.
+ */
+fileRequestTarget(provider: string, model: string, file: FileAttachmentRef): FileRequestTarget | undefined
+
+/**
  * Resolve the exact text one durable file occurrence contributes to every
  * provider request in the current execution environment.
  * @param ref - durable verbatim file reference from model history.
@@ -1265,7 +1282,7 @@ async prepareCall( config: LlmCallConfig, signal?: AbortSignal, configure?: Conf
 stream(options: GenerateOptions): AsyncIterable<StreamChunk>
 ```
 
-Types: [FileAttachmentRef](attachment.md) · [ImageAttachmentRef](attachment.md) · [ImageRequestTarget](attachment.md)
+Types: [FileAttachmentRef](attachment.md) · [FileRequestTarget](attachment.md) · [ImageAttachmentRef](attachment.md) · [ImageRequestTarget](attachment.md)
 
 Source: [`packages/llm/llm/src/index.ts`](../../packages/llm/llm/src/index.ts)
 

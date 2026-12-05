@@ -1,17 +1,6 @@
 /**
- * The model-facing `read_media` tool commits one audio/video file verbatim and
- * returns it as a file block, so a route that declares audio or video input
- * sees or hears the media itself for the rest of the turn. A path without a
- * file extension is identified from its container signature. The mounted
- * `ctx.fs` backend owns path resolution and read access.
- *
- * The tool is offered to an Agent only while the model route of its next step
- * declares audio or video input (an `AgentToolRegistry` that `ctx.tools`
- * includes), and execution re-checks the exact calling route the way
- * `read_image` does. Every refusal that needs no I/O runs first, an
- * oversized file is refused from its `stat` size before any byte is read, and
- * the attachment write happens only after every check passed, so a refusal
- * never leaves a partial read or an orphaned attachment behind.
+ * `read_media` prepares a whole audio/video attachment or ordered clips from one workspace video.
+ * Execution checks the calling route. Each later request decides which prepared files it can carry.
  * @module @deepseek-ai/dsh-tool-fs/src/read-media
  */
 
@@ -19,21 +8,26 @@ import { basename, extname } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
 import type { Agent, ModelSelection } from '@deepseek-ai/dsh-agent'
 import { fileMediaTypeFromName, sniffFileMediaType } from '@deepseek-ai/dsh-attachment'
-import type { AttachmentId, FileAttachmentRef } from '@deepseek-ai/dsh-attachment'
 import type { ContentBlock, ModelModality } from '@deepseek-ai/dsh-llm'
+import { NATIVE_FILE_MAX_BYTES } from '@deepseek-ai/dsh-llm/native-files'
 import { defineTool, ToolArgsError, ToolContextUnavailableError } from '@deepseek-ai/dsh-tools'
-import type { GenericCallView, ToolExecution } from '@deepseek-ai/dsh-tools'
+import type { GenericCallView, ToolDefinition, ToolExecution } from '@deepseek-ai/dsh-tools'
 import { AgentToolRegistry } from '@deepseek-ai/dsh-tools/pipeline'
 import { FsError } from '@deepseek-ai/dsh-fs'
-import { brandString } from '@deepseek-ai/dsh-brand'
+import { MediaClipCache } from './media-clip-cache.ts'
 import { MediaInputError } from './media-error.ts'
+import { DEFAULT_MEDIA_RANGE_OPTIONS, type MediaRangeOptions } from './media-range-preview.ts'
+import { mediaRefFromValue, RANGE_MEDIA_SCHEMA, rangeReadContent, WHOLE_MEDIA_SCHEMA, type MediaReadValue } from './read-media-output.ts'
+import { normalizeRanges, rangeParameters, rangeRouteLimit, readMediaRanges } from './read-media-ranges.ts'
 import { resolveRegularReadTarget } from './read-target.ts'
+
+export { mediaRefFromValue, type MediaReadValue } from './read-media-output.ts'
 
 /** Media kind `read_media` delivers. */
 export type MediaKind = 'audio' | 'video'
 
 /** Raw-byte ceiling for one file shown to the model (14 MiB), matching the native file route. */
-export const READ_MEDIA_MAX_BYTES = 14 * 1024 * 1024
+export const READ_MEDIA_MAX_BYTES = NATIVE_FILE_MAX_BYTES
 
 /**
  * Media types the model may be shown inline, as `sniffFileMediaType` spells
@@ -93,43 +87,6 @@ export function formatMediaBytes(bytes: number): string {
   return `${(bytes / MIB).toFixed(1)} MiB`
 }
 
-const FILE_VALUE_SCHEMA = {
-  type: 'object',
-  additionalProperties: false,
-  required: true,
-  properties: {
-    attachmentId: { type: 'string', required: true },
-    name: { type: 'string', required: true },
-    bytes: { type: 'integer', required: true },
-    mediaType: { type: 'string', required: true },
-    kind: { type: 'string', enum: ['audio', 'video'], required: true },
-  },
-} as const
-
-/** The structured outcome declared by the `read_media` output schema. */
-export interface MediaReadValue {
-  /** Canonical absolute path in the filesystem provider's execution world. */
-  path: string
-  file: {
-    attachmentId: string
-    /** Stored display name; its extension always declares `kind`. */
-    name: string
-    bytes: number
-    /** Media type identified from the bytes. */
-    mediaType: string
-    kind: MediaKind
-  }
-}
-
-/**
- * Re-brand a structured media outcome into the durable reference a `FileBlock` carries.
- * @param file - the file metadata from the output schema.
- * @returns the branded attachment reference.
- */
-export function mediaRefFromValue(file: MediaReadValue['file']): FileAttachmentRef {
-  return { attachmentId: brandString<AttachmentId>(file.attachmentId), name: file.name, bytes: file.bytes }
-}
-
 /**
  * Format the model-facing summary placed before the media block.
  * @param value - the media-read outcome.
@@ -137,7 +94,7 @@ export function mediaRefFromValue(file: MediaReadValue['file']): FileAttachmentR
  */
 export function formatMediaReadOutput(value: MediaReadValue): string {
   const { file } = value
-  return `Read ${file.kind} "${file.name}" (${file.mediaType}, ${formatMediaBytes(file.bytes)}) from ${value.path}; it is shown below for the rest of this turn.`
+  return `Read ${file.kind} "${file.name}" (${file.mediaType}, ${formatMediaBytes(file.bytes)}) from ${value.path}.`
 }
 
 function mediaReadContent(value: MediaReadValue): ContentBlock[] {
@@ -196,7 +153,7 @@ export async function assertMediaCapableRoute(
   exec: ToolExecution,
   requestedPath: string,
   kind: MediaKind | undefined,
-): Promise<{ model: string; modalities: readonly ModelModality[] }> {
+): Promise<{ provider: string; model: string; modalities: readonly ModelModality[] }> {
   const routed = exec.agent?.session.requestHeader()?.config
   const provider = routed?.provider ?? exec.agent?.options.provider
   const model = routed?.model ?? exec.agent?.options.model
@@ -207,35 +164,41 @@ export async function assertMediaCapableRoute(
   const modalities = (await llm.resolveModelInfo(provider, model, exec.signal)).inputModalities ?? []
   if (!acceptsMedia(modalities)) throw unsupportedRoute(requestedPath, model, undefined)
   if (kind !== undefined && !modalities.includes(kind)) throw unsupportedRoute(requestedPath, model, kind)
-  return { model, modalities }
+  return { provider, model, modalities }
 }
 
 /** Name of the tool this module registers. */
 const READ_MEDIA = 'read_media'
 
-/**
- * Whether `read_media` may be offered on one model route: the route's model
- * declares audio or video input. A failed capability lookup answers false
- * rather than failing the caller, because the tool is optional and execution
- * re-checks the route; cancellation still rejects.
- * @param ctx - the registration scope whose optional `llm` service answers.
- * @param route - provider and model of an Agent's next step; undefined when the Agent has none.
- * @param signal - cancellation of the caller, when it has one.
- * @returns whether the route accepts audio or video input.
- */
-export async function mediaRouteAvailable(
+async function mediaOffer(
   ctx: Context,
   route: Readonly<ModelSelection> | undefined,
+  allowRanges: boolean,
   signal?: AbortSignal,
-): Promise<boolean> {
+): Promise<'whole' | 'ranges' | undefined> {
   const llm = ctx.get('llm')
-  if (route === undefined || llm === undefined) return false
+  if (route === undefined || llm === undefined) return undefined
   try {
-    return acceptsMedia((await llm.resolveModelInfo(route.provider, route.model, signal)).inputModalities)
+    const { inputModalities } = await llm.resolveModelInfo(route.provider, route.model, signal)
+    if (!acceptsMedia(inputModalities)) return undefined
+    return allowRanges && inputModalities?.includes('video') && rangeRouteLimit(ctx, route.provider, route.model) !== undefined ? 'ranges' : 'whole'
   } catch {
     signal?.throwIfAborted()
-    return false
+    return undefined
   }
+}
+
+/**
+ * Check whether the model declares audio or video input. Failed catalog lookups withdraw the optional tool.
+ * @param ctx - the registration scope.
+ * @param route - provider and model of an Agent's next step.
+ * @param signal - caller cancellation.
+ * @returns whether this route can be offered `read_media`.
+ */
+export async function mediaRouteAvailable(
+  ctx: Context, route: Readonly<ModelSelection> | undefined, signal?: AbortSignal,
+): Promise<boolean> {
+  return (await mediaOffer(ctx, route, false, signal)) !== undefined
 }
 
 /** Whether two routes name the same provider and model; reasoning effort does not change input modalities. */
@@ -255,9 +218,10 @@ function sameRoute(left: Readonly<ModelSelection> | undefined, right: Readonly<M
  * check for the same Agent discards the answer of an older one that settles
  * later.
  * @param ctx - context owning the listeners and the `agents` service.
- * @param registry - the registry holding `read_media`.
+ * @param registry - the canonical registration, also used by confined wrappers to track media visibility.
+ * @param wholeOnly - when ranges are enabled, holds the smaller declaration for other media routes.
  */
-function offerOnMediaRoutes(ctx: Context, registry: AgentToolRegistry): void {
+function offerOnMediaRoutes(ctx: Context, registry: AgentToolRegistry, wholeOnly: AgentToolRegistry | undefined): void {
   let closed = false
   ctx.effect(() => () => { closed = true }, 'tool-fs.read_media.checks')
   // The route each Agent's latest check read, keyed by identity so a newer check supersedes it.
@@ -265,8 +229,11 @@ function offerOnMediaRoutes(ctx: Context, registry: AgentToolRegistry): void {
   const check = async (agent: Agent, signal?: AbortSignal): Promise<void> => {
     const latest = { route: agent.model.current() }
     checks.set(agent, latest)
-    const offered = await mediaRouteAvailable(ctx, latest.route, signal)
-    if (!closed && checks.get(agent) === latest) registry.set(agent, offered ? [READ_MEDIA] : [])
+    const offered = await mediaOffer(ctx, latest.route, wholeOnly !== undefined, signal)
+    if (!closed && checks.get(agent) === latest) {
+      registry.set(agent, offered === undefined ? [] : [READ_MEDIA])
+      wholeOnly?.set(agent, offered === 'whole' ? [READ_MEDIA] : [])
+    }
   }
   // Only a fault outside the capability lookup, which answers false itself, rejects a background check.
   const checkInBackground = (agent: Agent): void => {
@@ -297,49 +264,39 @@ function offerOnMediaRoutes(ctx: Context, registry: AgentToolRegistry): void {
   checkAll()
 }
 
-/**
- * Register the `read_media` tool into the given context. The composing plugin
- * owns the attachments gate: `src/index.ts` calls this inside
- * `ctx.inject(['attachments'], …)` so the tool exists only while a durable
- * store is mounted. The tool lives in an `AgentToolRegistry` that `ctx.tools`
- * includes: the unscoped view lists it, and an Agent sees it only while
- * `ctx.agents` is mounted and the route of the Agent's next step declares
- * audio or video input. Execution still re-checks `ctx.get('attachments')`
- * for direct callers and gates on the calling route's declared audio/video
- * input.
- * @param ctx - the registration scope; execution uses its `fs` service plus
- *   the optional `attachments`/`llm` services.
- * @returns the registry holding the tool; `get('read_media', agent)` reports whether that Agent currently has it.
- */
-export function applyReadMediaTool(ctx: Context): AgentToolRegistry {
-  const registry = new AgentToolRegistry()
-  ctx.effect(() => registry.register(defineTool({
+function mediaDefinition(ctx: Context, options: MediaRangeOptions, cache: MediaClipCache, offerRanges: boolean): ToolDefinition {
+  return defineTool({
     name: READ_MEDIA,
-    description: `Watch or listen to an audio/video file (${SUPPORTED_FORMATS}), up to 14 MiB, and see it yourself for the rest of this turn. `
-      + 'Use it to see or hear media again — for example a file the user attached in an earlier turn, whose saved path appears in the conversation — or a media file in the workspace. '
-      + 'Your earlier observations are still in the conversation; call this only when you need to re-examine the media itself.',
+    description: `Read a workspace or saved audio/video file (${SUPPORTED_FORMATS}) up to 14 MiB for inspection.`
+      + (offerRanges ? ' To inspect part of a workspace video, including larger originals, request intervals from that one source.' : '')
+      + ' Use an earlier attachment’s saved path when you need to examine it again.',
     parameters: {
       file_path: { type: 'string', required: true, description: 'Path to the audio/video file: a saved attachment path from the conversation or a workspace file, resolved by the filesystem backend.' },
+      ...offerRanges ? rangeParameters(options) : {},
     },
     output: {
-      schema: {
-        type: 'object',
-        additionalProperties: false,
-        properties: {
-          path: { type: 'string', required: true, description: 'Canonical absolute path in the filesystem execution world.' },
-          file: FILE_VALUE_SCHEMA,
-        },
-      },
-      render: (_args, value) => mediaReadContent(value),
-      // Persist the resolved path only; the settled content already carries
-      // the file block with the complete reference (see read_image).
-      presentationMeta: (_args, value) => ({ path: value.path }),
+      schema: { oneOf: [WHOLE_MEDIA_SCHEMA, RANGE_MEDIA_SCHEMA] },
+      render: (_args, value) => 'clips' in value ? rangeReadContent(value) : mediaReadContent(value),
+      presentationMeta: (_args, value) => 'clips' in value ? value : { path: value.path },
     },
     // Content-addressed attachment writes are idempotent, so concurrent reads
     // of the same file cannot conflict.
     isConcurrencySafe: () => true,
     async execute(args, exec) {
       if (args.file_path.trim().length === 0) throw new ToolArgsError(['file_path must be a non-empty string'])
+      if (Object.hasOwn(args, 'expected_source_version') && !Object.hasOwn(args, 'ranges')) {
+        throw new ToolArgsError(['expected_source_version requires ranges'])
+      }
+      if (Object.hasOwn(args, 'ranges')) {
+        if (!offerRanges || (exec.schema !== undefined && !declaresRanges(exec.schema.parameters))) {
+          throw new MediaInputError('This read_media definition does not offer video ranges. Use a supported native video route with ranges enabled, or provide a pre-cut clip.', 'MEDIA_RANGE_UNAVAILABLE')
+        }
+        const rangesInput = args.ranges
+        if (rangesInput === undefined) throw new ToolArgsError(['ranges must be present when range arguments are used'])
+        const ranges = normalizeRanges(rangesInput, options)
+        const route = await assertMediaCapableRoute(ctx, exec, args.file_path, 'video')
+        return readMediaRanges(ctx, exec, options, cache, args.file_path, ranges, args.expected_source_version, route)
+      }
 
       // Checks that need no I/O run first. An extension-less path declares no
       // format, so its kind and format checks wait for the bytes.
@@ -400,8 +357,35 @@ export function applyReadMediaTool(ctx: Context): AgentToolRegistry {
         locations: [{ path: args.file_path }],
       }
     },
-  })), 'tool-fs.read_media')
-  ctx.tools.include(registry)
-  ctx.inject(['agents'], (agentsCtx) => { offerOnMediaRoutes(agentsCtx, registry) })
+  })
+}
+
+function declaresRanges(schema: Record<string, unknown>): boolean {
+  return typeof schema.properties === 'object' && schema.properties !== null && Object.hasOwn(schema.properties, 'ranges')
+}
+
+/**
+ * Register `read_media` while a durable attachment store is mounted. Each step receives a declaration for
+ * the next model route. Paths and cached clips are checked again on execution.
+ * @param ctx - registration scope, also owning the preparation cache and cancellation on unload.
+ * @param options - resolved local processing limits. Omission uses the package defaults.
+ * @returns the canonical registry, whose per-Agent membership tracks media capability for wrappers.
+ */
+export function applyReadMediaTool(ctx: Context, options: MediaRangeOptions = DEFAULT_MEDIA_RANGE_OPTIONS): AgentToolRegistry {
+  const registry = new AgentToolRegistry()
+  const cache = new MediaClipCache(options.cacheEntries)
+  ctx.effect(() => () => cache.dispose(), 'tool-fs.read_media.cache')
+  ctx.effect(() => registry.register(mediaDefinition(ctx, options, cache, options.enabled)), 'tool-fs.read_media')
+  const wholeOnly = options.enabled ? new AgentToolRegistry() : undefined
+  if (wholeOnly === undefined) {
+    ctx.tools.include(registry)
+  } else {
+    ctx.effect(() => wholeOnly.register(mediaDefinition(ctx, options, cache, false)), 'tool-fs.read_media.whole')
+    ctx.tools.include({
+      get: (name, scope) => (scope === undefined ? undefined : wholeOnly.get(name, scope)) ?? registry.get(name, scope),
+      getAll: scope => scope !== undefined && wholeOnly.get(READ_MEDIA, scope) ? wholeOnly.getAll(scope) : registry.getAll(scope),
+    })
+  }
+  ctx.inject(['agents'], (agentsCtx) => { offerOnMediaRoutes(agentsCtx, registry, wholeOnly) })
   return registry
 }

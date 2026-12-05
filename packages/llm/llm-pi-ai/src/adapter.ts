@@ -44,7 +44,7 @@ import {
   LlmAdapter,
   LlmError,
 } from '@deepseek-ai/dsh-llm'
-import { NATIVE_FILE_MAX_BYTES } from '@deepseek-ai/dsh-llm/native-files'
+import { NATIVE_FILE_MAX_BYTES, NATIVE_FILE_MAX_REQUEST_BASE64_BYTES } from '@deepseek-ai/dsh-llm/native-files'
 import type {
   GenerateOptions,
   ImageAttachmentAccess,
@@ -67,6 +67,7 @@ import { conversationUpdates, createModels, getSupportedThinkingLevels } from '.
 import { toStreamChunks } from './stream.ts'
 import { bindThinkingToPrefix } from './prefix-binding.ts'
 import { GEMINI_INLINE_MEDIA_TYPES, injectNativeFiles } from './native-files.ts'
+import { fileReceiptAttempt, prepareVerifiedFiles, type NativeFileReceipt } from './verified-files.ts'
 import type { MediaFileRequestTarget, NativeFilePart } from './native-files.ts'
 import type { PrefixDigests } from './prefix-binding.ts'
 import type { PiAiRequestHeaderContext } from './types.ts'
@@ -145,6 +146,8 @@ export interface PiAiAdapterOptions {
    * sent as handle text alone because its bytes could not be read.
    */
   onNativeFileDegrade?: (detail: { provider: string; model: string; file: string; reason: string }) => void
+  /** Optional, bounded diagnostics for a single request attempt. No filenames, paths or content. */
+  onNativeFileReceipt?: (receipt: NativeFileReceipt) => void
 }
 
 /** The two auth injectables a pi-ai collection is built with. */
@@ -312,7 +315,11 @@ export class PiAiAdapter extends LlmAdapter {
    */
   override fileRequestTarget(provider: string, model: string, _file: FileAttachmentRef): FileRequestTarget | undefined {
     if (this.modelOf(this.current(), provider, model).api !== 'openai-completions') return undefined
-    const target: MediaFileRequestTarget = { maxBytes: NATIVE_FILE_MAX_BYTES, mediaTypes: GEMINI_INLINE_MEDIA_TYPES }
+    const target: MediaFileRequestTarget = {
+      maxBytes: NATIVE_FILE_MAX_BYTES,
+      mediaTypes: GEMINI_INLINE_MEDIA_TYPES,
+      supportsRangeLabels: true,
+    }
     return target
   }
 
@@ -481,17 +488,29 @@ export class PiAiAdapter extends LlmAdapter {
         this.config.onReplayDegrade?.({ provider: options.provider, model: options.model, reason })
       }
       const nativeFiles: NativeFilePart[] = []
+      const verified = model.api === 'openai-completions' ? await prepareVerifiedFiles(request, {
+        attachments,
+        target: ref => this.fileRequestTarget(options.provider, options.model, ref),
+        mediaTypes: GEMINI_INLINE_MEDIA_TYPES,
+        maxBytes: NATIVE_FILE_MAX_BYTES,
+        maxEncoded: NATIVE_FILE_MAX_REQUEST_BASE64_BYTES,
+        onDegrade: (file, reason) => {
+          this.config.onNativeFileDegrade?.({ provider: options.provider, model: options.model, file, reason })
+        },
+        signal: watchdog.signal,
+      }) : undefined
+      const projected = verified ? { ...request, messages: verified.messages } : request
       const prefixDigests: PrefixDigests = new Map()
       const converted = attachments === undefined
-        ? toPiContext(request, undefined, onReplayDegrade, updates.systemPromptUpdate === 'in-history', prefixDigests)
-        : await toPiContext({ ...request, signal: watchdog.signal }, {
+        ? toPiContext(projected, undefined, onReplayDegrade, updates.systemPromptUpdate === 'in-history', prefixDigests)
+        : await toPiContext({ ...projected, signal: watchdog.signal }, {
           attachments,
           resolveImageAccess: ref => this.config.resolveImageAccess?.(attachments, ref),
           maxRequestImageBytes: profile.maxRequestImageBytes,
           maxRequestImages: profile.maxRequestImages,
           imageOffloadCountQuantum: profile.imageOffloadCountQuantum,
           requestImagePolicy: resolveImageRequestBudget(model, profile),
-          ...containsNativeFile
+          ...containsNativeFile && !verified
             ? {
               files: {
                 target: (ref: FileAttachmentRef) => this.fileRequestTarget(options.provider, options.model, ref),
@@ -508,6 +527,8 @@ export class PiAiAdapter extends LlmAdapter {
       const { context, digest } = bindThinkingToPrefix(converted, model.api, prefixDigests, manualThinking, (count) => {
         this.config.onThinkingOmitted?.({ provider: options.provider, model: options.model, count })
       })
+      const receipt = verified && fileReceiptAttempt(this.config.onNativeFileReceipt)
+      const bridge = (model as Model<'openai-completions'>).compat?.requiresAssistantAfterToolResult === true
       const events = snapshot.models.streamSimple(model, context, {
         ...profileOptions(profile, reasoning, apiKey),
         ...options.temperature === undefined ? {} : { temperature: options.temperature },
@@ -515,13 +536,17 @@ export class PiAiAdapter extends LlmAdapter {
         ...options.sessionId === undefined ? {} : { sessionId: String(options.sessionId) },
         signal: watchdog.signal,
         headers: requestHeaders(profile.headers, options, model.baseUrl, this.config.prepareHeaders),
-        ...nativeFiles.length === 0
-          ? {}
-          : {
-            onPayload: (payload: unknown) => injectNativeFiles(payload, nativeFiles, {
-              assistantAfterToolResult: (model as Model<'openai-completions'>).compat?.requiresAssistantAfterToolResult === true,
-            }),
-          },
+        ...(verified
+          ? { onPayload: (payload: unknown) => verified.inject(payload, bridge, receipt?.payload) }
+          : nativeFiles.length
+            ? { onPayload: (payload: unknown) => injectNativeFiles(payload, nativeFiles, { assistantAfterToolResult: bridge }) }
+            : {}),
+        ...receipt ? { fetch: async (input, init) => {
+          receipt.fetching()
+          const response = await fetch(input, init)
+          receipt.responded(response.status)
+          return response
+        } } : {},
       })
       const iterator = toStreamChunks(events, model.contextWindow, options.signal, model.id, digest)[Symbol.asyncIterator]()
       let exhausted = false

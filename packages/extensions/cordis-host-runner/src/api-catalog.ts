@@ -2250,6 +2250,12 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         returns: 'the full raw content, at most `maxBytes` long.',
       },
       {
+        signature: 'readLocalFileVersion?(target: FsTarget, expectedVersion: FsVersion, maxBytes: number, signal: AbortSignal): AsyncIterable<Uint8Array>',
+        description: 'Stream one observed version of a regular file in the host filesystem, under this provider\'s read permissions. Only host-backed providers that can pin and verify the file expose this method. Consumers with a workspace restriction check contains before calling.',
+        parameters: [{ name: 'target', description: 'the authorized target resolved by this provider.' }, { name: 'expectedVersion', description: 'the version observed for that target.' }, { name: 'maxBytes', description: 'inclusive cap on the complete file size, a non-negative safe integer.' }, { name: 'signal', description: 'cancels the read and releases the open file, including between pulls.' }],
+        returns: 'ordered, bounded chunks. The first pull checks read access, version and size. An early iterator return rechecks the version and closes the file. Only natural completion verifies the complete content. Discard partial output on failure or cancellation.',
+      },
+      {
         signature: 'abstract readByteRange(target: FsTarget, range: { offset: number; length: number }, signal?: AbortSignal): Promise<Uint8Array>',
         description: 'Read one byte window of the regular file as raw bytes with no decoding or binary rejection: the bytes at `[offset, offset + length)`, shorter when the file ends inside the window and empty when `offset` lies at or past its end. The window is the bound here, not the file: a backend transfers at most `length` bytes of content beyond the prefix it skips to reach `offset` and never buffers the whole file, so the caller\'s cap on `length` is the guard against unbounded buffering.',
         parameters: [{ name: 'target', description: 'the resolved target to read.' }, { name: 'range', description: '`offset`, the 0-based first byte, and `length`, the largest byte count; both non-negative integers.' }, { name: 'signal', description: 'aborts the read.' }],
@@ -2816,6 +2822,12 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         description: 'Resolve the image projection for an exact registered model route.',
         parameters: [{ name: 'provider', description: 'registered provider route.' }, { name: 'model', description: 'exact model id.' }, { name: 'image', description: 'normalized image reference.' }],
         returns: 'maximum dimensions and byte budgets used by the request serializer; readImageRequest returns the actual encoded dimensions.',
+      },
+      {
+        signature: 'fileRequestTarget(provider: string, model: string, file: FileAttachmentRef): FileRequestTarget | undefined',
+        description: 'Query the current adapter\'s native file limits and range-label support. Check the exact model\'s input modalities separately before preparing media.',
+        parameters: [{ name: 'provider', description: 'provider route for the model step.' }, { name: 'model', description: 'exact model id on that route.' }, { name: 'file', description: 'the file to deliver or the proposed preview\'s metadata.' }],
+        returns: 'the declared target, or undefined when the adapter cannot target this file.',
       },
       {
         signature: 'fileRequestText(ref: FileAttachmentRef): string',
@@ -8250,6 +8262,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export interface FileDiff {\n    path: string;\n    oldText: string | null;\n    newText: string;\n}',
   },
   {
+    name: 'FileHandleNote',
+    declaration: 'export type FileHandleNote = \'earlier-turn\' | \'too-large\' | \'over-budget\' | \'invalid-ref\' | \'unsupported\';',
+  },
+  {
     name: 'FileLocation',
     declaration: 'export interface FileLocation {\n    path: string;\n    line?: number;\n}',
   },
@@ -8259,7 +8275,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'FileRequestTarget',
-    declaration: 'export interface FileRequestTarget {\n    maxBytes: number;\n    mediaTypes?: readonly string[];\n}',
+    declaration: 'export interface FileRequestTarget {\n    maxBytes: number;\n    mediaTypes?: readonly string[];\n    supportsRangeLabels?: boolean;\n}',
   },
   {
     name: 'FileUploadReceiptId',
@@ -8719,7 +8735,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'GenerateOptions',
-    declaration: 'export interface GenerateOptions<Purpose extends string = LlmRequestPurpose> {\n    provider: string;\n    model: string;\n    reasoningEffort?: ReasoningEffortId;\n    messages: RequestMessage[];\n    system?: string;\n    tools?: ToolSchema[];\n    toolHistory?: ToolHistory;\n    temperature?: number;\n    maxTokens?: number;\n    stop?: string[];\n    signal?: AbortSignal;\n    sessionId?: Branded<\'SessionId\'>;\n    turnStartMessageId?: MessageId;\n    purpose?: Purpose;\n}',
+    declaration: 'export interface GenerateOptions<Purpose extends string = LlmRequestPurpose> {\n    provider: string;\n    model: string;\n    reasoningEffort?: ReasoningEffortId;\n    messages: RequestMessage[];\n    system?: string;\n    tools?: ToolSchema[];\n    toolHistory?: ToolHistory;\n    temperature?: number;\n    maxTokens?: number;\n    stop?: string[];\n    signal?: AbortSignal;\n    sessionId?: Branded<\'SessionId\'>;\n    turnStartMessageId?: MessageId;\n    nativeFilePolicy?: NativeFilePolicy;\n    nativeFileOccurrences?: readonly NativeFileOccurrence[];\n    purpose?: Purpose;\n}',
   },
   {
     name: 'GenericCallView',
@@ -9363,7 +9379,11 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'LlmRuntime',
-    declaration: 'export class LlmRuntime extends TypertRemoteService {\n    constructor(ctx: Context);\n    registerAdapter(providers: string[], adapter: LlmAdapter): AdapterRegistrationHandle;\n    @Remote\n    listProviders(): LlmProviderInfo[];\n    registerConfigurableProviders(entries: readonly LlmConfigurableProvider[]): DirectoryRegistrationHandle;\n    @Remote\n    listConfigurableProviders(): LlmConfigurableProvider[];\n    registerModelDiscovery(settingsNs: string, discover: (request: LlmModelDiscoveryRequest, signal?: AbortSignal) => Promise<readonly LlmDiscoveredModel[]>): () => void;\n    async discoverModels(settingsNs: string, request: LlmModelDiscoveryRequest, signal?: AbortSignal): Promise<LlmDiscoveredModel[]>;\n    @Remote(\'discoverModels\')\n    async remoteDiscoverModels(settingsNs: string, request: LlmModelDiscoveryRequest, signal: AbortSignal): Promise<LlmDiscoveredModel[]>;\n    providerRetryPolicy(provider: string): ResolvedRetryPolicy;\n    imageRequestPricing(provider: string, model: string): LlmImageRequestPricing | undefined;\n    imageRequestTarget(provider: string, model: string, image: ImageAttachmentRef): ImageRequestTarget;\n    fileRequestText(ref: FileAttachmentRef): string;\n    async listModels(provider: string): Promise<LlmModelInfo[]>;\n    async isModelInCatalog(provider: string, model: string): Promise<boolean>;\n    async resolveModelInfo(provider: string, model: string, signal?: AbortSignal): Promise<LlmResolvedModelInfo>;\n    async resolveCallConfig(config: LlmCallCo /* …truncated — full shape in source */',
+    declaration: 'export class LlmRuntime extends TypertRemoteService {\n    static Config;\n    constructor(ctx: Context, config: LlmRuntimeConfig = {});\n    registerAdapter(providers: string[], adapter: LlmAdapter): AdapterRegistrationHandle;\n    @Remote\n    listProviders(): LlmProviderInfo[];\n    registerConfigurableProviders(entries: readonly LlmConfigurableProvider[]): DirectoryRegistrationHandle;\n    @Remote\n    listConfigurableProviders(): LlmConfigurableProvider[];\n    registerModelDiscovery(settingsNs: string, discover: (request: LlmModelDiscoveryRequest, signal?: AbortSignal) => Promise<readonly LlmDiscoveredModel[]>): () => void;\n    async discoverModels(settingsNs: string, request: LlmModelDiscoveryRequest, signal?: AbortSignal): Promise<LlmDiscoveredModel[]>;\n    @Remote(\'discoverModels\')\n    async remoteDiscoverModels(settingsNs: string, request: LlmModelDiscoveryRequest, signal: AbortSignal): Promise<LlmDiscoveredModel[]>;\n    providerRetryPolicy(provider: string): ResolvedRetryPolicy;\n    imageRequestPricing(provider: string, model: string): LlmImageRequestPricing | undefined;\n    imageRequestTarget(provider: string, model: string, image: ImageAttachmentRef): ImageRequestTarget;\n    fileRequestTarget(provider: string, model: string, file: FileAttachmentRef): FileRequestTarget | undefined;\n    fileRequestText(ref: FileAttachmentRef): string;\n    async listModels(provider: string): Promise<LlmModelInfo[]>;\n    async isModelInCatalog(provider: string, model: string): Promise<boolean /* …truncated — full shape in source */',
+  },
+  {
+    name: 'LlmRuntimeConfig',
+    declaration: 'export interface LlmRuntimeConfig {\n    nativeMediaDedup?: boolean;\n}',
   },
   {
     name: 'LocalAtInput',
@@ -9768,6 +9788,18 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'NativeFileApplication',
     declaration: 'export interface NativeFileApplication {\n    readonly id: string;\n    readonly name: string;\n    readonly default: boolean;\n    readonly icon: string | null;\n}',
+  },
+  {
+    name: 'NativeFileOccurrence',
+    declaration: 'export interface NativeFileOccurrence {\n    readonly messageIndex: number;\n    readonly blockIndex: number;\n    readonly attachmentId: FileAttachmentRef[\'attachmentId\'];\n    readonly mediaId: string;\n    readonly status: NativeFileStatus;\n    readonly label: string;\n    readonly rangeLabel?: string;\n    readonly handle: TextBlock;\n    readonly file?: FileBlock;\n    readonly referenceText: string;\n}',
+  },
+  {
+    name: 'NativeFilePolicy',
+    declaration: 'export type NativeFilePolicy = \'legacy\' | typeof NATIVE_FILE_POLICY_VERSION;',
+  },
+  {
+    name: 'NativeFileStatus',
+    declaration: 'export type NativeFileStatus = \'selected\' | \'duplicate\' | FileHandleNote;',
   },
   {
     name: 'NormalRetryPolicyConfig',

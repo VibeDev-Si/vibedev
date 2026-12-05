@@ -1,13 +1,11 @@
 /**
- * Composer-side notice for an attached audio or video file the model will see
- * only as its name and path. Decided from the file name and size alone, with no
- * model information, so it never blocks sending: the Host still attaches the
- * file and the model route decides what it receives.
+ * Composer notices for files eligible for whole-video delivery or limited to a reference.
+ * The host decides what to send after selecting the route.
  * @module
  */
 
-/** Why a draft media file will reach the model as a reference only. */
-export type MediaAttachmentNotice = 'unsupported-format' | 'too-large'
+/** What a sender needs to know before sharing the file. */
+export type MediaAttachmentNotice = 'unsupported-format' | 'too-large' | 'whole-video'
 
 /**
  * Raw-byte ceiling for one audio or video file shown to the model (14 MiB).
@@ -25,24 +23,24 @@ export const MEDIA_ATTACHMENT_MAX_BYTES = 14 * 1024 * 1024
  * here too. `false` marks a recognized container the model is never sent
  * (mkv, m4a, opus, amr, wma).
  */
-const MEDIA_EXTENSIONS: ReadonlyMap<string, boolean> = new Map([
+const MEDIA_EXTENSIONS = new Map<string, 'video' | 'audio' | false>([
   // Video: mp4/m4v → video/mp4, mov → video/quicktime, webm, avi, mpeg/mpg, 3gp, flv, wmv.
-  ['mp4', true], ['m4v', true], ['mov', true], ['webm', true], ['avi', true], ['mpeg', true], ['mpg', true],
-  ['3gp', true], ['flv', true], ['wmv', true], ['mkv', false],
+  ['mp4', 'video'], ['m4v', 'video'], ['mov', 'video'], ['webm', 'video'], ['avi', 'video'], ['mpeg', 'video'], ['mpg', 'video'],
+  ['3gp', 'video'], ['flv', 'video'], ['wmv', 'video'], ['mkv', false],
   // Audio: mp3 → audio/mpeg, wav, aac, flac, ogg/oga, aiff/aif.
-  ['mp3', true], ['wav', true], ['aac', true], ['flac', true], ['ogg', true], ['oga', true], ['aiff', true],
-  ['aif', true], ['m4a', false], ['opus', false], ['amr', false], ['wma', false],
+  ['mp3', 'audio'], ['wav', 'audio'], ['aac', 'audio'], ['flac', 'audio'], ['ogg', 'audio'], ['oga', 'audio'], ['aiff', 'audio'],
+  ['aif', 'audio'], ['m4a', false], ['opus', false], ['amr', false], ['wma', false],
 ])
 
 /**
- * Decide whether an attached file needs the reference-only notice.
+ * Choose the attachment notice from its last extension and raw size.
  *
  * Only audio and video files are considered; any other file (a document, an
  * archive) gets none. A format off the allowlist takes precedence over size:
  * converting to MP4 or MP3 is the way out for both.
  * @param name - browser file name; only its last extension is read.
  * @param bytes - file size in bytes.
- * @returns the notice to show, or null when the model can see the file.
+ * @returns the notice to show, or null for an ordinary file or eligible audio file.
  */
 export function mediaAttachmentNotice(name: string, bytes: number): MediaAttachmentNotice | null {
   const extension = /\.([a-z0-9]+)$/iu.exec(name)?.[1]?.toLowerCase()
@@ -50,5 +48,6 @@ export function mediaAttachmentNotice(name: string, bytes: number): MediaAttachm
   const allowed = MEDIA_EXTENSIONS.get(extension)
   if (allowed === undefined) return null
   if (!allowed) return 'unsupported-format'
-  return bytes > MEDIA_ATTACHMENT_MAX_BYTES ? 'too-large' : null
+  if (bytes > MEDIA_ATTACHMENT_MAX_BYTES) return 'too-large'
+  return allowed === 'video' ? 'whole-video' : null
 }

@@ -6,7 +6,8 @@
  */
 
 import { randomUUID } from 'node:crypto'
-import { createReadStream, realpath as realpathCallback } from 'node:fs'
+import { addAbortListener } from 'node:events'
+import { constants, createReadStream, realpath as realpathCallback } from 'node:fs'
 import { chmod, link, lstat, mkdir, open, readFile, readdir, rename, rm, stat } from 'node:fs/promises'
 import type { BigIntStats, Dirent, Stats } from 'node:fs'
 import { basename, dirname, isAbsolute, join, resolve, sep } from 'node:path'
@@ -19,7 +20,7 @@ import { brandString } from '@deepseek-ai/dsh-brand'
 const BINARY_SAMPLE_BYTES = 8192
 const realpath = promisify(realpathCallback.native)
 // Bound one non-abortable FileHandle.read so cancellation is observed between chunks.
-const DIFF_BASIS_READ_CHUNK_BYTES = 64 * 1024
+const FILE_READ_CHUNK_BYTES = 64 * 1024
 
 function isENOENT(error: unknown): boolean {
   return error instanceof Error && 'code' in error && error.code === 'ENOENT'
@@ -448,6 +449,79 @@ export async function readWholeBytes(
 }
 
 /**
+ * Read a pinned host file and check its name and version again when iteration ends.
+ * @param target - authorized local file with its resolved key and original spelling.
+ * @param expectedVersion - token from the caller's observation of this target.
+ * @param maxBytes - inclusive size cap for the complete file.
+ * @param signal - cancels reads and closes the descriptor even while the consumer is paused.
+ * @returns bounded raw chunks. Discard them if the stream fails.
+ */
+export async function* streamLocalFileVersion(
+  target: LocalTarget, expectedVersion: FsVersion, maxBytes: number, signal: AbortSignal,
+): AsyncIterable<Uint8Array> {
+  const stale = (cause?: unknown) => new FsError(`cannot read "${target.displayPath}": file changed since it was observed`, 'FS_STALE_VERSION', { cause })
+  function checkVersion(info: BigIntStats): void {
+    throwIfAborted(signal, 'read')
+    if (!info.isFile()) throw new FsError(`cannot read "${target.displayPath}": not a regular file`, 'FS_NOT_REGULAR_FILE')
+    if (versionOf(info) !== expectedVersion) throw stale()
+  }
+  async function checkPath(): Promise<void> {
+    if (await realpath(target.displayPath) !== target.targetKey) throw stale()
+    checkVersion(await lstat(target.targetKey, { bigint: true }))
+  }
+
+  throwIfAborted(signal, 'read')
+  if (!Number.isSafeInteger(maxBytes) || maxBytes < 0) throw new RangeError('maxBytes must be a non-negative safe integer')
+  try {
+    await checkPath()
+    // Refuse a substituted final symlink or a blocking FIFO on platforms with these flags.
+    const file = await open(target.targetKey, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK)
+    let closing: Promise<void> | undefined
+    const close = () => closing ??= file.close()
+    const onAbort = addAbortListener(signal, () => { void close().catch(() => { /* awaited in finally */ }) })
+    try {
+      const opened = await file.stat({ bigint: true })
+      checkVersion(opened)
+      if (opened.size > BigInt(maxBytes)) {
+        throw new FsError(`cannot read "${target.displayPath}": ${opened.size} bytes exceeds the ${maxBytes}-byte limit`, 'FS_TOO_LARGE')
+      }
+      const size = Number(opened.size)
+      let offset = 0
+      try {
+        while (true) {
+          throwIfAborted(signal, 'read')
+          // Probe EOF with one byte even for empty files and files exactly at the cap.
+          const chunk = new Uint8Array(Math.min(FILE_READ_CHUNK_BYTES, size - offset) || 1)
+          const { bytesRead } = await file.read(chunk, 0, chunk.length, offset)
+          checkVersion(await file.stat({ bigint: true }))
+          offset += bytesRead
+          if (offset > size || (bytesRead === 0 && offset !== size)) throw stale()
+          if (bytesRead === 0) break
+          yield chunk.subarray(0, bytesRead)
+          checkVersion(await file.stat({ bigint: true }))
+        }
+      } finally {
+        // Also runs on iterator.return(), including a read-access probe that stops at one chunk.
+        throwIfAborted(signal, 'read')
+        await checkPath()
+        checkVersion(await file.stat({ bigint: true }))
+      }
+    } catch (error) {
+      // An in-flight descriptor operation can reject because the abort listener closed it.
+      throwIfAborted(signal, 'read')
+      throw error
+    } finally {
+      onAbort[Symbol.dispose]()
+      await close()
+      throwIfAborted(signal, 'read')
+    }
+  } catch (error) {
+    if (isENOENT(error) || isENOTDIR(error) || (error instanceof Error && 'code' in error && error.code === 'ELOOP')) throw stale(error)
+    throw fsErrorFromErrno('read', target.displayPath, error)
+  }
+}
+
+/**
  * Read the bytes at `[offset, offset + length)` of a regular file with no
  * decoding or binary rejection. The window is the bound: the stream opens at
  * `offset` and closes after `length` bytes, so no more than the window is ever
@@ -808,7 +882,7 @@ export async function readTextForDiff(
       buffer = Buffer.allocUnsafe(openedSize + 1)
       while (total < buffer.length) {
         throwIfAborted(signal, 'read')
-        const length = Math.min(buffer.length - total, DIFF_BASIS_READ_CHUNK_BYTES)
+        const length = Math.min(buffer.length - total, FILE_READ_CHUNK_BYTES)
         const { bytesRead } = await handle.read(buffer, total, length, null)
         if (bytesRead === 0) break
         total += bytesRead

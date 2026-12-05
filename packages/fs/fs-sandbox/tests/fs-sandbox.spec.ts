@@ -92,7 +92,18 @@ describe('read-only', () => {
   it('allows reads (every mode permits reading)', async () => {
     const path = join(workspace, 'readable.txt')
     await writeFile(path, 'hello')
-    expect(await fs.readText(await target(path))).toBe('hello')
+    const file = await target(path)
+    expect(await fs.readText(file)).toBe('hello')
+    const info = await fs.stat(file)
+    if (!info) throw new Error('expected a readable file')
+    const read = async () => {
+      const chunks: Uint8Array[] = []
+      for await (const chunk of fs.readLocalFileVersion(file, info.version, 5, new AbortController().signal)) chunks.push(chunk)
+      return Buffer.concat(chunks).toString()
+    }
+    expect(await read()).toBe('hello')
+    await writeFile(path, 'updated')
+    await expect(read()).rejects.toMatchObject({ code: 'FS_STALE_VERSION' })
   })
 })
 

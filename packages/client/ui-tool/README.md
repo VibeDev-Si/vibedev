@@ -61,6 +61,8 @@ Question rows pair answers with questions by id, using the tool result or the `u
 
 Answer-panel buttons belong to the question renderer. It composes `DisclosureRow` with its own action and transcript; generic `ToolRow` does not select or dispatch question actions.
 
+For `read_media` ranges, each prepared clip shows the requested and actual times on the original timeline, the selected video and audio tracks, the output dimensions and the recorded processing. Root calls and nested program calls use the same saved file blocks and clip metadata. A confirmed missing Film installation offers **View plugins** once per Turn. It opens **Plugins → Discover** when available or shows that path as text. Other failures show the Host’s recorded reason.
+
 File and URL controls declare context-menu targets through the scoped Markdown delegate. File targets carry their recorded path and line for both pointer and keyboard gestures.
 
 -----

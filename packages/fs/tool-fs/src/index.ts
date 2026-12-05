@@ -15,6 +15,7 @@ import { applyApplyPatchTool } from './apply-patch.ts'
 import { applyEditTool } from './edit.ts'
 import { applyReadImageTool } from './read-image.ts'
 import { applyReadMediaTool } from './read-media.ts'
+import { DEFAULT_MEDIA_RANGE_OPTIONS } from './media-range-preview.ts'
 import { READ_MAX_BYTES, READ_MAX_LINE_LENGTH } from './read-render.ts'
 import { FsSandboxController } from './sandbox.ts'
 
@@ -35,6 +36,16 @@ export interface Config {
    * model declares audio or video input. Defaults to true.
    */
   readMedia?: boolean
+  /** Allow workspaces to request local video intervals. Whole-file reads have their own switch. */
+  mediaRanges?: boolean
+  /** Largest local video which may be staged for an interval preview. */
+  mediaRangeMaxSourceBytes?: number
+  /** Maximum number of prepared range references per session. */
+  mediaRangeCacheEntries?: number
+  /** Maximum number of intervals in a single call. */
+  mediaRangeMaxCount?: number
+  /** Maximum combined requested playback duration, in milliseconds. */
+  mediaRangeMaxTotalMs?: number
   /** Register `write` and its guidance. Defaults to true. */
   write?: boolean
   /** Register `edit` and its guidance. Defaults to true. */
@@ -55,6 +66,11 @@ export const Config: z<Config> = z.object({
   read: z.boolean().default(true),
   readImage: z.boolean().default(true),
   readMedia: z.boolean().default(true),
+  mediaRanges: z.boolean().default(DEFAULT_MEDIA_RANGE_OPTIONS.enabled),
+  mediaRangeMaxSourceBytes: z.number().default(DEFAULT_MEDIA_RANGE_OPTIONS.maxSourceBytes),
+  mediaRangeCacheEntries: z.number().default(DEFAULT_MEDIA_RANGE_OPTIONS.cacheEntries),
+  mediaRangeMaxCount: z.number().default(DEFAULT_MEDIA_RANGE_OPTIONS.maxRanges),
+  mediaRangeMaxTotalMs: z.number().default(DEFAULT_MEDIA_RANGE_OPTIONS.maxTotalMs),
   write: z.boolean().default(true),
   edit: z.boolean().default(true),
   applyPatch: z.boolean(),
@@ -77,9 +93,15 @@ function resolveConfig(config: ParsedConfig): ResolvedConfig {
 
 /** Every read cap counts lines/chars/bytes — a positive integer, or windowing arithmetic misbehaves silently. */
 function assertPositiveInteger(name: string, value: number): void {
-  if (!Number.isInteger(value) || value < 1) {
+  if (!Number.isSafeInteger(value) || value < 1) {
     throw new Error(`tool-fs: ${name} must be a positive integer`)
   }
+}
+
+/** Local deployments can tighten the maximum work accepted by the v1 provider. */
+function checkRangeLimit(name: string, value: number, ceiling: number): void {
+  assertPositiveInteger(name, value)
+  if (value > ceiling) throw new Error(`tool-fs: ${name} must be at most ${ceiling}`)
 }
 
 /** Register the selected filesystem tools; `read_image` and `read_media` additionally require a mounted attachment store. */
@@ -90,6 +112,10 @@ export function apply(ctx: Context, config: Config): void {
   assertPositiveInteger('readMaxLineLength', resolved.readMaxLineLength)
   assertPositiveInteger('readMaxBytes', resolved.readMaxBytes)
   assertPositiveInteger('readStreamMinSize', resolved.readStreamMinSize)
+  checkRangeLimit('mediaRangeMaxSourceBytes', resolved.mediaRangeMaxSourceBytes, DEFAULT_MEDIA_RANGE_OPTIONS.maxSourceBytes)
+  assertPositiveInteger('mediaRangeCacheEntries', resolved.mediaRangeCacheEntries)
+  checkRangeLimit('mediaRangeMaxCount', resolved.mediaRangeMaxCount, DEFAULT_MEDIA_RANGE_OPTIONS.maxRanges)
+  checkRangeLimit('mediaRangeMaxTotalMs', resolved.mediaRangeMaxTotalMs, DEFAULT_MEDIA_RANGE_OPTIONS.maxTotalMs)
   if (resolved.read) {
     applyReadTool(ctx, {
       limit: resolved.readLimit,
@@ -110,7 +136,13 @@ export function apply(ctx: Context, config: Config): void {
   // Agent only while the route of its next step declares audio or video input.
   if (resolved.readMedia) {
     ctx.inject(['attachments'], (mediaCtx) => {
-      applyReadMediaTool(mediaCtx)
+      applyReadMediaTool(mediaCtx, {
+        enabled: resolved.mediaRanges,
+        maxSourceBytes: resolved.mediaRangeMaxSourceBytes,
+        cacheEntries: resolved.mediaRangeCacheEntries,
+        maxRanges: resolved.mediaRangeMaxCount,
+        maxTotalMs: resolved.mediaRangeMaxTotalMs,
+      })
     })
   }
   // One escalation API shared by the mutating tools: advertisement gating,

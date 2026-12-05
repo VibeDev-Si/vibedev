@@ -844,6 +844,10 @@ describe('read caps are plugin config', () => {
     ['readMaxLineLength', { readMaxLineLength: -1 }],
     ['readMaxBytes', { readMaxBytes: Number.NaN }],
     ['readStreamMinSize', { readStreamMinSize: 0 }],
+    ['mediaRangeMaxSourceBytes', { mediaRangeMaxSourceBytes: -1 }],
+    ['mediaRangeMaxCount', { mediaRangeMaxCount: 1.5 }],
+    ['mediaRangeCacheEntries', { mediaRangeCacheEntries: 0 }],
+    ['mediaRangeMaxTotalMs', { mediaRangeMaxTotalMs: 0 }],
   ] as const)('rejects a non-positive or fractional %s at load', async (name, config) => {
     const ctx = new Context()
     provideWorkingDirectoryFixture(ctx)
@@ -853,6 +857,21 @@ describe('read caps are plugin config', () => {
     await ctx.plugin(NativeToolRegistry)
     await ctx.plugin(FakeFs)
     await expect(ctx.plugin(ToolFs, config)).rejects.toThrow(new RegExp(`tool-fs: ${name} must be a positive integer`))
+  })
+
+  it.each([
+    ['mediaRangeMaxSourceBytes', { mediaRangeMaxSourceBytes: 2 ** 31 + 1 }],
+    ['mediaRangeMaxCount', { mediaRangeMaxCount: 5 }],
+    ['mediaRangeMaxTotalMs', { mediaRangeMaxTotalMs: 120_001 }],
+  ] as const)('rejects %s above the provider ceiling at load', async (name, config) => {
+    const ctx = new Context()
+    provideWorkingDirectoryFixture(ctx)
+    await ctx.plugin(SessionProjectionRegistry)
+    await ctx.plugin(SystemPrompt)
+    await ctx.plugin(ToolRuntime)
+    await ctx.plugin(NativeToolRegistry)
+    await ctx.plugin(FakeFs)
+    await expect(ctx.plugin(ToolFs, config)).rejects.toThrow(`tool-fs: ${name} must be at most`)
   })
 
   it('has no default export (namespace plugin export shape)', () => {

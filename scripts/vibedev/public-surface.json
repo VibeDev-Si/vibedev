@@ -91,10 +91,16 @@
       "fork": "4c82b8cd3c4c",
       "upstream": "03890ed99288"
     },
+    "packages/client/ui-tool/src/client/tool/ToolCallTree.tsx#ToolCallTree": {
+      "kind": "internal",
+      "reason": "The tool UI's own tree component reads useTurnData from its existing ToolTreeProps to group Film notices. Tool views are still registered under tool.call.toolview, not by importing this component. FORK-DELTA: Media delivery and local video ranges.",
+      "fork": "b78e863ad743",
+      "upstream": "dc3b9b5aa888"
+    },
     "packages/client/ui-tool/src/client/tool/toolviews/read-family-row.tsx#ReadFamilyCard": {
-      "kind": "compatible",
-      "reason": "The read-family card props add the optional `media` card picked from `ToolRowProps`; existing `read` and `read_image` callers pass the same fields. FORK-DELTA: native audio/video file delivery (read_media card).",
-      "fork": "ae63dcbaaf22",
+      "kind": "internal",
+      "reason": "This Pick of ToolRowProps is shared by the UI package's own read, read_image and read_media rows. It adds media and errorSummary to their card material, not to the tool.call.toolview registration contract. FORK-DELTA: Media delivery and local video ranges.",
+      "fork": "26af81483609",
       "upstream": "ae1e2c3a7c34"
     },
     "packages/experimental/client-ui-read-aloud/src/client/ReadAloudNotice.tsx#ReadAloudNotice": {
@@ -159,9 +165,15 @@
     },
     "packages/fs/tool-fs/src/index.ts#Config": {
       "kind": "compatible",
-      "reason": "Optional `readMedia` switch with a default (`true`), the kind of configuration field the policy names as compatible. FORK-DELTA: native audio/video file delivery (read_media).",
-      "fork": "5524d272db2a",
+      "reason": "readMedia and mediaRanges are optional switches. The source-size, interval-count, total-duration and cache bounds are optional and defaulted, so existing tool-fs configurations remain valid. FORK-DELTA: Media delivery and local video ranges.",
+      "fork": "c415aa7a0189",
       "upstream": "d1b3122b31ff"
+    },
+    "packages/fs/tool-fs/src/read-target.ts#resolveRegularReadTarget": {
+      "kind": "internal",
+      "reason": "The tool-fs executors share this source-level helper; it is not exported from the package root. Its optional fourth argument checks canonical workspace containment for range reads; three-argument callers retain the original behavior. FORK-DELTA: Media delivery and local video ranges.",
+      "fork": "86c71e037fe3",
+      "upstream": "08ce8bf2269c"
     },
     "packages/llm/llm-deepseek/src/listing.ts#ListedFacts": {
       "kind": "compatible",
@@ -180,6 +192,12 @@
       "reason": "Gains an optional third parameter `note` (`'earlier-turn' | 'too-large' | 'over-budget'`) whose sentence goes right before the closing bracket; two-argument calls return the upstream text unchanged. FORK-DELTA: native audio/video file delivery.",
       "fork": "c81633491510",
       "upstream": "24445739d7a2"
+    },
+    "packages/llm/llm/src/index.ts#LlmRuntime": {
+      "kind": "compatible",
+      "reason": "The new constructor config defaults to an empty object, so new LlmRuntime(ctx) remains valid. The static config schema and synchronous fileRequestTarget query add route capabilities without changing existing call signatures. FORK-DELTA: Media delivery and local video ranges.",
+      "fork": "842f783e3746",
+      "upstream": "8426b14f7e4e"
     },
     "packages/llm/llm/src/types.ts#ModelModalityMap": {
       "kind": "compatible",

@@ -47,12 +47,20 @@ kind: "package-reference"
 |---|---|---|
 | `read` | `file_path`、`offset?`、`limit?` | 带行号的 UTF-8 内容与分页 footer；`offset` 从 1 开始，`limit` 默认为配置的 `readLimit`，上限也为该值 |
 | `read_image` | `file_path` | 读取并持久保存 PNG/JPEG/WebP/GIF 源图；无扩展名路径（包括规范化附件对象路径）按文件签名识别格式；规范化可在下一次模型请求前缩小图片，因此模型无需先创建缩略图 |
-| `read_media` | `file_path` | 原样读取并持久保存不超过 14 MiB 的音视频文件（MP4、MOV、WebM、MPEG、AVI、FLV、WMV、3GP；MP3、WAV、AAC、OGG、FLAC、AIFF），按容器签名识别格式，并以文件块返回，本轮余下步骤中模型都能看到；只对声明了音频或视频输入的模型提供 |
+| `read_media` | `file_path`、`ranges?`、`expected_source_version?` | 准备不超过 14 MiB 的完整音视频文件，或从一个工作区视频准备带时间标签的片段。每次模型请求独立计算原生媒体预算。 |
 | `write` | `file_path`、`content` | 创建或完整替换文件；有策略插件时，覆盖要求先在未变版本上执行 `read`，创建不需要 |
 | `edit` | `file_path`、`old_string`、`new_string`、`replace_all?` | 字面量替换，除非 `replace_all` 为 true 否则要求唯一匹配；有策略插件时，要求先执行 `read` 且文件未变 |
 | `apply_patch` | `input`，以及可用时的沙箱提权字段 | 新增/更新/删除/移动，整份预检后顺序执行并保留已知部分效果 |
 
 字段名使用 snake_case，与 Claude Code 和现有 harness 工具 schema 一致。`write` 和 `edit` 的路径描述要求模型先输出 `file_path`，再输出内容或替换字符串；这用于引导流式展示，不强制 JSON 成员顺序。成功返回紧凑信封——读取窗口、图像引用或 `Created file`/`Updated file` 确认——`write`/`edit` 还会派生可回放的 diff 卡片元数据供 UI 展示。
+
+### 按原片时间查看视频
+
+只需查看视频片段时，请提供原片在工作区的路径。普通聊天附件从首次请求起遵循该路由的文件投递规则。能携带带标签 MP4 的视频路由支持 `ranges: [{start_seconds: 30, end_seconds: 45}, {start_seconds: 45, end_seconds: 60}]`。两个端点在原片播放轴上四舍五入到毫秒，包含起点，排除终点。重叠与重复区间保留输入顺序，每项都计入总时长。
+
+工具通过能按版本读取的文件系统打开当前工作区中的普通文件。Film 使用已配置的本地处理器准备缺少的片段，期间可能在本机读取并暂存整份原片。工具核验已存片段，记录原片画面与声音的实际覆盖区间、所选轨道、分辨率和处理方式，每段单独标注时间。批次失败或取消时返回一个错误。同一原片的重试可将此前的 `source_version` 随 `ranges` 作为 `expected_source_version` 提交。回看已准备片段可直接读取其附件保存路径。
+
+程序调用方可用 `'clips' in result` 区分选段结果与整片的 `{path, file}`。兼容旧宿主的调用方须先确认当前步骤冻结的 `read_media` 参数声明了 `ranges`。切换到旧宿主前应结束待执行的选段调用，旧版开放的参数对象可能将其作为整片读取。
 
 ### 配置
 
@@ -63,6 +71,10 @@ kind: "package-reference"
 | `read` | `true` | 注册 `read` 及其指导文本 |
 | `readImage` | `true` | 附件存储挂载时注册 `read_image` |
 | `readMedia` | `true` | 附件存储挂载时注册 `read_media`；只在 Agent 的模型声明了音频或视频输入时向它提供 |
+| `mediaRanges` | `true` | 在支持带标签片段的视频路由上提供工作区选段 |
+| `mediaRangeMaxSourceBytes` | `2147483648` | 本地处理允许的最大原片字节数，包含上限 |
+| `mediaRangeMaxCount` / `mediaRangeMaxTotalMs` | `4` / `120000` | 单次调用的最大区间数与请求区间总时长（毫秒） |
+| `mediaRangeCacheEntries` | `32` | 每个会话索引的已准备片段数量上限 |
 | `write` | `true` | 注册 `write` 及其指导文本 |
 | `edit` | `true` | 注册 `edit` 及其指导文本 |
 | `applyPatch` | `edit` 的值 | 注册 `apply_patch` 及其提示 |
@@ -82,6 +94,8 @@ kind: "package-reference"
 挂载策略插件后，`write` 与 `edit` 从 `fs/*` 意图槽位取得防护，因此未读目标或陈旧观察会以 `FS_NOT_OBSERVED` 或 `FS_STALE_VERSION` 及恢复指令失败。使用施加沙箱限制的后端（`fs-sandbox`）时，`write`/`edit` 还会公开 `sandbox_permissions` 与 `justification`；被拒绝的变更返回 `[sandbox: file access denied under <mode> mode]` 标记与同轮次升级提示，获批的重试可以在该次调用中加盖严格更宽的模式。省略 `sandbox_permissions` 或重复当前调用的生效模式时，`justification` 可以省略、为空字符串或仅含空白，且不会请求审批。不同模式仍需非空理由，升权还需审批。更弱的模式是空操作：沙箱永远不会收窄一次调用，因此变更无需审批即以生效模式执行。没有模式却提供非空理由会被拒绝。这些例外不会绕过观察检查或文件系统拒绝。理由字段提示模型使用用户当前提问的语言。
 
 ### 失败与恢复
+
+区间时间非法时返回 `INVALID_ARGS`，原片已变更时返回 `MEDIA_SOURCE_CHANGED`，无法可靠测量时间或不支持该素材时返回 `MEDIA_RANGE_UNSUPPORTED`，超出处理上限时返回 `MEDIA_PREVIEW_LIMIT`。`MEDIA_RANGE_UNAVAILABLE` 说明当前路由、文件系统或处理器的限制。`MEDIA_RANGE_FILM_NOT_INSTALLED` 表示已确认可安装兼容的 Film。用户也可直接提供裁好的短片。
 
 `apply_patch` 的语法与预检拒绝在磁盘变更前抛错，结果为 `isError: true`。`FsError` 保留文件系统错误码；`PatchToolError extends HarnessError` 携带 `PATCH_SYNTAX` 和 `PATCH_SYMLINK_SOURCE`。进入提交后，即使失败或结果不确定也返回 `isError: false` 的值，确保已知部分效果的 diff 元数据得以保留；提交期间被取消的调用与其他工具一样收到工具注册表的中止结果，已完成的变更仍可通过 Review 查看。`phase`、`cancelled`、有序 `operations` 与 `affectedPaths` 描述提交；每条操作保留索引、种类、展示路径、补丁行号、状态、诊断与已知变更。完整 `before`/`after` 文本供渲染和 PTC 使用；Session 保存渲染文本以及 `meta.diffs` 与 `meta.stopped`。新建与 `write` 一样不保存 diff；删除与移动源仅在提供方返回有界基线时保存删除 diff，并使用 `newText: ''`，因为 `FileDiff.newText` 不可为 null。
 
@@ -114,6 +128,7 @@ kind: "package-reference"
 | [`src/read-image.ts`](src/read-image.ts) | `read_image` 执行器：路由与媒体类型门禁、有界字节、附件保存 |
 | [`src/image-error.ts`](src/image-error.ts) | `ImageInputError` 及 `read_image` 自行拒绝时使用的封闭错误码 |
 | [`src/read-media.ts`](src/read-media.ts) | `read_media` 执行器：按 Agent 的可见性、路由、大小与内联格式门禁、原样保存附件 |
+| [`src/read-media-ranges.ts`](src/read-media-ranges.ts) | 核对工作区与源版本，准备本地片段并验证附件 |
 | [`src/media-error.ts`](src/media-error.ts) | `MediaInputError` 及 `read_media` 自行拒绝时使用的封闭错误码 |
 | [`src/write.ts`](src/write.ts) | `write` 执行器：意图 waterfall、原子写入、观察 |
 | [`src/apply-patch.ts`](src/apply-patch.ts)、[`apply-patch-output.ts`](src/apply-patch-output.ts) | `apply_patch` 注册、严格提交值与精简诊断 |
@@ -241,15 +256,15 @@ Read a file before editing it unless you just created or edited it in this sessi
 
 #### 模型看到的内容
 
-成功的 `read_media` 返回 `Read <kind> "<name>" (<mediaType>, <size>) from <resolvedPath>; it is shown below for the rest of this turn.`，随后是作为文件块的媒体本身。名称缺少扩展名或扩展名声明的是另一种媒体时，会补上嗅探类型的扩展名，因为请求投影按名称判定文件类型。结果会随持久引用写入会话日志，然后才进入下一次模型请求；之后的轮次只看到文件句柄文字，直到再次调用 `read_media`。
+整片结果返回 `Read <kind> "<name>" (<mediaType>, <size>) from <resolvedPath>.` 和文件块。选段结果为每个区间返回准备摘要与文件块，摘要标明原片请求时间与实测覆盖时间。会话保存这些准备结果与附件引用，每次模型请求再独立报告可携带的片段。
 
 #### Token 影响
 
-媒体只在当前轮的请求中由服务商计费；之后的轮次只带句柄文字。每次调用受 14 MiB 上限约束。
+每次请求的媒体费用取决于实际携带的原生文件。每个片段的上限取 14 MiB 和路由单文件上限中的较小值。之后的轮次保留文件描述供回看。
 
 #### KV Cache 影响
 
-本轮内仅追加；本轮结束后媒体离开请求，请求从该块起发生变化。
+同一附件的新引用、路由或预算变化、以及新轮次，都可能使请求携带不同文件，从而改变可复用的前缀。
 
 ### 写入与编辑结果
 
@@ -331,7 +346,7 @@ Patch rejected before any change (1 problems):
 - **未交付面向模型的目录列表工具**：`ctx.fs.listDir` 服务于 skill（技能）发现等提供方代码，同级 `dsh-tool-fs-search` 包则提供基于 ripgrep 的 `glob` 与 `grep`，而不是扩展文件系统 seam。
 - **`read` 只处理 UTF-8 文本文件**：图像使用独立的 `read_image` 工具，音视频使用独立的 `read_media` 工具；PDF 仍延期处理。目录目标为 `FS_NOT_REGULAR_FILE`。
 - **在 `run_code` 程序中，`read_media` 只返回结构化值**：媒体在程序结束后，以紧随 `run_code` 结果的 `ptc-mode` 消息进入模型（见 [`dsh-tool-registry-ptc`](../../core/tool-registry-ptc/README.zh.md)）。
-- **14 MiB 与 14 种内联类型**：更大的文件和其他容器（MKV、M4A、Opus、AMR、WMA 等）会被拒绝并给出补救办法；不会尝试服务商文件上传。
+- **整片读取限制**：整片读取支持 14 种内联音视频格式，最大 14 MiB。本地选段支持带主画面的视频，音轨可选。可处理的容器与时标由 Film 决定。
 - **媒体类型按扩展名声明**：扩展名选择声明类型，附件存储的魔数校验保持权威；扩展名错误但格式正确的图像会得到改名修复提示，而不是被嗅探接受。只有没有扩展名的路径按文件签名识别格式。
 - **对象路径重新走源准入**：对规范化附件对象调用 `read_image` 会把其字节作为新来源重新准入，因此把 `maxImageBytes`/`maxMessageImageBytes` 配置得低于规范化图片字节预算的部署可能拒绝 `ctx.attachments.readImage` 仍可读取的对象路径；默认配置下规范化预算（4 MiB）远低于源上限（50 MiB）。
 - **内嵌图像预览依赖 UI 组合**：工具结果卡片经由浏览器的 `tool.call.images` 槽位渲染图像，由附件呈现插件填充；未组合该插件的 UI 改为显示结果的信封文本。

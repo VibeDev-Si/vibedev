@@ -154,6 +154,12 @@
   margin-top: 2px;
 }
 
+.wholeVideoNotice {
+  font: var(--dsw-font-xs-13);
+  color: var(--dsw-alias-label-secondary);
+  overflow-wrap: anywhere;
+}
+
 .mediaNoticeText {
   min-width: 0;
   overflow-wrap: anywhere;

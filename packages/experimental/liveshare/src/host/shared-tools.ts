@@ -162,7 +162,9 @@ function noFileCall(args: Record<string, unknown>): SharedToolCall {
 export const SHARED_TOOL_PROFILES: readonly SharedToolProfile[] = [
   { name: 'read', tier: 'view', noFileEffect: false, defaultsToWorkspace: false, call: filePathCall },
   { name: 'read_image', tier: 'view', noFileEffect: false, defaultsToWorkspace: false, call: filePathCall },
-  { name: 'read_media', tier: 'view', noFileEffect: false, defaultsToWorkspace: false, call: filePathCall },
+  // Shared viewers may read a bounded file. Starting a host-side decoder requires a local workspace session.
+  { name: 'read_media', tier: 'view', noFileEffect: false, defaultsToWorkspace: false,
+    call: args => Object.hasOwn(args, 'ranges') || Object.hasOwn(args, 'expected_source_version') ? undefined : filePathCall(args) },
   { name: 'glob', tier: 'view', noFileEffect: false, defaultsToWorkspace: true, call: searchPathCall },
   { name: 'grep', tier: 'view', noFileEffect: false, defaultsToWorkspace: true, call: searchPathCall },
   { name: 'present', tier: 'view', noFileEffect: false, defaultsToWorkspace: false, call: presentedFilesCall },

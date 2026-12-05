@@ -1492,7 +1492,7 @@ Desktop 标准模式、创造模式和 SDK profile 提供一个只读运行时�
 
 ### `read_media`
 
-观看或收听一个音视频文件（MP4、MOV、WebM、MPEG、AVI、FLV、WMV、3GP；MP3、WAV、AAC、OGG、FLAC、AIFF），不超过 14 MiB，并在本轮余下的步骤中亲自看到它。用于再次查看或收听媒体——例如用户在更早一轮附带、其保存路径出现在对话中的文件——或工作区里的媒体文件。你先前的观察仍在对话中；只有需要重新检查媒体本身时才调用。
+读取工作区或已保存的音视频文件（MP4、MOV、WebM、MPEG、AVI、FLV、WMV、3GP；MP3、WAV、AAC、OGG、FLAC、AIFF）以检查内容。整文件读取上限为 14 MiB。只需查看工作区视频的一部分时，可指定同一原片上的时间区间，原片可以更大。需要回看早先的附件时，使用它的保存路径。
 
 ```json
 {
@@ -1501,6 +1501,32 @@ Desktop 标准模式、创造模式和 SDK profile 提供一个只读运行时�
     "file_path": {
       "type": "string",
       "description": "Path to the audio/video file: a saved attachment path from the conversation or a workspace file, resolved by the filesystem backend."
+    },
+    "ranges": {
+      "type": "array",
+      "description": "1–4 half-open intervals on one workspace video's original timeline, totaling at most 120 seconds. Omit for a whole-file read.",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "start_seconds": {
+            "type": "number",
+            "description": "Inclusive start in seconds, rounded to milliseconds."
+          },
+          "end_seconds": {
+            "type": "number",
+            "description": "Exclusive end in seconds, rounded to milliseconds."
+          }
+        },
+        "required": [
+          "start_seconds",
+          "end_seconds"
+        ]
+      }
+    },
+    "expected_source_version": {
+      "type": "string",
+      "description": "With ranges only. Use a previous source_version to require the same original video."
     }
   },
   "required": [

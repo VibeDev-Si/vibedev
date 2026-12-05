@@ -56,6 +56,8 @@ Patch and move text is LF-normalized internally and restored using the source li
 
 Read, listing, and mutation failures are typed `FsError`s with stable codes — `FS_NOT_FOUND`, `FS_NOT_TEXT` (binary content), `FS_STALE_VERSION` (changed since observation), `FS_EDIT_NOT_FOUND` or `FS_AMBIGUOUS_EDIT` (no unique literal match), and others — so callers branch on the code, never on message text. A missing target on an edit reports `FS_STALE_VERSION` whether or not the version guard is supplied.
 
+`readLocalFileVersion` opens the resolved regular file once, checks its version and the inclusive byte cap, and reads chunks of at most 64 KiB. Each chunk is checked against the opened file's version. Finishing or breaking out of the iteration also rechecks the path and version. Consumers checking access to a previously processed version can stop after the first chunk. Cancellation releases the descriptor even while the consumer is paused.
+
 Chokidar observes one file or a directory's direct entries through OS events, without polling or recursive watching. Files use a filtered parent-directory watch, so readiness also covers creation of an initially missing file. File watches cover in-place writes, atomic replacement, deletion, and same-path recreation while the parent directory remains.
 
 -----

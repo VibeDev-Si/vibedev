@@ -1486,7 +1486,7 @@ Source: [`packages/fs/tool-fs/src/index.ts`](../packages/fs/tool-fs/src/index.ts
 
 ### `read_media`
 
-Watch or listen to an audio/video file (MP4, MOV, WebM, MPEG, AVI, FLV, WMV, 3GP; MP3, WAV, AAC, OGG, FLAC, AIFF), up to 14 MiB, and see it yourself for the rest of this turn. Use it to see or hear media again — for example a file the user attached in an earlier turn, whose saved path appears in the conversation — or a media file in the workspace. Your earlier observations are still in the conversation; call this only when you need to re-examine the media itself.
+Read a workspace or saved audio/video file (MP4, MOV, WebM, MPEG, AVI, FLV, WMV, 3GP; MP3, WAV, AAC, OGG, FLAC, AIFF) up to 14 MiB for inspection. To inspect part of a workspace video, including larger originals, request intervals from that one source. Use an earlier attachment’s saved path when you need to examine it again.
 
 ```json
 {
@@ -1495,6 +1495,32 @@ Watch or listen to an audio/video file (MP4, MOV, WebM, MPEG, AVI, FLV, WMV, 3GP
     "file_path": {
       "type": "string",
       "description": "Path to the audio/video file: a saved attachment path from the conversation or a workspace file, resolved by the filesystem backend."
+    },
+    "ranges": {
+      "type": "array",
+      "description": "1–4 half-open intervals on one workspace video's original timeline, totaling at most 120 seconds. Omit for a whole-file read.",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "start_seconds": {
+            "type": "number",
+            "description": "Inclusive start in seconds, rounded to milliseconds."
+          },
+          "end_seconds": {
+            "type": "number",
+            "description": "Exclusive end in seconds, rounded to milliseconds."
+          }
+        },
+        "required": [
+          "start_seconds",
+          "end_seconds"
+        ]
+      }
+    },
+    "expected_source_version": {
+      "type": "string",
+      "description": "With ranges only. Use a previous source_version to require the same original video."
     }
   },
   "required": [

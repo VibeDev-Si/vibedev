@@ -7,6 +7,7 @@
  */
 
 import { Context } from '@deepseek-ai/cordis'
+import z from '@deepseek-ai/schemastery'
 import { Remote, RemoteError, TypertRemoteService } from '@deepseek-ai/dsh-typert-protocol'
 import { deepFreeze } from '@deepseek-ai/dsh-util-values'
 import type {
@@ -36,10 +37,9 @@ import type { ConfigureCall, LlmCallConfig, LlmCallConfigAdapterDefaults } from 
 import { HarnessError } from './error.ts'
 import type { BuiltinLlmFailureCode } from './error.ts'
 import { normalizeLlmFailure } from './adapter-failure.ts'
-import {
-  contentHasFile, contentHasImage, fileHandleText, projectFilesToText, projectImagesForTextModel, projectToolUpdates,
-} from './content.ts'
-import { projectFilesForRoute } from './native-files.ts'
+import { contentHasImage, fileHandleText, projectImagesForTextModel, projectToolUpdates } from './content.ts'
+import { NATIVE_FILE_POLICY_VERSION, projectNativeFiles } from './native-files.ts'
+import type { NativeFilePolicy } from './native-files.ts'
 import type {
   FileAttachmentRef, FileRequestTarget, ImageAttachmentRef, ImageRequestTarget,
 } from '@deepseek-ai/dsh-attachment'
@@ -49,6 +49,8 @@ export * from './brand.ts'
 export * from './error.ts'
 export type * from './types.ts'
 export * from './content.ts'
+export { NATIVE_FILE_MAX_BYTES, NATIVE_FILE_MAX_REQUEST_BASE64_BYTES, NATIVE_FILE_POLICY_VERSION } from './native-files.ts'
+export type { NativeFileOccurrence, NativeFilePolicy, NativeFileStatus } from './native-files.ts'
 export * from './assistant-stream.ts'
 export type * from './message.ts'
 export {
@@ -243,6 +245,7 @@ export abstract class LlmAdapter {
    * declares the file's modality (`'audio'`/`'video'` in `inputModalities`),
    * the occurrence is in a user or tool message of the current turn
    * (`GenerateOptions.turnStartMessageId`), the call has no `purpose`, and the
+   * occurrence is selected under the request's native file policy and the
    * size limits hold (`maxBytes` here, 14 MiB per file, 20 MiB of base64 per
    * request). The adapter then reads the bytes with
    * `ctx.attachments.readFileRequest(file, target, signal)` during request
@@ -355,11 +358,22 @@ export interface DirectoryRegistrationHandle {
   replace(entries: readonly LlmConfigurableProvider[]): void
 }
 
+/** Deployment options for model request assembly. */
+export interface LlmRuntimeConfig {
+  /** Send the most recent eligible copy of each audio/video attachment per request. Defaults to true. */
+  nativeMediaDedup?: boolean
+}
+
 /**
  * The abstract `llm` service: an adapter registry plus a streaming model-call
  * API, interceptable via the `llm/stream` waterfall.
  */
 export class LlmRuntime extends TypertRemoteService {
+  static Config = z.object({
+    nativeMediaDedup: z.boolean().default(true).description('Select the last eligible occurrence of each audio/video attachment before applying the request budget.'),
+  })
+
+  private readonly nativeFilePolicy: NativeFilePolicy
   private adapters = new Map<string, AdapterRegistration>()
   private directory = new Map<string, LlmConfigurableProvider>()
   private discoveries = new Map<
@@ -367,8 +381,9 @@ export class LlmRuntime extends TypertRemoteService {
     (request: LlmModelDiscoveryRequest, signal?: AbortSignal) => Promise<readonly LlmDiscoveredModel[]>
   >()
 
-  constructor(ctx: Context) {
+  constructor(ctx: Context, config: LlmRuntimeConfig = {}) {
     super(ctx, 'llm')
+    this.nativeFilePolicy = config.nativeMediaDedup === false ? 'legacy' : NATIVE_FILE_POLICY_VERSION
   }
 
   /** Notify topology observers without letting one broken listener veto the commit. */
@@ -699,6 +714,23 @@ export class LlmRuntime extends TypertRemoteService {
    */
   imageRequestTarget(provider: string, model: string, image: ImageAttachmentRef): ImageRequestTarget {
     return this.registration(provider).adapter.imageRequestTarget(provider, model, image)
+  }
+
+  /**
+   * Query the current adapter's native file limits and range-label support.
+   * Check the exact model's input modalities separately before preparing media.
+   * @param provider - provider route for the model step.
+   * @param model - exact model id on that route.
+   * @param file - the file to deliver or the proposed preview's metadata.
+   * @returns the declared target, or undefined when the adapter cannot target this file.
+   */
+  fileRequestTarget(provider: string, model: string, file: FileAttachmentRef): FileRequestTarget | undefined {
+    try {
+      return this.adapters.get(provider)?.adapter.fileRequestTarget?.(provider, model, file)
+    } catch {
+      // Native media preparation is unavailable if the current adapter cannot resolve its target.
+      return undefined
+    }
   }
 
   /**
@@ -1123,26 +1155,15 @@ export class LlmRuntime extends TypertRemoteService {
         : Object.isFrozen(options)
           ? deepFreeze({ ...options, ...resolvedConfig })
           : { ...options, ...resolvedConfig }
-      // Every route receives handle text for every file; audio/video in the current
-      // turn also keeps its block when this exact route delivers it natively.
-      let projectedMessages: readonly RequestMessage[] = resolvedOptions.messages
-      if (projectedMessages.some(message => contentHasFile(message.content))) {
-        const fileTarget = adapter.fileRequestTarget?.bind(adapter)
-        const modalities = modelInfo.inputModalities ?? []
-        // Purposes are merge-declared by consumers; any declared one marks an auxiliary call.
-        const auxiliary = (resolvedOptions as GenerateOptions<string>).purpose !== undefined
-        projectedMessages = auxiliary
-          || fileTarget === undefined
-          || !(modalities.includes('audio') || modalities.includes('video'))
-          ? projectFilesToText(projectedMessages, ref => this.fileReadPath(ref))
-          : projectFilesForRoute(projectedMessages, ref => this.fileReadPath(ref), {
-            modalities,
-            target: ref => fileTarget(resolvedOptions.provider, resolvedOptions.model, ref),
-            ...resolvedOptions.turnStartMessageId === undefined
-              ? {}
-              : { turnStartMessageId: resolvedOptions.turnStartMessageId },
-          })
-      }
+      const fileTarget = adapter.fileRequestTarget?.bind(adapter)
+      const auxiliary = (resolvedOptions as GenerateOptions<string>).purpose !== undefined
+      const files = projectNativeFiles(resolvedOptions.messages, ref => this.fileReadPath(ref), {
+        nativeFilePolicy: this.nativeFilePolicy,
+        modalities: auxiliary || !fileTarget ? [] : modelInfo.inputModalities ?? [],
+        target: ref => fileTarget?.(resolvedOptions.provider, resolvedOptions.model, ref),
+        ...resolvedOptions.turnStartMessageId === undefined ? {} : { turnStartMessageId: resolvedOptions.turnStartMessageId },
+      })
+      let projectedMessages = files.messages
       if (modelInfo.inputModalities !== undefined
         && !modelInfo.inputModalities.includes('image')
         && projectedMessages.some(message => contentHasImage(message.content))) {
@@ -1152,10 +1173,13 @@ export class LlmRuntime extends TypertRemoteService {
       const projectedTools = projectToolUpdates(projectedMessages, resolvedOptions.tools, modelInfo.toolUpdate, resolvedOptions.toolHistory)
       projectedMessages = projectedTools.messages
       let projectedOptions = resolvedOptions
-      if (projectedMessages !== resolvedOptions.messages || projectedTools.tools !== resolvedOptions.tools) {
+      if (projectedMessages !== resolvedOptions.messages || projectedTools.tools !== resolvedOptions.tools
+        || resolvedOptions.nativeFilePolicy !== undefined || resolvedOptions.nativeFileOccurrences !== undefined) {
+        const { nativeFilePolicy: _policy, nativeFileOccurrences: _occurrences, ...base } = resolvedOptions
         projectedOptions = {
-          ...resolvedOptions,
+          ...base,
           messages: projectedMessages as RequestMessage[],
+          ...files.occurrences.length === 0 ? {} : { nativeFilePolicy: this.nativeFilePolicy, nativeFileOccurrences: files.occurrences },
           ...projectedTools.tools === undefined ? {} : { tools: projectedTools.tools as ToolSchema[] },
         }
         if (Object.isFrozen(resolvedOptions)) deepFreeze(projectedOptions)

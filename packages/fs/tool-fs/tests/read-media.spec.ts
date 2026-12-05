@@ -11,7 +11,7 @@ import { executeToolFixture } from '@deepseek-ai/dsh-tool-testkit'
 import * as NativeToolRegistry from '@deepseek-ai/dsh-tool-registry-native'
 import { mountAgentLoopTestDependencies, mountAgentLoopTestHarness, provideWorkingDirectoryFixture } from '@deepseek-ai/dsh-agent-loop-testkit'
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
-import { mkdtemp, realpath, rm, writeFile } from 'node:fs/promises'
+import { mkdtemp, realpath, rm, truncate, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Context } from '@deepseek-ai/cordis'
@@ -23,8 +23,9 @@ import type { SessionId } from '@deepseek-ai/dsh-session'
 import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
 import ToolRuntime from '@deepseek-ai/dsh-tools'
 import LocalFileSystem from '@deepseek-ai/dsh-fs-local'
+import { FsError } from '@deepseek-ai/dsh-fs'
 import LocalAttachmentStore from '@deepseek-ai/dsh-attachment-local'
-import type { AttachmentStore, FileAttachmentRef } from '@deepseek-ai/dsh-attachment'
+import type { AttachmentStore, FileAttachmentRef, FileRequestTarget } from '@deepseek-ai/dsh-attachment'
 import * as ToolFs from '@deepseek-ai/dsh-tool-fs'
 import { brandString } from '@deepseek-ai/dsh-brand'
 import {
@@ -38,6 +39,8 @@ import {
   READ_MEDIA_MAX_BYTES,
   READ_MEDIA_TYPES,
 } from '../src/read-media.ts'
+import { previewFixture } from './media-preview-fixture.ts'
+import type { RangeReadValue } from '../src/read-media-output.ts'
 
 const MIB = 1024 * 1024
 const signal = new AbortController().signal
@@ -62,6 +65,10 @@ class CatalogAdapter extends LlmAdapter {
 
   override listModels(_provider: string): Promise<readonly LlmModelInfo[]> {
     return Promise.resolve(this.models)
+  }
+
+  override fileRequestTarget(_provider: string, model: string): FileRequestTarget {
+    return { maxBytes: READ_MEDIA_MAX_BYTES, supportsRangeLabels: model !== 'unlabelled-model' }
   }
 
   override resolveModel(provider: string, model: string): Promise<LlmResolvedModelInfo> {
@@ -101,6 +108,7 @@ function catalog(): LlmModelInfo[] {
     { provider: 'gem', id: 'media-model', name: 'Media', inputModalities: ['text', 'image', 'audio', 'video'] },
     { provider: 'gem', id: 'audio-model', name: 'Audio', inputModalities: ['text', 'audio'] },
     { provider: 'gem', id: 'video-model', name: 'Video', inputModalities: ['text', 'video'] },
+    { provider: 'gem', id: 'unlabelled-model', name: 'Unlabelled video', inputModalities: ['text', 'video'] },
     { provider: 'gem', id: 'image-model', name: 'Image', inputModalities: ['text', 'image'] },
     { provider: 'gem', id: 'legacy-model', name: 'Legacy' },
   ]
@@ -188,8 +196,12 @@ let callCounter = 0
 async function readMedia(ctx: Context, args: unknown, routed = 'media-model', next = routed) {
   const agent = agentOn(routed, next)
   await announce(ctx, agent)
+  return callAs(ctx, agent, args)
+}
+
+function callAs(ctx: Context, agent: object, args: unknown, callSignal = signal) {
   return executeToolFixture(ctx, {
-    signal,
+    signal: callSignal,
     callId: brandString<ToolCallId>(`media-call-${++callCounter}`),
     name: 'read_media',
     arguments: args,
@@ -430,9 +442,9 @@ describe('registration surface', () => {
   it('describes the formats, the limit, and when to call it', async () => {
     const ctx = await setup()
     const description = ctx.tools.getAll().find(tool => tool.name === 'read_media')?.description
-    expect(description).toBe('Watch or listen to an audio/video file (MP4, MOV, WebM, MPEG, AVI, FLV, WMV, 3GP; MP3, WAV, AAC, OGG, FLAC, AIFF), up to 14 MiB, and see it yourself for the rest of this turn. '
-      + 'Use it to see or hear media again — for example a file the user attached in an earlier turn, whose saved path appears in the conversation — or a media file in the workspace. '
-      + 'Your earlier observations are still in the conversation; call this only when you need to re-examine the media itself.')
+    expect(description).toBe('Read a workspace or saved audio/video file (MP4, MOV, WebM, MPEG, AVI, FLV, WMV, 3GP; MP3, WAV, AAC, OGG, FLAC, AIFF) up to 14 MiB for inspection. '
+      + 'To inspect part of a workspace video, including larger originals, request intervals from that one source. '
+      + 'Use an earlier attachment’s saved path when you need to examine it again.')
   })
 })
 
@@ -455,7 +467,7 @@ describe('read_media happy path', () => {
       path,
       file: { attachmentId: file.attachment.attachmentId, name: 'clip.mp4', bytes: MP4.length, mediaType: 'video/mp4', kind: 'video' },
     })
-    expect(text(result)).toBe(`Read video "clip.mp4" (video/mp4, 64 bytes) from ${path}; it is shown below for the rest of this turn.`)
+    expect(text(result)).toBe(`Read video "clip.mp4" (video/mp4, 64 bytes) from ${path}.`)
     expect(text(result)).toBe(formatMediaReadOutput(result.value as never))
     expect(result.meta).toEqual({ path })
     expect(observed).toEqual([join(dir, 'clip.mp4')])
@@ -657,5 +669,240 @@ describe('refusals, in order', () => {
     const result = await readMedia(ctx, { file_path: 'clip.mp4' })
     expect(result.error?.info).toEqual({ name: 'AttachmentError', code: 'ATTACHMENT_FILES_UNSUPPORTED' })
     expect(observed).toEqual([])
+  })
+})
+
+describe('workspace video ranges', () => {
+  const A = { start_seconds: 30, end_seconds: 45 }
+  const B = { start_seconds: 45, end_seconds: 60 }
+  const args = (ranges: unknown, expected?: string) => ({ file_path: 'source.mp4', ranges, ...expected === undefined ? {} : { expected_source_version: expected } })
+
+  async function fixture(config?: ToolFs.Config) {
+    await writeFile(join(dir, 'source.mp4'), MP4)
+    const ctx = await setup(config ? { toolFs: config } : {})
+    const preview = previewFixture()
+    const provider = await ctx.plugin((inner: Context) => { inner.provide('mediaRangePreview', preview) })
+    const agent = agentOn('video-model')
+    await announce(ctx, agent)
+    const call = (input: unknown, control = signal) => callAs(ctx, agent, input, control)
+    return { ctx, preview, provider, agent, call }
+  }
+
+  it('exposes ranges only on labelled native video routes and refuses undeclared fields without reading the original', async () => {
+    const { ctx } = await fixture()
+    const read = vi.spyOn(ctx.fs, 'readBytes')
+    for (const [model, offered] of [['video-model', true], ['unlabelled-model', false], ['audio-model', false]] as const) {
+      const agent = agentOn(model)
+      await announce(ctx, agent)
+      const schema = ctx.tools.get('read_media', agent)?.parameters.properties
+      expect(Object.hasOwn(schema as object, 'ranges')).toBe(offered)
+      if (!offered) expect((await callAs(ctx, agent, args([A]))).error?.info?.code).toBe('MEDIA_RANGE_UNAVAILABLE')
+    }
+    const disabled = await fixture({ mediaRanges: false })
+    const readDisabled = vi.spyOn(disabled.ctx.fs, 'readBytes')
+    expect((await disabled.call(args([A]))).error?.info?.code).toBe('MEDIA_RANGE_UNAVAILABLE')
+    expect(read).not.toHaveBeenCalled()
+    expect(readDisabled).not.toHaveBeenCalled()
+  })
+
+  it('rejects malformed objects, counts, rounded endpoints and repeated workload before filesystem I/O', async () => {
+    const { ctx, call, preview } = await fixture()
+    const stat = vi.spyOn(ctx.fs, 'stat')
+    for (const input of [
+      args([]), args([A, A, A, A, A]), args([{ start_seconds: 0 }]), args([{ ...A, extra: true }]), args(null),
+      args([{ start_seconds: -0.0001, end_seconds: 1 }]), args([{ start_seconds: 1, end_seconds: 1.0004 }]),
+      args([{ start_seconds: 1e100, end_seconds: 2e100 }]), args(Array(2).fill({ start_seconds: 0, end_seconds: 60.001 })),
+      { file_path: 'source.mp4', expected_source_version: 'previous' },
+    ]) {
+      expect((await call(input)).error?.info?.code).toBe('INVALID_ARGS')
+    }
+    expect(stat).not.toHaveBeenCalled()
+    expect(preview.prepareRanges).not.toHaveBeenCalled()
+  })
+
+  it('streams a larger original once, deduplicates rounded intervals and preserves all ordered labels and file identities', async () => {
+    const { ctx, call, preview } = await fixture()
+    await truncate(join(dir, 'source.mp4'), READ_MEDIA_MAX_BYTES + 1)
+    const read = vi.spyOn(ctx.fs, 'readBytes')
+    const save = vi.spyOn(mountedStore(ctx), 'saveFile')
+    const result = await call(args([B, { start_seconds: 30.0002, end_seconds: 44.9999 }, A, { start_seconds: 40, end_seconds: 50 }]))
+    expect(result.isError, text(result)).toBe(false)
+    expect(preview.prepareRanges).toHaveBeenCalledTimes(1)
+    const input = preview.prepareRanges.mock.calls[0]![0]
+    expect(Object.keys(input.source).sort()).toEqual(['bytes', 'read'])
+    expect(input.source.bytes).toBe(READ_MEDIA_MAX_BYTES + 1)
+    expect(input.ranges).toEqual([
+      { startMs: 45_000, endMs: 60_000 }, { startMs: 30_000, endMs: 45_000 }, { startMs: 40_000, endMs: 50_000 },
+    ])
+    await expect(input.source.read(new AbortController().signal)[Symbol.asyncIterator]().next()).rejects.toMatchObject({ name: 'AbortError' })
+    expect(save).toHaveBeenCalledTimes(3)
+    expect(read).not.toHaveBeenCalled()
+    const value = result.value as RangeReadValue
+    expect(value).toMatchObject({ mode: 'ranges', source_duration_ms: 180_000 })
+    expect(typeof value.source_version).toBe('string')
+    expect(value.clips.map(clip => clip.range_index)).toEqual([1, 2, 3, 4])
+    expect(value.clips[0]).toMatchObject({
+      requested_start_ms: 45_000, actual_start_ms: 45_000, actual_end_ms: 60_000, video_stream: 2, audio_stream: 3, width: 96, height: 64,
+    })
+    expect(value.clips[1]?.file).toEqual(value.clips[2]?.file)
+    expect(value.clips[1]?.file.name).toMatch(/^clip-[0-9a-f]{12}-30000-45000ms\.mp4$/u)
+    expect(result.meta).toEqual(value)
+    expect(result.content.map(block => block.type)).toEqual(['text', 'file', 'text', 'file', 'text', 'file', 'text', 'file'])
+  })
+
+  it('reuses individual verified intervals, rechecks read permission, and works without Film for ready clips', async () => {
+    const { ctx, call, preview, provider } = await fixture()
+    const first = await call(args([A]))
+    expect(first.isError, text(first)).toBe(false)
+    const { source_version: version, clips } = first.value as RangeReadValue
+    expect((await call(args([B, A], version))).isError).toBe(false)
+    expect(preview.prepareRanges.mock.calls.map(([r]) => r.ranges))
+      .toEqual([[{ startMs: 30_000, endMs: 45_000 }], [{ startMs: 45_000, endMs: 60_000 }]])
+    await provider.dispose()
+    const reads = vi.spyOn(mountedStore(ctx), 'readFileRequest')
+    expect((await call(args([A, B], version))).isError).toBe(false)
+    expect(reads).toHaveBeenCalledTimes(2)
+    const fsRead = vi.spyOn(ctx.fs, 'readLocalFileVersion').mockImplementationOnce(async function* () {
+      throw new FsError('workspace read was revoked', 'FS_PERMISSION_DENIED')
+    })
+    const denied = await call(args([A], version))
+    expect(denied.error?.info?.code).toBe('FS_PERMISSION_DENIED')
+    expect(denied.content.some(block => block.type === 'file')).toBe(false)
+    expect(reads).toHaveBeenCalledTimes(2)
+    fsRead.mockRestore()
+    const saved = mountedStore(ctx).fileHostPath(mediaRefFromValue(clips[0]!.file))!
+    const existing = await call({ file_path: saved })
+    expect(existing.value).toMatchObject({ file: clips[0]!.file })
+    const unavailable = await call(args([{ start_seconds: 60, end_seconds: 68 }], version))
+    expect(unavailable.error?.info?.code).toBe('MEDIA_RANGE_UNAVAILABLE')
+    expect(text(unavailable)).toContain(`expected_source_version ${JSON.stringify(version)}`)
+    expect(unavailable.content.some(block => block.type === 'file')).toBe(false)
+  })
+
+  it('enforces workspace containment and original version before processing or reading a cached clip', async () => {
+    const { ctx, call, preview } = await fixture()
+    const source = join(dir, 'source.mp4')
+    await writeFile(join(home, 'elsewhere.mp4'), MP4)
+    expect((await call({ ...args([A]), file_path: join(home, 'elsewhere.mp4') })).error?.info?.code).toBe('FS_PERMISSION_DENIED')
+    const first = await call(args([A]))
+    expect(first.isError, text(first)).toBe(false)
+    const version = (first.value as RangeReadValue).source_version
+    await writeFile(source, MOV)
+    const reads = vi.spyOn(mountedStore(ctx), 'readFileRequest')
+    expect((await call(args([A], version))).error?.info?.code).toBe('MEDIA_SOURCE_CHANGED')
+    expect(reads).not.toHaveBeenCalled()
+    expect((await call(args([A]))).isError).toBe(false)
+    expect(preview.prepareRanges).toHaveBeenCalledTimes(2)
+  })
+
+  it('verifies every output before saving and enforces the inclusive per-route byte limit', async () => {
+    const { ctx, call, preview } = await fixture()
+    const save = vi.spyOn(mountedStore(ctx), 'saveFile')
+    const limit = vi.spyOn(ctx.llm, 'fileRequestTarget').mockReturnValue({ maxBytes: 16, supportsRangeLabels: true })
+    const over = await call(args([A, B]))
+    expect(over.error?.info?.code).toBe('MEDIA_PREVIEW_LIMIT')
+    expect(text(over)).toContain('ranges[0]')
+    expect(save).not.toHaveBeenCalled()
+    const outOfBounds = await call(args([A, { start_seconds: 179, end_seconds: 181 }]))
+    expect(outOfBounds.isError).toBe(true)
+    limit.mockReturnValue({ maxBytes: 27, supportsRangeLabels: true, mediaTypes: ['video/mp4'] })
+    const end = await call(args([A, { start_seconds: 179, end_seconds: 181 }]))
+    expect(end.error?.info?.code).toBe('INVALID_ARGS')
+    expect(text(end)).toContain('ranges[1]')
+    expect(save).not.toHaveBeenCalled()
+    expect((await call(args([A]))).isError).toBe(false)
+    expect(save).toHaveBeenCalledTimes(1)
+    limit.mockReturnValue({ maxBytes: 27, supportsRangeLabels: true, mediaTypes: ['audio/mpeg'] })
+    expect((await call(args([A]))).error?.info?.code).toBe('MEDIA_RANGE_UNAVAILABLE')
+    expect(preview.prepareRanges).toHaveBeenCalledTimes(4)
+  })
+
+  it('invalidates cached attachments after profile changes or storage loss and maps a missing-piece index to the original call', async () => {
+    const { ctx, call, preview } = await fixture()
+    expect((await call(args([A]))).isError).toBe(false)
+    preview.profileId = 'updated encoder'
+    expect((await call(args([A]))).isError).toBe(false)
+    const { AttachmentError } = await import('@deepseek-ai/dsh-attachment')
+    vi.spyOn(mountedStore(ctx), 'readFileRequest').mockRejectedValueOnce(new AttachmentError('evicted', 'ATTACHMENT_NOT_FOUND'))
+    expect((await call(args([A]))).isError).toBe(false)
+    expect(preview.prepareRanges).toHaveBeenCalledTimes(3)
+    preview.prepareRanges.mockRejectedValueOnce(Object.assign(new Error('no usable frames'), { code: 'MEDIA_RANGE_UNSUPPORTED', rangeIndex: 1 }))
+    const failed = await call(args([A, B]))
+    expect(failed.error?.info?.code).toBe('MEDIA_RANGE_UNSUPPORTED')
+    expect(text(failed)).toContain('ranges[1] (45000–60000 ms)')
+    expect(failed.content.some(block => block.type === 'file')).toBe(false)
+  })
+
+  it('shares the overlapping interval between concurrent batches and keeps it running for the remaining caller', async () => {
+    const { call, preview } = await fixture()
+    const entered = Promise.withResolvers<AbortSignal>()
+    const joined = Promise.withResolvers<undefined>()
+    const release = Promise.withResolvers<undefined>()
+    const produce = preview.prepareRanges.getMockImplementation()!
+    preview.prepareRanges.mockImplementation(async (request) => {
+      if (request.ranges.some(range => range.startMs === 30_000)) entered.resolve(request.signal)
+      else joined.resolve(undefined)
+      await release.promise
+      return produce(request)
+    })
+    const firstController = new AbortController()
+    const first = call(args([A, B]), firstController.signal)
+    const sharedSignal = await entered.promise
+    const second = call(args([B, { start_seconds: 60, end_seconds: 70 }]))
+    await joined.promise
+    firstController.abort(new Error('first caller cancelled'))
+    expect((await first).error?.info?.code).toBe('ABORTED')
+    expect(sharedSignal.aborted).toBe(false)
+    release.resolve(undefined)
+    const comparison = await second
+    expect(comparison.isError, text(comparison)).toBe(false)
+    expect((comparison.value as RangeReadValue).clips.map(clip => clip.requested_start_ms)).toEqual([45_000, 60_000])
+    expect(preview.prepareRanges.mock.calls.map(([request]) => request.ranges.map(range => range.startMs)))
+      .toEqual([[30_000, 45_000], [60_000]])
+  })
+
+  it('revokes the source when the last caller cancels and allows a later request to prepare the interval', async () => {
+    const { ctx, call, preview } = await fixture()
+    const entered = Promise.withResolvers<undefined>()
+    const save = vi.spyOn(mountedStore(ctx), 'saveFile')
+    preview.prepareRanges.mockImplementationOnce(async (request) => {
+      const cancelled = Promise.withResolvers<undefined>()
+      request.signal.addEventListener('abort', () => { cancelled.resolve(undefined) }, { once: true })
+      entered.resolve(undefined)
+      await cancelled.promise
+      await expect(request.source.read(new AbortController().signal)[Symbol.asyncIterator]().next()).rejects.toThrow('last caller cancelled')
+      throw request.signal.reason
+    })
+    const controller = new AbortController()
+    const pending = call(args([A]), controller.signal)
+    await entered.promise
+    controller.abort(new Error('last caller cancelled'))
+    expect((await pending).error?.info?.code).toBe('ABORTED')
+    expect(save).not.toHaveBeenCalled()
+    expect((await call(args([A]))).isError).toBe(false)
+    expect(preview.prepareRanges).toHaveBeenCalledTimes(2)
+  })
+
+  it('indexes only the most recently used references within each Session', async () => {
+    const { ctx, call, preview } = await fixture({ mediaRangeCacheEntries: 2 })
+    const C = { start_seconds: 60, end_seconds: 70 }
+    for (const range of [A, B, A, C, B]) expect((await call(args([range]))).isError).toBe(false)
+    expect(preview.prepareRanges.mock.calls.map(([r]) => r.ranges[0]?.startMs)).toEqual([30_000, 45_000, 60_000, 45_000])
+    expect((await readMedia(ctx, args([B]), 'video-model')).isError).toBe(false)
+    expect(preview.prepareRanges).toHaveBeenCalledTimes(5)
+  })
+
+  it('reports a source replacement after decoding and publishes no result files for the superseded call', async () => {
+    const { call, preview } = await fixture()
+    const produce = preview.prepareRanges.getMockImplementation()!
+    preview.prepareRanges.mockImplementationOnce(async (request) => {
+      const value = await produce(request)
+      await writeFile(join(dir, 'source.mp4'), MOV)
+      return value
+    })
+    const replaced = await call(args([A]))
+    expect(replaced.error?.info?.code).toBe('MEDIA_SOURCE_CHANGED')
+    expect(replaced.content.some(block => block.type === 'file')).toBe(false)
+    expect((await call(args([A]))).isError).toBe(false)
   })
 })

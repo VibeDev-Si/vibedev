@@ -248,6 +248,20 @@ export abstract class FileSystem extends Service {
   abstract readBytes(target: FsTarget, signal: AbortSignal | undefined, maxBytes: number): Promise<Uint8Array>
 
   /**
+   * Stream one observed version of a regular file in the host filesystem, under this provider's
+   * read permissions. Only host-backed providers that can pin and verify the file expose this
+   * method. Consumers with a workspace restriction check {@link contains} before calling.
+   * @param target - the authorized target resolved by this provider.
+   * @param expectedVersion - the version observed for that target.
+   * @param maxBytes - inclusive cap on the complete file size, a non-negative safe integer.
+   * @param signal - cancels the read and releases the open file, including between pulls.
+   * @returns ordered, bounded chunks. The first pull checks read access, version and size. An
+   *   early iterator return rechecks the version and closes the file. Only natural completion
+   *   verifies the complete content. Discard partial output on failure or cancellation.
+   */
+  readLocalFileVersion?(target: FsTarget, expectedVersion: FsVersion, maxBytes: number, signal: AbortSignal): AsyncIterable<Uint8Array>
+
+  /**
    * Read one byte window of the regular file as raw bytes with no decoding or
    * binary rejection: the bytes at `[offset, offset + length)`, shorter when
    * the file ends inside the window and empty when `offset` lies at or past

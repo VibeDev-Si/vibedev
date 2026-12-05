@@ -1,9 +1,9 @@
 import { Fragment, memo, useCallback, useMemo, type KeyboardEvent, type MouseEvent, type ReactNode } from 'react'
 import clsx from 'clsx'
 import {
-  CodeBlock, DiffBlock, DisclosureRow, FileTypeIcon, InspectButton, ReadBlock, SearchBlock,
+  CodeBlock, DiffBlock, DisclosureRow, InspectButton, ReadBlock, SearchBlock,
   TerminalBlock, TextShimmer, WebBlock,
-  diffTotals, fileSizeText,
+  diffTotals,
 } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { ContextMenuTriggerProps } from '@deepseek-ai/dsh-client-ui-context-menu/client'
 import type { PropsRenderSlots, TranslateNS } from '@deepseek-ai/dsh-client-ui-slots/client'
@@ -26,6 +26,7 @@ import {
 } from '../models/tool-call-model.ts'
 import type { WebCardModelProps } from '../models/web-card-model.ts'
 import { AskQuestionCard } from './AskQuestionCard.tsx'
+import { MediaCard } from './MediaCard.tsx'
 import { ToolDetails, type ToolDetailsModel } from './ToolDetails.tsx'
 import { ExitCodeBadge } from './ExitCodeBadge.tsx'
 import css from './ToolRow.module.css'
@@ -404,28 +405,7 @@ export const ToolRow = memo(function ToolRow({
                   </div>
                 )
                 : mediaBody !== null
-                  ? (
-                    /* One file card per returned media file, then the full read
-                       path. The facts come from the media card model, never
-                       from the row's flattened output, which JSON.stringifies
-                       the file block. */
-                    <div className={css.mediaBody}>
-                      {mediaBody.files.map(({ attachment, kind, mediaType }, index) => (
-                        <div key={index} className={css.mediaFile} data-media-kind={kind} title={attachment.name}>
-                          <FileTypeIcon path={attachment.name} className={css.mediaIcon} />
-                          <span className={css.mediaContent}>
-                            <span className={css.mediaName}>{attachment.name}</span>
-                            <span className={css.mediaFacts}>
-                              {[t(kind === 'video' ? 'row.mediaVideo' : 'row.mediaAudio'), mediaType, fileSizeText(attachment.bytes)]
-                                .filter((part): part is string => part !== null && part !== '').join(' · ')}
-                            </span>
-                          </span>
-                        </div>
-                      ))}
-                      <div className={css.imageMeta}><div>{mediaBody.path}</div></div>
-                      {mediaBody.extraText !== null && <div className={css.imageExtra}>{mediaBody.extraText}</div>}
-                    </div>
-                  )
+                  ? <MediaCard media={mediaBody} t={t} />
                   : searchBody !== null
                     ? (
                       <>
