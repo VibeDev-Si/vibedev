@@ -13,11 +13,11 @@
 | 更新灰度比例（develop） | 20% |
 | 更新灰度比例（nightly） | 20% |
 | 平台 | <code>mac-arm64</code> |
-| 下载地址预览 | <a href="https&#58;//download.deepseek.com/dsh-desk/bin/mac-arm64/stable/deepseek-harness-1.0.0-mac-arm64.dmg">https&#58;//download.deepseek.com/dsh-desk/bin/mac-arm64/stable/deepseek-harness-1.0.0-mac-arm64.dmg</a><br><a href="https&#58;//download.deepseek.com/dsh-desk/bin/mac-arm64/develop/deepseek-harness-1.0.0-mac-arm64.dmg">https&#58;//download.deepseek.com/dsh-desk/bin/mac-arm64/develop/deepseek-harness-1.0.0-mac-arm64.dmg</a><br><a href="https&#58;//download.deepseek.com/dsh-desk/bin/mac-arm64/deepseek-harness-1.0.0-mac-arm64.dmg">https&#58;//download.deepseek.com/dsh-desk/bin/mac-arm64/deepseek-harness-1.0.0-mac-arm64.dmg</a><br>发布后的目标地址，审批前不保证可下载。 |
-| 升级 YAML | <a href="https&#58;//download.deepseek.com/dsh-desk/feeds/mac-arm64/stable-mac.yml">https&#58;//download.deepseek.com/dsh-desk/feeds/mac-arm64/stable-mac.yml</a><br><a href="https&#58;//download.deepseek.com/dsh-desk/feeds/mac-arm64/develop-mac.yml">https&#58;//download.deepseek.com/dsh-desk/feeds/mac-arm64/develop-mac.yml</a><br><a href="https&#58;//download.deepseek.com/dsh-desk/feeds/mac-arm64/nightly-mac.yml">https&#58;//download.deepseek.com/dsh-desk/feeds/mac-arm64/nightly-mac.yml</a><br>本次发布将更新此文件；审批前可能不存在或仍指向旧版本。 |
+| 下载地址预览 | <a href="https&#58;//download.vibedev.studio/dsh-desk/bin/mac-arm64/stable/vibedev-1.0.0-mac-arm64.dmg">https&#58;//download.vibedev.studio/dsh-desk/bin/mac-arm64/stable/vibedev-1.0.0-mac-arm64.dmg</a><br><a href="https&#58;//download.vibedev.studio/dsh-desk/bin/mac-arm64/develop/vibedev-1.0.0-mac-arm64.dmg">https&#58;//download.vibedev.studio/dsh-desk/bin/mac-arm64/develop/vibedev-1.0.0-mac-arm64.dmg</a><br><a href="https&#58;//download.vibedev.studio/dsh-desk/bin/mac-arm64/vibedev-1.0.0-mac-arm64.dmg">https&#58;//download.vibedev.studio/dsh-desk/bin/mac-arm64/vibedev-1.0.0-mac-arm64.dmg</a><br>发布后的目标地址，审批前不保证可下载。 |
+| 升级 YAML | <a href="https&#58;//download.vibedev.studio/dsh-desk/feeds/mac-arm64/stable-mac.yml">https&#58;//download.vibedev.studio/dsh-desk/feeds/mac-arm64/stable-mac.yml</a><br><a href="https&#58;//download.vibedev.studio/dsh-desk/feeds/mac-arm64/develop-mac.yml">https&#58;//download.vibedev.studio/dsh-desk/feeds/mac-arm64/develop-mac.yml</a><br><a href="https&#58;//download.vibedev.studio/dsh-desk/feeds/mac-arm64/nightly-mac.yml">https&#58;//download.vibedev.studio/dsh-desk/feeds/mac-arm64/nightly-mac.yml</a><br>本次发布将更新此文件；审批前可能不存在或仍指向旧版本。 |
 | 打包来源 | <a href="https&#58;//github.com/owner/repo/actions/runs/11/attempts/1">查看打包运行 #11 · 第 1 次尝试</a><br>源码：<code>master @ bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb</code><br>打包机器：<code>fixture-runner</code> |
 | 签名与公证 | DMG 校验通过<br>ZIP 内应用校验通过 |
-| 官网固定安装包 | <a href="https&#58;//download.deepseek.com/desktop/dsh-latest-macos-arm64.dmg">https&#58;//download.deepseek.com/desktop/dsh-latest-macos-arm64.dmg</a><br>替换为版本 <code>1.0.0</code>；已有安装包会被替换，无防降级保护；官网上传与刷新在后续 job 中执行，可能需另行审批。 |
+| 官网固定安装包 | <a href="https&#58;//download.vibedev.studio/desktop/vibedev-latest-macos-arm64.dmg">https&#58;//download.vibedev.studio/desktop/vibedev-latest-macos-arm64.dmg</a><br>替换为版本 <code>1.0.0</code>；已有安装包会被替换，无防降级保护；官网上传与刷新在后续 job 中执行，可能需另行审批。 |
 | Git tag | <code>desktop-v1.0.0</code> |
 
 ### 批准后将执行
@@ -38,18 +38,18 @@ COS 存储桶：<code>prod-1250000000</code>
 
 | 文件 | 大小 | SHA-256 |
 | --- | --- | --- |
-| <a href="https&#58;//download.deepseek.com/dsh-desk/bin/mac-arm64/stable/deepseek-harness-1.0.0-mac-arm64.dmg">deepseek-harness-1.0.0-mac-arm64.dmg</a> | 11 字节 | <code>eac5da462cb16554774d722fa4093739ffc9ade2f4c6e8ee54041e71908f1408</code> |
-| <a href="https&#58;//download.deepseek.com/dsh-desk/bin/mac-arm64/stable/deepseek-harness-1.0.0-mac-arm64.zip">deepseek-harness-1.0.0-mac-arm64.zip</a> | 17 字节 | <code>2a0b19afdfe6ba2d01a822bf194bf3a6e59fb0cf1dd907141a6f081a735bfd88</code> |
-| <a href="https&#58;//download.deepseek.com/dsh-desk/bin/mac-arm64/stable/deepseek-harness-1.0.0-mac-arm64.zip.blockmap">deepseek-harness-1.0.0-mac-arm64.zip.blockmap</a> | 16 字节 | <code>4fd6c7d73e713d7f54f173dfc845d046d267f9e62c80a92670b0696131bfb74a</code> |
-| <a href="https&#58;//download.deepseek.com/dsh-desk/feeds/mac-arm64/stable-mac.yml">stable-mac.yml</a> | 282 字节 | <code>bb448c67a6e5c9840045500f0a551bf6394497c7e924c31f0debb789e8b5dcd2</code> |
-| <a href="https&#58;//download.deepseek.com/dsh-desk/bin/mac-arm64/develop/deepseek-harness-1.0.0-mac-arm64.dmg">deepseek-harness-1.0.0-mac-arm64.dmg</a> | 11 字节 | <code>eac5da462cb16554774d722fa4093739ffc9ade2f4c6e8ee54041e71908f1408</code> |
-| <a href="https&#58;//download.deepseek.com/dsh-desk/bin/mac-arm64/develop/deepseek-harness-1.0.0-mac-arm64.zip">deepseek-harness-1.0.0-mac-arm64.zip</a> | 17 字节 | <code>2a0b19afdfe6ba2d01a822bf194bf3a6e59fb0cf1dd907141a6f081a735bfd88</code> |
-| <a href="https&#58;//download.deepseek.com/dsh-desk/bin/mac-arm64/develop/deepseek-harness-1.0.0-mac-arm64.zip.blockmap">deepseek-harness-1.0.0-mac-arm64.zip.blockmap</a> | 16 字节 | <code>4fd6c7d73e713d7f54f173dfc845d046d267f9e62c80a92670b0696131bfb74a</code> |
-| <a href="https&#58;//download.deepseek.com/dsh-desk/feeds/mac-arm64/develop-mac.yml">develop-mac.yml</a> | 283 字节 | <code>29314cc9813a543395bee880970432059e71e35e5a4d4ff1eb3f558063d6a378</code> |
-| <a href="https&#58;//download.deepseek.com/dsh-desk/bin/mac-arm64/deepseek-harness-1.0.0-mac-arm64.dmg">deepseek-harness-1.0.0-mac-arm64.dmg</a> | 11 字节 | <code>eac5da462cb16554774d722fa4093739ffc9ade2f4c6e8ee54041e71908f1408</code> |
-| <a href="https&#58;//download.deepseek.com/dsh-desk/bin/mac-arm64/deepseek-harness-1.0.0-mac-arm64.zip">deepseek-harness-1.0.0-mac-arm64.zip</a> | 17 字节 | <code>2a0b19afdfe6ba2d01a822bf194bf3a6e59fb0cf1dd907141a6f081a735bfd88</code> |
-| <a href="https&#58;//download.deepseek.com/dsh-desk/bin/mac-arm64/deepseek-harness-1.0.0-mac-arm64.zip.blockmap">deepseek-harness-1.0.0-mac-arm64.zip.blockmap</a> | 16 字节 | <code>4fd6c7d73e713d7f54f173dfc845d046d267f9e62c80a92670b0696131bfb74a</code> |
-| <a href="https&#58;//download.deepseek.com/dsh-desk/feeds/mac-arm64/nightly-mac.yml">nightly-mac.yml</a> | 275 字节 | <code>f4128d0bac098b054851a4e75df7a790243aaa45005f2c1fc32306750a7e2ed1</code> |
+| <a href="https&#58;//download.vibedev.studio/dsh-desk/bin/mac-arm64/stable/vibedev-1.0.0-mac-arm64.dmg">vibedev-1.0.0-mac-arm64.dmg</a> | 11 字节 | <code>eac5da462cb16554774d722fa4093739ffc9ade2f4c6e8ee54041e71908f1408</code> |
+| <a href="https&#58;//download.vibedev.studio/dsh-desk/bin/mac-arm64/stable/vibedev-1.0.0-mac-arm64.zip">vibedev-1.0.0-mac-arm64.zip</a> | 17 字节 | <code>2a0b19afdfe6ba2d01a822bf194bf3a6e59fb0cf1dd907141a6f081a735bfd88</code> |
+| <a href="https&#58;//download.vibedev.studio/dsh-desk/bin/mac-arm64/stable/vibedev-1.0.0-mac-arm64.zip.blockmap">vibedev-1.0.0-mac-arm64.zip.blockmap</a> | 16 字节 | <code>4fd6c7d73e713d7f54f173dfc845d046d267f9e62c80a92670b0696131bfb74a</code> |
+| <a href="https&#58;//download.vibedev.studio/dsh-desk/feeds/mac-arm64/stable-mac.yml">stable-mac.yml</a> | 275 字节 | <code>dc106664d130ac053df06404b427778f054c5880cf292e22e2cf0b1d47684e57</code> |
+| <a href="https&#58;//download.vibedev.studio/dsh-desk/bin/mac-arm64/develop/vibedev-1.0.0-mac-arm64.dmg">vibedev-1.0.0-mac-arm64.dmg</a> | 11 字节 | <code>eac5da462cb16554774d722fa4093739ffc9ade2f4c6e8ee54041e71908f1408</code> |
+| <a href="https&#58;//download.vibedev.studio/dsh-desk/bin/mac-arm64/develop/vibedev-1.0.0-mac-arm64.zip">vibedev-1.0.0-mac-arm64.zip</a> | 17 字节 | <code>2a0b19afdfe6ba2d01a822bf194bf3a6e59fb0cf1dd907141a6f081a735bfd88</code> |
+| <a href="https&#58;//download.vibedev.studio/dsh-desk/bin/mac-arm64/develop/vibedev-1.0.0-mac-arm64.zip.blockmap">vibedev-1.0.0-mac-arm64.zip.blockmap</a> | 16 字节 | <code>4fd6c7d73e713d7f54f173dfc845d046d267f9e62c80a92670b0696131bfb74a</code> |
+| <a href="https&#58;//download.vibedev.studio/dsh-desk/feeds/mac-arm64/develop-mac.yml">develop-mac.yml</a> | 276 字节 | <code>3a8325277a577888df14448aa3e832ec5b8c9795a556a4f342609e9d677f5776</code> |
+| <a href="https&#58;//download.vibedev.studio/dsh-desk/bin/mac-arm64/vibedev-1.0.0-mac-arm64.dmg">vibedev-1.0.0-mac-arm64.dmg</a> | 11 字节 | <code>eac5da462cb16554774d722fa4093739ffc9ade2f4c6e8ee54041e71908f1408</code> |
+| <a href="https&#58;//download.vibedev.studio/dsh-desk/bin/mac-arm64/vibedev-1.0.0-mac-arm64.zip">vibedev-1.0.0-mac-arm64.zip</a> | 17 字节 | <code>2a0b19afdfe6ba2d01a822bf194bf3a6e59fb0cf1dd907141a6f081a735bfd88</code> |
+| <a href="https&#58;//download.vibedev.studio/dsh-desk/bin/mac-arm64/vibedev-1.0.0-mac-arm64.zip.blockmap">vibedev-1.0.0-mac-arm64.zip.blockmap</a> | 16 字节 | <code>4fd6c7d73e713d7f54f173dfc845d046d267f9e62c80a92670b0696131bfb74a</code> |
+| <a href="https&#58;//download.vibedev.studio/dsh-desk/feeds/mac-arm64/nightly-mac.yml">nightly-mac.yml</a> | 268 字节 | <code>e48f027e1b92c7cef3bc336a152a4a67b4e307db6c80b8a5395cedc5096e1a79</code> |
 
 </details>
 

@@ -195,6 +195,6 @@ it('verifies signatures once when publishing a stable-marked build to all three 
     expect(tagCalls).toEqual(Array(2).fill(`owner/repo@1.0.0#${commit}:fixture-app-token`))
     expect(objects.get('dsh-desk/feeds/mac-arm64/stable-mac.yml')?.contents).toContain('version: 1.0.0')
     expect(objects.get('dsh-desk/feeds/mac-arm64/develop-mac.yml')?.contents)
-      .toContain('https://download.deepseek.com/dsh-desk/bin/mac-arm64/develop/')
+      .toContain('https://download.vibedev.studio/dsh-desk/bin/mac-arm64/develop/')
   } finally { await rm(root, { recursive: true, force: true }) }
 })
