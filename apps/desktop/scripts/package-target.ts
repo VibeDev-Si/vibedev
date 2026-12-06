@@ -1,7 +1,7 @@
 /** Build one release target with matching Electron and dsh architecture. */
 
 import { spawn } from 'node:child_process'
-import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { parseArgs } from 'node:util'
 import { join, resolve } from 'node:path'
 import {
@@ -498,9 +498,11 @@ export async function packageTarget(
     catch (error) { preparationFailure ??= { error }; throw error }
   }
   if (target.platform === 'win32') {
-    await packagingStep(run?.directory, 'windows:cua-helper', async () => {
-      const provider = 'packages/experimental/cua-windows'
-      const output = join(REPOSITORY_ROOT, provider, 'native/bin', `win-${target.arch}`)
+    const provider = 'packages/experimental/cua-windows'
+    const output = join(REPOSITORY_ROOT, provider, 'native/bin', `win-${target.arch}`)
+    // VibeDev fork: the release workflow builds and verifies the helper itself and writes cua-helper.json beside it.
+    // Rebuilding here would clear that metadata before electron-builder copies the directory.
+    if (!existsSync(join(output, 'cua-helper.json'))) await packagingStep(run?.directory, 'windows:cua-helper', async () => {
       try {
         rmSync(output, { recursive: true, force: true })
       } catch (cause) {
