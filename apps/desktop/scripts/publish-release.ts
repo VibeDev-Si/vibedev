@@ -43,9 +43,11 @@ const TARGET_PLATFORM: Readonly<Record<DesktopPackageTargetName, { platform: 'da
 
 /**
  * The update channels every release is published to, in publication order. Their feeds hold the same bytes and
- * name the same payload, so a client receives each release whichever channel it reads.
+ * name the same payload, so a client receives each release whichever channel it reads: `nightly` and `stable` since
+ * the fork first published to both, and `develop` since dsh 0.2.3-alpha.4 made it a selectable channel whose feed a
+ * Development installation reads.
  */
-export const RELEASE_CHANNELS = ['nightly', 'stable'] as const
+export const RELEASE_CHANNELS = ['nightly', 'stable', 'develop'] as const
 
 /** One update channel a release is published to. */
 export type ReleaseChannel = typeof RELEASE_CHANNELS[number]
@@ -347,7 +349,7 @@ export function feedAssetFor(
  *
  * electron-builder writes only the feed of the channel the installer was built for: `nightly.yml` /
  * `nightly-mac.yml` up to dsh 0.2.3-alpha.2 (every release published so far), `stable.yml` / `stable-mac.yml`
- * once alpha.3 made stable the packaging default. Either one publishes both channels.
+ * once alpha.3 made stable the packaging default. Either one publishes every channel.
  * @param assets - the release's assets.
  * @param target - the target being published.
  * @param version - the release version.
@@ -367,8 +369,8 @@ export function feedAssetsFor(
  * Read the one feed a target's release publishes to every channel.
  * @param input - the release's assets and tag, the target, the release version, and how to read one asset.
  * @returns the feed text and the names of the assets it was read from.
- * @throws When the release holds no feed for the target, or holds a nightly and a stable feed that differ:
- *   both channels must offer one build.
+ * @throws When the release holds no feed for the target, or holds two feeds that differ: every channel must offer
+ *   one build.
  */
 export async function readReleaseFeed(input: {
   readonly assets: readonly GitHubAsset[]
@@ -389,7 +391,7 @@ export async function readReleaseFeed(input: {
   const [text] = texts
   if (text === undefined || texts.some(other => other !== text)) {
     throw new Error(`desktop release publish: release ${input.tag} holds ${found.map(entry => entry.asset.name).join(' and ')
-    } with different contents; both channels must offer the same build`)
+    } with different contents; every channel must offer the same build`)
   }
   return { text, sources: found.map(entry => entry.asset.name) }
 }

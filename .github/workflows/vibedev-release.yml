@@ -14,12 +14,13 @@
 #      · Windows：未签名
 #      · macOS：用 Developer ID 正常签名 + 公证（凭据来自仓库 secrets，见 RELEASE-CI.md）
 #   2. 安装包和更新清单自动传到一个【草稿 Release】—— 此时除了仓库成员没人看得到
-#      · 每个目标一份清单，名字带目标名：electron-builder 只写安装包自己那个渠道的清单
-#        （现在是 nightly，合入上游 0.2.3-alpha.3 后默认是 stable），哪一份都可以
+          #      · 每个目标一份清单，名字带目标名：electron-builder 只写安装包自己那个渠道的清单
+          #        （合入上游 0.2.3-alpha.3 后默认是 stable；显式选 develop 时是 develop），哪一份都可以
 #   3. 你在 GitHub 的 Releases 页面看版本号、文件、更新内容，觉得没问题 → 点「Publish release」
 #   4. 发布后按 RELEASE-CI.md 里的命令把安装包推上下载服务器（这一步将来也可以自动化）
-#      · 发布脚本用这一份清单同时写出 nightly 和 stable 两个更新源（内容相同，指向同一个安装包）：
-#        0.2.3-alpha.2 及以前的客户端读 nightly，alpha.3 起的客户端读 stable，两边都能收到这次更新
+          #      · 发布脚本用这一份清单同时写出 nightly、stable 和 develop 三个更新源（内容相同，指向同一个安装包）：
+          #        0.2.3-alpha.2 及以前的客户端读 nightly，alpha.3 起的客户端读 stable，alpha.4 起可选的开发渠道读 develop，
+          #        三边都能收到这次更新
 #
 # 为什么用「草稿 Release」当确认点：GitHub 原生的「跑到一半停下来等人批准」（环境 + 必需审批人）
 # 需要 Pro/Team/Enterprise，本组织是 Free，用不了。草稿 Release 免费、看得见、位置也最合适。
@@ -271,12 +272,13 @@ jobs:
             Select-Object -ExpandProperty FullName)
           if ($files.Count -eq 0) { throw "没找到产物：$dir" }
           # electron-builder 只写安装包自己那个渠道的更新清单：0.2.3-alpha.2 及以前是 nightly.yml，
-          # 合入上游 0.2.3-alpha.3（打包默认渠道改成 stable）后是 stable.yml。两种都收，但必须正好一份。
-          # Release 里只放这一份：推下载服务器时 publish-release.ts 用它写出 nightly.yml 和 stable.yml 两个更新源
-          # （内容相同，都指向同一个安装包），Release 里再放一份副本只会多一个可能对不上的来源。
-          $feeds = @(Get-ChildItem -LiteralPath $dir -File | Where-Object { $_.Name -cin @('nightly.yml', 'stable.yml') })
-          if ($feeds.Count -ne 1) { throw "应当正好有一份更新清单（nightly.yml 或 stable.yml），找到 $($feeds.Count) 份：$dir" }
-          # 清单在 Release 里带上目标名：两个 mac 架构的清单同名（nightly-mac.yml 或 stable-mac.yml），
+          # 合入上游 0.2.3-alpha.3（打包默认渠道改成 stable）后是 stable.yml，打包时显式选 develop 则是
+          # develop.yml。三种都收，但必须正好一份。
+          # Release 里只放这一份：推下载服务器时 publish-release.ts 用它写出 nightly.yml、stable.yml 和
+          # develop.yml 三个更新源（内容相同，都指向同一个安装包），Release 里再放一份副本只会多一个可能对不上的来源。
+          $feeds = @(Get-ChildItem -LiteralPath $dir -File | Where-Object { $_.Name -cin @('nightly.yml', 'stable.yml', 'develop.yml') })
+          if ($feeds.Count -ne 1) { throw "应当正好有一份更新清单（nightly.yml、stable.yml 或 develop.yml），找到 $($feeds.Count) 份：$dir" }
+          # 清单在 Release 里带上目标名：两个 mac 架构的清单同名（nightly-mac.yml、stable-mac.yml 或 develop-mac.yml），
           # 直接用原名会互相覆盖，发布脚本也就分不清拿到的是哪个架构的。
           $staged = Join-Path $env:RUNNER_TEMP 'release'
           New-Item -ItemType Directory -Force -Path $staged | Out-Null
@@ -504,16 +506,17 @@ jobs:
           shopt -s nullglob
           files=("$base"/vibedev-"$PACKAGE_VERSION"-mac-arm64*.dmg "$base"/vibedev-"$PACKAGE_VERSION"-mac-arm64*.zip "$base"/vibedev-"$PACKAGE_VERSION"-mac-arm64*.blockmap "$base"/mac-arm64-release.json)
           # electron-builder 只写安装包自己那个渠道的更新清单：0.2.3-alpha.2 及以前是 nightly-mac.yml，
-          # 合入上游 0.2.3-alpha.3（打包默认渠道改成 stable）后是 stable-mac.yml。两种都收，但必须正好一份。
-          # Release 里只放这一份：推下载服务器时 publish-release.ts 用它写出 nightly-mac.yml 和 stable-mac.yml
-          # 两个更新源（内容相同，都指向同一个安装包）。
+          # 合入上游 0.2.3-alpha.3（打包默认渠道改成 stable）后是 stable-mac.yml，显式选 develop 则是
+          # develop-mac.yml。三种都收，但必须正好一份。
+          # Release 里只放这一份：推下载服务器时 publish-release.ts 用它写出 nightly-mac.yml、stable-mac.yml
+          # 和 develop-mac.yml 三个更新源（内容相同，都指向同一个安装包）。
           feed=''
           feed_count=0
-          for name in nightly-mac.yml stable-mac.yml; do
+          for name in nightly-mac.yml stable-mac.yml develop-mac.yml; do
             if [ -f "$base/$name" ]; then feed="$base/$name"; feed_count=$((feed_count + 1)); fi
           done
           if [ ${#files[@]} -eq 0 ] || [ "$feed_count" -ne 1 ]; then
-            echo "::error::没找到 macOS 产物，或者更新清单不是正好一份（nightly-mac.yml 或 stable-mac.yml），目录内容如下："
+            echo "::error::没找到 macOS 产物，或者更新清单不是正好一份（nightly-mac.yml、stable-mac.yml 或 develop-mac.yml），目录内容如下："
             find "$(dirname "$base")" -maxdepth 2 -type f | head -40
             exit 1
           fi
@@ -742,15 +745,15 @@ jobs:
           base="apps/desktop/.desktop-build/targets/mac-x64/artifacts"
           shopt -s nullglob
           files=("$base"/vibedev-"$PACKAGE_VERSION"-mac-x64*.dmg "$base"/vibedev-"$PACKAGE_VERSION"-mac-x64*.zip "$base"/vibedev-"$PACKAGE_VERSION"-mac-x64*.blockmap "$base"/mac-x64-release.json)
-          # 和 arm64 一样：正好一份更新清单（nightly-mac.yml 或 stable-mac.yml），带上架构名放进 Release，
-          # 推下载服务器时 publish-release.ts 用它写出 nightly 和 stable 两个更新源。
+          # 和 arm64 一样：正好一份更新清单（nightly-mac.yml、stable-mac.yml 或 develop-mac.yml），带上架构名放进 Release，
+          # 推下载服务器时 publish-release.ts 用它写出 nightly、stable 和 develop 三个更新源。
           feed=''
           feed_count=0
-          for name in nightly-mac.yml stable-mac.yml; do
+          for name in nightly-mac.yml stable-mac.yml develop-mac.yml; do
             if [ -f "$base/$name" ]; then feed="$base/$name"; feed_count=$((feed_count + 1)); fi
           done
           if [ ${#files[@]} -eq 0 ] || [ "$feed_count" -ne 1 ]; then
-            echo "::error::没找到 macOS x64 产物，或者更新清单不是正好一份（nightly-mac.yml 或 stable-mac.yml），目录内容如下："
+            echo "::error::没找到 macOS x64 产物，或者更新清单不是正好一份（nightly-mac.yml、stable-mac.yml 或 develop-mac.yml），目录内容如下："
             find "$(dirname "$base")" -maxdepth 2 -type f | head -40
             exit 1
           fi

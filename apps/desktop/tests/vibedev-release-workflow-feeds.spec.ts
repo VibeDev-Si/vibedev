@@ -27,19 +27,19 @@ const TAG = `desktop-v${VERSION}`
 interface PackagingJob {
   readonly job: 'windows' | 'macos' | 'macos-x64'
   readonly target: 'win-x64' | 'mac-arm64' | 'mac-x64'
-  /** The feed electron-builder writes for the nightly channel, then for the stable channel. */
-  readonly feeds: readonly [string, string]
+  /** The feed electron-builder writes for the nightly, the stable, then the develop channel. */
+  readonly feeds: readonly [string, string, string]
   /** Every other file the job attaches. */
   readonly files: readonly string[]
 }
 
 const base = (target: string): string => `vibedev-${VERSION}-${target}`
 const JOBS: readonly PackagingJob[] = [
-  { job: 'windows', target: 'win-x64', feeds: ['nightly.yml', 'stable.yml'], files: [`${base('win-x64')}.exe`, `${base('win-x64')}.exe.blockmap`] },
+  { job: 'windows', target: 'win-x64', feeds: ['nightly.yml', 'stable.yml', 'develop.yml'], files: [`${base('win-x64')}.exe`, `${base('win-x64')}.exe.blockmap`] },
   ...(['mac-arm64', 'mac-x64'] as const).map(target => ({
     job: target === 'mac-arm64' ? 'macos' as const : 'macos-x64' as const,
     target,
-    feeds: ['nightly-mac.yml', 'stable-mac.yml'] as const,
+    feeds: ['nightly-mac.yml', 'stable-mac.yml', 'develop-mac.yml'] as const,
     files: [`${base(target)}.dmg`, `${base(target)}.zip`, `${base(target)}.zip.blockmap`, `${target}-release.json`],
   })),
 ]
@@ -110,7 +110,8 @@ describe.each(JOBS)('the $job job', (job) => {
   })
 
   const shell = job.job === 'windows' ? POWERSHELL : BASH
-  it.runIf(shell !== undefined).each([0, 1])('attaches the feed of channel %i under the target name, with the installers', (channel) => {
+  const FEED_INDEX = { nightly: 0, stable: 1, develop: 2 } as const
+  it.runIf(shell !== undefined).each([0, 1, 2])('attaches the feed of channel %i under the target name, with the installers', (channel) => {
     const feed = job.feeds[channel] as string
     const result = runUpload(job, [feed])
     expect(result.status, result.output).toBe(0)
@@ -123,8 +124,8 @@ describe.each(JOBS)('the $job job', (job) => {
     expect(readFileSync(asset, 'utf8')).toBe(`feed written as ${feed}\n`)
   })
 
-  it.runIf(shell !== undefined).each([[[]], [['nightly', 'stable']]])('uploads nothing when the build holds %j feeds instead of one', (channels) => {
-    const result = runUpload(job, channels.map(channel => job.feeds[channel === 'nightly' ? 0 : 1]))
+  it.runIf(shell !== undefined).each([[[]], [['nightly', 'stable']], [['stable', 'develop']]])('uploads nothing when the build holds %j feeds instead of one', (channels) => {
+    const result = runUpload(job, channels.map(channel => job.feeds[FEED_INDEX[channel as keyof typeof FEED_INDEX]]))
     expect(result.status).not.toBe(0)
     expect(result.gh).toBeUndefined()
   })
