@@ -28,7 +28,7 @@ internal static class NativeServer
             _ = HostProcess.WaitForExit(hostPid, HostProcess.CurrentStart(), TimeSpan.FromSeconds(1), hostWatch.Token)
                 .ContinueWith(watch =>
                 {
-                    if (watch.IsCompletedSuccessfully) lifetime.HostExited();
+                    if (watch.Status == TaskStatus.RanToCompletion) lifetime.HostExited();
                     else if (watch.IsFaulted) Report("NATIVE_HOST_WATCH", watch.Exception!);
                 }, CancellationToken.None, TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
         }

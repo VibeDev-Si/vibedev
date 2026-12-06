@@ -40,7 +40,8 @@ internal static class SharedRuntime
             try { deadline.Cancel(); }
             catch (ObjectDisposedException) { /* Startup already finished. */ }
         }, CancellationToken.None, TaskContinuationOptions.OnlyOnRanToCompletion | TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
-        using var pipe = new NamedPipeClientStream(".", PipeName(runtime), PipeDirection.InOut, PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly);
+        // The .NET Framework target has no PipeOptions.CurrentUserOnly; VerifyServer checks the pipe owner instead.
+        using var pipe = new NamedPipeClientStream(".", PipeName(runtime), PipeDirection.InOut, PipeOptions.Asynchronous);
         try { pipe.Connect(0); }
         catch (TimeoutException)
         {
