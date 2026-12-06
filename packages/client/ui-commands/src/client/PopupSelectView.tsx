@@ -12,7 +12,7 @@
  * above the composer.
  */
 import { MenuGroup, MenuPinButton, MenuSurface, observeStickyMenuGroups } from '@deepseek-ai/dsh-client-ui-primitives/client'
-import { Fragment, useEffect, useMemo, useRef } from 'react'
+import { Fragment, memo, useCallback, useEffect, useMemo, useRef } from 'react'
 import { useSyncExternalStore } from 'react'
 import clsx from 'clsx'
 import { IconCheckOutlineRegular, isMobileDevice, RiskConfirmation, useAnchoredMaxHeight } from '@deepseek-ai/dsh-client-ui-primitives/client'
@@ -34,6 +34,25 @@ export interface PopupSelectInjected {
 
 /** Full shell props: injected face + the locale seat. */
 export type PopupSelectViewProps = PopupSelectInjected & PropsLocale<'command'>
+
+/**
+ * The favourite toggle of one row. It owns its memoized handler, so the row passes no function created during
+ * render.
+ * @param props - the offered pin action, the card's disabled flag, its option updater, and the search field.
+ * @returns the pin button for this row.
+ */
+const PinButtonRow = memo(function PinButtonRow({ pin, disabled, update, searchRef }: {
+  readonly pin: NonNullable<SelectOption['pin']>
+  readonly disabled: boolean
+  readonly update: (action: () => readonly SelectOption[]) => void
+  readonly searchRef: React.RefObject<HTMLInputElement | null>
+}) {
+  const toggle = useCallback((button: HTMLButtonElement): void => {
+    if (document.activeElement === button) searchRef.current?.focus({ preventScroll: true })
+    update(pin.toggle)
+  }, [pin, searchRef, update])
+  return <MenuPinButton {...pin} disabled={disabled} toggle={toggle} />
+})
 
 /**
  * Render the popupSelect shell overlay entry.
@@ -95,14 +114,7 @@ export function PopupSelectView({ popup, t }: PopupSelectViewProps) {
     searchRef.current?.focus()
   }, [state.open, state.confirming])
 
-  if (!state.open) return null
-
-  const confirmation = state.confirming?.confirmation
-  const emptyLabel = state.searchLabels === null
-    ? t('status.empty')
-    : state.options.length === 0 ? state.searchLabels.empty : state.searchLabels.noResults
-
-  const onKeyDown = (ev: React.KeyboardEvent<HTMLDivElement>): void => {
+  const onKeyDown = useCallback((ev: React.KeyboardEvent<HTMLDivElement>): void => {
     if (ev.nativeEvent.isComposing) return
     const fromSearch = ev.target === searchRef.current
     const fromButton = ev.target instanceof HTMLButtonElement
@@ -153,12 +165,22 @@ export function PopupSelectView({ popup, t }: PopupSelectViewProps) {
         return
       default:
     }
-  }
+  }, [interactive, popup, rows.length, state.active, state.status])
+  const acknowledgeRisk = useCallback((value: boolean) => { popup.acknowledge(value) }, [popup])
+  const cancelRisk = useCallback(() => { popup.cancelConfirmation() }, [popup])
+  const confirmRisk = useCallback(() => { void popup.confirm() }, [popup])
 
-  const update = (action: () => readonly SelectOption[]): void => {
+  if (!state.open) return null
+
+  const confirmation = state.confirming?.confirmation
+  const emptyLabel = state.searchLabels === null
+    ? t('status.empty')
+    : state.options.length === 0 ? state.searchLabels.empty : state.searchLabels.noResults
+
+  const update = useCallback((action: () => readonly SelectOption[]): void => {
     skipScroll.current = true
     popup.updateOptions(action)
-  }
+  }, [popup])
   const renderOption = (option: SelectOption, index: number) => {
     const label = (
       <>
@@ -187,10 +209,7 @@ export function PopupSelectView({ popup, t }: PopupSelectViewProps) {
           onFocus={() => { popup.highlight(index) }}>
           {label}
         </button>
-        {pin !== undefined && <MenuPinButton {...pin} disabled={state.submitting} toggle={(button) => {
-          if (document.activeElement === button) searchRef.current?.focus({ preventScroll: true })
-          update(pin.toggle)
-        }} />}
+        {pin !== undefined && <PinButtonRow pin={pin} disabled={state.submitting} update={update} searchRef={searchRef} />}
       </div>
     )
   }
@@ -255,9 +274,9 @@ export function PopupSelectView({ popup, t }: PopupSelectViewProps) {
           closeLabel={t('close')}
           confirmLabel={confirmation.confirmLabel}
           acknowledged={state.acknowledged}
-          onAcknowledgedChange={(value) => { popup.acknowledge(value) }}
-          onCancel={() => { popup.cancelConfirmation() }}
-          onConfirm={() => { void popup.confirm() }}
+          onAcknowledgedChange={acknowledgeRisk}
+          onCancel={cancelRisk}
+          onConfirm={confirmRisk}
         />
       )}
     </>

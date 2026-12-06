@@ -7,8 +7,8 @@
 /** pi-ai's Gemini protocol identifier. */
 const GEMINI = 'google-generative-ai'
 
-/** The four named values pi-ai accepts before selecting a Gemini thinking level or token budget. */
-const GEMINI_LEVELS: readonly string[] = ['minimal', 'low', 'medium', 'high']
+/** The five named values pi-ai's Gemini protocol accepts before selecting a thinking level or token budget. */
+const GEMINI_LEVELS: readonly string[] = ['minimal', 'low', 'medium', 'high', 'xhigh']
 
 /**
  * Whether a route speaking this protocol cannot work without an API key:

@@ -20,6 +20,7 @@ import { DEFAULT_MEDIA_RANGE_OPTIONS, type MediaRangeOptions } from './media-ran
 import { mediaRefFromValue, RANGE_MEDIA_SCHEMA, rangeReadContent, WHOLE_MEDIA_SCHEMA, type MediaReadValue } from './read-media-output.ts'
 import { normalizeRanges, rangeParameters, rangeRouteLimit, readMediaRanges } from './read-media-ranges.ts'
 import { resolveRegularReadTarget } from './read-target.ts'
+import { localFiles, type CallFileSelection } from './environment.ts'
 
 export { mediaRefFromValue, type MediaReadValue } from './read-media-output.ts'
 
@@ -264,7 +265,9 @@ function offerOnMediaRoutes(ctx: Context, registry: AgentToolRegistry, wholeOnly
   checkAll()
 }
 
-function mediaDefinition(ctx: Context, options: MediaRangeOptions, cache: MediaClipCache, offerRanges: boolean): ToolDefinition {
+function mediaDefinition(
+  ctx: Context, options: MediaRangeOptions, cache: MediaClipCache, offerRanges: boolean, selection: CallFileSelection | undefined,
+): ToolDefinition {
   return defineTool({
     name: READ_MEDIA,
     description: `Read a workspace or saved audio/video file (${SUPPORTED_FORMATS}) up to 14 MiB for inspection.`
@@ -284,6 +287,7 @@ function mediaDefinition(ctx: Context, options: MediaRangeOptions, cache: MediaC
     isConcurrencySafe: () => true,
     async execute(args, exec) {
       if (args.file_path.trim().length === 0) throw new ToolArgsError(['file_path must be a non-empty string'])
+      const files = selection === undefined ? await localFiles(ctx, exec) : await selection.files(exec)
       if (Object.hasOwn(args, 'expected_source_version') && !Object.hasOwn(args, 'ranges')) {
         throw new ToolArgsError(['expected_source_version requires ranges'])
       }
@@ -295,7 +299,7 @@ function mediaDefinition(ctx: Context, options: MediaRangeOptions, cache: MediaC
         if (rangesInput === undefined) throw new ToolArgsError(['ranges must be present when range arguments are used'])
         const ranges = normalizeRanges(rangesInput, options)
         const route = await assertMediaCapableRoute(ctx, exec, args.file_path, 'video')
-        return readMediaRanges(ctx, exec, options, cache, args.file_path, ranges, args.expected_source_version, route)
+        return readMediaRanges(ctx, exec, options, cache, files, args.file_path, ranges, args.expected_source_version, route)
       }
 
       // Checks that need no I/O run first. An extension-less path declares no
@@ -314,12 +318,12 @@ function mediaDefinition(ctx: Context, options: MediaRangeOptions, cache: MediaC
       }
       const route = await assertMediaCapableRoute(ctx, exec, args.file_path, declaredKind)
 
-      const { target, info } = await resolveRegularReadTarget(ctx, exec, args.file_path)
+      const { target, info } = await resolveRegularReadTarget(ctx, files, exec, args.file_path)
       if (info.size !== undefined && info.size > READ_MEDIA_MAX_BYTES) throw tooLarge(target.displayPath, info.size)
 
       let data: Uint8Array
       try {
-        data = await ctx.fs.readBytes(target, exec.signal, READ_MEDIA_MAX_BYTES)
+        data = await files.fs.readBytes(target, exec.signal, READ_MEDIA_MAX_BYTES)
       } catch (error: unknown) {
         // A backend without a stat size (or a file that grew) trips the read cap instead.
         if (error instanceof FsError && error.code === 'FS_TOO_LARGE') throw tooLarge(target.displayPath, undefined, error)
@@ -342,7 +346,7 @@ function mediaDefinition(ctx: Context, options: MediaRangeOptions, cache: MediaC
       const ref = await attachments.saveFile({ data, name: storedName(sourceName, mediaType, kind) })
       ctx.emit('fs/observed', target, { kind: 'present', version: info.version }, exec)
       const value: MediaReadValue = {
-        path: ctx.fs.processPath(target),
+        path: files.fs.processPath(target),
         file: { attachmentId: ref.attachmentId, name: ref.name, bytes: ref.bytes, mediaType, kind },
       }
       return value
@@ -371,16 +375,18 @@ function declaresRanges(schema: Record<string, unknown>): boolean {
  * @param options - resolved local processing limits. Omission uses the package defaults.
  * @returns the canonical registry, whose per-Agent membership tracks media capability for wrappers.
  */
-export function applyReadMediaTool(ctx: Context, options: MediaRangeOptions = DEFAULT_MEDIA_RANGE_OPTIONS): AgentToolRegistry {
+export function applyReadMediaTool(
+  ctx: Context, options: MediaRangeOptions = DEFAULT_MEDIA_RANGE_OPTIONS, selection?: CallFileSelection,
+): AgentToolRegistry {
   const registry = new AgentToolRegistry()
   const cache = new MediaClipCache(options.cacheEntries)
   ctx.effect(() => () => cache.dispose(), 'tool-fs.read_media.cache')
-  ctx.effect(() => registry.register(mediaDefinition(ctx, options, cache, options.enabled)), 'tool-fs.read_media')
+  ctx.effect(() => registry.register(mediaDefinition(ctx, options, cache, options.enabled, selection)), 'tool-fs.read_media')
   const wholeOnly = options.enabled ? new AgentToolRegistry() : undefined
   if (wholeOnly === undefined) {
     ctx.tools.include(registry)
   } else {
-    ctx.effect(() => wholeOnly.register(mediaDefinition(ctx, options, cache, false)), 'tool-fs.read_media.whole')
+    ctx.effect(() => wholeOnly.register(mediaDefinition(ctx, options, cache, false, selection)), 'tool-fs.read_media.whole')
     ctx.tools.include({
       get: (name, scope) => (scope === undefined ? undefined : wholeOnly.get(name, scope)) ?? registry.get(name, scope),
       getAll: scope => scope !== undefined && wholeOnly.get(READ_MEDIA, scope) ? wholeOnly.getAll(scope) : registry.getAll(scope),

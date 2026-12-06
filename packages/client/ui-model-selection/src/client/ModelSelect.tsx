@@ -29,11 +29,12 @@
  */
 import { MenuGroup, MenuPinButton, MenuSurface, observeStickyMenuGroups } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import {
-  useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore,
-  type CSSProperties, type KeyboardEvent, type FocusEvent,
+  memo, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore,
+  type ChangeEvent, type CSSProperties, type KeyboardEvent, type FocusEvent, type RefObject,
 } from 'react'
 import clsx from 'clsx'
-import type { ModelReasoningEffort, ModelSelection } from '@deepseek-ai/dsh-api-remotes/client'
+import type { ModelSelection } from '@deepseek-ai/dsh-api-remotes/client'
+import type { ModelReasoningEffort } from '@deepseek-ai/dsh-api-settings-controller/types'
 import {
   IconCheckOutlineRegular, IconChevronDownOutlineRegular, IconChevronRightOutlineRegular, IconCloseFillRegular,
   IconDataOutlineRegular, IconWarningOutlineRegular, Input, StateDot, Tag, Toast,
@@ -60,12 +61,45 @@ const ROOT_PANE: Pane = { kind: 'root' }
 const MODEL_PANE: DrilledPane = { kind: 'model' }
 const EFFORT_PANE: DrilledPane = { kind: 'effort' }
 
+// DeepSeek's own routes accept `off` in requests, but conversations with thinking
+// disabled give poor results, so the seat offers it only as the model's default.
+const OFF_HIDDEN_PROVIDERS: ReadonlySet<string> = new Set(['deepseek-account', 'deepseek-official'])
+
 /** One dynamic effort row; undefined means preserve the provider default. */
 interface EffortChoice {
   key: string
   effort: string | undefined
   label: string
 }
+
+/**
+ * One model row's pin button. Rows come from a plain render helper, which has no
+ * per-row scope to stabilize a callback in; this memo component owns the toggle
+ * callback so the row's props stay referentially comparable.
+ */
+const ModelRowPinButton = memo(function ModelRowPinButton({
+  providerId, modelId, pinned, disabled, label, title, skipScroll, searchRef, triggerRef, togglePin,
+}: {
+  readonly providerId: string
+  readonly modelId: string
+  readonly pinned: boolean
+  readonly disabled: boolean
+  readonly label: string
+  readonly title: string
+  /** Set before the pin changes: the row moves between groups, so the menu must not scroll to it. */
+  readonly skipScroll: RefObject<boolean>
+  readonly searchRef: RefObject<HTMLInputElement | null>
+  readonly triggerRef: RefObject<HTMLButtonElement | null>
+  readonly togglePin: (provider: string, model: string) => void
+}) {
+  const toggle = useCallback((button: HTMLButtonElement): void => {
+    skipScroll.current = true
+    // The pressed button leaves the document with its row; keep focus unless it already moved on.
+    if (document.activeElement === button) (searchRef.current ?? triggerRef.current)?.focus({ preventScroll: true })
+    togglePin(providerId, modelId)
+  }, [modelId, providerId, searchRef, skipScroll, togglePin, triggerRef])
+  return <MenuPinButton pinned={pinned} disabled={disabled} label={label} title={title} toggle={toggle} />
+})
 
 /**
  * Render the composer model seat.
@@ -86,6 +120,9 @@ export function ModelSelect(
     fn => directory.subscribe(fn),
     () => directory.getSnapshot(),
   )
+  // The saved selection is nullable; hold it once per render so each comparison below reads a narrowed value
+  // (property narrowing does not survive into the row callbacks).
+  const current = state.current
   const mobile = useMobile()
   const Portal = useDocumentPortal()
   const [open, setOpen] = useState(false)
@@ -146,12 +183,12 @@ export function ModelSelect(
     if (searchText === '' && collapsedGroups.has(group.id)) return []
     return group.rows.map(row => ({ provider: row.provider.id, model: row.model.id }))
   }), [filteredGroups, collapsedGroups, searchText])
-  const currentVisibleIndex = visibleModels.findIndex(model =>
-    model.provider === state.current?.provider && model.model === state.current.model)
+  const currentVisibleIndex = current === null ? -1 : visibleModels.findIndex(model =>
+    model.provider === current.provider && model.model === current.model)
   const activeModelIndex = Math.min(highlightedIndex ?? Math.max(0, currentVisibleIndex), visibleModels.length - 1)
-  const selectedIndex = state.current === null
+  const selectedIndex = current === null
     ? -1
-    : choices.findIndex(c => c.selection.provider === state.current?.provider && c.selection.model === state.current.model)
+    : choices.findIndex(c => c.selection.provider === current.provider && c.selection.model === current.model)
   const currentChoice = choices[selectedIndex]
   const reasoning = currentChoice?.model.reasoning
   const effectiveEffort = state.current?.reasoningEffort ?? reasoning?.defaultEffort
@@ -162,18 +199,23 @@ export function ModelSelect(
       : effectiveEffort === undefined
         ? t('effort.providerDefault')
         : reasoning.efforts.find(level => level.id === effectiveEffort)?.name ?? effectiveEffort
-  const effortChoices = useMemo<readonly EffortChoice[]>(() => reasoning === undefined
-    ? []
-    : [
+  const hidesOff = currentChoice !== undefined && OFF_HIDDEN_PROVIDERS.has(currentChoice.selection.provider)
+  const effortChoices = useMemo<readonly EffortChoice[]>(() => {
+    if (reasoning === undefined) return []
+    const offered = hidesOff
+      ? reasoning.efforts.filter(effort => effort.id !== 'off' || effort.id === reasoning.defaultEffort)
+      : reasoning.efforts
+    return [
       ...reasoning.defaultEffort === undefined
         ? [{ key: 'provider-default', effort: undefined, label: t('effort.providerDefault') }]
         : [],
-      ...reasoning.efforts.map((effort: ModelReasoningEffort) => ({
+      ...offered.map((effort: ModelReasoningEffort) => ({
         key: `effort:${effort.id}`,
         effort: effort.id,
         label: effort.name,
       })),
-    ], [reasoning, t])
+    ]
+  }, [reasoning, hidesOff, t])
   const { pending } = state
   const busy = pending !== null
 
@@ -259,6 +301,15 @@ export function ModelSelect(
     }
   }, [open, pane, activeModelIndex, visibleModels])
 
+  const changeQuery = useCallback((next: string): void => {
+    setQuery(next)
+    setHighlightedIndex(0)
+  }, [])
+  const updateQuery = useCallback((event: ChangeEvent<HTMLInputElement>): void => {
+    changeQuery(event.target.value)
+  }, [changeQuery])
+  const dismissToast = useCallback((): void => { setToast(null) }, [])
+
   if (!available) return null
 
   const show = (): void => {
@@ -270,11 +321,6 @@ export function ModelSelect(
     setPane(currentChoice === undefined ? MODEL_PANE : ROOT_PANE)
     setOpen(true)
     reload()
-  }
-
-  const changeQuery = (next: string): void => {
-    setQuery(next)
-    setHighlightedIndex(0)
   }
 
   const close = (restoreFocus = false): void => {
@@ -451,7 +497,7 @@ export function ModelSelect(
   }
 
   const choose = (selection: ModelSelection): void => {
-    if (state.current?.provider === selection.provider && state.current.model === selection.model) {
+    if (current !== null && current.provider === selection.provider && current.model === selection.model) {
       closeAfterSelection()
       return
     }
@@ -513,7 +559,7 @@ export function ModelSelect(
     const index = modelIndex++
     const key = routeKey(provider.id, model.id)
     const pinned = pinnedRoutes.has(key)
-    const selected = state.current?.provider === provider.id && state.current.model === model.id
+    const selected = current !== null && current.provider === provider.id && current.model === model.id
     return (
       <div role="presentation" className={css.modelRow} key={key}>
         <button
@@ -539,19 +585,22 @@ export function ModelSelect(
             {source !== undefined && <span className={css.sourceName}>{source}</span>}
           </span>
           <span className={css.check}>
-            {pending?.provider === provider.id && pending.model === model.id
+            {pending !== null && pending.provider === provider.id && pending.model === model.id
               ? <StateDot state="ongoing" />
               : selected ? <IconCheckOutlineRegular /> : null}
           </span>
         </button>
-        {togglePin !== undefined && <MenuPinButton pinned={pinned} disabled={busy}
+        {togglePin !== undefined && <ModelRowPinButton
+          providerId={provider.id}
+          modelId={model.id}
+          pinned={pinned}
+          disabled={busy}
           label={t('action.favorite', { model: source === undefined ? model.name : `${model.name} · ${source}` })}
           title={t(pinned ? 'action.unpinModel' : 'action.pinModel')}
-          toggle={(button) => {
-            skipScroll.current = true
-            if (document.activeElement === button) (searchRef.current ?? triggerRef.current)?.focus({ preventScroll: true })
-            togglePin(provider.id, model.id)
-          }} />}
+          skipScroll={skipScroll}
+          searchRef={searchRef}
+          triggerRef={triggerRef}
+          togglePin={togglePin} />}
       </div>
     )
   }
@@ -659,7 +708,7 @@ export function ModelSelect(
                   placeholder={t('search.placeholder')}
                   value={query}
                   readOnly={busy}
-                  onChange={(event) => { changeQuery(event.target.value) }}
+                  onChange={updateQuery}
                 />
                 {query !== '' && (
                   <button
@@ -747,8 +796,8 @@ export function ModelSelect(
                         <span className={css.modelName}>{level.label}</span>
                       </span>
                       <span className={css.check}>
-                        {pending !== null && pending.provider === state.current?.provider
-                          && pending.model === state.current.model && pending.reasoningEffort === level.effort
+                        {pending !== null && current !== null && pending.provider === current.provider
+                          && pending.model === current.model && pending.reasoningEffort === level.effort
                           ? <StateDot state="ongoing" />
                           : effectiveEffort === level.effort ? <IconCheckOutlineRegular /> : null}
                       </span>
@@ -770,7 +819,7 @@ export function ModelSelect(
           text={toast.text}
           icon={<IconWarningOutlineRegular />}
           anchor={rootRef.current?.closest<HTMLElement>('[data-composer-card]') ?? null}
-          onDone={() => { setToast(null) }}
+          onDone={dismissToast}
         />
       )}
     </div>

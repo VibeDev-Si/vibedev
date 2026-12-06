@@ -69,7 +69,7 @@ internal static class SharedRuntime
         }, WireJson.Options));
         await Console.Out.FlushAsync();
         // Console.In's synchronized reader can block before it returns an asynchronous result.
-        var parent = Task.Run(() => Console.In.ReadLine());
+        var parent = Task.Run<string?>(() => Console.In.ReadLine());
         var stopped = reader.ReadAsync(8192, CancellationToken.None);
         var completed = await Task.WhenAny(parent, stopped, hostExited);
         if (completed == stopped)
@@ -83,7 +83,7 @@ internal static class SharedRuntime
     {
         using var deadline = new CancellationTokenSource(timeoutMs);
         using var pipe = new NamedPipeClientStream(".", PipeName(runtime), PipeDirection.InOut,
-            PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly);
+            PipeOptions.Asynchronous);
         await pipe.ConnectAsync(deadline.Token);
         VerifyServer(pipe, runtime);
         using var input = Console.OpenStandardInput();
@@ -106,6 +106,7 @@ internal static class SharedRuntime
 
     private static uint VerifyServer(NamedPipeClientStream pipe, string runtime)
     {
+        FrameworkIpc.RequireCurrentUser(pipe);
         if (!GetNamedPipeServerProcessId(pipe.SafePipeHandle, out var pid))
             throw new NativeFailure("NATIVE_PROTOCOL", "The Windows pipe server identity is unavailable");
         var path = Applications.RunningExecutable(checked((int)pid));
@@ -116,7 +117,7 @@ internal static class SharedRuntime
 
     internal static void Serve(string runtime, int timeoutMs, int graceMs, int hostPid)
     {
-        using var mutex = new Mutex(false, PipeName(runtime), new NamedWaitHandleOptions { CurrentUserOnly = true, CurrentSessionOnly = true });
+        using var mutex = FrameworkIpc.CreateMutex(PipeName(runtime));
         bool acquired;
         try { acquired = mutex.WaitOne(0); }
         catch (AbandonedMutexException) { acquired = true; }

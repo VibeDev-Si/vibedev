@@ -296,28 +296,27 @@ it.each([false, true])('keeps the complete Office engine outside ASAR with exter
   }
 })
 
-// VibeDev fork: the release workflow stages the self-contained Windows Computer Use helper under native/bin/win-x64.
 it.each([false, true])('keeps the complete Windows Computer Use helper outside ASAR with external source=%s', async (external) => {
   const input = await fixture(external)
   const provider = join('node_modules', '@deepseek-ai', 'dsh-cua-windows')
-  const helper = ['dsh-cua-windows.exe', 'dsh-cua-windows.dll', 'dsh-cua-windows.deps.json', 'dsh-cua-windows.runtimeconfig.json',
-    'cua-helper.json', 'zh-Hans/PresentationFramework.resources.dll'].map(file => `native/bin/win-x64/${file}`)
-  const pe = await readFile(join(input.source, 'node_modules', 'foo', 'native.node'))
-  const bytes = (file: string) => /\.(?:exe|dll)$/u.test(file) ? pe : Buffer.from('helper fixture')
+  // A publish directory pairs its executable with configuration that the general executable rule does not match.
+  const helper = ['dsh-cua-windows.exe', 'dsh-cua-windows.exe.config', 'CuaProtocol.dll', 'zh-Hans/System.CommandLine.resources.dll']
+    .map(file => join('native', 'bin', 'win-x64', file))
   for (const file of [...helper, 'package.json', 'lib/index.js']) {
     const path = join(input.source, provider, file)
     await mkdir(dirname(path), { recursive: true })
-    await writeFile(path, bytes(file))
+    await writeFile(path, 'helper fixture')
   }
   const config = unsignedWindowsConfig('com.example.cua', input.source)
   input.config.asarUnpack = [...config.asarUnpack]
-  await config.beforePack(input.context)
   await packageFixture(input)
   const archive = await readAsar(join(input.resources, 'app.asar'))
-  for (const file of ['package.json', 'lib/index.js']) expect(archive.getFile(join('dsh', provider, file)).unpacked).not.toBe(true)
+  for (const file of ['package.json', 'lib/index.js']) {
+    expect(archive.getFile(join('dsh', provider, file)).unpacked).not.toBe(true)
+  }
   for (const file of helper) {
-    expect(archive.getFile(join('dsh', provider, file), false).unpacked, file).toBe(true)
-    expect(await readFile(join(input.resources, 'app.asar.unpacked', 'dsh', provider, file))).toEqual(bytes(file))
+    expect(archive.getFile(join('dsh', provider, file), false).unpacked).toBe(true)
+    expect(await readFile(join(input.resources, 'app.asar.unpacked', 'dsh', provider, file), 'utf8')).toBe('helper fixture')
   }
 })
 

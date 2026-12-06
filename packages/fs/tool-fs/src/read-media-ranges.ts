@@ -16,6 +16,7 @@ import { unavailableMediaRangeError } from './media-range-availability.ts'
 import type { MediaRangeOptions, MediaRangePreview, MediaRangePreviewRequest, MediaRangeResult, MediaTimeRange, PreparedMediaClip } from './media-range-preview.ts'
 import { mediaRefFromValue, type RangeReadValue } from './read-media-output.ts'
 import { resolveRegularReadTarget } from './read-target.ts'
+import type { CallFiles } from './environment.ts'
 
 /**
  * Parameters offered on routes that can carry labelled source intervals.
@@ -239,22 +240,25 @@ async function prepareClips(
  */
 export async function readMediaRanges(
   ctx: Context, exec: ToolExecution, options: MediaRangeOptions, cache: MediaClipCache,
-  path: string, ranges: readonly MediaTimeRange[], expectedVersion: string | undefined, route: { provider: string; model: string },
+  files: CallFiles, path: string, ranges: readonly MediaTimeRange[], expectedVersion: string | undefined,
+  route: { provider: string; model: string },
 ): Promise<RangeReadValue> {
   const maxBytes = rangeRouteLimit(ctx, route.provider, route.model)
   if (maxBytes === undefined) throw new MediaInputError('The current model route cannot receive video clips with source-time labels. Switch to a supported native video route.', 'MEDIA_RANGE_UNAVAILABLE')
   const agent = exec.agent
   const store = ctx.get('attachments')
   if (!agent || !store) throw new ToolContextUnavailableError('Video ranges require a current Session and a mounted attachment store.')
-  const fs = ctx.fs
+  const fs = files.fs
   const cwd = await ctx.workingDirectory.ensure(agent, exec.signal)
   const root = await fs.resolve(cwd, { signal: exec.signal })
-  const { target, info } = await resolveRegularReadTarget(ctx, exec, path, { cwd, root }).catch((error: unknown) => {
+  const { target, info } = await resolveRegularReadTarget(ctx, files, exec, path, { cwd, root }).catch((error: unknown) => {
     if (expectedVersion !== undefined) reportSourceError(error, exec.signal)
     throw error
   })
   if (expectedVersion !== undefined && expectedVersion !== info.version) throw sourceChanged()
-  const reader = fs.readLocalFileVersion?.bind(fs)
+  // The version-pinned reader is a local-only capability of the mounted filesystem, not part of the
+  // call-level file operations an environment may serve.
+  const reader = ctx.fs.readLocalFileVersion?.bind(ctx.fs)
   if (!reader || info.size === undefined || !Number.isSafeInteger(info.size) || info.size < 0) {
     throw new MediaInputError('This filesystem cannot open a bounded version of the source for local video processing. Use a supported workspace or provide a prepared clip.', 'MEDIA_RANGE_UNAVAILABLE')
   }

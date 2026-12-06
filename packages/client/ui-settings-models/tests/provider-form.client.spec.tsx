@@ -1258,7 +1258,7 @@ describe('hand-declared providers', () => {
 
   it('creates a custom provider without changing the default model', async () => {
     const { face, mutate, set, onClose } = mountCard()
-    const initialize = vi.spyOn(ctxWith(face).remote.session, 'initializeDefaultModel')
+    const initialize = vi.spyOn(ctxWith(face).remote.models, 'initializeDefaultModel')
     fireEvent.change(screen.getByLabelText(en.customRoute), { target: { value: 'acme-gateway' } })
     fireEvent.change(screen.getByLabelText(en.baseUrl), { target: { value: 'https://gateway.example/v1' } })
     fireEvent.change(screen.getByLabelText(en.keyInput), { target: { value: 'test-key' } })
@@ -2211,7 +2211,7 @@ describe('hand-declared providers', () => {
     expect([...level.options].map(option => option.value)).toEqual(LEVELS)
     const mapping = screen.getByRole<HTMLSelectElement>('combobox', { name: `low ${en.modelReasoningValue}` })
     expect([...mapping.options].filter(option => !option.disabled).map(option => option.value))
-      .toEqual(['minimal', 'low', 'medium', 'high'])
+      .toEqual(['minimal', 'low', 'medium', 'high', 'xhigh'])
   })
 
   it('refuses an unusable key on the field and blocks creation', () => {

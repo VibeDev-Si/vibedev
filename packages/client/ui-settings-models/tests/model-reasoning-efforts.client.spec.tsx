@@ -274,7 +274,7 @@ describe('Gemini API mappings', () => {
     expect(mapped('xhigh').value).toBe('')
     expect(mapped('xhigh').getAttribute('aria-invalid')).toBe('true')
     expect([...mapped('xhigh').options].filter(option => !option.disabled).map(option => option.value))
-      .toEqual(['minimal', 'low', 'medium', 'high'])
+      .toEqual(['minimal', 'low', 'medium', 'high', 'xhigh'])
     fireEvent.change(mapped('xhigh'), { target: { value: 'high' } })
     addLevel('off')
     expect(efforts()).toEqual({ xhigh: 'high', off: null })
@@ -305,7 +305,7 @@ describe('Gemini API mappings', () => {
   it.each([
     [{ off: 'none', high: 'high' }],
     [{ high: 'ultra' }],
-    [{ xhigh: 'xhigh' }],
+    [{ xhigh: 'ultra' }],
   ])('refuses an unsupported API value in %j', (stored) => {
     expect(validateReasoningEfforts([{ id: 'ok' }, { id: 'gemini', reasoningEfforts: stored }], protocol))
       .toEqual({ index: 1, key: 'modelReasoningLevelsOnly' })

@@ -1,5 +1,5 @@
 /** Sidebar account launcher and locally authoritative sign-out action. */
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import {
   Toast, Menu, IconEllipsisOutlineMedium, IconPaperPlaneOutlineRegular, IconSettingsOutlineRegular, IconUserOutlineMedium,
   IconUserOutlineRegular,
@@ -26,9 +26,12 @@ export type AccountMenuProps = PropsRuntime<'settings.launcher'> & PropsLocale<'
  */
 export type SecondaryAccountMenuProps = PropsRuntime<'sidebar.footer.action'> & PropsLocale<'settings.account'> & InjectFace<AccountSectionInjected>
 
+/** A stable no-op: the secondary entry offers neither Settings nor the API-key onboarding. */
+const ignore = (): void => {}
+
 /** @param props - the action row's geometry and the account operations. @returns the DeepSeek account entry. */
 export function SecondaryAccountMenu(props: SecondaryAccountMenuProps) {
-  return <AccountMenu {...props} secondary settingsOpen={false} openSettings={() => {}} openOnboarding={() => {}} />
+  return <AccountMenu {...props} secondary settingsOpen={false} openSettings={ignore} openOnboarding={ignore} />
 }
 
 /** The signed-in label stays empty while the profile loads.
@@ -61,17 +64,29 @@ export function AccountMenu({
   const trigger = useRef<HTMLButtonElement>(null)
   const [busy, setBusy] = useState(false)
   const [signOutImpact, setSignOutImpact] = useState<boolean | 'unknown'>()
-  const requestSignOut = async () => {
+  const requestSignOut = useCallback(async (): Promise<void> => {
     setBusy(true)
     try { setSignOutImpact(await hasRunningAccountTasks()); setOpen(false) }
     catch (_error) { setSignOutImpact('unknown'); setOpen(false) }
     finally { setBusy(false) }
-  }
+  }, [hasRunningAccountTasks])
   // The plugin's start publishes `loginFailed` before it rejects, so the dialog owns the report.
-  const beginSignIn = (): void => { setOpen(false); void start().catch(() => undefined) }
+  const beginSignIn = useCallback((): void => { setOpen(false); void start().catch(() => undefined) }, [start])
+  const closeMenu = useCallback((): void => { setOpen(false) }, [])
+  const selectMenuItem = useCallback((id: string): void => {
+    if (id === 'settings') { setOpen(false); trigger.current?.focus(); openSettings() }
+    else if (id === 'contact') { setOpen(false); contactUs() }
+    else if (id === 'signin') beginSignIn()
+    else void requestSignOut()
+  }, [beginSignIn, contactUs, openSettings, requestSignOut])
+  const dismissSignInNotice = useCallback((): void => { setSignInNotice(0) }, [])
+  const dismissExpiryNotice = useCallback((): void => { setExpiryNotice(false) }, [])
+  const closeSignIn = useCallback((): void => { showLogin(false) }, [showLogin])
+  const signInWithApiKey = useCallback((): void => { showLogin(false); openOnboarding('deepseek-official') }, [openOnboarding, showLogin])
+  const closeSignOut = useCallback((): void => { setSignOutImpact(undefined) }, [])
   return <div className={css.root} data-inset={signedIn && wide}>
-    {signInNotice > 0 && <Toast key={signInNotice} text={t('modelSignInRequired')} onDone={() => { setSignInNotice(0) }} />}
-    {expiryNotice && <Toast text={t('sessionExpired')} onDone={() => { setExpiryNotice(false) }} />}
+    {signInNotice > 0 && <Toast key={signInNotice} text={t('modelSignInRequired')} onDone={dismissSignInNotice} />}
+    {expiryNotice && <Toast text={t('sessionExpired')} onDone={dismissExpiryNotice} />}
     <Menu open={open} side="top" portal autoFocus className={css.anchor} listClassName={signedIn ? undefined : css.signedOutMenu}
       anchor={<button ref={trigger} type="button" className={css.trigger} data-collapsed={!wide} data-signed-out={!signedIn}
         data-secondary={secondary} aria-label={t(secondary ? 'deepSeekMenu' : 'menu')}
@@ -97,18 +112,13 @@ export function AccountMenu({
           ...(signedIn ? [{ id: 'signout', label: t('signOut'), icon: <LogoutIcon />, disabled: busy }]
             : [{ id: 'signin', label: t('signIn'), icon: <IconUserOutlineRegular size={14} /> }]),
         ]}
-      onClose={() => { setOpen(false) }}
-      onSelect={(id) => {
-        if (id === 'settings') { setOpen(false); trigger.current?.focus(); openSettings() }
-        else if (id === 'contact') { setOpen(false); contactUs() }
-        else if (id === 'signin') beginSignIn()
-        else void requestSignOut()
-      }} />
+      onClose={closeMenu}
+      onSelect={selectMenuItem} />
     {account.loginVisible && !account.onboarding && <SignInDialog account={account} colorScheme={colorScheme}
       start={start} cancel={cancel} t={t}
-      close={() => { showLogin(false) }}
-      {...secondary ? {} : { useApiKey: () => { showLogin(false); openOnboarding('deepseek-official') } }} />}
+      close={closeSignIn}
+      {...secondary ? {} : { useApiKey: signInWithApiKey }} />}
     {signedIn && signOutImpact !== undefined && <SignOutDialog running={signOutImpact} signOut={signOut}
-      close={() => { setSignOutImpact(undefined) }} t={t} />}
+      close={closeSignOut} t={t} />}
   </div>
 }

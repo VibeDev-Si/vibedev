@@ -7,15 +7,13 @@ import { DesktopUpdateSettings, type DesktopUpdateConfigVersion } from './update
 import { isDesktopUpdateChannel } from './settings-file.ts'
 import type { ProductEventMap, ProductEvent } from '@deepseek-ai/dsh-client-product-analytics/types'
 import { WINDOWS_TITLEBAR_HEIGHT } from './windows-layout.ts'
-import { access, readdir, readFile, writeFile } from 'node:fs/promises'
-import { homedir } from 'node:os'
+import { access, readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import {
   app,
   BrowserWindow,
   clipboard,
-  desktopCapturer,
   dialog,
   ipcMain,
   Menu,
@@ -25,15 +23,11 @@ import {
   protocol,
   session,
   shell,
-  systemPreferences,
-  webContents as electronWebContents,
-  WebContentsView,
   type IpcMainEvent,
   type IpcMainInvokeEvent,
   type MenuItemConstructorOptions,
 } from 'electron'
 import { resolveDesktopPaths } from './paths.ts'
-import { migrateProfilePatch } from './profile-patch-migrations.ts'
 import { DesktopProjectManager } from './project-manager.ts'
 import { createDesktopSharedTextures } from './shared-texture/main.ts'
 import { DesktopHostFatalError, DesktopHostProcess, DesktopHostUncleanExitError } from './host-process.ts'
@@ -42,7 +36,7 @@ import { installDesktopFileDrag } from './file-drag.ts'
 import { installDesktopDirectoryPicker } from './directory-picker.ts'
 import { installMicrophonePermissions } from './microphone-permissions.ts'
 import { DesktopBackendController } from './backend-controller.ts'
-import { DESKTOP_IPC, DESKTOP_MESSAGES_ARGUMENT, SCHEME, assertDesktopSender, type DesktopUpdateState } from './ipc.ts'
+import { DESKTOP_IPC, SCHEME, assertDesktopSender, type DesktopUpdateState } from './ipc.ts'
 import { readDeviceInfo } from './device-info.ts'
 import { desktopUpdateReadyConfirmation, formatDesktopMessage, resolveDesktopLocale, resolveDesktopStartupLocale } from './locale.ts'
 import type { DesktopMessages } from './locale.ts'
@@ -58,11 +52,10 @@ import { runOperationReportJob, type OperationReportJobResult } from './operatio
 import { openWelcomeWindow } from './welcome-window.ts'
 import { WELCOME_IPC, needsWelcome, type WelcomeNotice } from './welcome-api.ts'
 import { connectDesktopWelcome, type DesktopWelcomeBackend } from './welcome-backend.ts'
-import type { VibeDevAccountBackend } from './vibedev-account-backend.ts'
 import { DesktopUpdateJournal } from './update-journal.ts'
 import { DesktopUpdatePreparationError } from './update-error.ts'
 import { DesktopUpdateSchedule, resolveDesktopUpdateScheduleConfig } from './update-schedule.ts'
-import { desktopLatestInstallerUrl, desktopUpdateErrorSummary, presentDesktopUpdate } from './update-presentation.ts'
+import { desktopUpdateErrorSummary, presentDesktopUpdate } from './update-presentation.ts'
 import { desktopErrorState } from './startup-error.ts'
 import { readDesktopLoginShellEnvironment, resolveDesktopLoginShellConfig } from './login-shell-environment.ts'
 import { DesktopMandatoryUpdatePolicy, resolveDesktopPolicyConfig, type DesktopPolicyState } from './mandatory-update-policy.ts'
@@ -75,51 +68,10 @@ import { DesktopUpdateDialog, type UpdateDialogOptions } from './update-dialog.t
 import { readDesktopRuntime } from './runtime-tree.ts'
 import { DesktopBrowserGuests } from './browser-guests.ts'
 import { installDesktopShortcuts } from './keyboard.ts'
-import { attachDevToolsShortcut, DevToolsTarget } from './devtools-shortcut.ts'
 import { DesktopUpdateOverlays } from './update-overlay.ts'
 import { DesktopQuitConfirmation } from './quit-confirmation.ts'
 import { DesktopTray } from './tray.ts'
 import { DesktopBackgroundNotice } from './background-notice.ts'
-import { importDshSessions } from './vibedev-dsh-import.ts'
-import { MESSAGES_DEPLOYMENT_ENV, selectMessagesDeployment } from './messages-deployment.ts'
-import { DesktopMessagesController, installDesktopMessagesIpc } from './messages.ts'
-import type { MessagesDialogOptions } from './messages-consent.ts'
-import { MESSAGES_EMBED_SCHEME, messagesPartitionOfDirectory } from './messages-policy.ts'
-import { MessagesEmbedList } from './messages-embeds.ts'
-import { createLocalRemoteAccess, DesktopMachines, MACHINES_PARTITION } from './machines.ts'
-import { MACHINE_ID, NO_MACHINES } from './machines-protocol.ts'
-import { MessagesTranslationPanel } from './messages-translate.ts'
-import { WindowAttention } from './window-attention.ts'
-import { clearMessagesPartition, configureMessagesSession, messagesWhoami } from './messages-session.ts'
-import { DesktopSharePicker } from './messages-share-picker.ts'
-import { SHARE_THUMBNAIL_SIZE, selectShareSources } from './messages-sources.ts'
-
-// VibeDev fork: the Harness home defaults to ~/.vibedev-app, so this app never
-// shares credentials, sessions, or the profile lock with an installed DeepSeek
-// Harness (~/.dsh). An explicit DSH_HOME still wins. Set before any path is
-// resolved; the Host and agent shells inherit it.
-if (!process.env.DSH_HOME) process.env.DSH_HOME = join(homedir(), '.vibedev-app')
-
-/**
- * VibeDev fork: copy the sessions of an installed DeepSeek Harness (~/.dsh) into
- * the VibeDev home before the Host reads it, so people who switch keep their
- * history. Never fails startup; VIBEDEV_DSH_IMPORT=0 turns it off.
- */
-async function importDeepSeekHarnessSessions(): Promise<void> {
-  const home = process.env.DSH_HOME
-  if (process.env.VIBEDEV_DSH_IMPORT === '0' || home === undefined) return
-  try {
-    const result = await importDshSessions({ from: join(homedir(), '.dsh'), to: home })
-    if (result.skipped !== undefined) {
-      console.warn(`vibedev: DeepSeek Harness sessions not imported: ${result.skipped}`)
-    } else if (result.copied + result.workspaces + result.deferred + result.attachmentFailures > 0) {
-      console.info(`vibedev: imported ${String(result.copied)} DeepSeek Harness sessions, ${String(result.workspaces)} new workspaces; `
-        + `${String(result.deferred)} sessions and ${String(result.attachmentFailures)} attachments wait for a later start`)
-    }
-  } catch (error) {
-    console.warn(`vibedev: DeepSeek Harness session import failed: ${String(error)}`)
-  }
-}
 
 let focusPrimaryWindow = (): void => {}
 let stopForRecovery = async (): Promise<void> => { await stopOperationReports() }
@@ -245,18 +197,7 @@ protocol.registerSchemesAsPrivileged([{
     stream: true,
     codeCache: true,
   },
-}, {
-  // VibeDev: the page a blocked frame inside the chat shows (messages-embeds.ts); served in Messages partitions only.
-  // Element's `frame-src *` matches network schemes alone, so the page bypasses the chat's CSP to load in the frame; it
-  // keeps its own policy, which allows no script.
-  scheme: MESSAGES_EMBED_SCHEME,
-  privileges: { standard: true, secure: true, bypassCSP: true },
 }])
-
-/** An editing action of the application page's context menu: an Electron role and a WebContents method of one name. */
-type PageEditAction = 'undo' | 'redo' | 'cut' | 'copy' | 'paste' | 'selectAll'
-/** An item of that menu: an action and whether the page allows it now, or a separator. */
-type PageMenuEntry = readonly [PageEditAction, boolean] | 'separator'
 
 interface RuntimeResources {
   readonly frameReceiverPath: string
@@ -324,7 +265,7 @@ function platformLoginUrl(authorizeUrl: string): string {
   return url.href
 }
 
-function createWindow(preload: string, show = false, primary = false, preloadArguments: readonly string[] = []): BrowserWindow {
+function createWindow(preload: string, show = false, primary = false): BrowserWindow {
   const window = new BrowserWindow({
     width: 1280,
     height: 820,
@@ -347,6 +288,9 @@ function createWindow(preload: string, show = false, primary = false, preloadArg
       // 'followWindow' washes the sidebar out behind an unfocused window.
       visualEffectState: 'active' as const,
       backgroundColor: '#00000000',
+      // A click on an inactive window also reaches the page, so one click
+      // both activates the window and performs the clicked action.
+      acceptFirstMouse: true,
     } : {}),
     webPreferences: {
       preload,
@@ -356,8 +300,6 @@ function createWindow(preload: string, show = false, primary = false, preloadArg
       webSecurity: true,
       webviewTag: primary,
       devTools: true,
-      // VibeDev fork: tells the application preload which optional bridges this build offers.
-      ...preloadArguments.length === 0 ? {} : { additionalArguments: [...preloadArguments] },
     },
   })
   window.webContents.setWindowOpenHandler(({ url }) => {
@@ -405,27 +347,31 @@ function createWindow(preload: string, show = false, primary = false, preloadArg
     window.on('show', applyBackdrop)
   }
   window.webContents.on('context-menu', (_event, { isEditable, selectionText, editFlags }) => {
-    const editing: PageMenuEntry[] = [
-      ['undo', editFlags.canUndo], ['redo', editFlags.canRedo], 'separator',
-      ['cut', editFlags.canCut], ['copy', editFlags.canCopy], ['paste', editFlags.canPaste], 'separator',
-      ['selectAll', editFlags.canSelectAll],
-    ]
-    const entries: PageMenuEntry[] = isEditable ? editing : selectionText.length > 0 ? [['copy', editFlags.canCopy]] : []
-    if (entries.length === 0) return
-    const messages = currentDesktopLocale().messages
-    const contents = window.webContents
+    const items: MenuItemConstructorOptions[] = []
+    if (isEditable) {
+      items.push(
+        { role: 'undo', enabled: editFlags.canUndo },
+        { role: 'redo', enabled: editFlags.canRedo },
+        { type: 'separator' },
+        { role: 'cut', enabled: editFlags.canCut },
+        { role: 'copy', enabled: editFlags.canCopy },
+        { role: 'paste', enabled: editFlags.canPaste },
+        { type: 'separator' },
+        { role: 'selectAll', enabled: editFlags.canSelectAll },
+      )
+    } else if (selectionText.length > 0) {
+      items.push({ role: 'copy', enabled: editFlags.canCopy })
+    }
     // Empty accelerators suppress Electron's default shortcut labels for native roles.
-    Menu.buildFromTemplate(entries.map((entry): MenuItemConstructorOptions => {
-      if (entry === 'separator') return { type: 'separator', accelerator: '' }
-      const [action, enabled] = entry
-      if (process.platform === 'darwin') return { role: action, enabled, accelerator: '' }
-      // VibeDev: outside macOS Electron runs an editing role on webContents.getFocusedWebContents(), which returns the
-      // first <webview> that reports focus, and in Chromium every attached guest reports its window's focus as its own.
-      // With the Messages chat kept in the background (or any browser tab) attached, Copy and Paste ran in that guest,
-      // and copying text of this page left the clipboard unchanged. macOS sends roles to the first responder instead.
-      // This menu belongs to this page, so its actions call this page's WebContents.
-      return { label: messages[action], enabled, accelerator: '', click: () => { contents[action]() } }
-    })).popup({ window })
+    if (items.length > 0) {
+      const messages = currentDesktopLocale().messages
+      Menu.buildFromTemplate(items.map(item => ({
+        ...item,
+        ...(process.platform === 'win32' && item.role !== undefined && item.role in messages
+          ? { label: messages[item.role as keyof typeof messages] } : {}),
+        accelerator: '',
+      }))).popup({ window })
+    }
   })
   window.webContents.on('will-navigate', (event, url) => {
     const destination = new URL(url)
@@ -441,13 +387,6 @@ function createWindow(preload: string, show = false, primary = false, preloadArg
 
 async function main(): Promise<void> {
   const desktopSettings = await readDesktopSettings(app.getPath('userData'))
-  const manifest: unknown = JSON.parse(await readFile(join(app.getAppPath(), 'package.json'), 'utf8'))
-  // VibeDev: Windows attributes notifications and the taskbar button to the Start menu shortcut the installer created
-  // with this id (electron-builder's appId); without it notifications name Electron's generated id.
-  const appUserModelId = typeof manifest === 'object' && manifest !== null && 'dshDesktopAppId' in manifest ? manifest.dshDesktopAppId : undefined
-  if (process.platform === 'win32' && app.isPackaged && typeof appUserModelId === 'string' && appUserModelId !== '') app.setAppUserModelId(appUserModelId)
-  // VibeDev fork: native Messages only in a build (or development launch) that names a deployment; an invalid one stops startup.
-  const messagesDeployment = selectMessagesDeployment(app.isPackaged, manifest, process.env[MESSAGES_DEPLOYMENT_ENV])
   void pruneCrashReports(app.getPath('logs'))
   const journalDirectory = process.env.DSH_DESKTOP_UPDATE_JOURNAL_DIR
   const updateJournal = journalDirectory === undefined ? undefined : new DesktopUpdateJournal(journalDirectory, app.getVersion())
@@ -459,11 +398,6 @@ async function main(): Promise<void> {
     : join(process.resourcesPath, 'runtime', 'primary-runtime')
   const activeProject = paths.profile
   const manager = new DesktopProjectManager(paths, resources)
-  // VibeDev fork: before the Host loads the profile, drop values earlier releases saved that the shipped defaults cannot use.
-  await migrateProfilePatch(activeProject).then((result) => {
-    if (result.changed) console.warn(`desktop profile: removed ${result.removed.join(', ')} from the profile patch; the previous patch is ${result.backup}`)
-    if (result.recordProblem !== undefined) console.error(`desktop profile: one-time patch migrations: ${result.recordProblem}`)
-  }, (error: unknown) => { console.error('desktop profile: could not migrate the profile patch', error) })
   // Dock and Finder launches inherit only launchd's environment; every Host shares one login-shell read.
   const loginShellRead = new AbortController()
   // The probe runs in its own process group, which outlives Desktop unless the read is aborted.
@@ -480,10 +414,6 @@ async function main(): Promise<void> {
   let startup: Promise<void> | undefined
   let workspaceRecovery: Promise<void> | undefined
   let mainWindow: BrowserWindow | undefined
-  // VibeDev: the page whose DevTools the application menu item, F12 and Ctrl+Shift+I toggle. Electron would run the
-  // toggleDevTools role on the first attached <webview> guest, which has no DevTools in a packaged build; today the page
-  // in front is always the product page, and a machine view in front re-points the target with devToolsTarget.set().
-  const devToolsTarget = new DevToolsTarget(() => mainWindow?.isDestroyed() === false ? mainWindow.webContents : undefined)
   let welcomeWindow: BrowserWindow | undefined
   const installFileDrag = (): (() => Promise<void>) => installDesktopFileDrag(
     event => assertProductSender(event),
@@ -567,79 +497,6 @@ async function main(): Promise<void> {
   let hostUrl: string | undefined
   let hostCookie: string | undefined
   const browserGuests = new DesktopBrowserGuests(() => hostUrl)
-  // VibeDev: the owner's other machines as tabs in the Windows caption (machines.ts). Each is the remote web page of
-  // that machine in its own view of one isolated partition; this computer's remote-access plugin signs it in. The tabs
-  // are an addition: if they cannot start, the application starts without them.
-  const machines = process.platform === 'win32' ? (() => {
-    try { return startMachines() } catch (error) {
-      console.error('desktop: machine tabs are unavailable', error)
-      return undefined
-    }
-  })() : undefined
-  function startMachines(): DesktopMachines {
-    const machinesSession = session.fromPartition(MACHINES_PARTITION)
-    const manager = new DesktopMachines({
-      native: {
-        session: () => machinesSession,
-        createView: () => new WebContentsView({ webPreferences: {
-          session: machinesSession, sandbox: true, contextIsolation: true, nodeIntegration: false, webSecurity: true,
-        } }),
-        openExternal: url => shell.openExternal(url),
-      },
-      local: createLocalRemoteAccess(async (path, init) => {
-        if (hostUrl === undefined || hostCookie === undefined) return undefined
-        return await fetch(new URL(path, hostUrl), {
-          ...init, headers: { ...init?.headers, cookie: hostCookie }, signal: AbortSignal.timeout(10_000),
-        })
-      }),
-      send: (snapshot) => {
-        const window = mainWindow
-        if (window !== undefined && !window.isDestroyed() && !window.webContents.isDestroyed()) {
-          window.webContents.send(DESKTOP_IPC.machinesChanged, snapshot)
-        }
-      },
-      // A loading machine page shows the window's own fill, not white over a dark window.
-      background: () => chromeFallbackFill(),
-      // F12 and Ctrl+Shift+I inside a machine view toggle the DevTools of the page in front, like everywhere else; the
-      // desktop's own shortcuts (Ctrl+B for the left sidebar...) act on that page too.
-      onView: (contents) => {
-        attachDevToolsShortcut(contents, () => { devToolsTarget.toggle() })
-        const window = mainWindow
-        if (window !== undefined && !window.isDestroyed()) shortcuts.attachView(window, contents)
-      },
-      // Machines come online and go offline: read the list every 30 s while the window is in use.
-      pollMs: 30_000,
-      shouldPoll: () => {
-        const window = mainWindow
-        return window !== undefined && !window.isDestroyed() && window.isVisible() && !window.isMinimized()
-      },
-      // The caption's connect entry: the owner confirms, in the app's own dialog, before remote access to this computer
-      // is switched on (the only way the machines get a session; no password page opens).
-      confirmConnect: async () => {
-        const messages = locale.messages
-        const { response } = await ordinaryMessageBox({
-          type: 'question', title: messages.machinesConnectTitle, message: messages.machinesConnectMessage,
-          detail: messages.machinesConnectDetail, buttons: [messages.machinesConnectConfirm, messages.cancel],
-          defaultId: 0, cancelId: 1, noLink: true,
-        })
-        return response === 0
-      },
-      connectFailed: (code) => {
-        const messages = locale.messages
-        void ordinaryMessageBox({
-          type: 'warning', title: messages.machinesConnectTitle, message: messages.machinesConnectFailed,
-          detail: formatDesktopMessage(messages.machinesConnectFailedDetail, { code }),
-          buttons: [messages.updateAcknowledge], cancelId: 0,
-        }).catch((error: unknown) => { console.error(error) })
-      },
-    })
-    // The DevTools of the page in front: the machine view when one is, else the product page.
-    devToolsTarget.set(() => manager.activeContents() ?? (mainWindow?.isDestroyed() === false ? mainWindow.webContents : undefined))
-    // Quitting stops the list and closes the views together with the app's other schedules (finishQuit, the installer's
-    // quit); will-quit covers any other way out. dispose() may run more than once.
-    app.on('will-quit', () => { manager.dispose() })
-    return manager
-  }
   let injections: readonly unknown[] = []
   let welcomeBackend: DesktopWelcomeBackend | undefined
   let reportedLaunch = false
@@ -651,12 +508,6 @@ async function main(): Promise<void> {
     } catch (_error) { /* Analytics cannot interrupt native actions. */ }
   }
   let stopAccount: (() => void) | undefined
-  /** VibeDev: the main account's poll, when the built-in VibeDev account plugin serves the main account. */
-  let stopVibeDev: (() => void) | undefined
-  /** VibeDev: the main account when the built-in VibeDev account plugin serves it, read once per Host start. */
-  let welcomeVibeDev: VibeDevAccountBackend | undefined
-  /** VibeDev: the account the welcome window signs in to, the main (VibeDev) one when the plugin serves it. */
-  const welcomeAccount = () => welcomeVibeDev ?? welcomeBackend?.account
   let openedAttempt: string | undefined
   let returnedAttempt: string | undefined
   let pendingWelcomeNotice: WelcomeNotice | undefined
@@ -668,162 +519,6 @@ async function main(): Promise<void> {
       throw new Error('dsh desktop: rejected IPC from an unowned renderer')
     }
     return mainWindow
-  }
-  // VibeDev: taskbar flashing needs of the main window (new chat messages, a waiting mandatory update).
-  const windowAttention = new WindowAttention()
-  // VibeDev fork: native Messages (messages.ts). Every VibeDev account read carries the Host start it came from.
-  let identityGeneration = 0
-  const messagesController = messagesDeployment === undefined ? undefined : (() => {
-    const deployment = messagesDeployment
-    const verification = session.fromPartition('dsh-messages-verification', { cache: false })
-    // The trusted embed origins the chat site lists, kept in userData for the next start (messages-embeds.ts).
-    const embedCache = join(app.getPath('userData'), 'messages-embed-origins.json')
-    const embedList = new MessagesEmbedList({
-      deployment,
-      fetch: (url, init) => verification.fetch(url, init),
-      readCache: async () => await readFile(embedCache, 'utf8').catch((error: unknown) => {
-        if (error instanceof Error && 'code' in error && error.code === 'ENOENT') return undefined
-        throw error
-      }),
-      writeCache: text => writeFile(embedCache, text, { mode: 0o600 }),
-    })
-    // Ordinary dialogs: a mandatory update closes an open one and refuses new ones. Nobody answered such a dialog, one
-    // the main window cannot show or lost, or one another shell prompt replaced (that prompt is then the open one), so
-    // the caller learns undefined rather than a cancel.
-    const ask = async (options: MessagesDialogOptions): Promise<number | undefined> => {
-      const window = mainWindow
-      if (isMandatory() || window === undefined || window.isDestroyed()) return undefined
-      const controller = new AbortController()
-      ordinaryDialogs.add(controller)
-      try {
-        const { response } = await updateDialog.show(window, { ...options, buttons: [...options.buttons], signal: controller.signal })
-        return controller.signal.aborted || window.isDestroyed() || updateDialog.isOpen ? undefined : response
-      } finally { ordinaryDialogs.delete(controller) }
-    }
-    // The screen-share picker, modal to the application window (messages-share-picker.ts).
-    const sharePicker = new DesktopSharePicker({
-      preload: fileURLToPath(new URL('./preload-share-picker.cjs', import.meta.url)),
-      locale: () => locale,
-      parent: () => isMandatory() ? undefined : mainWindow,
-    })
-    // Translations of chat selections, shown in the shell's own dialog; the selection never reaches the application
-    // document (messages-translate.ts). Like other ordinary dialogs, a mandatory update closes it.
-    const translationPanel = new MessagesTranslationPanel({
-      locale: () => locale,
-      canShow: () => !isMandatory() && mainWindow !== undefined && !mainWindow.isDestroyed(),
-      show: async (view) => {
-        const window = mainWindow
-        if (isMandatory() || window === undefined || window.isDestroyed()) return undefined
-        const controller = new AbortController()
-        ordinaryDialogs.add(controller)
-        try {
-          const { response } = await updateDialog.show(window, { title: view.title, message: view.message, detail: view.detail,
-            buttons: [...view.buttons], cancelId: view.cancelId, signal: controller.signal,
-            ...view.technicalDetails === undefined ? {} : { technicalDetails: view.technicalDetails },
-            ...view.action === undefined ? {} : { action: view.action } })
-          return controller.signal.aborted || window.isDestroyed() ? undefined : response
-        } finally { ordinaryDialogs.delete(controller) }
-      },
-      translate: async (request, signal) => {
-        if (backend.host === undefined) throw new Error('the Host is not running')
-        return await backend.host.translateMessagesSelection(request, signal)
-      },
-      copy: selected => clipboard.writeText(selected),
-    })
-    return new DesktopMessagesController({
-      deployment,
-      dialogOpen: () => updateDialog.isOpen,
-      guests: browserGuests,
-      locale: () => locale,
-      ask,
-      readIdentity: async () => {
-        const source = welcomeVibeDev
-        const generation = identityGeneration
-        return source === undefined ? undefined : { generation, read: await source.identity() }
-      },
-      consentAvailable: async () => backend.host === undefined ? undefined : await backend.host.messagesConsentAvailable(),
-      resolveConsent: async request => await backend.host?.resolveMessagesConsent(request) ?? { status: 'failed' },
-      configure: (partition, subject, guests) => {
-        // The trusted embed list is read when Messages is first used, not at startup.
-        void embedList.start().catch((error: unknown) => { console.warn('desktop messages: the trusted embed list did not start', error) })
-        configureMessagesSession(session.fromPartition(partition), subject, guests, {
-          deployment,
-          platform: process.platform,
-          whoami: authorization => messagesWhoami((input, init) => verification.fetch(input, init),
-            deployment.homeserverUrl, authorization),
-          ask,
-          dialogOpen: () => updateDialog.isOpen,
-          locale: () => locale,
-          // Thumbnails large enough to recognize a window's content (scaled to fit, keeping each source's aspect ratio);
-          // selectShareSources (messages-sources.ts) drops what must not be offered and limits the list, screens first.
-          sources: async () => {
-            const sources = await desktopCapturer.getSources({ types: ['screen', 'window'], thumbnailSize: SHARE_THUMBNAIL_SIZE })
-            const ownWindows = new Set(BrowserWindow.getAllWindows().flatMap((window) => {
-              try { return window.isDestroyed() ? [] : [window.getMediaSourceId()] } catch (_error) { return [] }
-            }))
-            return selectShareSources([...sources.filter(source => source.id.startsWith('screen:')),
-              ...sources.filter(source => !source.id.startsWith('screen:'))], ownWindows)
-          },
-          pickShareSource: async (request) => {
-            // Like the ordinary dialogs, a mandatory update refuses a new picker and closes an open one.
-            if (isMandatory()) return undefined
-            const controller = new AbortController()
-            const close = (): void => { sharePicker.cancel() }
-            controller.signal.addEventListener('abort', close, { once: true })
-            ordinaryDialogs.add(controller)
-            try { return await sharePicker.pick(request) } finally {
-              ordinaryDialogs.delete(controller)
-              controller.signal.removeEventListener('abort', close)
-            }
-          },
-          systemAccess: media => systemPreferences.askForMediaAccess(media),
-          contentsOf: frame => electronWebContents.fromFrame(frame),
-          contentsById: id => electronWebContents.fromId(id),
-          embeds: () => embedList.origins(),
-          guestPreload: fileURLToPath(new URL('./preload-messages-guest.cjs', import.meta.url)),
-        })
-      },
-      sameSession: (contents, partition) => contents.session === session.fromPartition(partition),
-      partitions: async () => {
-        // Electron keeps a persistent partition under userData/Partitions/<name>; none there yet means none stored.
-        const entries = await readdir(join(app.getPath('userData'), 'Partitions')).catch((error: unknown) => {
-          if (error instanceof Error && 'code' in error && error.code === 'ENOENT') return []
-          throw error
-        })
-        return entries.map(messagesPartitionOfDirectory).filter(partition => partition !== undefined)
-      },
-      clear: partition => clearMessagesPartition(session.fromPartition(partition)),
-      openExternal: url => shell.openExternal(url),
-      accountChanged: () => {
-        if (mainWindow !== undefined && !mainWindow.isDestroyed()) mainWindow.webContents.send(DESKTOP_IPC.messagesAccountChanged)
-      },
-      focus: () => { focusPrimaryWindow() },
-      selectionMenu: (selection) => {
-        const window = mainWindow
-        if (window === undefined || window.isDestroyed()) return
-        const messages = locale.messages
-        Menu.buildFromTemplate([
-          { label: messages.messagesContextCopy,
-            click: () => { void clipboard.writeText(selection).catch((error: unknown) => { console.error(error) }) } },
-          { label: messages.messagesContextTranslate, click: () => { void translationPanel.open(selection) } },
-        ]).popup({ window })
-      },
-      // Element's unread count: the Dock badge on macOS; a flashing taskbar button elsewhere when it grows while the
-      // window is in the background, until the window is focused (messages-attention.ts).
-      unread: (count, increased) => {
-        if (process.platform === 'darwin') { app.setBadgeCount(count); return }
-        const window = mainWindow
-        if (window === undefined || window.isDestroyed()) return
-        if (count === 0) windowAttention.set(window, 'messages', false)
-        // A window minimized or hidden by the program can still report focus on Windows; it is in the background too.
-        else if (increased && (!window.isFocused() || window.isMinimized() || !window.isVisible())) windowAttention.set(window, 'messages', true)
-      },
-    })
-  })()
-  if (messagesController !== undefined) {
-    installDesktopMessagesIpc(ipcMain, messagesController, (event) => { assertProductSender(event); return event.sender })
-    // A chat guest is guarded when Electron creates it, before its <webview> element learns its id (messages-guest.ts).
-    app.on('web-contents-created', (_event, contents) => { messagesController.adopt(contents) })
   }
   const textures = createDesktopSharedTextures(app.getAppPath(), () => mainWindow)
   app.on('child-process-gone', (_event, details) => {
@@ -876,7 +571,6 @@ async function main(): Promise<void> {
         const cookie = ready.authenticationCookie
         hostCookie = cookie
         hostUrl = ready.url
-        void machines?.refresh()
         void removeLegacyHostCookies(session.defaultSession.cookies, ready.url)
           .catch((error: unknown) => { console.error('desktop: legacy Host cookie cleanup failed', error) })
         if (ready.injections === undefined) throw new Error('Desktop Host did not provide boot injections')
@@ -886,16 +580,9 @@ async function main(): Promise<void> {
         if (!reportedLaunch) { reportedLaunch = true; void track('desktop_app_launch', {}) }
         stopAccount?.()
         const accountBackend = welcomeBackend.account
-        // VibeDev: when the plugin serves the main account, the welcome window follows that one instead (below); this
-        // stream still opens the browser for a DeepSeek sign-in started in the app.
-        welcomeVibeDev = await welcomeBackend.vibedevAccount?.()
-        const generation = ++identityGeneration
-        const welcomeFollows = welcomeVibeDev === undefined
         stopAccount = accountBackend.watch((state) => {
           if (quitting) return
-          if (welcomeFollows && welcomeWindow !== undefined && !welcomeWindow.isDestroyed()) {
-            welcomeWindow.webContents.send(WELCOME_IPC.state, state)
-          }
+          if (welcomeWindow !== undefined && !welcomeWindow.isDestroyed()) welcomeWindow.webContents.send(WELCOME_IPC.state, state)
           const attempt = state.attempt
           if (attempt?.phase === 'waiting-browser' && attempt.authorizeUrl !== undefined && openedAttempt !== attempt.id) {
             openedAttempt = attempt.id
@@ -905,55 +592,8 @@ async function main(): Promise<void> {
             returnedAttempt = attempt.id
             focusPrimaryWindow()
           }
-          if (welcomeFollows && state.status === 'credential-stored' && attempt?.phase === 'succeeded' && welcomeWindow !== undefined) void enterWorkspace({ activate: false }).catch(() => undefined)
-          if (welcomeFollows && previousAccountStatus === 'credential-stored' && state.status === 'signed-out') {
-            void readWelcomeState().then(async (value) => {
-              if (needsWelcome(value) && !quitting) {
-                if (enteredWorkspace) {
-                  enteredWorkspace = false
-                  refreshApplicationMenu()
-                }
-                await showWelcome()
-                if (welcomeWindow !== undefined && !welcomeWindow.isDestroyed()) {
-                  welcomeWindow.webContents.send(WELCOME_IPC.state, state)
-                }
-              }
-              return undefined
-            }).catch(() => undefined)
-          }
-          previousAccountStatus = state.status
-        }, () => {
-          // The stream reconnects; a transport failure does not change account state.
-        }, () => {
-          if (!welcomeFollows) return
-          void readWelcomeState().then(async (value) => {
-            if (!needsWelcome(value) || quitting) return
-            pendingWelcomeNotice = 'session-expired'
-            if (enteredWorkspace) {
-              enteredWorkspace = false
-              refreshApplicationMenu()
-            }
-            await showWelcome()
-            const state = await accountBackend.state()
-            if (welcomeWindow !== undefined && !welcomeWindow.isDestroyed()) {
-              welcomeWindow.webContents.send(WELCOME_IPC.state, state)
-            }
-          }).catch(() => undefined)
-        }, (enabled) => { analyticsEnabled = enabled })
-        // VibeDev: the main account's state for the welcome window. The plugin opens the browser for its own sign-in.
-        stopVibeDev?.()
-        stopVibeDev = undefined
-        let previousVibeDevStatus: string | undefined
-        stopVibeDev = welcomeVibeDev?.watch((state) => {
-          if (quitting) return
-          if (welcomeWindow !== undefined && !welcomeWindow.isDestroyed()) welcomeWindow.webContents.send(WELCOME_IPC.state, state)
-          const attempt = state.attempt
-          if ((attempt?.phase === 'failed' || attempt?.phase === 'expired') && returnedAttempt !== attempt.id) {
-            returnedAttempt = attempt.id
-            focusPrimaryWindow()
-          }
           if (state.status === 'credential-stored' && attempt?.phase === 'succeeded' && welcomeWindow !== undefined) void enterWorkspace({ activate: false }).catch(() => undefined)
-          if (previousVibeDevStatus === 'credential-stored' && state.status === 'signed-out') {
+          if (previousAccountStatus === 'credential-stored' && state.status === 'signed-out') {
             void readWelcomeState().then(async (value) => {
               if (needsWelcome(value) && !quitting) {
                 if (enteredWorkspace) {
@@ -966,15 +606,26 @@ async function main(): Promise<void> {
               return undefined
             }).catch(() => undefined)
           }
-          previousVibeDevStatus = state.status
+          previousAccountStatus = state.status
         }, () => {
-          // The next poll retries; a failed read does not change account state.
-        }, (read) => { messagesController?.observe({ generation, read }) })
+          // The stream reconnects; a transport failure does not change account state.
+        }, () => {
+          void readWelcomeState().then(async (value) => {
+            if (!needsWelcome(value) || quitting) return
+            pendingWelcomeNotice = 'session-expired'
+            if (enteredWorkspace) {
+              enteredWorkspace = false
+              refreshApplicationMenu()
+            }
+            await showWelcome()
+            const state = await accountBackend.state()
+            if (welcomeWindow !== undefined && !welcomeWindow.isDestroyed()) welcomeWindow.webContents.send(WELCOME_IPC.state, state)
+          }).catch(() => undefined)
+        }, (enabled) => { analyticsEnabled = enabled })
       },
       stop: async () => {
         analyticsEnabled = false
         stopAccount?.()
-        stopVibeDev?.()
         try { await host.stop(requireCleanStop) }
         catch (error) {
           if (!requireCleanStop || !(error instanceof DesktopHostUncleanExitError)) throw error
@@ -988,10 +639,6 @@ async function main(): Promise<void> {
       updateTasks: (action: 'inspect' | 'lock' | 'unlock') => host.updateTasks(action),
       inspectQuit: () => host.inspectQuit(),
       resolveDragResource: (address: string, signal?: AbortSignal) => host.resolveDragResource(address, signal),
-      messagesConsentAvailable: () => host.messagesConsentAvailable(),
-      resolveMessagesConsent: (request: Parameters<DesktopHostProcess['resolveMessagesConsent']>[0]) => host.resolveMessagesConsent(request),
-      translateMessagesSelection: (request: Parameters<DesktopHostProcess['translateMessagesSelection']>[0], signal?: AbortSignal) =>
-        host.translateMessagesSelection(request, signal),
     }
   }, (state) => {
     if (state.phase === 'error') reportFatal(state.failure, 'host')
@@ -1066,13 +713,7 @@ async function main(): Promise<void> {
     startup ??= (async () => {
       await navigateMain(applicationUrl)
       await backend.start(async () => {
-        const importing = importDeepSeekHarnessSessions()
-        try {
-          await Promise.all([manager.applyRelease(), prepareHostEnvironment()])
-        } finally {
-          // The Host must not open the home while the import still writes it.
-          await importing
-        }
+        await Promise.all([manager.applyRelease(), prepareHostEnvironment()])
       })
       if (backend.host !== undefined) await openInitialWindow()
       if (backend.host !== undefined) updateJournal?.action('workspace-ready')
@@ -1085,7 +726,10 @@ async function main(): Promise<void> {
     return startup
   }
 
-  const channelSettings = new DesktopUpdateSettings(app.getPath('userData'))
+  const manifest: unknown = JSON.parse(await readFile(join(app.getAppPath(), 'package.json'), 'utf8'))
+  const defaultChannel = typeof manifest === 'object' && manifest !== null
+    && 'dshDesktopUpdateChannel' in manifest && manifest.dshDesktopUpdateChannel === 'develop' ? 'develop' : 'stable'
+  const channelSettings = new DesktopUpdateSettings(app.getPath('userData'), defaultChannel)
   const initialChannel = await channelSettings.load()
   let configVersion: DesktopUpdateConfigVersion = initialChannel.kind === 'ready' ? initialChannel.configVersion : '0'
   channelState = {
@@ -1213,9 +857,7 @@ async function main(): Promise<void> {
   installDesktopDirectoryPicker(() => mainWindow)
   installMicrophonePermissions(session.defaultSession, () => mainWindow?.webContents)
   const shortcuts = installDesktopShortcuts(() => mainWindow, app.getPath('userData'),
-    process.platform === 'darwin' ? 'macos' : process.platform === 'win32' ? 'windows' : 'linux', () => { refreshApplicationMenu() }, window => updateOverlays.input(window),
-    // VibeDev fork: a chat guest refuses sendInputEvent to its <webview>; the Edit menu uses the method the shell kept.
-    contents => messagesController?.shellMethods(contents) ?? contents)
+    process.platform === 'darwin' ? 'macos' : process.platform === 'win32' ? 'windows' : 'linux', () => { refreshApplicationMenu() }, window => updateOverlays.input(window))
   app.on('will-quit', () => { shortcuts.dispose() })
 
   ipcMain.handle(DESKTOP_IPC.boot, async (event) => {
@@ -1241,22 +883,6 @@ async function main(): Promise<void> {
   ipcMain.handle(DESKTOP_IPC.browserRelease, (event, lease: unknown) => {
     assertProductSender(event)
     return browserGuests.release(event.sender, lease)
-  })
-
-  // VibeDev: machine tabs (machines.ts); the caption only shows a snapshot and asks for a switch.
-  ipcMain.handle(DESKTOP_IPC.machinesState, (event) => {
-    assertProductSender(event)
-    return machines?.snapshot() ?? NO_MACHINES
-  })
-  ipcMain.handle(DESKTOP_IPC.machinesOpen, (event, id: unknown) => {
-    assertProductSender(event)
-    if (id !== null && (typeof id !== 'string' || !MACHINE_ID.test(id))) throw new Error('dsh desktop: invalid machine id')
-    machines?.open(id)
-  })
-  ipcMain.handle(DESKTOP_IPC.machinesConnect, (event) => {
-    assertProductSender(event)
-    // Not awaited: the question, the switch-on and the login run here; the caption follows the snapshots.
-    void machines?.connect()
   })
 
   session.defaultSession.webRequest.onBeforeSendHeaders({ urls: ['ws://127.0.0.1/*', 'wss://127.0.0.1/*'] }, (details, callback) => {
@@ -1326,18 +952,21 @@ async function main(): Promise<void> {
     return channelState
   })
   let channelRequests = 0
-  ipcMain.handle(DESKTOP_IPC.updatesChannelSet, async (event, channel: unknown): Promise<DesktopChannelChangeResult> => {
-    assertProductSender(event)
+  const changeChannel = async (channel: unknown, unlock: boolean): Promise<DesktopChannelChangeResult> => {
     if (!isDesktopUpdateChannel(channel)) throw new Error('desktop update: unsupported channel')
     if (channelState === undefined) throw new Error('desktop update: settings are not initialized')
+    if (channel === 'nightly' && !channelState.unlocked && !unlock) {
+      throw new Error('desktop update: nightly requires explicit confirmation')
+    }
     channelRequests++
     publishChannel({ ...channelState, changing: true })
     try {
       const kind = await updates.switchChannel(channel, async () => {
         try {
-          await channelSettings.save(channel)
+          const unlocked = channelState?.unlocked === true || unlock
+          await channelSettings.save(channel, unlocked)
           configVersion = '1'
-          if (channelState !== undefined) channelState = { ...channelState, unlocked: true }
+          if (channelState !== undefined) channelState = { ...channelState, unlocked }
         } catch (error) {
           if (channelSaveFailure(error) === 'uncertain') {
             configVersion = '0'
@@ -1367,6 +996,14 @@ async function main(): Promise<void> {
         ...(updates.configurationFailure === 'cleanup' ? { error: 'cleanup' as const } : {}) })
       return { kind: 'failed', state, reason: channelSaveFailure(error) }
     }
+  }
+  ipcMain.handle(DESKTOP_IPC.updatesChannelSet, (event, channel: unknown) => {
+    assertProductSender(event)
+    return changeChannel(channel, false)
+  })
+  ipcMain.handle(DESKTOP_IPC.updatesChannelUnlock, (event) => {
+    assertProductSender(event)
+    return changeChannel('nightly', true)
   })
   ipcMain.handle(DESKTOP_IPC.updatesStatus, (event) => {
     assertProductSender(event)
@@ -1504,15 +1141,6 @@ async function main(): Promise<void> {
         }
         if (revision !== updates.revision) return
         if (isMandatory()) { mandatoryUI?.focus(); return }
-        if (state.phase === 'error' && state.failedOperation === 'check' && !updates.configured) {
-          // VibeDev: a development or unsigned (`DSH_DESKTOP_UNSIGNED=1`) build has no feed; neither "up to date"
-          // nor "try again later" is true, so the dialog says what is missing and where releases are.
-          await ordinaryMessageBox({ type: 'info', title: locale.messages.updateCheckTitle,
-            message: locale.messages.updateUnconfigured,
-            detail: formatDesktopMessage(locale.messages.updateUnconfiguredDetail,
-              { version: app.getVersion(), url: desktopLatestInstallerUrl(process.platform, process.arch) }) })
-          return
-        }
         if (state.phase === 'error' && state.failedOperation === 'check') { await showUpdateFailure(state); return }
         if (state.phase === 'idle') {
           await ordinaryMessageBox({ type: 'info', title: locale.messages.updateCheckTitle,
@@ -1616,7 +1244,7 @@ async function main(): Promise<void> {
   const applicationIconPath = development ? join(app.getAppPath(), 'resources', 'icon-windows.png')
     : join(process.resourcesPath, 'icon.png')
   app.setAboutPanelOptions({
-    applicationName: 'VibeDev',
+    applicationName: 'DeepSeek Harness',
     applicationVersion: app.getVersion(),
     // The release has no separate build number; omit Electron's bundle version.
     version: '',
@@ -1681,24 +1309,15 @@ async function main(): Promise<void> {
         quitWithoutConfirmation()
       } },
     ] : [],
-    // VibeDev: off macOS an explicit click on the page in front (devToolsTarget) replaces the role, which would run on
-    // webContents.getFocusedWebContents(), the first attached <webview> guest. The accelerator is only a label; the
-    // keys are read by attachDevToolsShortcut and the hidden menu. macOS sends roles to the first responder.
-    darwin
-      ? { role: 'toggleDevTools', label: currentDesktopLocale().messages.toggleDevToolsMenu }
-      : { label: currentDesktopLocale().messages.toggleDevToolsMenu, accelerator: 'Ctrl+Shift+I', registerAccelerator: false,
-        click: () => { devToolsTarget.toggle() } },
+    { role: 'toggleDevTools', label: currentDesktopLocale().messages.toggleDevToolsMenu },
     { type: 'separator' },
     ...hideCommands,
     { role: 'quit', ...(darwin ? { label: currentDesktopLocale().messages.quitApplication }
       : process.platform === 'win32' ? { label: currentDesktopLocale().messages.exitApplication } : {}) },
   ]
   const devToolsF12Shortcut: MenuItemConstructorOptions = { role: 'toggleDevTools', visible: false, accelerator: 'F12' }
-  // Windows draws the visible 开发者工具 command in its caption application popup (applicationItems); this hidden
-  // native menu only registers the accelerators for the shell's other windows, such as the welcome window.
-  // The product window reads both keys before its page (attachDevToolsShortcut).
   const windowsDevToolsShortcuts: MenuItemConstructorOptions[] = [
-    { role: 'toggleDevTools', visible: false, accelerator: 'Ctrl+Shift+I' },
+    { role: 'toggleDevTools', visible: false },
     devToolsF12Shortcut,
   ]
   const refreshApplicationMenu = (): void => {
@@ -1740,12 +1359,29 @@ async function main(): Promise<void> {
       assertDesktopSender(event, ['app'])
       if (mainWindow === undefined || event.sender !== mainWindow.webContents
         || event.senderFrame !== mainWindow.webContents.mainFrame) throw new Error('desktop menu: rejected sender')
-      // VibeDev: the caption bar has one icon entry; editing commands stay on keyboard shortcuts and the page's context menu.
-      if (name !== 'application'
+      if ((name !== 'application' && name !== 'edit')
         || typeof x !== 'number' || typeof y !== 'number' || !Number.isFinite(x) || !Number.isFinite(y)
         || x < 0 || y < 0 || x > 100_000 || y > 100_000) throw new Error('desktop menu: invalid popup request')
       const window = mainWindow
-      const items = applicationItems()
+      // Editor-owned history listens to key events rather than Chromium's native undo stack.
+      const editItem = (label: string, keyCode: string, modifiers: Array<'control'>, accelerator?: string): MenuItemConstructorOptions => ({
+        label,
+        ...(accelerator === undefined ? {} : { accelerator }),
+        click: () => {
+          shortcuts.sendEditingKey(keyCode, modifiers)
+        },
+      })
+      const items: MenuItemConstructorOptions[] = name === 'application' ? applicationItems() : [
+        editItem(currentDesktopLocale().messages.undo, 'Z', ['control'], 'Ctrl+Z'),
+        editItem(currentDesktopLocale().messages.redo, 'Y', ['control'], 'Ctrl+Y'),
+        { type: 'separator' },
+        editItem(currentDesktopLocale().messages.cut, 'X', ['control'], 'Ctrl+X'),
+        editItem(currentDesktopLocale().messages.copy, 'C', ['control'], 'Ctrl+C'),
+        editItem(currentDesktopLocale().messages.paste, 'V', ['control'], 'Ctrl+V'),
+        editItem(currentDesktopLocale().messages.delete, 'Delete', []),
+        { type: 'separator' },
+        editItem(currentDesktopLocale().messages.selectAll, 'A', ['control'], 'Ctrl+A'),
+      ]
       const zoom = mainWindow.webContents.getZoomFactor()
       return new Promise<void>((resolve) => {
         Menu.buildFromTemplate(items).popup({ window, x: Math.round(x * zoom), y: Math.round(y * zoom), callback: resolve })
@@ -1773,27 +1409,11 @@ async function main(): Promise<void> {
     }
   }
   const createMainWindow = (): BrowserWindow => {
-    const window = createWindow(appPreload, false, true, messagesController === undefined ? [] : [DESKTOP_MESSAGES_ARGUMENT])
+    const window = createWindow(appPreload, false, true)
     mainWindow = window
-    browserGuests.bind(window, (guest, name) => {
-      const releaseInput = shortcuts.attachGuest(window, guest, name)
-      // VibeDev: keys pressed inside a guest go to the guest, never to the product page.
-      if (process.platform === 'darwin') return releaseInput
-      const releaseDevTools = attachDevToolsShortcut(guest, () => { devToolsTarget.toggle() })
-      return () => { releaseInput(); releaseDevTools() }
-    })
-    // VibeDev: machine views lie over this window below the caption; a returning window reads the machine list again.
-    if (machines !== undefined) {
-      machines.bind(window)
-      window.on('focus', () => { void machines.refresh() })
-    }
+    browserGuests.bind(window, (guest, name) => shortcuts.attachGuest(window, guest, name))
     shortcuts.attach(window)
-    // VibeDev: off macOS a page that consumes F12 or Ctrl+Shift+I would hide the menu accelerators, and packaged
-    // builds have no other way into the client's DevTools; the overlay and user shortcuts still take the key first.
-    if (process.platform !== 'darwin') attachDevToolsShortcut(window.webContents, () => { devToolsTarget.toggle() })
     window.on('focus', automaticCheck)
-    // VibeDev: a taskbar button flashing for new chat messages stops once the window is in front.
-    if (process.platform !== 'darwin') window.on('focus', () => { windowAttention.set(window, 'messages', false) })
     // Closing hides: the page and the Host keep running, and the next show resumes the same document.
     window.on('close', (event) => {
       if (quitting || shellInstallerOwnsQuit || sessionEnding) return
@@ -1890,23 +1510,19 @@ async function main(): Promise<void> {
           return Promise.resolve(notice)
         },
         startSignIn: async () => {
-          const account = welcomeAccount()
-          if (account === undefined) throw new Error('desktop welcome: backend unavailable')
-          return account.start(desktopClientMetadata(locale.id))
+          if (welcomeBackend === undefined) throw new Error('desktop welcome: backend unavailable')
+          return welcomeBackend.account.start(desktopClientMetadata(locale.id))
         },
         cancelSignIn: async (id) => {
-          const account = welcomeAccount()
-          if (account === undefined) throw new Error('desktop welcome: backend unavailable')
-          return account.cancel(id)
+          if (welcomeBackend === undefined) throw new Error('desktop welcome: backend unavailable')
+          return welcomeBackend.account.cancel(id)
         },
         copySignInLink: async (id) => {
-          const state = await welcomeAccount()?.state()
+          const state = await welcomeBackend?.account.state()
           if (state?.attempt?.id !== id || state.attempt.phase !== 'waiting-browser' || state.attempt.authorizeUrl === undefined) {
             throw new Error('desktop welcome: login link is unavailable')
           }
-          // The VibeDev sign-in page takes no theme parameter; the DeepSeek Platform one does.
-          const link = state.attempt.authorizeUrl
-          await clipboard.writeText(welcomeVibeDev === undefined ? platformLoginUrl(link) : link)
+          await clipboard.writeText(platformLoginUrl(state.attempt.authorizeUrl))
         },
         saveApiKey: async (apiKey) => {
           if (backend.host === undefined || welcomeBackend === undefined) return { ok: false }
@@ -1919,25 +1535,20 @@ async function main(): Promise<void> {
           // The renderer asks only after it received a stored state with no attempt while the entry was shown, but
           // that answer must still hold here: the account can have signed out or started another attempt since the
           // push. Re-read it and decline anything else, so this never opens a workspace the account no longer backs.
-          // A decline lets the renderer wait for a later state instead of spending its single request on a stale one.
           const window = welcomeWindow
-          const account = welcomeAccount()
+          const account = welcomeBackend?.account
           if (quitting || enteredWorkspace || window === undefined || window.isDestroyed() || account === undefined) return false
           const state = await account.state()
-          // A window closed, replaced, or already spent on an entered workspace (which clears it) declines as well.
           if (welcomeWindow !== window || state.status !== 'credential-stored' || state.attempt !== null) return false
-          // An automatic continuation, like a completed sign-in: it does not replay the startup focus policy.
           await enterWorkspace({ activate: false })
-          // Quitting or a recovery dialog makes enterWorkspace return early; then nothing opened and the request failed.
           return enteredWorkspace
         },
         skip: enterWorkspace,
       })
       const window = welcomeWindow
       window.once('closed', () => {
-        const account = welcomeAccount()
-        void account?.state().then((state) => {
-          if (state.attempt !== null && !enteredWorkspace) return account.cancel(state.attempt.id)
+        void welcomeBackend?.account.state().then((state) => {
+          if (state.attempt !== null && !enteredWorkspace) return welcomeBackend?.account.cancel(state.attempt.id)
           return undefined
         }).catch(() => undefined)
       })
@@ -1987,11 +1598,10 @@ async function main(): Promise<void> {
     window.focus()
   }
 
-  // VibeDev fork: own URL scheme, so an installed DeepSeek Harness keeps dsh://.
-  if (app.isPackaged || process.env.DSH_DESKTOP_DEV_APP === '1') app.setAsDefaultProtocolClient('vibedev-app')
+  if (app.isPackaged || process.env.DSH_DESKTOP_DEV_APP === '1') app.setAsDefaultProtocolClient('dsh')
   app.on('open-url', (event, url) => {
     event.preventDefault()
-    if (url === 'vibedev-app://open' || url === 'vibedev-app://open/') focusPrimaryWindow()
+    if (url === 'dsh://open' || url === 'dsh://open/') focusPrimaryWindow()
   })
 
   app.on('activate', (_event, hasVisibleWindows) => {
@@ -2009,11 +1619,9 @@ async function main(): Promise<void> {
     backgroundNotice?.dispose()
     tray?.dispose()
     stopAccount?.()
-    stopVibeDev?.()
     if (welcomeWindow !== undefined && !welcomeWindow.isDestroyed()) welcomeWindow.hide()
     if (mainWindow !== undefined && !mainWindow.isDestroyed()) mainWindow.hide()
     updateSchedule.dispose()
-    machines?.dispose()
     updateDialog.dispose()
     mandatoryUI?.dispose()
     void Promise.all([stopOperationReports(), Promise.resolve(mandatoryPolicy?.dispose()).then(() => policyAuth?.dispose()),
@@ -2033,7 +1641,6 @@ async function main(): Promise<void> {
       backgroundNotice?.dispose()
       updateJournal?.action('quit-requested')
       tray?.dispose()
-      machines?.dispose()
       updateDialog.dispose()
       mandatoryUI?.dispose()
       // Installation preparation already awaited Platform storage cleanup.
@@ -2085,7 +1692,6 @@ async function main(): Promise<void> {
     }, policyAuth?.request, () => desktopClientMetadata(locale.id))
     const policy = mandatoryPolicy
     mandatoryUI = new DesktopMandatoryUpdateWindow({
-      flash: (window, on) => { windowAttention.set(window, 'update', on) },
       overlays: updateOverlays,
       preload: fileURLToPath(new URL('./preload-mandatory.cjs', import.meta.url)), locale,
       allowedPageOrigins: policyConfig.allowedPageOrigins, parent: () => mainWindow,

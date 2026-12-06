@@ -2,7 +2,7 @@
  * Model selection plugin, browser half — TWO entries over ONE per-session
  * directory owned by ModelDirectoryResolver (`ctx.modelDirectories`). The /model popupSelect
  * contribution and the composer's named `conversation.input.model` seat share
- * one Host-generation `session/modelCatalog` catalog, combine it with the Session's
+ * one Host-generation `models/catalog` catalog, combine it with the Session's
  * durable model-selection projection, and submit through their Session's owning Remote service.
  * A switch made in either entry is what the other shows next. Failures
  * ride each entry's own retry surface (popup shell error/retry; seat menu
@@ -52,6 +52,8 @@ function rowId(providerId: string, modelId: string): string {
 /** Flatten the shared headings and row actions into the command shell's options. */
 function optionsOf(read: () => ModelDirectoryState, t: TranslateNS<'model'>, pins: ModelPins): SelectOption[] {
   const directory = read()
+  // The catalog's saved selection is nullable; hold it once so the row's active test reads a narrowed value.
+  const current = directory.current
   const saved = pins.snapshot.getSnapshot()
   const defaults = configuredPins(directory.groups)
   const collapsed = pins.collapsed.getSnapshot()
@@ -86,7 +88,7 @@ function optionsOf(read: () => ModelDirectoryState, t: TranslateNS<'model'>, pin
             return refresh()
           },
         },
-        ...(directory.current?.provider === provider.id && directory.current.model === model.id ? { active: true } : {}),
+        ...(current !== null && current.provider === provider.id && current.model === model.id ? { active: true } : {}),
       })
     }
   }
@@ -140,7 +142,7 @@ const NS = 'model'
  * Required services: the contribution registry, the seat's slot registry, locale, the service's own faces, and the
  * `uiResponsive` owner of the seat's `useMobile` prop.
  */
-export const inject = ['commandUi', 'locale', 'sessions', 'slots', 'remote', 'remote.session', 'remote.subagents', 'uiResponsive']
+export const inject = ['commandUi', 'locale', 'sessions', 'slots', 'remote', 'remote.session', 'remote.models', 'remote.subagents', 'uiResponsive']
 
 /**
  * Client plugin body: mount ModelDirectoryResolver, register the `model` dictionaries,

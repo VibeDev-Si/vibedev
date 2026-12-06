@@ -9,7 +9,7 @@ import SessionProjectionRegistry from '@deepseek-ai/dsh-session-projection'
 import { AgentToolRegistry, ToolExecutionPipeline, ToolStep } from '@deepseek-ai/dsh-tools/pipeline'
 import { executeToolFixture } from '@deepseek-ai/dsh-tool-testkit'
 import * as NativeToolRegistry from '@deepseek-ai/dsh-tool-registry-native'
-import { mountAgentLoopTestDependencies, mountAgentLoopTestHarness, provideWorkingDirectoryFixture } from '@deepseek-ai/dsh-agent-loop-testkit'
+import { createLiveSession, mountAgentLoopTestDependencies, mountAgentLoopTestHarness, provideWorkingDirectoryFixture } from '@deepseek-ai/dsh-agent-loop-testkit'
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { mkdtemp, realpath, rm, truncate, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -341,7 +341,8 @@ describe('per-Agent visibility', () => {
     const asked = adapter.asked.length
     // Another reasoning effort on the checked route, a Session without an Agent, and another provider's catalog.
     agent.model.select({ provider: 'gem', model: 'media-model', reasoningEffort: brandString<ReasoningEffortId>('high') })
-    ctx.sessions.create(brandString<SessionId>('read-media-orphan')).append('model/selection', { provider: 'gem', model: 'video-model' })
+    const orphan = await createLiveSession(ctx, { id: brandString<SessionId>('read-media-orphan') })
+    orphan.append('model/selection', { provider: 'gem', model: 'video-model' })
     ctx.emit('llm/models-updated', 'elsewhere')
     await settle()
     expect(adapter.asked).toHaveLength(asked)

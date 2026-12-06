@@ -2,7 +2,7 @@
  * Bundle details: the voice preference with its audition, what keeps the read-aloud control hidden, how reading is
  * billed, and, for DeepSeek's synthesizer, which languages are read and where the service is documented.
  */
-import { useEffect, useId, useState } from 'react'
+import { useCallback, useEffect, useId, useState } from 'react'
 import { Button, IconWarningOutlineRegular, Toast } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type {} from '@deepseek-ai/dsh-client-ui-plugin-manager/client'
 import type { HostObservable, InjectFace, PropsLocale } from '@deepseek-ai/dsh-client-ui-slots/client'
@@ -58,6 +58,26 @@ const CREDENTIAL: ReadonlySet<ReadingNotice> = new Set<ReadingNotice>(['sign-in-
 /** A failure names what to check, so it stays longer than the default three seconds. */
 const HOLD_MS = 6000
 
+/** The toast of one audition failure, retiring it once it has been shown. */
+function SampleNoticeToast({ notice, account, t, dismiss }: {
+  readonly notice: NonNullable<ReaderState['sampleNotice']>
+  /** Account whose copy a credential failure names. */
+  readonly account: SynthesisAccount
+  readonly t: ReadAloudSettingsProps['t']
+  readonly dismiss: (seq: number) => void
+}) {
+  const { seq } = notice
+  const done = useCallback((): void => { dismiss(seq) }, [dismiss, seq])
+  return (
+    <Toast
+      text={t(!CREDENTIAL.has(notice.kind) ? 'sample.unavailable' : account === 'vibedev' ? 'vibedev.sample.credential' : 'sample.credential')}
+      icon={<IconWarningOutlineRegular />}
+      holdMs={HOLD_MS}
+      onDone={done}
+    />
+  )
+}
+
 /**
  * Render the read-aloud section of the bundle's details. Copy that names an account names the one the configured
  * synthesizer needs: VibeDev's for VibeDev's synthesizer, DeepSeek's otherwise.
@@ -93,12 +113,18 @@ export function ReadAloudSettings(props: ReadAloudSettingsProps) {
       setSaving(false)
     }
   }
+  const audition = useCallback((): void => {
+    /* v8 ignore next -- the audition control renders only while the Host reports voices */
+    if (synthesis === undefined) return
+    toggleSample({ voice: synthesis.voice, language: t('settings.sampleLanguage'), sampleRate: synthesis.sampleRate })
+  }, [synthesis, t, toggleSample])
+  const startSignIn = useCallback((): void => { signIn(account) }, [account, signIn])
   return (
     <div className={css.settings}>
       {state === 'sign-in-required' && (
         <p className={css.status} role="status">
           <span>{t(vibedev ? 'vibedev.settings.signInRequired' : 'settings.signInRequired')}</span>
-          {canSignIn && <Button size="sm" onClick={() => { signIn(account) }}>{t(vibedev ? 'vibedev.settings.signIn' : 'settings.signIn')}</Button>}
+          {canSignIn && <Button size="sm" onClick={startSignIn}>{t(vibedev ? 'vibedev.settings.signIn' : 'settings.signIn')}</Button>}
         </p>
       )}
       {state === 'unavailable' && <p className={css.status} role="status">{t('settings.unavailable')}</p>}
@@ -116,7 +142,7 @@ export function ReadAloudSettings(props: ReadAloudSettingsProps) {
             idleLabel={t('settings.sample')}
             busyLabel={t('settings.sampleStop')}
             disabled={state !== 'ready'}
-            onToggle={() => { toggleSample({ voice: synthesis.voice, language: t('settings.sampleLanguage'), sampleRate: synthesis.sampleRate }) }}
+            onToggle={audition}
           />
           {unsaved && <p className={css.voiceError} role="alert">{t('settings.voiceFailed')}</p>}
         </div>
@@ -127,13 +153,7 @@ export function ReadAloudSettings(props: ReadAloudSettingsProps) {
         {!vibedev && <a className={css.link} href={t('settings.guideUrl')} target="_blank" rel="noopener noreferrer">{t('settings.guide')}</a>}
       </p>
       {notice !== null && (
-        <Toast
-          key={notice.seq}
-          text={t(!CREDENTIAL.has(notice.kind) ? 'sample.unavailable' : vibedev ? 'vibedev.sample.credential' : 'sample.credential')}
-          icon={<IconWarningOutlineRegular />}
-          holdMs={HOLD_MS}
-          onDone={() => { dismissSampleNotice(notice.seq) }}
-        />
+        <SampleNoticeToast key={notice.seq} notice={notice} account={account} t={t} dismiss={dismissSampleNotice} />
       )}
     </div>
   )
