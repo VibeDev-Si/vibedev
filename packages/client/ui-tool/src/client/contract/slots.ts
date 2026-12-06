@@ -14,10 +14,7 @@ import type { ToolFileInjected } from '../tool/file-menu.ts'
 
 declare module '@deepseek-ai/dsh-client-ui-slots/client' {
   interface SlotMap {
-    /**
-     * Key by wire name, including custom tools; a typo never renders. Unclaimed keys use the generic row.
-     * Use `key: '<tool name>'` to replace the view; phase data has `name` and lazy, possibly partial `args`.
-     */
+    /** Key by wire name, including custom tools; a typo never renders, and unclaimed keys use the generic row. */
     'tool.call.toolview': {
       kind: 'keyed'
       scope: 'session'
@@ -60,15 +57,13 @@ export interface ToolCallCommonProps {
   toolName: string
   /** Another read in this Turn already owns the Film discovery hint. */
   suppressFilmDiscovery?: boolean
-  /** Session workspace root for relative summaries. */
+  /** Session workspace root for relative summaries, and the Host account home such summaries shorten to `~`. */
   cwd?: string | undefined
-  /** Host account home; POSIX home-rooted summaries display as `~`. */
   home?: string | undefined
   /** Open an argument path at its optional requested line. */
   openFile: (path: string, options?: OpenFileOptions) => void
   /** Chat-supplied, Gateway-authorized loader for durable images; Tool views do not manage attachment URLs. */
   loadImage: MessageImageLoader
-  /** Inspect this call in the trajectory view when available. */
   inspect?: (() => void) | undefined
 }
 
@@ -88,10 +83,8 @@ export type ToolCallViewProps = PropsRuntime<'tool.call.toolview'>
 export type StartedToolCallViewProps = Exclude<ToolCallViewProps, { readonly phase: 'preparing' }>
 
 /**
- * One settled `ask_user_question` call as its transcript row read it. The row
- * reads the questions from the recorded call JSON, and the answers from
- * whichever recorded them: its own result when the answer arrived in time, or
- * the `userQuestions` projection when a late reply settled the call.
+ * One settled `ask_user_question` call: questions from the recorded call JSON, answers from its own result when
+ * timely, or from the `userQuestions` projection when a late reply settled the call.
  */
 export interface UserQuestionRecord {
   /** The call's questions, with the option lists the panel renders. */
@@ -101,10 +94,8 @@ export interface UserQuestionRecord {
 }
 
 /**
- * Optional answer-panel provider consumed by the ask-question row. A timed
- * `ask_user_question` call stays answerable after its result is recorded, and
- * its panel can be closed, so the transcript row is the way back to it. A
- * composition without a question UI has no panel to show.
+ * Optional answer-panel provider for the ask-question row: a timed call stays answerable after its result is
+ * recorded, and the row is the way back to a panel the user closed. Without a question UI there is no panel.
  */
 export interface UserQuestionPanels {
   /**

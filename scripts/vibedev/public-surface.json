@@ -124,8 +124,8 @@
     "packages/client/ui-tool/src/client/tool/ToolCallTree.tsx#ToolCallTree": {
       "kind": "internal",
       "reason": "The tool UI's own tree component reads useTurnData from its existing ToolTreeProps to group Film notices. Tool views are still registered under tool.call.toolview, not by importing this component. FORK-DELTA: Media delivery and local video ranges.",
-      "fork": "b78e863ad743",
-      "upstream": "dc3b9b5aa888"
+      "fork": "8de8194b50a4",
+      "upstream": "619a8761cdf1"
     },
     "packages/client/ui-tool/src/client/tool/toolviews/read-family-row.tsx#ReadFamilyCard": {
       "kind": "internal",
@@ -201,9 +201,9 @@
     },
     "packages/fs/tool-fs/src/read-target.ts#resolveRegularReadTarget": {
       "kind": "internal",
-      "reason": "The tool-fs executors share this source-level helper; it is not exported from the package root. Its optional fourth argument checks canonical workspace containment for range reads; three-argument callers retain the original behavior. FORK-DELTA: Media delivery and local video ranges.",
-      "fork": "86c71e037fe3",
-      "upstream": "08ce8bf2269c"
+      "reason": "The tool-fs executors share this source-level helper; it is not exported from the package root. Alpha.4 passes the call's files first and the fork's optional workspace argument then checks canonical containment for range reads; callers outside tool-fs do not exist. FORK-DELTA: Media delivery and local video ranges.",
+      "fork": "5b0b7c1b825a",
+      "upstream": "c62f4a9c73cd"
     },
     "packages/llm/llm-deepseek/src/listing.ts#ListedFacts": {
       "kind": "compatible",
