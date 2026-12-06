@@ -12,6 +12,7 @@
  * @module dsh-llm-pi-ai/native-files
  */
 
+import { placeNativeFiles } from './file-placement.ts'
 import type { RequestMessage } from '@deepseek-ai/dsh-llm'
 import type { AttachmentId } from '@deepseek-ai/dsh-attachment/types'
 import type {
@@ -37,16 +38,10 @@ export const GEMINI_INLINE_MEDIA_TYPES: readonly string[] = Object.freeze([
 export type MediaFileRequestTarget = FileRequestTarget & {
   /** Media types the route accepts; absent means {@link GEMINI_INLINE_MEDIA_TYPES}. */
   readonly mediaTypes?: readonly string[]
+  readonly supportsRangeLabels?: boolean
 }
 
-/** Text that opens the user message carrying tool-result media. */
-export const TOOL_RESULT_MEDIA_TEXT = 'Attached media from tool result:'
-
-/** Text pi-ai opens its tool-result image follow-up with; media joins that message. */
-const PI_TOOL_RESULT_IMAGE_TEXT = 'Attached image(s) from tool result:'
-
-/** pi-ai's bridge between tool results and a user message under `requiresAssistantAfterToolResult`. */
-const PI_TOOL_RESULT_BRIDGE = 'I have processed the tool results.'
+export { TOOL_RESULT_MEDIA_TEXT } from './file-placement.ts'
 
 /** Inputs that let request conversion deliver the runtime-selected files natively. */
 export interface PiFileRequestContext {
@@ -125,7 +120,9 @@ export async function readNativeFiles(
         files.onDegrade?.(ref, 'the attachment provider cannot read request files')
         continue
       }
-      const file = await attachments.readFileRequest(ref, target, signal)
+      const file = await attachments.readFileRequest(ref, {
+        maxBytes: target.maxBytes, ...target.mediaTypes === undefined ? {} : { mediaTypes: target.mediaTypes },
+      }, signal)
       const accepted = target.mediaTypes ?? GEMINI_INLINE_MEDIA_TYPES
       if (!accepted.includes(file.mediaType)) {
         files.onDegrade?.(ref, `the route does not accept media type ${file.mediaType}`)
@@ -152,10 +149,6 @@ export function nativeFilePart(file: RequestFileAttachment): NativeFilePart {
   }
 }
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value)
-}
-
 /** How {@link injectNativeFiles} places tool-result media. */
 export interface NativeFileInjectionOptions {
   /**
@@ -166,114 +159,13 @@ export interface NativeFileInjectionOptions {
   readonly assistantAfterToolResult?: boolean
 }
 
-function isToolMessage(message: unknown): message is Record<string, unknown> {
-  return isRecord(message) && message.role === 'tool'
-}
-
-/** pi-ai's tool-result image follow-up, whose image parts the moved media joins. */
-function isImageFollowUp(message: unknown): message is Record<string, unknown> & { content: unknown[] } {
-  if (!isRecord(message) || message.role !== 'user' || !Array.isArray(message.content)) return false
-  const first: unknown = message.content[0]
-  return isRecord(first) && first.type === 'text' && first.text === PI_TOOL_RESULT_IMAGE_TEXT
-}
-
-function isToolResultBridge(message: unknown): boolean {
-  return isRecord(message) && message.role === 'assistant' && message.content === PI_TOOL_RESULT_BRIDGE
-}
-
-/**
- * Take the markers out of one tool message. pi-ai joins a tool result's text
- * parts with newlines, and each marker is a part of its own, so removing a
- * marker line leaves exactly the text the result has without the file.
- */
-function stripToolMarkers(
-  message: Record<string, unknown>,
-  markers: ReadonlyMap<string, NativeFilePart>,
-): { message: Record<string, unknown>; files: NativeFilePart[] } {
-  const files: NativeFilePart[] = []
-  const content = message.content
-  if (typeof content === 'string') {
-    if (!content.includes('\u0000')) return { message, files }
-    const lines = content.split('\n').filter((line) => {
-      const file = markers.get(line)
-      if (file !== undefined) files.push(file)
-      return file === undefined
-    })
-    if (files.length === 0) return { message, files }
-    const text = lines.join('\n')
-    return { message: { ...message, content: text.length > 0 ? text : '(see attached media)' }, files }
-  }
-  if (Array.isArray(content)) {
-    const parts = (content as unknown[]).filter((part) => {
-      const file = isRecord(part) && part.type === 'text' && typeof part.text === 'string' ? markers.get(part.text) : undefined
-      if (file !== undefined) files.push(file)
-      return file === undefined
-    })
-    if (files.length > 0) return { message: { ...message, content: parts }, files }
-  }
-  return { message, files }
-}
-
-/**
- * Put every delivered file part into a Chat Completions payload. A marker
- * part in a user message becomes the file part in place. Markers in a run of
- * consecutive `tool` messages leave the tool text (its handle text stays) and
- * their parts, in tool-result then block order, go to the user message right
- * after the run: appended to pi-ai's "Attached image(s) from tool result:"
- * message when pi-ai added one, otherwise in a new
- * `{role:'user',content:[{type:'text',text:'Attached media from tool result:'},…]}`,
- * preceded by pi-ai's bridging assistant message when the route requires one.
- * @param payload - the request body pi-ai built.
- * @param delivered - file parts by marker index.
- * @param options - the route's tool-result ordering rule.
- * @returns a shallow-copied payload, or undefined to keep it when no marker is present.
- */
+/** Place each marker from a request projected by a legacy host. */
 export function injectNativeFiles(
   payload: unknown,
   delivered: readonly NativeFilePart[],
   options: NativeFileInjectionOptions = {},
 ): unknown {
-  if (delivered.length === 0 || !isRecord(payload) || !Array.isArray(payload.messages)) return undefined
-  const markers = new Map(delivered.map((part, index) => [nativeFileMarker(index), part]))
-  const fileOf = (part: unknown): NativeFilePart | undefined => (
-    isRecord(part) && part.type === 'text' && typeof part.text === 'string' ? markers.get(part.text) : undefined
-  )
-  const inPlace = (message: unknown): unknown => {
-    if (!isRecord(message) || !Array.isArray(message.content)) return message
-    const parts: readonly unknown[] = message.content
-    if (!parts.some(part => fileOf(part) !== undefined)) return message
-    return { ...message, content: parts.map(part => fileOf(part) ?? part) }
-  }
-  const original: readonly unknown[] = payload.messages
-  const messages: unknown[] = []
-  let changed = false
-  let index = 0
-  while (index < original.length) {
-    if (!isToolMessage(original[index])) {
-      const message = inPlace(original[index])
-      changed ||= message !== original[index]
-      messages.push(message)
-      index++
-      continue
-    }
-    const moved: NativeFilePart[] = []
-    for (; index < original.length && isToolMessage(original[index]); index++) {
-      const stripped = stripToolMarkers(original[index] as Record<string, unknown>, markers)
-      messages.push(stripped.message)
-      moved.push(...stripped.files)
-    }
-    if (moved.length === 0) continue
-    changed = true
-    const bridged = isToolResultBridge(original[index]) ? 1 : 0
-    const followUp = original[index + bridged]
-    if (isImageFollowUp(followUp)) {
-      if (bridged === 1) messages.push(original[index])
-      messages.push({ ...followUp, content: [...followUp.content, ...moved] })
-      index += bridged + 1
-      continue
-    }
-    if (options.assistantAfterToolResult === true) messages.push({ role: 'assistant', content: PI_TOOL_RESULT_BRIDGE })
-    messages.push({ role: 'user', content: [{ type: 'text', text: TOOL_RESULT_MEDIA_TEXT }, ...moved] })
-  }
-  return changed ? { ...payload, messages } : undefined
+  if (!delivered.length) return undefined
+  const markers = new Map(delivered.map((part, index) => [nativeFileMarker(index), [part]]))
+  return placeNativeFiles(payload, value => markers.get(value), options.assistantAfterToolResult)
 }

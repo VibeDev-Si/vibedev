@@ -12,12 +12,14 @@
  * @module dsh-llm-pi-ai/catalog
  */
 
+import { getSupportedThinkingLevels } from '@earendil-works/pi-ai/models'
 import { builtinProviders, getAllBuiltinModels, getBuiltinModels } from '@earendil-works/pi-ai/providers/all'
 import type { BuiltinProvider } from '@earendil-works/pi-ai/providers/all'
 import type {
   AnthropicMessagesCompat,
   Api,
   BedrockCompat,
+  GoogleCompat,
   ChatTemplateKwargValue,
   KnownApi,
   MistralConversationsCompat,
@@ -150,8 +152,32 @@ const CACHE_CONTROL_FORMAT_GATE: Record<PiAiCacheControlFormat, true> = {
 /** The prompt-cache marker conventions a profile may name. */
 export const CACHE_CONTROL_FORMATS = Object.keys(CACHE_CONTROL_FORMAT_GATE) as readonly PiAiCacheControlFormat[]
 
+/** The conditions under which pi-ai sends `prompt_cache_key`. */
+export type PiAiPromptCacheKeyMode = NonNullable<OpenAICompletionsCompat['promptCacheKeyMode']>
+
+/** Drift gate over {@link PiAiPromptCacheKeyMode}; a new upstream mode fails compilation until named. */
+const PROMPT_CACHE_KEY_MODE_GATE: Record<PiAiPromptCacheKeyMode, true> = {
+  auto: true,
+  enabled: true,
+  disabled: true,
+}
+
+/** The `prompt_cache_key` modes a profile may name. */
+export const PROMPT_CACHE_KEY_MODES = Object.keys(PROMPT_CACHE_KEY_MODE_GATE) as readonly PiAiPromptCacheKeyMode[]
+
 /** The request-state placeholders a `chat_template_kwargs` value may name. */
-export type PiAiChatTemplateVar = Extract<ChatTemplateKwargValue, { $var: string }>['$var']
+export type PiAiChatTemplateVar = Extract<ChatTemplateKwargValue, object>['$var']
+
+/** A template value that dispatch fills from the request's thinking state. */
+export interface PiAiChatTemplatePlaceholder {
+  /** Thinking state whose value dispatch sends in this entry's place. */
+  $var: PiAiChatTemplateVar
+  /** Whether dispatch leaves the entry out while thinking is off. */
+  omitWhenOff?: boolean
+}
+
+/** One `chat_template_kwargs` or `chat_template_args` value: a literal or a placeholder. */
+export type PiAiChatTemplateKwarg = string | number | boolean | null | PiAiChatTemplatePlaceholder
 
 /** Drift gate over {@link PiAiChatTemplateVar}; a new upstream placeholder fails compilation until named. */
 const CHAT_TEMPLATE_VAR_GATE: Record<PiAiChatTemplateVar, true> = {
@@ -223,10 +249,17 @@ export function catalogModels(provider: string): Map<string, Model<Api>> {
 /**
  * Selectable reasoning efforts for one model: each key is a level the model
  * offers (and selectors show), and its value is the wire spelling dispatch
- * sends for it. `off` alone may leave its value empty — "supported, send
- * nothing" — because for most providers not thinking is the parameter's
- * absence; every other declared level must name a wire value. A level absent
- * from the dict is not offered.
+ * sends for it. Declaring `off` states that the model can turn reasoning off;
+ * it alone may leave its value empty. What a request that names no effort
+ * then carries is pi-ai's decision per protocol. The Responses protocols send
+ * `reasoning.effort: "none"` and Anthropic Messages sends `thinking: {type:
+ * "disabled"}` with `off` declared, and no reasoning parameter without it.
+ * Chat Completions sends nothing unless `compat.thinkingFormat` selects a
+ * vendor form: `deepseek` and `openrouter` send their off instruction only
+ * with `off` declared, while `zai`, `qwen`, and `qwen-chat-template` send
+ * theirs either way. Gemini sends a zero thinking budget, or the lowest level
+ * for a model that takes levels and declares no `off`. Every other declared
+ * level must name a wire value. A level absent from the dict is not offered.
  */
 export type PiAiReasoningEfforts = Partial<Record<ModelThinkingLevel, string | null>>
 
@@ -254,6 +287,8 @@ const COMPLETIONS_COMPAT_GATE = {
   maxTokensField: 'offer',
   requiresToolResultName: 'offer',
   requiresAssistantAfterToolResult: 'offer',
+  requiresNonNullAssistantContent: 'offer',
+  requiresToolsWithToolHistory: 'offer',
   requiresThinkingAsText: 'offer',
   requiresReasoningContentOnAssistantMessages: 'offer',
   thinkingFormat: 'offer',
@@ -264,6 +299,7 @@ const COMPLETIONS_COMPAT_GATE = {
   vllmPriority: 'offer',
   supportsStrictMode: 'offer',
   cacheControlFormat: 'offer',
+  promptCacheKeyMode: 'offer',
   supportsLongCacheRetention: 'offer',
   openRouterRouting: 'withhold',
   vercelGatewayRouting: 'withhold',
@@ -280,6 +316,7 @@ const RESPONSES_COMPAT_GATE = {
   supportsDeveloperRole: 'offer',
   supportsMaxOutputTokens: 'offer',
   supportsStrictMode: 'offer',
+  promptCacheKeyMode: 'offer',
   supportsLongCacheRetention: 'offer',
   sessionAffinityFormat: 'withhold',
   supportsOpenAIGrammarTools: 'withhold',
@@ -299,6 +336,7 @@ const ANTHROPIC_COMPAT_GATE = {
   forceAdaptiveThinking: 'offer',
   allowEmptySignature: 'offer',
   supportsStrictTools: 'offer',
+  supportsMessageThreads: 'offer',
   sendSessionAffinityHeaders: 'withhold',
   sessionAffinityFormat: 'withhold',
   supportsMidConvoSystemMessages: 'withhold',
@@ -310,12 +348,19 @@ const ANTHROPIC_COMPAT_GATE = {
 /** Disposition of every `BedrockCompat` field; a drift gate like the one above. */
 const BEDROCK_COMPAT_GATE = {
   supportsStrictMode: 'offer',
+  supportsReasoningReplay: 'withhold',
 } as const satisfies Record<keyof BedrockCompat, CompatDisposition>
 
 /** Disposition of every `MistralConversationsCompat` field. */
 const MISTRAL_COMPAT_GATE = {
+  supportsStrictMode: 'offer',
   supportsMidConvoSystemMessages: 'withhold',
 } as const satisfies Record<keyof MistralConversationsCompat, CompatDisposition>
+
+/** Disposition of every `GoogleCompat` field, which both Google protocols share. */
+const GOOGLE_COMPAT_GATE = {
+  supportsStrictMode: 'offer',
+} as const satisfies Record<keyof GoogleCompat, CompatDisposition>
 
 /**
  * Every wire protocol pi-ai gives a compat type. Derived from `Model.compat`'s
@@ -343,6 +388,8 @@ const COMPAT_GATES: Readonly<Record<ApiWithCompat, Readonly<Record<string, Compa
   'openai-codex-responses': RESPONSES_COMPAT_GATE,
   'anthropic-messages': ANTHROPIC_COMPAT_GATE,
   'bedrock-converse-stream': BEDROCK_COMPAT_GATE,
+  'google-generative-ai': GOOGLE_COMPAT_GATE,
+  'google-vertex': GOOGLE_COMPAT_GATE,
 }
 
 /**
@@ -356,17 +403,18 @@ function compatGate(api: string): Readonly<Record<string, CompatDisposition>> | 
   return (COMPAT_GATES as Readonly<Record<string, Readonly<Record<string, CompatDisposition>>>>)[api]
 }
 
-/** The field names one gate offers. */
-type OfferedIn<G> = { [K in keyof G]: G[K] extends 'offer' ? K : never }[keyof G]
+/** The field names a gate offers; a union of gates yields the names any of them offers. */
+type OfferedIn<G> = G extends unknown ? { [K in keyof G]: G[K] extends 'offer' ? K : never }[keyof G] : never
 
 /** Every compat field name a profile may set, on whichever protocol takes it. */
-type OfferedCompatField =
-  | OfferedIn<typeof COMPLETIONS_COMPAT_GATE>
-  | OfferedIn<typeof RESPONSES_COMPAT_GATE>
-  | OfferedIn<typeof ANTHROPIC_COMPAT_GATE>
-  | OfferedIn<typeof BEDROCK_COMPAT_GATE>
-  // oxlint-disable-next-line typescript/no-redundant-type-constituents -- Include gates whose current offering is empty.
-  | OfferedIn<typeof MISTRAL_COMPAT_GATE>
+type OfferedCompatField = OfferedIn<
+  | typeof COMPLETIONS_COMPAT_GATE
+  | typeof RESPONSES_COMPAT_GATE
+  | typeof ANTHROPIC_COMPAT_GATE
+  | typeof BEDROCK_COMPAT_GATE
+  | typeof MISTRAL_COMPAT_GATE
+  | typeof GOOGLE_COMPAT_GATE
+>
 
 /**
  * pi-ai wire-compatibility switches, set on the route (its models' default) or
@@ -392,7 +440,8 @@ export interface PiAiCompatProfile {
   /**
    * Whether the endpoint accepts the `developer` role for the system prompt,
    * which pi-ai sends only to a reasoning model; `false` keeps `system`.
-   * `openai-completions` and the three Responses protocols.
+   * Unset, `openai-completions` sends `developer` only to `api.openai.com`
+   * and the three Responses protocols send it to every endpoint.
    */
   supportsDeveloperRole?: boolean
   /** Whether the endpoint accepts `reasoning_effort`; `openai-completions`. */
@@ -410,6 +459,18 @@ export interface PiAiCompatProfile {
   requiresToolResultName?: boolean
   /** Whether a user message after tool results needs an assistant message between; `openai-completions`. */
   requiresAssistantAfterToolResult?: boolean
+  /**
+   * Whether a replayed assistant message without text, such as one carrying
+   * only tool calls, sends `""` instead of `null` content; `openai-completions`.
+   */
+  requiresNonNullAssistantContent?: boolean
+  /**
+   * Whether a request without tools sends `"tools": []` once the conversation
+   * holds tool calls or tool results; unset omits the field. Some proxies in
+   * front of Anthropic, such as older LiteLLM versions, reject such a request
+   * without it. `openai-completions`.
+   */
+  requiresToolsWithToolHistory?: boolean
   /** Whether thinking blocks must travel as text in `<thinking>` delimiters; `openai-completions`. */
   requiresThinkingAsText?: boolean
   /** Whether replayed assistant messages need an empty `reasoning_content` while reasoning is on; `openai-completions`. */
@@ -423,9 +484,9 @@ export interface PiAiCompatProfile {
    * entry or from pi-ai's own baseURL detection, neither of which resolution
    * can read, so kwargs set beside another format are sent nowhere.
    */
-  chatTemplateKwargs?: NonNullable<OpenAICompletionsCompat['chatTemplateKwargs']>
+  chatTemplateKwargs?: Record<string, PiAiChatTemplateKwarg>
   /** Arguments sent as `chat_template_args` under the `baseten` thinking format; `openai-completions`. */
-  chatTemplateArgs?: NonNullable<OpenAICompletionsCompat['chatTemplateArgs']>
+  chatTemplateArgs?: Record<string, PiAiChatTemplateKwarg>
   /** Alias for `thinkingTokenBudgetField: "thinking_token_budget"`; an explicit field wins. `openai-completions`. */
   supportsThinkingTokenBudget?: boolean
   /** Request field carrying the reasoning budget from `thinkingBudgets`; omitted unless configured. `openai-completions`. */
@@ -435,12 +496,24 @@ export interface PiAiCompatProfile {
   /** Whether `openai-responses` accepts `max_output_tokens`; `false` omits it. Azure and Codex ignore this shared compat field. */
   supportsMaxOutputTokens?: boolean
   /**
-   * Whether the endpoint accepts `strict` in tool definitions;
-   * `openai-completions`, the three Responses protocols, `bedrock-converse-stream`.
+   * Whether the endpoint accepts strict tool schemas; `openai-completions`,
+   * the three Responses protocols, `bedrock-converse-stream`,
+   * `mistral-conversations`, `google-generative-ai`, `google-vertex`.
+   * Unset, the two Google protocols decide from the model id and
+   * `mistral-conversations` sends no strict tool.
    */
   supportsStrictMode?: boolean
   /** Prompt-cache marker convention; `openai-completions`. */
   cacheControlFormat?: NonNullable<OpenAICompletionsCompat['cacheControlFormat']>
+  /**
+   * When the request carries `prompt_cache_key`: `enabled` sends it whenever
+   * caching is active, `disabled` never sends it, and `auto` keeps the
+   * protocol's default, which on `openai-completions` sends it only to
+   * `api.openai.com` or under long cache retention. `openai-completions`,
+   * `openai-responses`, and `azure-openai-responses`; Codex ignores this
+   * shared compat field and always sends the key.
+   */
+  promptCacheKeyMode?: PiAiPromptCacheKeyMode
   /**
    * Whether the endpoint accepts long prompt-cache retention;
    * `openai-completions`, the three Responses protocols, `anthropic-messages`.
@@ -458,6 +531,13 @@ export interface PiAiCompatProfile {
   allowEmptySignature?: boolean
   /** Whether the endpoint accepts Anthropic strict tool schemas; `anthropic-messages`. */
   supportsStrictTools?: boolean
+  /**
+   * Whether the endpoint continues Anthropic message threads, where a request
+   * carrying a Session id sends only the messages after the previous reply.
+   * Unset, pi-ai uses threads for a `baseURL` on `api.anthropic.com` and for
+   * no other endpoint; `anthropic-messages`.
+   */
+  supportsMessageThreads?: boolean
 }
 
 /** Compile-time constraint that `T` is `never`. */
@@ -480,7 +560,20 @@ export type EveryOfferedFieldIsDocumented = AssertNever<Exclude<OfferedCompatFie
 type AssertTrue<T extends true> = T
 
 /** Every compat type a gate classifies, merged so one `Pick` reaches all offered fields. */
-type UpstreamCompat = OpenAICompletionsCompat & OpenAIResponsesCompat & AnthropicMessagesCompat & BedrockCompat & MistralConversationsCompat
+type UpstreamCompat =
+  & OpenAICompletionsCompat & OpenAIResponsesCompat & AnthropicMessagesCompat
+  & BedrockCompat & MistralConversationsCompat & GoogleCompat
+
+/**
+ * `T` without `undefined` in any property, at any depth. pi-ai derives its
+ * compat types from schemas that declare an optional property as
+ * `?: V | undefined`, which `exactOptionalPropertyTypes` distinguishes from the
+ * `?: V` that {@link PiAiCompatProfile} declares.
+ */
+type DefinedProperties<T> = T extends object ? { [K in keyof T]: DefinedProperties<Exclude<T[K], undefined>> } : T
+
+/** The offered fields with their upstream types, declared the way {@link PiAiCompatProfile} declares an optional field. */
+type OfferedUpstreamCompat = DefinedProperties<Partial<Pick<UpstreamCompat, OfferedCompatField>>>
 
 /**
  * Proof that each documented field carries its upstream type, not a hand-copied
@@ -492,8 +585,8 @@ type UpstreamCompat = OpenAICompletionsCompat & OpenAIResponsesCompat & Anthropi
  * union would otherwise leave configuration silently behind.
  */
 export type EveryProfileFieldMatchesUpstream = AssertTrue<
-  PiAiCompatProfile extends Partial<Pick<UpstreamCompat, OfferedCompatField>>
-    ? Partial<Pick<UpstreamCompat, OfferedCompatField>> extends PiAiCompatProfile ? true : false
+  PiAiCompatProfile extends OfferedUpstreamCompat
+    ? OfferedUpstreamCompat extends PiAiCompatProfile ? true : false
     : false
 >
 
@@ -629,12 +722,14 @@ export interface PiAiModelProfile {
   input?: PiAiModality[]
   /**
    * Selectable reasoning efforts. Absent inherits the installed catalog
-   * entry's capability (a hand-declared model has none and does not reason);
+   * entry's capability only on its own protocol; other routes have no declared controls.
    * `false` declares a non-reasoning model, which is how a profile strips
    * reasoning from a catalog model its gateway cannot serve; a non-empty dict
    * declares the offered levels and their wire spellings.
    */
   reasoningEfforts?: false | PiAiReasoningEfforts
+  /** Canonical default reasoning level for this model, winning over the route default. */
+  defaultReasoningEffort?: ModelThinkingLevel
   /** pi-ai wire-compatibility switches for this model, winning over the route's per field; one its protocol does not declare is refused. */
   compat?: PiAiCompatProfile
 }
@@ -710,17 +805,19 @@ interface ModelReasoning {
  * base levels but "unsupported" for `xhigh`/`max` — and a profile author
  * should not need to know that. A declared `off` with no value is the one
  * exception: it stays absent from the map, which pi-ai reads as "supported,
- * send nothing" — the correct dispatch where not thinking is the parameter's
- * absence — while `off` with a value sends that value.
+ * dispatched the protocol's own way" (see {@link PiAiReasoningEfforts}),
+ * while `off` with a value sends that value.
  * @param provider - provider route key, for diagnostics.
  * @param entry - the configured model entry.
  * @param base - the installed catalog entry of the same id, when one exists.
+ * @param api - protocol validating the declared provider values.
  * @returns the reasoning fields the materialized model carries.
  */
 function resolveModelReasoning(
   provider: string,
   entry: PiAiModelProfile,
   base: Model<Api> | undefined,
+  api: string,
 ): ModelReasoning {
   const efforts = entry.reasoningEfforts
   if (efforts === undefined) {
@@ -755,6 +852,8 @@ function resolveModelReasoning(
       }
     } else if (wire.length === 0) {
       invalid(provider, `model "${entry.id}" reasoningEfforts.${level} must not be an empty string`)
+    } else if (api === 'google-generative-ai' && level !== 'off' && !['minimal', 'low', 'medium', 'high', 'xhigh'].includes(wire.toLowerCase())) {
+      invalid(provider, `model "${entry.id}" reasoningEfforts.${level} must map to minimal, low, medium or high for ${api}`)
     }
   }
   if (!declared.some(([level]) => level !== 'off')) {
@@ -844,6 +943,8 @@ export interface RouteCatalog {
    * picked, so only an explicit configuration lands here.
    */
   configuredMaxTokens: ReadonlyMap<string, number>
+  /** Model-specific defaults and whether a profile, rather than the installed catalog, declared its wire mappings. */
+  configuredReasoning: ReadonlyMap<string, { readonly declared: boolean; readonly defaultEffort?: ModelThinkingLevel }>
 }
 
 /**
@@ -909,16 +1010,24 @@ export function resolveRouteModels(
   assertOfferedCompatFields(provider, 'route', request.compat)
   const seen = new Set<string>()
   const configuredMaxTokens = new Map<string, number>()
+  const configuredReasoning = new Map<string, { declared: boolean; defaultEffort?: ModelThinkingLevel }>()
   const resolveEntry = (entry: PiAiModelProfile): Model<Api> => {
     assertOfferedCompatFields(provider, `model "${entry.id}"`, entry.compat)
     if (entry.id.length === 0) invalid(provider, 'has a model with an empty id')
     if (seen.has(entry.id)) invalid(provider, `lists model "${entry.id}" more than once`)
     seen.add(entry.id)
-    const base = defaults.get(entry.id)
+    let base = defaults.get(entry.id)
     const api = request.api ?? base?.api ?? routeApi
     if (api === undefined) {
       invalid(provider, `model "${entry.id}" needs an api; the installed catalog does not describe it, so set the`
         + ' route\'s api to the wire protocol its endpoint speaks')
+    }
+    if (base !== undefined && base.api !== api) {
+      // Capacities and input types still describe this model. Reasoning parameters and compat flags describe its old protocol.
+      base = { ...base, reasoning: false }
+      delete base.thinkingLevelMap
+      delete base.samplingParamsByThinkingLevel
+      delete base.compat
     }
     const baseUrl = request.baseURL ?? base?.baseUrl ?? providerBaseUrl
     if (baseUrl === undefined) {
@@ -939,7 +1048,7 @@ export function resolveRouteModels(
     // Only a value the profile named is a deployment choice; the catalog's is
     // the model's capability and stays out of request defaults.
     if (entry.maxTokens !== undefined) configuredMaxTokens.set(entry.id, entry.maxTokens)
-    return {
+    const resolved: Model<Api> = {
       // The installed entry lays the floor, and the fields below override it.
       // Enumerating instead would silently drop every `Model` field this
       // package does not model — reasoning-level spellings, compatibility
@@ -955,9 +1064,24 @@ export function resolveRouteModels(
       cost: base?.cost ?? NO_COST,
       contextWindow,
       maxTokens,
-      ...resolveModelReasoning(provider, entry, base),
+      ...resolveModelReasoning(provider, entry, base, api),
       ...resolveModelCompat(provider, entry, request.compat, base, api),
     }
+    if (entry.defaultReasoningEffort !== undefined) {
+      if (!resolved.reasoning) {
+        invalid(provider, `model "${entry.id}" sets defaultReasoningEffort, but it does not declare reasoning`)
+      }
+      if (!getSupportedThinkingLevels(resolved).includes(entry.defaultReasoningEffort)) {
+        invalid(provider, `model "${entry.id}" defaultReasoningEffort "${entry.defaultReasoningEffort}" is not offered`)
+      }
+    }
+    if (entry.defaultReasoningEffort !== undefined || entry.reasoningEfforts) {
+      configuredReasoning.set(entry.id, {
+        declared: Boolean(entry.reasoningEfforts),
+        ...entry.defaultReasoningEffort === undefined ? {} : { defaultEffort: entry.defaultReasoningEffort },
+      })
+    }
+    return resolved
   }
   const models: Model<Api>[] = []
   for (const entry of entries) {
@@ -983,5 +1107,5 @@ export function resolveRouteModels(
     invalid(provider, `sets compat "${field}", but no model on the route speaks a protocol that takes it;`
       + ` it exists on ${takers.join(', ')}`)
   }
-  return { models: serviceableModels, configuredMaxTokens, modelErrors }
+  return { models: serviceableModels, configuredMaxTokens, configuredReasoning, modelErrors }
 }

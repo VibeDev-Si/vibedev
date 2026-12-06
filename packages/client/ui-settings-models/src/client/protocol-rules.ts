@@ -7,8 +7,8 @@
 /** pi-ai's Gemini protocol identifier. */
 const GEMINI = 'google-generative-ai'
 
-/** The only thinking levels pi-ai's Gemini protocol sends. */
-const GEMINI_LEVELS: readonly string[] = ['minimal', 'low', 'medium', 'high']
+/** The five named values pi-ai's Gemini protocol accepts before selecting a thinking level or token budget. */
+const GEMINI_LEVELS: readonly string[] = ['minimal', 'low', 'medium', 'high', 'xhigh']
 
 /**
  * Whether a route speaking this protocol cannot work without an API key:
@@ -21,24 +21,11 @@ export function protocolNeedsKey(protocol: string | undefined): boolean {
   return protocol === GEMINI
 }
 
-/** The reasoning levels a protocol's models may declare. */
-export interface ProtocolReasoningLevels {
-  /** Levels offered, in the schema's escalation order. */
-  levels: readonly string[]
-  /** Whether only these levels are accepted, each sent under its own name. */
-  levelsOnly: boolean
-}
-
 /**
- * Narrow the schema's reasoning levels to the ones a protocol accepts. pi-ai's
- * Gemini protocol sends only `minimal`, `low`, `medium`, or `high` and fails a
- * request carrying any other value, so a Gemini route offers those four with
- * fixed values and no Off.
+ * Allowed mappings for a selected thinking level, not the levels a model supports.
  * @param protocol - the route's protocol identifier, when chosen.
- * @param levels - levels the adapter's schema accepts.
- * @returns the levels to offer and whether their values are fixed.
+ * @returns the allowed non-Off values, or undefined if not restricted by this editor.
  */
-export function protocolReasoningLevels(protocol: string | undefined, levels: readonly string[]): ProtocolReasoningLevels {
-  if (protocol !== GEMINI) return { levels, levelsOnly: false }
-  return { levels: levels.filter(level => GEMINI_LEVELS.includes(level)), levelsOnly: true }
+export function reasoningWireValues(protocol: string | undefined): readonly string[] | undefined {
+  return protocol === GEMINI ? GEMINI_LEVELS : undefined
 }

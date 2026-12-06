@@ -399,6 +399,8 @@ type FsErrorCode = typeof FS_ERROR_CODES[number]
 
 ## 服务与插件
 
+处理工作区视频选段时，工具用 `fs.readLocalFileVersion` 分块读取授权范围内指定版本的一个常规文件。它向可选的 Film 服务（`ctx.mediaRangePreview`，版本 1）提供临时读取能力，不会把原片路径交给它。只有已准备好的片段附件才进入工具结果。不支持按版本读取的后端无法制作新片段；详见[工具的选段约定](../../packages/fs/tool-fs/README.zh.md#use-this-package)。
+
 `FileSystem`（`ctx.fs`，abstract）拥有提供方原语：`resolve`、`processPath`、`processPathFromHostPath`、`fileUrl`、`contains`、`stat`、`lstat`、`readText`、`streamText`、`readBytes`、`readByteRange`、`listDir`、`writeText`、`writeBytes`、`editText`、`patchText`、`deleteFile` 与 `moveFile`。`dsh-fs-observation-policy` **不注册服务**。它通过 `fs/*` 事件门禁添加策略，根据未见、缺失或存在状态对写入、编辑与删除意图 waterfall 作出决策，并记录 `FsObservation` 值。执行器是 `dsh-tool-fs`：它通过 `ctx.fs` 读取、写入或编辑，分发 waterfall，并 emit 记录事件。下方生成的 [`ctx.fs` 小节](#ctxfs--filesystem-abstract-seam) 展示确切的 `ctx.fs` 签名。
 
 <!-- BEGIN GENERATED cordis-surface (gen-cordis-catalog.ts) — do not edit between markers -->
@@ -529,6 +531,20 @@ abstract streamText(target: FsTarget, signal?: AbortSignal): Promise<AsyncIterab
  * @returns the full raw content, at most `maxBytes` long.
  */
 abstract readBytes(target: FsTarget, signal: AbortSignal | undefined, maxBytes: number): Promise<Uint8Array>
+
+/**
+ * Stream one observed version of a regular file in the host filesystem, under this provider's
+ * read permissions. Only host-backed providers that can pin and verify the file expose this
+ * method. Consumers with a workspace restriction check {@link contains} before calling.
+ * @param target - the authorized target resolved by this provider.
+ * @param expectedVersion - the version observed for that target.
+ * @param maxBytes - inclusive cap on the complete file size, a non-negative safe integer.
+ * @param signal - cancels the read and releases the open file, including between pulls.
+ * @returns ordered, bounded chunks. The first pull checks read access, version and size. An
+ *   early iterator return rechecks the version and closes the file. Only natural completion
+ *   verifies the complete content. Discard partial output on failure or cancellation.
+ */
+readLocalFileVersion?(target: FsTarget, expectedVersion: FsVersion, maxBytes: number, signal: AbortSignal): AsyncIterable<Uint8Array>
 
 /**
  * Read one byte window of the regular file as raw bytes with no decoding or
@@ -668,6 +684,8 @@ Single-slot decision for FileSystem.deleteFile; the first returned guard wins. C
  * Calling next() delegates to an unconditional deletion.
  * @param target - the resolved source about to be removed.
  * @param actor - the opaque tool-execution context used to select observed state.
+ *   When it is a tool execution whose `environment` is set, the target
+ *   belongs to that environment's files, not `ctx.fs`.
  * @mode waterfall
  */
 'fs/delete-intent'(target: FsTarget, actor: object | undefined, next: () => { version: FsVersion } | undefined | Promise<{ version: FsVersion } | undefined>): Promise<{ version: FsVersion } | undefined>
@@ -687,6 +705,8 @@ Single-slot decision for the next FileSystem.editText. Calling `next()` yields a
  * `next()` yields an unconditional edit; the first returned guard wins.
  * @param target - the resolved target about to be edited.
  * @param actor - the opaque tool-execution context the decider keys off.
+ *   When it is a tool execution whose `environment` is set, the target
+ *   belongs to that environment's files, not `ctx.fs`.
  * @mode waterfall
  */
 'fs/edit-intent'(target: FsTarget, actor: object | undefined, next: () => { version: FsVersion } | undefined | Promise<{ version: FsVersion } | undefined>): Promise<{ version: FsVersion } | undefined>
@@ -708,6 +728,8 @@ Record an authoritative positive or negative observation. Listeners must be sync
  * @param target - the target whose presence or absence was observed.
  * @param observation - present with its version, or confirmed absent.
  * @param actor - the observing tool-execution context; undefined records nothing useful.
+ *   When it is a tool execution whose `environment` is set, the target
+ *   belongs to that environment's files, not `ctx.fs`.
  * @mode emit
  */
 'fs/observed'(target: FsTarget, observation: FsObservation, actor: object | undefined): void
@@ -728,6 +750,8 @@ Single-slot decision for the next FileSystem.writeText. Calling `next()` yields 
  * that returns an intent owns the decision rather than composing with peers.
  * @param target - the resolved target about to be written.
  * @param actor - the opaque tool-execution context the decider keys off.
+ *   When it is a tool execution whose `environment` is set, the target
+ *   belongs to that environment's files, not `ctx.fs`.
  * @mode waterfall
  */
 'fs/write-intent'(target: FsTarget, actor: object | undefined, next: () => FsWriteIntent | undefined | Promise<FsWriteIntent | undefined>): Promise<FsWriteIntent | undefined>

@@ -28,7 +28,7 @@ export type ReadImageRowProps = ReadFamilyRowProps & PropsRenderSlots<'tool.call
  * `read_image` supplies `image` together with the slot dispatcher and loader
  * that draw it; `read_media` supplies `media`, which the row draws itself.
  */
-export type ReadFamilyCard = Pick<ToolRowProps, 'read' | 'image' | 'media' | 'renderSlot' | 'loadImage' | 'filePathLine'>
+export type ReadFamilyCard = Pick<ToolRowProps, 'read' | 'image' | 'media' | 'renderSlot' | 'loadImage' | 'filePathLine' | 'errorSummary'>
 
 /**
  * Compose a read-family row: the shared chrome and model-derived fields, plus the

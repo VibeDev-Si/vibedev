@@ -22,7 +22,7 @@ import {
 import type {
   ContentBlock, FileHandleNote, MessageId, ModelModality, RequestMessage, RequestUserInput, ToolHistory, ToolSchema,
 } from '../src/index.ts'
-import { fileMediaKind, projectFilesForRoute } from '../src/native-files.ts'
+import { fileMediaKind, projectFilesForRoute, projectNativeFiles } from '../src/native-files.ts'
 import type { FileRouteProjectionPolicy } from '../src/native-files.ts'
 
 const source = { kind: 'test' as const }
@@ -423,9 +423,9 @@ describe('native file projection', () => {
       },
     }
   }
-  const handle = (block: Extract<ContentBlock, { type: 'file' }>, note?: FileHandleNote): ContentBlock => (
-    { type: 'text', text: fileHandleText(block.attachment, path(block.attachment), note) }
-  )
+  const handle = (block: Extract<ContentBlock, { type: 'file' }>, note?: FileHandleNote): unknown => ({
+    type: 'text', text: expect.stringContaining(fileHandleText(block.attachment, path(block.attachment), note)),
+  })
   const policy = (
     modalities: readonly ModelModality[],
     maxBytes = 14 * MiB,
@@ -457,11 +457,11 @@ describe('native file projection', () => {
     const plain = fileHandleText(ref, '/copies/clip.mp4')
     expect(fileHandleText(ref, '/copies/clip.mp4', undefined)).toBe(plain)
     expect(plain.endsWith('can read it.]')).toBe(true)
-    expect(fileHandleText(ref, '/copies/clip.mp4', 'earlier-turn')).toBe(`${plain.slice(0, -1)} Its audio/video content was shown only in the turn it arrived; to see or hear it again, call a media-reading tool such as read_media with this saved path, if one is available.]`)
-    expect(fileHandleText(ref, '/copies/clip.mp4', 'too-large')).toBe(`${plain.slice(0, -1)} It exceeds the 14 MiB limit for audio/video shown to the model, so only this reference was sent.]`)
-    expect(fileHandleText(ref, '/copies/clip.mp4', 'over-budget')).toBe(`${plain.slice(0, -1)} It was not shown to the model in this request because the 20 MiB per-request media budget was used by later media.]`)
+    expect(fileHandleText(ref, '/copies/clip.mp4', 'earlier-turn')).toBe(`${plain.slice(0, -1)} Reference only in this request: this file is from an earlier turn. To inspect it, use read_media with the saved path if available.]`)
+    expect(fileHandleText(ref, '/copies/clip.mp4', 'too-large')).toBe(`${plain.slice(0, -1)} Reference only in this request: the file exceeds the single-file media limit for this route.]`)
+    expect(fileHandleText(ref, '/copies/clip.mp4', 'over-budget')).toBe(`${plain.slice(0, -1)} Reference only in this request: the selected media would exceed the per-request media budget.]`)
     const pathless = fileHandleText(ref, undefined)
-    expect(fileHandleText(ref, undefined, 'too-large')).toBe(`${pathless.slice(0, -1)} It exceeds the 14 MiB limit for audio/video shown to the model, so only this reference was sent.]`)
+    expect(fileHandleText(ref, undefined, 'too-large')).toBe(`${pathless.slice(0, -1)} Reference only in this request: the file exceeds the single-file media limit for this route.]`)
   })
 
   it('keeps audio and video of the current turn after their handle text on a supporting model', () => {
@@ -480,16 +480,16 @@ describe('native file projection', () => {
     expect(messages[0]!.content).toEqual([{ type: 'text', text: 'look' }, video, doc, voice])
   })
 
-  it('sends handle text alone, without notes, for a modality the model does not declare', () => {
+  it('explains reference-only delivery for a modality the model does not declare', () => {
     const earlier = media('earlier.wav')
     const video = media('clip.mp4')
     const voice = media('voice.wav')
     const messages = [user([earlier]), user([video, voice])]
     const audioOnly = projectFilesForRoute(messages, path, policy(['text', 'audio']))
     expect(audioOnly[0]!.content).toEqual([handle(earlier, 'earlier-turn')])
-    expect(audioOnly[1]!.content).toEqual([handle(video), handle(voice), voice])
-    expect(projectFilesForRoute(messages, path, policy(['text', 'image'])))
-      .toEqual(projectFilesToText(messages, path))
+    expect(audioOnly[1]!.content).toEqual([handle(video, 'unsupported'), handle(voice), voice])
+    expect(projectFilesForRoute(messages, path, policy(['text', 'image'])).map(message => message.content))
+      .toEqual([[handle(earlier, 'unsupported')], [handle(video, 'unsupported'), handle(voice, 'unsupported')]])
   })
 
   it('starts the current turn at the marked message, delivering user and tool media from there to the end', () => {
@@ -567,7 +567,7 @@ describe('native file projection', () => {
     const asked = said('go')
     const messages = [asked, createAssistantMessage({ content: [video], source: { provider: 'test', model: 'test' } })]
     expect(projectFilesForRoute(messages, path, policy(['video'], 14 * MiB, asked.id))[1]!.content)
-      .toEqual([handle(video)])
+      .toEqual([handle(video, 'unsupported')])
   })
 
   it('notes a current-turn file above 14 MiB or above the route target as too large', () => {
@@ -626,25 +626,122 @@ describe('native file projection', () => {
       .toEqual([handle(exact, 'over-budget')])
   })
 
-  it('spends the request budget across the whole turn in request order, counting repeats per occurrence', () => {
+  it('charges each appearance under the explicit legacy policy', () => {
     // Two 9 MiB clips are 12 MiB of base64 each; only the later one fits.
     const a = media('a.mp4', 9 * MiB)
     const b = media('b.mp4', 9 * MiB)
     const start = user([{ type: 'text', text: 'compare' }, a])
     const messages = [start, reply('reading'), toolResult([b]), user([{ type: 'text', text: 'again' }, b])]
-    const projected = projectFilesForRoute(messages, path, policy(['video'], 14 * MiB, start.id))
+    const projected = projectFilesForRoute(messages, path, { ...policy(['video'], 14 * MiB, start.id), nativeFilePolicy: 'legacy' })
     expect(projected[0]!.content).toEqual([{ type: 'text', text: 'compare' }, handle(a, 'over-budget')])
     expect(projected[2]!.content).toEqual([handle(b, 'over-budget')])
     expect(projected[3]!.content).toEqual([{ type: 'text', text: 'again' }, handle(b), b])
   })
 
-  it('sends handle text alone, without notes, when the route offers no target or its target throws', () => {
+  it('explains reference-only delivery when the route offers no target or its target throws', () => {
     const video = media('clip.mp4')
     const messages = [createUserMessage({ content: [video], source })]
     expect(projectFilesForRoute(messages, path, { modalities: ['video'], target: () => undefined })[0]!.content)
-      .toEqual([handle(video)])
+      .toEqual([handle(video, 'unsupported')])
     expect(projectFilesForRoute(messages, path, { modalities: ['video'], target: () => { throw new Error('unknown model') } })[0]!.content)
-      .toEqual([handle(video)])
+      .toEqual([handle(video, 'unsupported')])
+  })
+
+  it.each([
+    [7, ['duplicate', 'selected', 'duplicate', 'selected'], ['m2', 'm1']],
+    [8, ['duplicate', 'over-budget', 'duplicate', 'selected'], ['m1']],
+  ] as const)('budgets the last positions of A B A A at %i MiB per file', (mib, statuses, selectedIds) => {
+    // Same display name and same digest prefix. Only the complete ids distinguish the files.
+    const a = media('same.mp4', mib * MiB)
+    const b = media('same.mp4', mib * MiB)
+    const first = user([a, b])
+    const history = [first, toolResult([a, a])]
+    const result = projectNativeFiles(history, path, policy(['video'], 14 * MiB, first.id))
+    expect(result.occurrences.map(item => item.status)).toEqual(statuses)
+    expect(result.occurrences.filter(item => item.file).map(item => item.mediaId)).toEqual(selectedIds)
+    expect(result.occurrences.map(item => [item.messageIndex, item.blockIndex])).toEqual([[0, 0], [0, 1], [1, 0], [1, 1]])
+    const allBlocks = result.messages.flatMap(message => message.content)
+    for (const { handle, file } of result.occurrences) {
+      expect(allBlocks.includes(handle)).toBe(true)
+      if (file) expect(allBlocks[allBlocks.indexOf(handle) + 1]).toBe(file)
+    }
+    expect(history[0]!.content).toEqual([a, b])
+  })
+
+  it('marks every alias of an evicted representative as reference only', () => {
+    const a = media('A.mp4', 8 * MiB)
+    const b = media('B.mp4', 8 * MiB)
+    const result = projectNativeFiles([user([a, a, b])], path, policy(['video']))
+    expect(result.occurrences.map(item => item.status)).toEqual(['over-budget', 'over-budget', 'selected'])
+    for (const item of result.occurrences.slice(0, 2)) {
+      expect(item.handle.text).toContain('Reference only in this request')
+      expect(item.handle.text).not.toContain('preselected')
+    }
+  })
+
+  it.each([{ bytes: 1023 }, { name: 'renamed.mp3' }])('rejects inconsistent eligible metadata for the entire id', (metadata) => {
+    const a = media('A.mp4')
+    const conflict = { ...a, attachment: { ...a.attachment, ...metadata } }
+    const b = media('B.mp4')
+    const result = projectNativeFiles([user([a, b, a, conflict])], path, policy(['audio', 'video']))
+    expect(result.occurrences.map(item => item.status)).toEqual(['invalid-ref', 'selected', 'invalid-ref', 'invalid-ref'])
+    expect(result.messages[0]!.content.filter(block => block.type === 'file')).toEqual([b])
+  })
+
+  it('ignores later occurrences that the route cannot target when selecting a representative', () => {
+    const a = media('A.mp4')
+    const alias = { ...a, attachment: { ...a.attachment, name: 'alias.mp4' } }
+    const wrongKind = { ...a, attachment: { ...a.attachment, name: 'wrong.mp3' } }
+    const tooLarge = { ...a, attachment: { ...a.attachment, bytes: 14 * MiB + 1 } }
+    const invalid = { ...a, attachment: { ...a.attachment, bytes: -1 } }
+    const result = projectNativeFiles([user([a, alias, wrongKind, tooLarge, invalid])], path, {
+      modalities: ['video'], target: ref => ref.name === 'alias.mp4' ? undefined : { maxBytes: 14 * MiB },
+    })
+    expect(result.occurrences.map(item => item.status)).toEqual(['selected', 'unsupported', 'unsupported', 'too-large', 'invalid-ref'])
+  })
+
+  it.each(['tool', 'ptc'] as const)('retains two verified source ranges for identical bytes in %s results', (mode) => {
+    const first = media('clip-ab1234567890-1000-2200ms.mp4')
+    const second = { ...first, attachment: { ...first.attachment, name: 'clip-ab1234567890-2200-3000ms.mp4' } }
+    const content: ContentBlock[] = [
+      { type: 'text', text: `Prepared clip 1 · source 1000–2200 ms · ${first.attachment.name}\nencoded` }, first,
+      { type: 'text', text: `Prepared clip 2 · source 2200–3000 ms · ${second.attachment.name}\nencoded` }, second,
+    ]
+    const callId = brandString<ToolCallId>('prepare')
+    const history = mode === 'tool' ? [
+      createAssistantMessage({ source: { provider: 'p', model: 'm' }, content: [{ type: 'tool-call', id: callId, name: 'read_media', arguments: '{}' }] }),
+      createToolResultMessage({ callId, isError: false, content }),
+    ] : [createUserMessage({ source: { kind: 'ptc-mode' }, content })]
+    const result = projectNativeFiles(history, path, policy(['video']))
+    expect(result.occurrences.map(item => [item.rangeLabel, item.status])).toEqual([
+      ['Clip 1 · source 1000–2200 ms · attachment m1', 'duplicate'],
+      ['Clip 2 · source 2200–3000 ms · attachment m1', 'selected'],
+    ])
+    // Neither the generated-looking name nor a copied preparation summary attests to a user upload's range.
+    const uploaded = projectNativeFiles([...history, user(content)], path, policy(['video']))
+    expect(uploaded.occurrences.at(-1)?.rangeLabel).toBeUndefined()
+    expect(uploaded.occurrences.at(-1)?.label).toBe(`"${second.attachment.name}" · attachment m1`)
+    const unpaired = projectNativeFiles([toolResult(content)], path, policy(['video']))
+    expect(unpaired.occurrences.every(item => item.rangeLabel === undefined)).toBe(true)
+  })
+
+  it('neutralizes only the old successful read_media result, leaving user and unknown PTC text intact', () => {
+    const text = 'Read video "clip.mp4" (video/mp4, 64 bytes) from /clips/clip.mp4; it is shown below for the rest of this turn.'
+    const oldSummary = { type: 'text' as const, text }
+    const read = brandString<ToolCallId>('read')
+    const other = brandString<ToolCallId>('other')
+    const orphan = brandString<ToolCallId>('no retained call')
+    const calls = createAssistantMessage({ source: { provider: 'p', model: 'm' }, content: [
+      { type: 'tool-call', id: read, name: 'read_media', arguments: '{}' },
+      { type: 'tool-call', id: other, name: 'run_code', arguments: '{}' },
+    ] })
+    const from = (callId: ToolCallId, isError = false) => createToolResultMessage({ callId, isError, content: [oldSummary] })
+    const history = [user([oldSummary]), calls, from(other), from(read), from(orphan), calls, from(read, true)]
+    const result = projectNativeFiles(history, path, policy(['video'])).messages
+    expect(result[3]?.content).toEqual([{ type: 'text', text: 'Read video "clip.mp4" (video/mp4, 64 bytes) from /clips/clip.mp4.' }])
+    expect(history[3]!.content).toEqual([oldSummary])
+    for (const index of [0, 1, 2, 4, 5, 6]) expect(result[index]).toBe(history[index])
+    expect(projectNativeFiles([from(orphan)], path, policy(['video'])).messages[0]?.content).toEqual([oldSummary])
   })
 
   it('returns file-free history unchanged', () => {

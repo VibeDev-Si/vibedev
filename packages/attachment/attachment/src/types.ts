@@ -160,6 +160,8 @@ export interface FileRequestTarget {
    * refused after its read. Omitted, every type is accepted.
    */
   mediaTypes?: readonly string[]
+  /** The adapter keeps an identifiable source-range label next to each native file in the final request. */
+  supportsRangeLabels?: boolean
 }
 
 /** One verbatim file read whole for native delivery in a single model request. */

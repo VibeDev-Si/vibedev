@@ -91,10 +91,46 @@
       "fork": "4c82b8cd3c4c",
       "upstream": "03890ed99288"
     },
+    "packages/client/ui-settings-models/src/client/ModelListEditor.tsx#ModelListEditorProps": {
+      "kind": "internal",
+      "reason": "The Models settings page passes the selected protocol and discovered model preset to its editor. The component drops its reasoningLevelsOnly prop. See the FORK-DELTA reasoning editor mapping row.",
+      "fork": "d9713fba1f90",
+      "upstream": "965142d2d9e8"
+    },
+    "packages/client/ui-settings-models/src/client/ModelReasoningEfforts.tsx#ReasoningEffortsFailure": {
+      "kind": "internal",
+      "reason": "The Models settings form can report modelReasoningInvalidDefault when a model draft's default conflicts with its declared efforts. The page owns the error keys. See the FORK-DELTA reasoning editor mapping row.",
+      "fork": "24080f60bb0a",
+      "upstream": "92d332000753"
+    },
+    "packages/client/ui-settings-models/src/client/ModelReasoningEfforts.tsx#validateReasoningEfforts": {
+      "kind": "internal",
+      "reason": "The validator shared by the provider editors takes the selected protocol so it can check each model's wire values and default effort. See the FORK-DELTA reasoning editor mapping row.",
+      "fork": "2cf42988ec89",
+      "upstream": "640dc9b080e6"
+    },
+    "packages/client/ui-settings-models/src/client/protocol-rules.ts#protocolReasoningLevels": {
+      "kind": "internal",
+      "reason": "The Models page uses reasoningWireValues for protocol-specific mappings and reads selectable efforts from the model. This replaces its protocolReasoningLevels helper. See the FORK-DELTA reasoning editor mapping row.",
+      "fork": "none",
+      "upstream": "3cc8f4c1f3f1"
+    },
+    "packages/client/ui-settings-models/src/client/protocol-rules.ts#ProtocolReasoningLevels": {
+      "kind": "internal",
+      "reason": "ProtocolReasoningLevels was the result type of the Models page's protocolReasoningLevels helper. Its replacement returns the protocol's allowed wire values directly. See the FORK-DELTA reasoning editor mapping row.",
+      "fork": "none",
+      "upstream": "04b73c71243b"
+    },
+    "packages/client/ui-tool/src/client/tool/ToolCallTree.tsx#ToolCallTree": {
+      "kind": "internal",
+      "reason": "The tool UI's own tree component reads useTurnData from its existing ToolTreeProps to group Film notices. Tool views are still registered under tool.call.toolview, not by importing this component. FORK-DELTA: Media delivery and local video ranges.",
+      "fork": "8de8194b50a4",
+      "upstream": "619a8761cdf1"
+    },
     "packages/client/ui-tool/src/client/tool/toolviews/read-family-row.tsx#ReadFamilyCard": {
-      "kind": "compatible",
-      "reason": "The read-family card props add the optional `media` card picked from `ToolRowProps`; existing `read` and `read_image` callers pass the same fields. FORK-DELTA: native audio/video file delivery (read_media card).",
-      "fork": "ae63dcbaaf22",
+      "kind": "internal",
+      "reason": "This Pick of ToolRowProps is shared by the UI package's own read, read_image and read_media rows. It adds media and errorSummary to their card material, not to the tool.call.toolview registration contract. FORK-DELTA: Media delivery and local video ranges.",
+      "fork": "26af81483609",
       "upstream": "ae1e2c3a7c34"
     },
     "packages/experimental/client-ui-read-aloud/src/client/ReadAloudNotice.tsx#ReadAloudNotice": {
@@ -159,9 +195,15 @@
     },
     "packages/fs/tool-fs/src/index.ts#Config": {
       "kind": "compatible",
-      "reason": "Optional `readMedia` switch with a default (`true`), the kind of configuration field the policy names as compatible. FORK-DELTA: native audio/video file delivery (read_media).",
-      "fork": "5524d272db2a",
+      "reason": "readMedia and mediaRanges are optional switches. The source-size, interval-count, total-duration and cache bounds are optional and defaulted, so existing tool-fs configurations remain valid. FORK-DELTA: Media delivery and local video ranges.",
+      "fork": "c415aa7a0189",
       "upstream": "d1b3122b31ff"
+    },
+    "packages/fs/tool-fs/src/read-target.ts#resolveRegularReadTarget": {
+      "kind": "internal",
+      "reason": "The tool-fs executors share this source-level helper; it is not exported from the package root. Alpha.4 passes the call's files first and the fork's optional workspace argument then checks canonical containment for range reads; callers outside tool-fs do not exist. FORK-DELTA: Media delivery and local video ranges.",
+      "fork": "5b0b7c1b825a",
+      "upstream": "c62f4a9c73cd"
     },
     "packages/llm/llm-deepseek/src/listing.ts#ListedFacts": {
       "kind": "compatible",
@@ -175,11 +217,29 @@
       "fork": "435b9cee2942",
       "upstream": "493bd8e7e3ed"
     },
+    "packages/llm/llm-pi-ai/src/catalog.ts#RouteCatalog": {
+      "kind": "internal",
+      "reason": "The pi-ai adapter's catalog resolver returns configuredReasoning alongside the models to carry each model's configured default and record whether the profile declared its wire mappings. The resolver and result type are package-internal. See the FORK-DELTA model discovery and wire row.",
+      "fork": "b1eb52c99944",
+      "upstream": "b86a92707060"
+    },
+    "packages/llm/llm-pi-ai/src/models.ts#getSupportedThinkingLevels": {
+      "kind": "internal",
+      "reason": "The adapter's source module re-exports getSupportedThinkingLevels from @earendil-works/pi-ai/models under the same name. Discovery and request preparation use the SDK's model-specific levels. See the FORK-DELTA model discovery and wire row.",
+      "fork": "none",
+      "upstream": "29d54688385a"
+    },
     "packages/llm/llm/src/content.ts#fileHandleText": {
       "kind": "compatible",
       "reason": "Gains an optional third parameter `note` (`'earlier-turn' | 'too-large' | 'over-budget'`) whose sentence goes right before the closing bracket; two-argument calls return the upstream text unchanged. FORK-DELTA: native audio/video file delivery.",
       "fork": "c81633491510",
       "upstream": "24445739d7a2"
+    },
+    "packages/llm/llm/src/index.ts#LlmRuntime": {
+      "kind": "compatible",
+      "reason": "The new constructor config defaults to an empty object, so new LlmRuntime(ctx) remains valid. The static config schema and synchronous fileRequestTarget query add route capabilities without changing existing call signatures. FORK-DELTA: Media delivery and local video ranges.",
+      "fork": "842f783e3746",
+      "upstream": "8426b14f7e4e"
     },
     "packages/llm/llm/src/types.ts#ModelModalityMap": {
       "kind": "compatible",

@@ -9,6 +9,7 @@ import type { FileAttachmentRef, ImageAttachmentRef } from '@deepseek-ai/dsh-att
 import type { LocalizedText } from '@deepseek-ai/dsh-package-manifest'
 import type { MessageId, ToolCallId, ProviderRequestId, ReasoningEffortId } from './brand.ts'
 import type { Message, UserMessage } from './message.ts'
+import type { NativeFileOccurrence, NativeFilePolicy } from './native-files.ts'
 
 declare module '@deepseek-ai/cordis' {
   interface Events {
@@ -107,7 +108,8 @@ export interface ImageBlock {
  * after its handle text, when the target model declares that modality
  * (`inputModalities` includes `'audio'`/`'video'`), its adapter returns a
  * `fileRequestTarget`, the file and the request's native-file total fit the
- * size limits (the earliest occurrences drop first), and the call is not an
+ * size limits (by default, the last eligible occurrence represents each full
+ * attachment id and the earliest representatives drop first), and the call is not an
  * auxiliary one (`purpose` unset). The adapter then reads the bytes through
  * `ctx.attachments.readFileRequest()` and delivers them natively; any failure
  * leaves the handle text alone. On a route that accepts the file's kind, an
@@ -369,6 +371,14 @@ export interface LlmDiscoveredModel {
   maxTokens?: number
   /** Accepted input types when disclosed by the catalog or endpoint; absent means unknown. */
   inputModalities?: readonly ModelModality[]
+  /** Optional draft preset for this exact model. Catalog defaults are inherited, endpoint declarations may be adopted. */
+  reasoningPreset?: {
+    readonly source: 'catalog' | 'endpoint'
+    /** Selectable effort ids and their configured protocol spellings, or false when explicitly unavailable. */
+    readonly efforts: false | Readonly<Record<string, string | null>>
+    /** A declared default, expressed as one of the keys in efforts. */
+    readonly defaultEffort?: string
+  }
 }
 
 /**
@@ -638,6 +648,10 @@ export interface GenerateOptions<Purpose extends string = LlmRequestPurpose> {
    * and prepared-call checks ignore it.
    */
   turnStartMessageId?: MessageId
+  /** Adapter input after file projection. An absent policy uses legacy per-occurrence delivery. */
+  nativeFilePolicy?: NativeFilePolicy
+  /** Attempt-local links from original file locations to the generated blocks in `messages`. */
+  nativeFileOccurrences?: readonly NativeFileOccurrence[]
   /**
    * Provider-neutral classification for an auxiliary model call. Adapters may
    * map the purpose to model-hidden transport metadata. Ordinary conversation

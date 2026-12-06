@@ -24,7 +24,7 @@
  *       anthropic:
  *         apiKeyEnv: ANTHROPIC_API_KEY
  *         models:
- *           - id: claude-sonnet-4-5
+ *           - id: claude-sonnet-4-6
  *             contextWindow: 200000
  *       # Hand-declared route: pi-ai ships nothing under this key.
  *       acme-gateway:
@@ -45,7 +45,7 @@
  *             contextWindow: 262144
  *             maxTokens: 32768
  *             # key = selectable level, value = wire spelling; only off may
- *             # leave the value empty (supported, send nothing).
+ *             # leave the value empty (the protocol's own off instruction).
  *             reasoningEfforts:
  *               off:
  *               high: high
@@ -313,6 +313,7 @@ export function apply(ctx: Context, config: Config): void {
     onNativeFileDegrade: ({ provider, model, file, reason }) => {
       ctx.logger.warn(`llm-pi-ai: sending file ${JSON.stringify(file)} to route "${provider}/${model}" as its handle text only (${reason})`)
     },
+    onNativeFileReceipt: (receipt) => { ctx.logger.debug(`llm-pi-ai native media: ${JSON.stringify(receipt)}`) },
     onThinkingOmitted: ({ provider, model, count }) => {
       ctx.logger.debug(`llm-pi-ai: omitted stale thinking from ${count} assistant message(s) for route "${provider}/${model}"`)
     },

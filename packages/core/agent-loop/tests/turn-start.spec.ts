@@ -1,12 +1,14 @@
 /** The per-turn `turnStartMessageId` the loop stamps on every request, derived from the log alone. */
 
 import * as NativeToolRegistry from '@deepseek-ai/dsh-tool-registry-native'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, onTestFinished } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
 import { brandString } from '@deepseek-ai/dsh-brand'
 import LlmRuntime, { createUserMessage } from '@deepseek-ai/dsh-llm'
 import type { ContextFormed, StreamChunk, UserMessage } from '@deepseek-ai/dsh-llm'
-import SessionStore, { Session, type SessionEvent, type SessionId } from '@deepseek-ai/dsh-session'
+import { type SessionEvent, type SessionId } from '@deepseek-ai/dsh-session'
+import SessionStore from '@deepseek-ai/dsh-session-store'
+import { MemorySessionDataService, createUnpublishedSession } from '@deepseek-ai/dsh-agent-loop-testkit'
 import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
 import ToolRuntime from '@deepseek-ai/dsh-tools'
 import { defineContentToolFixture } from '@deepseek-ai/dsh-tool-testkit'
@@ -27,6 +29,8 @@ async function harness(adapter: MockAdapter) {
   const ctx = new Context()
   await ctx.plugin(LlmRuntime)
   await ctx.plugin(SessionStore)
+  // The loop injects `sessionData`; memory-backed data keeps the created Sessions out of storage.
+  await ctx.plugin(MemorySessionDataService)
   await ctx.plugin(SessionProjectionRegistry)
   await ctx.plugin(SystemPrompt, { personaPrefix: '' })
   await ctx.plugin(ToolRuntime)
@@ -46,6 +50,14 @@ function waitForIdle(ctx: Context, agent: Agent): Promise<void> {
       }
     })
   })
+}
+
+/** A Context whose only service is the Memory Session data provider; disposed with the test. */
+async function memoryFixtureContext(): Promise<Context> {
+  const fixtureCtx = new Context()
+  onTestFinished(() => fixtureCtx.fiber.dispose())
+  await fixtureCtx.plugin(MemorySessionDataService)
+  return fixtureCtx
 }
 
 function said(text: string, kind: 'user' | 'turn-start-test' = 'user'): UserMessage {
@@ -110,7 +122,10 @@ describe('turnStartMessageId', () => {
     // The marker is a pure function of the log: a fold of the same events, as on resume, agrees.
     const events = agent.session.snapshotEvents()
     expect(fold(events)).toEqual({ awaiting: false, messageId: adapter.requests.at(-1)!.turnStartMessageId })
-    const restored = Session.create(brandString<SessionId>('turn-start-restored'), events)
+    // `Session.create(id, events)` is gone: an unpublished Session seeded with the same log replays it as a resume would.
+    const restored = await createUnpublishedSession(ctx, {
+      id: brandString<SessionId>('turn-start-restored'), seed: events,
+    })
     expect(fold(restored.snapshotEvents()).messageId).toBe(adapter.requests.at(-1)!.turnStartMessageId)
   })
 
@@ -141,8 +156,8 @@ describe('turnStartMessageId', () => {
     expect(after.messages.some(message => message.id === summary.id)).toBe(true)
   })
 
-  it('folds turn/start to an awaiting state and takes only the first appended user message', () => {
-    const session = Session.create(brandString<SessionId>('turn-start-fold'))
+  it('folds turn/start to an awaiting state and takes only the first appended user message', async () => {
+    const session = await createUnpublishedSession(await memoryFixtureContext(), { id: brandString<SessionId>('turn-start-fold') })
     const before = said('before any turn')
     session.append('user/message', before, { surfaceOp: 'append' })
     expect(fold(session.snapshotEvents())).toEqual({ awaiting: false, messageId: null })

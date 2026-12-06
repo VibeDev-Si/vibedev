@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'nod
 import { realpath } from 'node:fs/promises'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
-import type { Context } from '@deepseek-ai/cordis'
+import { Context } from '@deepseek-ai/cordis'
 import { expect, it, onTestFinished, vi } from 'vitest'
 import { parse } from 'yaml'
 import { boot, initProfile, loadProfileDirectory, readProfileManifest, readProfilePatches, type ProfileContext } from '@deepseek-ai/dsh-app-boot'
@@ -11,13 +11,23 @@ import Hmr from '@deepseek-ai/dsh-hmr'
 import Timer from '@deepseek-ai/cordis-plugin-timer'
 import { agentEvents, type Agent } from '@deepseek-ai/dsh-agent'
 import { createUserMessage } from '@deepseek-ai/dsh-llm'
-import { Session, SessionId, SESSION_FORMAT_VERSION } from '@deepseek-ai/dsh-session'
+import { SessionId, SESSION_FORMAT_VERSION } from '@deepseek-ai/dsh-session'
+import type { Session as SessionInterface } from '@deepseek-ai/dsh-session'
+import { createUnpublishedSession, MemorySessionDataService } from '@deepseek-ai/dsh-agent-loop-testkit'
 import PluginManager, { type PluginInstallRequestId } from '../src/index.ts'
 import { formatPluginMention } from '../src/grammar.ts'
 import * as operations from '../src/operations.ts'
 import * as githubConnection from '../src/github-connection.ts'
 
 const OWNED = '@vibedev-si/dsh-ecosystem'
+
+/** A fresh Memory-backed session provider owned by the calling test. */
+async function memoryFixtureContext(): Promise<Context> {
+  const fixtureCtx = new Context()
+  onTestFinished(() => fixtureCtx.fiber.dispose())
+  await fixtureCtx.plugin(MemorySessionDataService)
+  return fixtureCtx
+}
 
 function writePackage(dir: string, version: string, peers?: Record<string, string>): void {
   mkdirSync(dir, { recursive: true })
@@ -107,7 +117,9 @@ it('describes the copy the profile runs when a message cites a built-in plugin',
   /** The package files the plugin reference context names for the owned package. */
   const cited = async (ctx: Context, cwd: string): Promise<unknown> => {
     const id = SessionId('cited-built-in-plugin')
-    const session = Session.create(id, undefined, { version: SESSION_FORMAT_VERSION, id, createdAt: 0, isSeeded: false, cwd })
+    const session: SessionInterface = await createUnpublishedSession(await memoryFixtureContext(), {
+      id, header: { version: SESSION_FORMAT_VERSION, id, createdAt: 0, isSeeded: false, cwd },
+    })
     const message = createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text: formatPluginMention({ packageName: OWNED }) }] })
     const decision = await agentEvents(ctx, { id, ctx, session } as Agent).waterfall('agent/pre-step', {
       messages: [message], turn: 1, step: 1, signal: new AbortController().signal, modelSelection: { provider: 'mock', model: 'mock' },

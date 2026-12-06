@@ -38,9 +38,10 @@ import { SandboxPreparationError, SandboxProvider, SandboxUnavailableError, cano
 import type { ConfinedArgv, ConfinedSandboxMode, RunnerFailureRule, SandboxEnforcement, SandboxPolicy } from '@deepseek-ai/dsh-sandbox'
 import type { SessionId } from '@deepseek-ai/dsh-session'
 import { AclWriteGrant, isTempRootInsideWorkspace, registerAclDiagnosisSkill, tempWriteSid, workspaceWriteSid } from '@deepseek-ai/dsh-sandbox-windows-acl'
+import { BWRAP_DENIAL_SIGNATURES, BWRAP_RUNNER_FAILURE_RULES, bwrapProfileArgs, bwrapRunnerArgv } from '@deepseek-ai/dsh-util-bwrap'
 import { assertNever } from '@deepseek-ai/dsh-util-values'
 import { grantDenied } from './grant-denied.ts'
-import { bwrapProfileArgs, landlockProfileArgs, seatbeltProfileArgs } from './profiles.ts'
+import { landlockProfileArgs, seatbeltProfileArgs } from './profiles.ts'
 
 export { SandboxGrantDeniedError } from './grant-denied.ts'
 
@@ -226,7 +227,7 @@ function assertPositiveFinite(name: string, value: number): void {
  * `ConfinedArgv.denialSignatures`).
  */
 const DENIAL_SIGNATURES = {
-  bwrap: ['read-only file system'],
+  bwrap: BWRAP_DENIAL_SIGNATURES,
   landlock: ['permission denied'],
   seatbelt: ['operation not permitted'],
   // pwsh/.NET: "Access to the path '...' is denied."; cmd: "Access is denied.";
@@ -252,7 +253,7 @@ const WINDOWS_ACL_RUNNER_FAILURE_EXIT = 127
  * `packages/test-support/session-snapshot/tests/fixtures/partial-landlock-sandbox.ts`.
  */
 const RUNNER_FAILURE_RULES = {
-  bwrap: [{ fatalSignatures: ['bwrap: '] }],
+  bwrap: BWRAP_RUNNER_FAILURE_RULES,
   landlock: [{
     allowedExitCodes: [LAUNCHER_FAILURE_EXIT],
     fatalSignatures: [`${LAUNCHER_BIN}: `],
@@ -369,7 +370,7 @@ export class LocalSandboxProvider extends SandboxProvider {
   /** The selected rung's runner invocation (program + profile arguments) for one policy. */
   private runnerArgv(runner: SelectedRunner['runner'], policy: SandboxPolicy): string[] {
     switch (runner) {
-      case 'bwrap': return ['bwrap', ...bwrapProfileArgs(policy)]
+      case 'bwrap': return bwrapRunnerArgv(policy)
       case 'landlock': return [this.landlockLauncher(), ...landlockProfileArgs(policy)]
       case 'seatbelt': return [this.seatbeltExec(), ...seatbeltProfileArgs(policy)]
       case 'windows-acl': return this.windowsAclRunnerArgv(policy)

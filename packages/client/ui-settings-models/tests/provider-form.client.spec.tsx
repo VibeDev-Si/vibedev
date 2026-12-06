@@ -38,6 +38,7 @@ const PiAiConfig = Schema.object({
       name: Schema.string(),
       contextWindow: Schema.number(),
       maxTokens: Schema.number(),
+      defaultReasoningEffort: Schema.union(LEVELS),
       reasoningEfforts: Schema.union([
         Schema.const(false),
         Schema.dict(Schema.union([Schema.string(), Schema.const(null)]), Schema.union(LEVELS)),
@@ -707,16 +708,15 @@ describe('model list editing', () => {
     })
     openEditor('openai')
     expandModel(1)
-    // Switched off, the field is absent and the model keeps the installed catalog's levels.
-    const toggle = screen.getByRole('switch', { name: `${en.modelReasoning} 1` })
-    expect(toggle.getAttribute('aria-checked')).toBe('false')
-
-    fireEvent.click(toggle)
+    const mode = screen.getByRole<HTMLSelectElement>('combobox', { name: `${en.modelReasoning} 1` })
+    expect(mode.value).toBe('default')
+    fireEvent.change(mode, { target: { value: 'custom' } })
+    fireEvent.change(screen.getByRole('combobox', { name: en.modelReasoningAdd }), { target: { value: 'high' } })
     fireEvent.click(screen.getByText(en.apply))
     await waitFor(() => { expect(mutate).toHaveBeenCalledTimes(1) })
     expect(firstMutate(mutate).ops).toEqual([{
       op: 'set', path: ['providers', 'openai', 'models'],
-      value: [{ id: 'gpt-5', name: 'GPT-5', reasoningEfforts: { off: null, low: 'low', medium: 'medium', high: 'high' } }],
+      value: [{ id: 'gpt-5', name: 'GPT-5', reasoningEfforts: { high: 'high' } }],
     }])
   })
 })
@@ -1258,7 +1258,7 @@ describe('hand-declared providers', () => {
 
   it('creates a custom provider without changing the default model', async () => {
     const { face, mutate, set, onClose } = mountCard()
-    const initialize = vi.spyOn(ctxWith(face).remote.session, 'initializeDefaultModel')
+    const initialize = vi.spyOn(ctxWith(face).remote.models, 'initializeDefaultModel')
     fireEvent.change(screen.getByLabelText(en.customRoute), { target: { value: 'acme-gateway' } })
     fireEvent.change(screen.getByLabelText(en.baseUrl), { target: { value: 'https://gateway.example/v1' } })
     fireEvent.change(screen.getByLabelText(en.keyInput), { target: { value: 'test-key' } })
@@ -1303,6 +1303,59 @@ describe('hand-declared providers', () => {
       expectedRevision: 7,
     })
     expect(set).toHaveBeenCalledWith('ACME_GATEWAY_API_KEY', 'gw-key')
+  })
+
+  it('round-trips hand-entered and discovered per-model mappings without overwriting user choices', async () => {
+    const route = 'multi-model-relay'
+    const discover = vi.fn(() => Promise.resolve(ok([
+      { id: 'manual', reasoningPreset: { source: 'endpoint', efforts: false } },
+      { id: 'listed', reasoningPreset: { source: 'endpoint', efforts: { off: 'none', high: 'strong' }, defaultEffort: 'high' } },
+      { id: 'chat', reasoningPreset: { source: 'endpoint', efforts: false } },
+      { id: 'id-only' },
+    ])))
+    const create = mountCard({}, { discover })
+    fireEvent.change(screen.getByLabelText(en.customRoute), { target: { value: route } })
+    fireEvent.change(screen.getByLabelText(en.baseUrl), { target: { value: 'https://relay.example/v1' } })
+    fireEvent.click(screen.getByRole('button', { name: en.addModel }))
+    fireEvent.change(screen.getByLabelText(`${en.modelId} 1`), { target: { value: 'manual' } })
+    fireEvent.change(screen.getByRole('combobox', { name: `${en.modelReasoning} 1` }), { target: { value: 'custom' } })
+    fireEvent.click(screen.getByText(en.create))
+    expect(create.mutate).not.toHaveBeenCalled()
+    const add = screen.getByRole('combobox', { name: en.modelReasoningAdd })
+    for (const level of ['off', 'max']) fireEvent.change(add, { target: { value: level } })
+    fireEvent.change(screen.getByLabelText(`max ${en.modelReasoningValue}`), { target: { value: 'ultra' } })
+    fireEvent.change(screen.getByLabelText(`off ${en.modelReasoningValue}`), { target: { value: 'none' } })
+    fireEvent.change(screen.getByLabelText(`${en.modelReasoningDefault} 1`), { target: { value: 'max' } })
+    fireEvent.click(screen.getByText(en.fetchModels))
+    const picker = within(await screen.findByRole('dialog', { name: en.fetchTitle }))
+    for (const id of ['listed', 'chat', 'id-only']) fireEvent.click(picker.getByRole('checkbox', { name: id }))
+    fireEvent.click(picker.getByRole('button', { name: en.fetchAdopt }))
+    fireEvent.click(screen.getByText(en.create))
+    await waitFor(() => { expect(create.onClose).toHaveBeenCalledWith(true) })
+    const profile = firstMutate(create.mutate).ops[0]?.value as JsonValue
+    const rows = [
+      { id: 'manual', reasoningEfforts: { off: 'none', max: 'ultra' }, defaultReasoningEffort: 'max' },
+      { id: 'listed', reasoningEfforts: { off: 'none', high: 'strong' }, defaultReasoningEffort: 'high' },
+      { id: 'chat', reasoningEfforts: false }, { id: 'id-only' },
+    ]
+    expect(profile).toEqual({ api: 'openai-completions', baseURL: 'https://relay.example/v1', models: rows })
+    expect(create.set).not.toHaveBeenCalled()
+
+    cleanup()
+    const edit = await mountSection({ providers: { [route]: profile }, declaredRoutes: [route] })
+    openEditor(route)
+    expect(['1', '2', '3', '4'].map(position => screen.getByRole<HTMLSelectElement>('combobox', { name: `${en.modelReasoning} ${position}` }).value))
+      .toEqual(['custom', 'custom', 'off', 'default'])
+    expect(screen.getByLabelText<HTMLInputElement>(`max ${en.modelReasoningValue}`).value).toBe('ultra')
+    expect(screen.getByLabelText<HTMLSelectElement>(`${en.modelReasoningDefault} 2`).value).toBe('high')
+    fireEvent.change(screen.getByLabelText(en.customApi), { target: { value: 'openai-responses' } })
+    fireEvent.change(screen.getByLabelText(`${en.modelName} 4`), { target: { value: 'Renamed' } })
+    fireEvent.click(screen.getByText(en.apply))
+    await waitFor(() => { expect(edit.mutate).toHaveBeenCalledOnce() })
+    expect(firstMutate(edit.mutate).ops).toEqual([
+      { op: 'set', path: ['providers', route, 'api'], value: 'openai-responses' },
+      { op: 'set', path: ['providers', route, 'models'], value: [...rows.slice(0, 3), { id: 'id-only', name: 'Renamed' }] },
+    ])
   })
 
   it('scopes each card to fields a provider can actually own', async () => {
@@ -1379,10 +1432,10 @@ describe('hand-declared providers', () => {
     const { mutate } = await mountSection({
       providers: { 'acme-gateway': {
         apiKeyEnv: 'ACME_KEY', api: 'openai-completions', baseURL: 'https://acme.test/v1',
-        models: [{ id: 'm', reasoningEfforts: { off: null, high: 'high' } }],
+        models: [{ id: 'm', reasoningEfforts: { off: 'none', high: 'high' } }],
       } },
       userProviders: { 'acme-gateway': { apiKeyEnv: 'ACME_KEY', api: 'openai-completions', baseURL: 'https://acme.test/v1' } },
-      baseProviders: { 'acme-gateway': { models: [{ id: 'm', reasoningEfforts: { off: null, high: 'high' } }] } },
+      baseProviders: { 'acme-gateway': { models: [{ id: 'm', reasoningEfforts: { off: 'none', high: 'high' } }] } },
       declaredRoutes: ['acme-gateway'],
     })
     openRow('acme-gateway')
@@ -1555,12 +1608,12 @@ describe('hand-declared providers', () => {
     expect(modelRow(1).hasAttribute('data-invalid')).toBe(false)
     expect(mutate).not.toHaveBeenCalled()
 
-    // Turning the levels off repairs the row, and the same action then writes it.
-    fireEvent.click(screen.getByRole('switch', { name: `${en.modelReasoning} 1` }))
+    // Disabling the declaration repairs the row without falling back to inherited levels.
+    fireEvent.change(screen.getByRole('combobox', { name: `${en.modelReasoning} 1` }), { target: { value: 'off' } })
     fireEvent.click(screen.getByText(en.apply))
     await waitFor(() => { expect(mutate).toHaveBeenCalledTimes(1) })
     expect(firstMutate(mutate).ops).toEqual([{
-      op: 'set', path: ['providers', 'acme-gateway', 'models'], value: [{ id: 'acme-large' }],
+      op: 'set', path: ['providers', 'acme-gateway', 'models'], value: [{ id: 'acme-large', reasoningEfforts: false }],
     }])
   })
 
@@ -2145,17 +2198,20 @@ describe('hand-declared providers', () => {
     expect(screen.getByLabelText(en.keyInput).getAttribute('aria-invalid')).toBe('false')
   })
 
-  it('offers a Gemini model only the levels the protocol accepts', () => {
+  it('offers the four Gemini mappings separately from the schema’s selectable level IDs', () => {
     mountCard()
     fireEvent.change(screen.getByLabelText(en.customApi), { target: { value: 'google-generative-ai' } })
     // The row just added is unfolded, so its reasoning control is on the page.
     fireEvent.click(screen.getByRole('button', { name: en.addModel }))
-    fireEvent.click(screen.getByRole('switch', { name: `${en.modelReasoning} 1` }))
+    fireEvent.change(screen.getByRole('combobox', { name: `${en.modelReasoning} 1` }), { target: { value: 'custom' } })
+    fireEvent.change(screen.getByRole('combobox', { name: en.modelReasoningAdd }), { target: { value: 'low' } })
 
     const level = screen.getByRole<HTMLSelectElement>('combobox', { name: `${en.modelReasoningLevel} 1` })
     expect(level.value).toBe('low')
-    expect([...level.options].map(option => option.value)).toEqual(['minimal', 'low'])
-    expect(screen.getByRole<HTMLInputElement>('textbox', { name: `low ${en.modelReasoningValue}` }).disabled).toBe(true)
+    expect([...level.options].map(option => option.value)).toEqual(LEVELS)
+    const mapping = screen.getByRole<HTMLSelectElement>('combobox', { name: `low ${en.modelReasoningValue}` })
+    expect([...mapping.options].filter(option => !option.disabled).map(option => option.value))
+      .toEqual(['minimal', 'low', 'medium', 'high', 'xhigh'])
   })
 
   it('refuses an unusable key on the field and blocks creation', () => {

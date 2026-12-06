@@ -144,19 +144,17 @@ export function contentHasFile(content: readonly ContentBlock[]): boolean {
 }
 
 /**
- * Why a route that accepts an audio/video file's kind did not deliver one
- * occurrence natively; see `projectFilesForRoute` in `native-files.ts`.
- * - `'too-large'`: it exceeds the per-file ceiling or the route's `maxBytes`, in any turn; this takes precedence.
- * - `'over-budget'`: it is in the current turn but later media used the request's base64 budget.
- * - `'earlier-turn'`: it precedes the current turn and fits the size limits.
+ * Why this request carries only an audio/video file's reference.
  */
-export type FileHandleNote = 'earlier-turn' | 'too-large' | 'over-budget'
+export type FileHandleNote = 'earlier-turn' | 'too-large' | 'over-budget' | 'invalid-ref' | 'unsupported'
 
 /** Model-facing sentence for each {@link FileHandleNote}; each starts with a space. */
 const FILE_HANDLE_NOTES: Readonly<Record<FileHandleNote, string>> = {
-  'earlier-turn': ' Its audio/video content was shown only in the turn it arrived; to see or hear it again, call a media-reading tool such as read_media with this saved path, if one is available.',
-  'too-large': ' It exceeds the 14 MiB limit for audio/video shown to the model, so only this reference was sent.',
-  'over-budget': ' It was not shown to the model in this request because the 20 MiB per-request media budget was used by later media.',
+  'earlier-turn': ' Reference only in this request: this file is from an earlier turn. To inspect it, use read_media with the saved path if available.',
+  'too-large': ' Reference only in this request: the file exceeds the single-file media limit for this route.',
+  'over-budget': ' Reference only in this request: the selected media would exceed the per-request media budget.',
+  'invalid-ref': ' Reference only in this request: the attachment has invalid or inconsistent media metadata.',
+  'unsupported': ' Reference only in this request: native media is unavailable at this position on the current route.',
 }
 
 /**

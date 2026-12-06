@@ -47,12 +47,20 @@ The policy plugin is optional: without it the tools run against the bare provide
 |---|---|---|
 | `read` | `file_path`, `offset?`, `limit?` | Line-numbered UTF-8 content with a pagination footer; `offset` is 1-based and `limit` defaults to and caps at the configured `readLimit` |
 | `read_image` | `file_path` | Reads and persists a PNG/JPEG/WebP/GIF source; an extension-less path (normalized attachment object paths included) is identified from its file signature; normalization can downscale it before the next model request, so the model need not create a thumbnail first |
-| `read_media` | `file_path` | Reads and persists an audio/video file of at most 14 MiB verbatim (MP4, MOV, WebM, MPEG, AVI, FLV, WMV, 3GP; MP3, WAV, AAC, OGG, FLAC, AIFF), identified from its container signature, and returns it as a file block the model sees for the rest of the turn; offered only to models declaring audio or video input |
+| `read_media` | `file_path`, `ranges?`, `expected_source_version?` | Prepares a whole audio/video file up to 14 MiB or labelled intervals from one workspace video. Each request applies its own native-media budget. |
 | `write` | `file_path`, `content` | Creates or fully replaces a file; with the policy plugin, overwriting requires a prior `read` at the unchanged version, creating does not |
 | `edit` | `file_path`, `old_string`, `new_string`, `replace_all?` | Literal replacement requiring a unique match unless `replace_all` is true; with the policy plugin, requires a prior `read` and an unchanged file |
 | `apply_patch` | `input`, sandbox escalation fields when available | Add/update/delete/move with whole-patch admission and known partial effects |
 
 Field names are snake_case to match Claude Code and existing harness tool schemas. The `write` and `edit` path descriptions ask the model to emit `file_path` before the content or replacement strings; this guides streaming presentation but does not enforce JSON member order. Successes return compact envelopes — a read window, an image reference, or a `Created file`/`Updated file` confirmation — and `write`/`edit` derive replayable diff-card metadata for UI presentation.
+
+### Reading video intervals
+
+To inspect only part of a video, give the Agent its workspace path. A regular chat attachment follows the route's ordinary file-delivery rules starting with the first request. On a video route that supports labelled native MP4 clips, `read_media` accepts `ranges: [{start_seconds: 30, end_seconds: 45}, {start_seconds: 45, end_seconds: 60}]`. Endpoints round to milliseconds on the original playback timeline. Each interval includes its start and excludes its end. Overlapping and repeated intervals keep their input order and count toward the total duration.
+
+The tool opens a regular file inside the current workspace through a filesystem that can bind reads to a version. Film prepares new clips using its configured local processor. Preparation can read and stage the whole original locally. The tool verifies saved clips and reports their source video and audio coverage, selected streams, dimensions and processing details. Each clip has its own time label. A batch that fails or is cancelled returns a single error. To retry on the same original, send the previous `source_version` as `expected_source_version` with `ranges`. To revisit a prepared clip, read its saved attachment path directly.
+
+Program callers can use `'clips' in result` to distinguish a range result from the whole-file `{path, file}`. Callers that also run on older hosts must check that the step's captured `read_media` parameters declare `ranges` before dispatch. Finish pending range calls before switching to an older host, whose open parameter object can otherwise accept the call as a whole-file read.
 
 ### Configuration
 
@@ -63,6 +71,10 @@ All keys are optional. The `read`, `readImage`, `readMedia`, `write`, and `edit`
 | `read` | `true` | Register `read` and its guidance |
 | `readImage` | `true` | Register `read_image` while an attachment store is mounted |
 | `readMedia` | `true` | Register `read_media` while an attachment store is mounted; an Agent sees it only while its model declares audio or video input |
+| `mediaRanges` | `true` | Offer workspace intervals on video routes that can deliver labelled clips |
+| `mediaRangeMaxSourceBytes` | `2147483648` | Inclusive original file size limit for local preparation |
+| `mediaRangeMaxCount` / `mediaRangeMaxTotalMs` | `4` / `120000` | Maximum interval count and sum of requested durations per call |
+| `mediaRangeCacheEntries` | `32` | Maximum number of prepared references indexed in one Session |
 | `write` | `true` | Register `write` and its guidance |
 | `edit` | `true` | Register `edit` and its guidance |
 | `applyPatch` | value of `edit` | Register `apply_patch` and its guidance |
@@ -81,7 +93,13 @@ Path authorization for `read`, `read_image`, and `read_media` belongs entirely t
 
 With the policy plugin mounted, `write` and `edit` obtain their guard from the `fs/*` intent slots, so an unread target or a stale observation fails with `FS_NOT_OBSERVED` or `FS_STALE_VERSION` and a recovery instruction. Under a confining backend (`fs-sandbox`), `write`/`edit` additionally advertise `sandbox_permissions` and `justification`; a denied mutation returns the `[sandbox: file access denied under <mode> mode]` marker with the same-turn escalation hint, and an approved retry may stamp a strictly wider mode for that one call. When `sandbox_permissions` is omitted or repeats the call's effective mode, `justification` may be omitted, empty, or whitespace-only; no approval is requested. A different mode still requires a non-empty reason, and widening requires approval. A weaker mode is a no-op: the sandbox never narrows a call, so the mutation runs at the effective mode without approval. A non-empty reason without a mode is rejected. These exceptions do not bypass observation checks or filesystem denials. The justification asks the model to use the language of the current user request.
 
+### Tool environments
+
+`read`, `read_image`, `write`, `edit`, and `apply_patch` declare `environment: 'bound'`. When an environment style binds one of their calls to a non-local environment, the tool performs every file operation in that environment through the optional `ctx.environments` service (`@deepseek-ai/dsh-environment`, a development dependency this package imports only for types, so installing the package never installs it), with relative paths resolved against the directory the call's target names, else the environment's default directory; `ctx.fs` and the Session directory are not used. The operations are [`EnvironmentFiles`](../fs-env/README.md) from `@deepseek-ai/dsh-fs-env`: each runs, where the file lives, the same function `LocalFileSystem` runs locally, so resolution, version tokens, atomic publication, literal edits, CRLF preservation, binary and UTF-8 checks, and `FsError` codes are identical; `apply_patch` applies hunks in this process between a load and a store guarded by the loaded version. Target keys are the environment handle and the remote realpath separated by NUL, so the `fs/*` observation and intent events, which still run in this process, never let an observation in one environment authorize a mutation in another; results report the remote realpath. Confinement travels with each mutation, as on the local path: a mutating tool passes the policy `ctx.sandboxPolicy` resolves for the Session as the mutation's `sandboxPolicy`, mapped onto that machine's own workspace root (the target's directory, else the environment's default directory), and the environment enforces it against its own paths before any file effect. `read` and `read_image` pass none, because no mode restricts reading. Like the local path, it resolves no mode when the mounted `ctx.fs` advertises no confinement, and none when no `sandboxPolicy` service is mounted. The mutating tools escalate as a local call does: `sandbox_permissions` and `justification` ask through `ctx.approval` on this host before the call runs there, the prompt names the environment and the directory the call runs in, and only that call's runs carry the granted mode. A denial there reports the same `[sandbox: …]` marker and escalation hint as a local one. A failure of the environment itself (unreachable, lost connection) is `FS_IO_ERROR`, cancellation `FS_ABORTED`; without the `environments` service a non-local call fails with `ENVIRONMENT_UNAVAILABLE`.
+
 ### Failures and recovery
+
+Range calls return `INVALID_ARGS` for invalid times, `MEDIA_SOURCE_CHANGED` when the original no longer matches, `MEDIA_RANGE_UNSUPPORTED` for unmeasurable or unsupported media, and `MEDIA_PREVIEW_LIMIT` when a preparation limit is exceeded. `MEDIA_RANGE_UNAVAILABLE` explains the current route, filesystem or processor limitation. `MEDIA_RANGE_FILM_NOT_INSTALLED` identifies a verified compatible Film installation option. The caller can also supply a pre-cut video.
 
 For `apply_patch`, syntax and preflight refusals throw with `isError: true` before any disk change. `FsError` preserves filesystem codes; `PatchToolError extends HarnessError` carries `PATCH_SYNTAX` and `PATCH_SYMLINK_SOURCE`. Once commit starts, the tool returns a value with `isError: false` even on failure or uncertainty, so known partial effects retain their diff metadata; a call cancelled during commit receives the tool registry's abort result like every other tool, and its completed changes remain visible through Review. `phase`, `cancelled`, ordered `operations` and `affectedPaths` describe the commit; each operation retains its index, kind, display paths, patch line, status, diagnostic and known changes. Full `before`/`after` text serves rendering and PTC; the Session stores the rendered result plus `meta.diffs` and `meta.stopped`. Creations store no diff, as for `write`; deletions and move sources store a removal diff only when the provider returned a bounded basis, using `newText: ''` because `FileDiff.newText` cannot be null.
 
@@ -114,6 +132,7 @@ The tools are the executor; policy is an event gate. The tools inject no policy 
 | [`src/read-image.ts`](src/read-image.ts) | `read_image` executor: route and media-type gates, bounded bytes, attachment save |
 | [`src/image-error.ts`](src/image-error.ts) | `ImageInputError` and the closed codes for refusals `read_image` makes itself |
 | [`src/read-media.ts`](src/read-media.ts) | `read_media` executor: per-Agent visibility, route, size, and inline-format gates, verbatim attachment save |
+| [`src/read-media-ranges.ts`](src/read-media-ranges.ts) | Workspace and version checks, local clip preparation and attachment verification |
 | [`src/media-error.ts`](src/media-error.ts) | `MediaInputError` and the closed codes for refusals `read_media` makes itself |
 | [`src/write.ts`](src/write.ts) | `write` executor: intent waterfall, atomic write, observation |
 | [`src/apply-patch.ts`](src/apply-patch.ts), [`apply-patch-output.ts`](src/apply-patch-output.ts) | `apply_patch` registration, strict commit values and compact diagnostics |
@@ -124,9 +143,10 @@ The tools are the executor; policy is an event gate. The tools inject no policy 
 | [`src/patch/preflight.ts`](src/patch/preflight.ts) | Simulate preceding successes and collect observation, type, text, and hunk failures before any write |
 | [`src/patch/execute.ts`](src/patch/execute.ts) | Reacquire guards, commit sequentially, record actual effects, and classify uncertain failures |
 | [`src/read-render.ts`](src/read-render.ts) | Cordis-free windowing and envelope formatting |
-| [`src/sandbox.ts`](src/sandbox.ts) | Escalation API shared by the mutating tools: policy resolution and denial-marker mapping |
+| [`src/sandbox.ts`](src/sandbox.ts) | Sandbox API shared by the mutating tools: local and environment policy resolution, and denial-marker mapping |
 | [`src/error.ts`](src/error.ts) | Stable model-facing diagnostics for guarded-mutation failures |
 | [`src/mutation-result.ts`](src/mutation-result.ts) | Successful mutation observation and canonical result paths |
+| [`src/environment.ts`](src/environment.ts) | Per-call file selection: `ctx.fs` locally, the target environment's files otherwise |
 
 ### Per-tool flow
 
@@ -241,15 +261,15 @@ Append-only; newly visible content follows the reusable request prefix and does 
 
 #### What the model sees
 
-A successful `read_media` returns exactly `Read <kind> "<name>" (<mediaType>, <size>) from <resolvedPath>; it is shown below for the rest of this turn.`, followed by the media as a file block. A name whose extension is missing or declares the other kind gains the sniffed type's extension, because request projection classifies files by name. The result is logged with its durable reference before the next model request; later turns see only the file handle text until `read_media` is called again.
+A whole-file result returns `Read <kind> "<name>" (<mediaType>, <size>) from <resolvedPath>.` and a file block. Range results pair a preparation summary and file block for each occurrence. Their summaries name the requested interval and measured coverage in the original video. The Session retains these preparation facts and file references. Request projection reports which references that attempt can carry.
 
 #### Token effect
 
-The media is billed by the provider on requests in the current turn only; later turns carry the handle text. Each call is bounded by the 14 MiB limit.
+Each request's media cost depends on the native files it carries. Each clip fits the lower of 14 MiB and the route's per-file ceiling. Later turns retain file descriptions for review.
 
 #### KV Cache effect
 
-Append-only within the turn; the media leaves the request when the turn ends, which changes the request from that block onward.
+A newer occurrence, a different route, the media budget or a new turn can change which files a request carries and where its reusable prefix ends.
 
 ### Write and edit results
 
@@ -331,11 +351,12 @@ These limits define when the tool suite is a poor fit or needs special operation
 - **No model-facing directory listing ships** — `ctx.fs.listDir` serves provider code such as skill discovery, while the sibling `dsh-tool-fs-search` package supplies ripgrep-backed `glob` and `grep` rather than extending the filesystem seam.
 - **`read` handles UTF-8 text files only** — images use the separate `read_image` tool and audio/video the separate `read_media` tool; PDF remains deferred. A directory target is `FS_NOT_REGULAR_FILE`.
 - **In a `run_code` program, `read_media` returns only its structured value** — the media reaches the model after the program, as a `ptc-mode` message following the `run_code` result ([`dsh-tool-registry-ptc`](../../core/tool-registry-ptc/README.md)).
-- **14 MiB and 14 inline types** — larger files and other containers (MKV, M4A, Opus, AMR, WMA, …) are refused with a remedy; no provider file upload is attempted.
+- **Whole-file limits** — the whole-file reader accepts 14 inline audio/video types up to 14 MiB. Local interval preparation supports videos with a primary picture stream and an optional audio track. Film determines which containers and timelines it can process.
 - **Extension-declared media type** — an extension selects the declared type and the attachment store's magic-byte validation stays authoritative; a correctly formatted image under a wrong extension is refused with the rename remedy rather than sniffed. Only a path with no extension is identified from its file signature.
 - **Object paths re-enter source admission** — `read_image` on a normalized attachment object re-admits its bytes as a new source, so a deployment whose `maxImageBytes`/`maxMessageImageBytes` sit below the normalized-image byte budget can refuse an object path that `ctx.attachments.readImage` still serves; shipped defaults keep the normalized budget (4 MiB) far under the source caps (50 MiB).
 - **Inline image preview rides the UI composition** — the tool-result card renders the image through the browser's `tool.call.images` slot, which the attachment presentation plugin fills; a UI without that plugin shows the result's envelope text instead.
 - **No attachment-region tool** — an agent may crop an image through another available tool when it has a filesystem path; a pasted or dragged image without a path cannot be re-read at higher resolution.
+- **Remote operations hold no lock across runs** — a version guard is checked in the environment immediately before publication, but another writer in that environment between the check and the rename is not detected, and an `apply_patch` update or move can fail `FS_STALE_VERSION` when its file changes between the load and the store. Each operation is at least one round trip, so a patch costs several per file. A file whose text or bytes do not fit the connection's message limit fails `FS_TOO_LARGE`, and `~` is not expanded.
 - **No timeout surface** — `read`/`write`/`edit` take no timeout argument and declare no timeout budget; cancellation rides `exec.signal` only ([provider rationale](../README.md)).
 
 <a id="dev-note"></a>

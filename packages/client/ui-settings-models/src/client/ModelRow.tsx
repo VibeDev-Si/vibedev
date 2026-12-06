@@ -14,6 +14,7 @@ import {
 } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { DeepSeekModelDraft, ModelFailureField } from './DeepSeekModelsEditor.tsx'
 import type { ModelsKey } from './locales.ts'
+import type { ReasoningPreset } from './reasoning-preset.ts'
 import { ModelInputTypes } from './ModelInputTypes.tsx'
 import { ModelReasoningEfforts } from './ModelReasoningEfforts.tsx'
 import type { ModelRowOrder } from './useModelRows.ts'
@@ -38,8 +39,9 @@ interface ModelRowProps {
   inputLoading?: boolean
   /** Levels the row's `reasoningEfforts` may declare; absent or empty shows no reasoning control. */
   reasoningLevels?: readonly string[] | undefined
-  /** Whether the route's protocol accepts only {@link reasoningLevels}, each sent under its own name. */
-  reasoningLevelsOnly?: boolean | undefined
+  /** Protocol named by the profile, if any, and the exact installed model's declaration. */
+  protocol?: string | undefined
+  reasoningPreset?: ReasoningPreset | undefined
   expanded: boolean
   /** The fields the card's last save refused that still fail, each with its message key. */
   failures: ReadonlyMap<ModelFailureField, ModelsKey>
@@ -211,7 +213,7 @@ export function ModelRow(props: ModelRowProps): ReactNode {
               {props.reasoningLevels !== undefined && props.reasoningLevels.length > 0
                 ? (
                   <ModelReasoningEfforts
-                    model={model} levels={props.reasoningLevels} levelsOnly={props.reasoningLevelsOnly === true}
+                    model={model} levels={props.reasoningLevels} protocol={props.protocol} preset={props.reasoningPreset}
                     position={position} disabled={disabled} t={t} onChange={props.onChange}
                   />
                 )

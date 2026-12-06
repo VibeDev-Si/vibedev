@@ -34,6 +34,7 @@ import type {
   Models,
   ModelThinkingLevel,
   MutableModels,
+  ProviderResponse,
   SimpleStreamOptions,
   ThinkingLevel,
 } from '@earendil-works/pi-ai'
@@ -44,7 +45,7 @@ import {
   LlmAdapter,
   LlmError,
 } from '@deepseek-ai/dsh-llm'
-import { NATIVE_FILE_MAX_BYTES } from '@deepseek-ai/dsh-llm/native-files'
+import { NATIVE_FILE_MAX_BYTES, NATIVE_FILE_MAX_REQUEST_BASE64_BYTES } from '@deepseek-ai/dsh-llm/native-files'
 import type {
   GenerateOptions,
   ImageAttachmentAccess,
@@ -64,9 +65,11 @@ import type { ResolvedPiAiProviderProfile } from './config.ts'
 import { requestImageTarget, toPiContext } from './context.ts'
 import { resolveImageRequestBudget } from './image-policy.ts'
 import { conversationUpdates, createModels, getSupportedThinkingLevels } from './models.ts'
+import { reasoningPayload } from './reasoning.ts'
 import { toStreamChunks } from './stream.ts'
 import { bindThinkingToPrefix } from './prefix-binding.ts'
 import { GEMINI_INLINE_MEDIA_TYPES, injectNativeFiles } from './native-files.ts'
+import { fileReceiptAttempt, prepareVerifiedFiles, type NativeFileReceipt } from './verified-files.ts'
 import type { MediaFileRequestTarget, NativeFilePart } from './native-files.ts'
 import type { PrefixDigests } from './prefix-binding.ts'
 import type { PiAiRequestHeaderContext } from './types.ts'
@@ -145,6 +148,8 @@ export interface PiAiAdapterOptions {
    * sent as handle text alone because its bytes could not be read.
    */
   onNativeFileDegrade?: (detail: { provider: string; model: string; file: string; reason: string }) => void
+  /** Optional, bounded diagnostics for a single request attempt. No filenames, paths or content. */
+  onNativeFileReceipt?: (receipt: NativeFileReceipt) => void
 }
 
 /** The two auth injectables a pi-ai collection is built with. */
@@ -185,17 +190,29 @@ function profileOptions(
  * belongs: describing what a model can do must not fail because a deployment
  * asked it for something it cannot.
  * @param model - the resolved model descriptor.
- * @param effort - the profile's configured level, if any.
+ * @param effort - the profile's configured level.
  * @returns the level when this model supports it, otherwise undefined.
  */
 function describableReasoningLevel(
   model: Model<Api>,
-  effort: ReasoningEffortIdType | ModelThinkingLevel | undefined,
+  effort: ReasoningEffortIdType | ModelThinkingLevel,
 ): ModelThinkingLevel | undefined {
-  if (effort === undefined) return undefined
   return getSupportedThinkingLevels(model).some(level => level === effort)
     ? effort as ModelThinkingLevel
     : undefined
+}
+
+/**
+ * The level a request that names no effort runs at, when the profile
+ * configures none. pi-ai has no level for "the provider's own default": it
+ * treats a request without an effort as `off`, and each protocol decides what
+ * that sends, as the profile's `reasoningEfforts` field documents. A model
+ * without `off` has no such level to report and so has no default.
+ * @param model - the resolved model descriptor.
+ * @returns `off` when this model supports it, otherwise undefined.
+ */
+function impliedReasoningLevel(model: Model<Api>): ModelThinkingLevel | undefined {
+  return getSupportedThinkingLevels(model).find(level => level === 'off')
 }
 
 /** Validate an explicit Harness/profile effort without invoking pi-ai's clamp. */
@@ -215,8 +232,8 @@ function resolveReasoningLevel(
 /**
  * Selectable reasoning efforts for one model, or nothing at all.
  *
- * A model that carries no reasoning metadata — every hand-declared one, and
- * every catalog model pi-ai marks as non-reasoning — is reported by pi-ai as
+ * A model that carries no reasoning metadata — an undeclared capability on a
+ * custom route, or a catalog model marked non-reasoning — is reported by pi-ai as
  * supporting the single level `off`. Passing that through would offer a control
  * that cannot do what it says: `off` is translated to *omitting* the reasoning
  * option, which for such a model is byte-for-byte the same request as naming no
@@ -225,7 +242,7 @@ function resolveReasoningLevel(
  * capability is unavailable, which leaves the surface offering only the
  * provider's default.
  * @param model - the resolved model descriptor.
- * @param defaultLevel - the profile's configured effort, already validated.
+ * @param defaultLevel - the model or route default, already validated, or the level a request that names none runs at.
  * @returns the `reasoning` field, or an empty object when none can be offered.
  */
 function reasoningInfo(
@@ -312,7 +329,11 @@ export class PiAiAdapter extends LlmAdapter {
    */
   override fileRequestTarget(provider: string, model: string, _file: FileAttachmentRef): FileRequestTarget | undefined {
     if (this.modelOf(this.current(), provider, model).api !== 'openai-completions') return undefined
-    const target: MediaFileRequestTarget = { maxBytes: NATIVE_FILE_MAX_BYTES, mediaTypes: GEMINI_INLINE_MEDIA_TYPES }
+    const target: MediaFileRequestTarget = {
+      maxBytes: NATIVE_FILE_MAX_BYTES,
+      mediaTypes: GEMINI_INLINE_MEDIA_TYPES,
+      supportsRangeLabels: true,
+    }
     return target
   }
 
@@ -399,7 +420,13 @@ export class PiAiAdapter extends LlmAdapter {
   private modelInfo(snapshot: PiAiSnapshot, provider: string, model: string): LlmResolvedModelInfo {
     const profile = this.profileOf(snapshot, provider)
     const resolvedModel = this.modelOf(snapshot, provider, model)
-    const defaultLevel = describableReasoningLevel(resolvedModel, profile.reasoning)
+    // A configured level this model cannot take describes as no default, so
+    // the request path still refuses it instead of running at `off`.
+    const modelDefault = profile.configuredReasoning?.get(model)?.defaultEffort
+    const configured = modelDefault ?? profile.reasoning
+    const defaultLevel = configured === undefined
+      ? impliedReasoningLevel(resolvedModel)
+      : describableReasoningLevel(resolvedModel, configured)
     // Only a cap the deployment configured is a request default; the
     // catalog's `maxTokens` sizes the model and stops there.
     const configuredMaxTokens = profile.configuredMaxTokens.get(model)
@@ -451,9 +478,10 @@ export class PiAiAdapter extends LlmAdapter {
     const request = needsPlaceholder
       ? { ...options, tools: [ANTHROPIC_TOOL_UPDATE_PLACEHOLDER, ...tools] }
       : options
+    const modelReasoning = profile.configuredReasoning?.get(options.model)
     const reasoning = resolveReasoningLevel(
       model,
-      options.reasoningEffort ?? profile.reasoning,
+      options.reasoningEffort ?? modelReasoning?.defaultEffort ?? profile.reasoning,
     )
     const apiKey = await this.config.resolveApiKey(options.provider, profile)
 
@@ -481,17 +509,29 @@ export class PiAiAdapter extends LlmAdapter {
         this.config.onReplayDegrade?.({ provider: options.provider, model: options.model, reason })
       }
       const nativeFiles: NativeFilePart[] = []
+      const verified = model.api === 'openai-completions' ? await prepareVerifiedFiles(request, {
+        attachments,
+        target: ref => this.fileRequestTarget(options.provider, options.model, ref),
+        mediaTypes: GEMINI_INLINE_MEDIA_TYPES,
+        maxBytes: NATIVE_FILE_MAX_BYTES,
+        maxEncoded: NATIVE_FILE_MAX_REQUEST_BASE64_BYTES,
+        onDegrade: (file, reason) => {
+          this.config.onNativeFileDegrade?.({ provider: options.provider, model: options.model, file, reason })
+        },
+        signal: watchdog.signal,
+      }) : undefined
+      const projected = verified ? { ...request, messages: verified.messages } : request
       const prefixDigests: PrefixDigests = new Map()
       const converted = attachments === undefined
-        ? toPiContext(request, undefined, onReplayDegrade, updates.systemPromptUpdate === 'in-history', prefixDigests)
-        : await toPiContext({ ...request, signal: watchdog.signal }, {
+        ? toPiContext(projected, undefined, onReplayDegrade, updates.systemPromptUpdate === 'in-history', prefixDigests)
+        : await toPiContext({ ...projected, signal: watchdog.signal }, {
           attachments,
           resolveImageAccess: ref => this.config.resolveImageAccess?.(attachments, ref),
           maxRequestImageBytes: profile.maxRequestImageBytes,
           maxRequestImages: profile.maxRequestImages,
           imageOffloadCountQuantum: profile.imageOffloadCountQuantum,
           requestImagePolicy: resolveImageRequestBudget(model, profile),
-          ...containsNativeFile
+          ...containsNativeFile && !verified
             ? {
               files: {
                 target: (ref: FileAttachmentRef) => this.fileRequestTarget(options.provider, options.model, ref),
@@ -508,22 +548,34 @@ export class PiAiAdapter extends LlmAdapter {
       const { context, digest } = bindThinkingToPrefix(converted, model.api, prefixDigests, manualThinking, (count) => {
         this.config.onThinkingOmitted?.({ provider: options.provider, model: options.model, count })
       })
+      const receipt = verified && fileReceiptAttempt(this.config.onNativeFileReceipt)
+      const bridge = (model as Model<'openai-completions'>).compat?.requiresAssistantAfterToolResult === true
+      const adjustReasoning = reasoningPayload(model, modelReasoning?.declared === true, reasoning)
+      // The last response decides: pi-ai reports each one, and a call it
+      // resends ends on the response to the request it sent last.
+      let lastResponse: ProviderResponse | undefined
       const events = snapshot.models.streamSimple(model, context, {
         ...profileOptions(profile, reasoning, apiKey),
+        onResponse: (response) => { lastResponse = response },
         ...options.temperature === undefined ? {} : { temperature: options.temperature },
         ...options.maxTokens === undefined ? {} : { maxTokens: options.maxTokens },
         ...options.sessionId === undefined ? {} : { sessionId: String(options.sessionId) },
         signal: watchdog.signal,
         headers: requestHeaders(profile.headers, options, model.baseUrl, this.config.prepareHeaders),
-        ...nativeFiles.length === 0
-          ? {}
-          : {
-            onPayload: (payload: unknown) => injectNativeFiles(payload, nativeFiles, {
-              assistantAfterToolResult: (model as Model<'openai-completions'>).compat?.requiresAssistantAfterToolResult === true,
-            }),
-          },
+        ...verified || nativeFiles.length || adjustReasoning ? { onPayload: (payload: unknown) => {
+          const adjusted = adjustReasoning?.(payload) ?? payload
+          if (verified) return verified.inject(adjusted, bridge, receipt?.payload) ?? adjusted
+          return nativeFiles.length ? injectNativeFiles(adjusted, nativeFiles, { assistantAfterToolResult: bridge }) ?? adjusted : adjusted
+        } } : {},
+        ...receipt ? { fetch: async (input, init) => {
+          receipt.fetching()
+          const response = await fetch(input, init)
+          receipt.responded(response.status)
+          return response
+        } } : {},
       })
-      const iterator = toStreamChunks(events, model.contextWindow, options.signal, model.id, digest)[Symbol.asyncIterator]()
+      const chunks = toStreamChunks(events, model.contextWindow, options.signal, model.id, digest, () => lastResponse)
+      const iterator = chunks[Symbol.asyncIterator]()
       let exhausted = false
       try {
         while (true) {

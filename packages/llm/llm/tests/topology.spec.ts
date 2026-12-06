@@ -299,6 +299,23 @@ describe('model discovery registry', () => {
     })
   })
 
+  it('forwards discovered reasoning presets without sharing mutable maps or inventing missing metadata', async () => {
+    const ctx = await setup()
+    const efforts = { off: 'none', high: 'high' }
+    ctx.llm.registerModelDiscovery('levels', () => Promise.resolve([
+      { id: 'one', reasoningPreset: { source: 'endpoint', efforts, defaultEffort: 'high' } },
+      { id: 'two', reasoningPreset: { source: 'catalog', efforts: false } },
+      { id: 'unknown' },
+    ]))
+    const result = await ctx.llm.remoteDiscoverModels('levels', { provider: 'source' }, new AbortController().signal)
+    efforts.high = 'changed'
+    expect(result).toEqual([
+      { id: 'one', reasoningPreset: { source: 'endpoint', efforts: { off: 'none', high: 'high' }, defaultEffort: 'high' } },
+      { id: 'two', reasoningPreset: { source: 'catalog', efforts: false } }, { id: 'unknown' },
+    ])
+    await ctx.fiber.dispose()
+  })
+
   it('refuses a namespace nothing serves and a draft with no endpoint', async () => {
     const ctx = await setup()
     ctx.llm.registerModelDiscovery('llm-example', () => Promise.resolve([]))

@@ -11,7 +11,7 @@
 import { Context } from '@deepseek-ai/cordis'
 import { describe, expect, it, vi } from 'vitest'
 import { createScope } from '@deepseek-ai/dsh-api-session-controller/client'
-import type { ModelProviderGroup } from '@deepseek-ai/dsh-api-session-controller/types'
+import type { ModelProviderGroup } from '@deepseek-ai/dsh-api-settings-controller/types'
 import { ProjectionValueStore } from '@deepseek-ai/dsh-api-session-controller/src/client/sessions/projection-store.ts'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import { SessionSeq } from '@deepseek-ai/dsh-session/types'
@@ -97,8 +97,8 @@ async function bench(locale: 'zh' | 'en' = 'zh') {
     ++seq
     return Promise.resolve({ ok: true as const, value: { selected } })
   }
-  const sessionRemote = {
-    modelCatalog: () => {
+  const modelsRemote = {
+    catalog: () => {
       calls.models += 1
       if (catalogFailure) return Promise.reject(new Error('catalog offline'))
       return Promise.resolve({
@@ -111,6 +111,8 @@ async function bench(locale: 'zh' | 'en' = 'zh') {
         },
       })
     },
+  }
+  const sessionRemote = {
     selectModel: async (payload: SessionSelectModelRequest) => {
       calls.select += 1
       lastSelection = payload
@@ -129,7 +131,8 @@ async function bench(locale: 'zh' | 'en' = 'zh') {
       return result
     },
   }
-  const remote = Object.assign(new TestRemote(ctx), { session: sessionRemote, subagents: subagentRemote })
+  const remote = Object.assign(new TestRemote(ctx), { session: sessionRemote, subagents: subagentRemote, models: modelsRemote })
+  ctx.reflect.provide('remote.models', modelsRemote)
   ctx.reflect.provide('remote.session', sessionRemote)
   ctx.reflect.provide('remote.subagents', subagentRemote)
   const blocks = new Map<SessionId, { reason: string } | undefined>()

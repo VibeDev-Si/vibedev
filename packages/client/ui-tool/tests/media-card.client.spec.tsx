@@ -8,7 +8,7 @@
 
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { useDisclosure } from '@deepseek-ai/dsh-client-ui-chat/src/client/chat/use-disclosure.ts'
-import { cleanup, fireEvent, render } from '@testing-library/react'
+import { cleanup, fireEvent, render, within } from '@testing-library/react'
 import { Context } from '@deepseek-ai/cordis'
 import { contextMenuHook, bindSnapshotSelector, makeTranslate } from '@deepseek-ai/dsh-client-test-runtime'
 import { createSnapshotStore } from '@deepseek-ai/dsh-client-store'
@@ -26,6 +26,7 @@ import {
   READ_MEDIA_MAX_BYTES,
   READ_MEDIA_TYPES,
 } from '@deepseek-ai/dsh-tool-fs/src/read-media.ts'
+import { rangeReadContent, type RangeReadValue } from '@deepseek-ai/dsh-tool-fs/src/read-media-output.ts'
 import type { ToolTreeProps } from '../src/client/contract/slots.ts'
 import { mediaCardModel, mediaKindFromName } from '../src/client/tool/models/media-card-model.ts'
 import { classifyTool, toolTitleKey } from '../src/client/tool/models/tool-call-model.ts'
@@ -45,6 +46,24 @@ const sampleFile: FileAttachmentRef = {
   name: 'demo.mp4',
   bytes: 5 * 1024 * 1024,
 }
+
+const sourcePath = '/w/app/clips/original.mp4'
+
+function rangeResult(): RangeReadValue {
+  return {
+    mode: 'ranges', path: sourcePath, source_version: 'v1', source_duration_ms: 80_000,
+    clips: [30_000, 45_000].map((start, index) => ({
+      range_index: index + 1, requested_start_ms: start, requested_end_ms: start + 15_000,
+      actual_start_ms: start + 40, actual_end_ms: start + 15_000,
+      video_start_ms: start + 40, video_end_ms: start + 15_000, video_stream: 2,
+      audio_start_ms: index === 0 ? start + 10 : null, audio_end_ms: index === 0 ? start + 14_990 : null,
+      audio_stream: index === 0 ? 0 : null, width: 640, height: 360, processing: 'H.264; stereo AAC',
+      file: { ...sampleFile, name: `clip-${index + 1}.mp4`, kind: 'video', mediaType: 'video/mp4' },
+    })),
+  }
+}
+
+const missingFilm = { name: 'MediaInputError', code: 'MEDIA_RANGE_FILM_NOT_INSTALLED' }
 
 const running = (): StartedToolCall => ({
   phase: 'start' as const, args: PartialArguments.fromText(ARGS), callId: 'c1', name: 'read_media', argsRaw: ARGS,
@@ -106,6 +125,49 @@ describe('mediaCardModel', () => {
       content: [...withFile(sampleFile), { type: 'text', text: 'hook: transcoded copy available' }],
     } as never))
     expect(model?.extraText).toBe('hook: transcoded copy available')
+  })
+
+  it('also accepts the neutral whole-file summary', () => {
+    const text = 'Read video "demo.mp4" (video/mp4, 5.0 MiB) from /w/app/clips/demo.mp4.'
+    expect(mediaCardModel(settled({ content: [{ type: 'text', text }, { type: 'file', attachment: sampleFile }] })))
+      .toEqual(mediaCardModel(settled()))
+  })
+
+  it('reads clip coordinates from the matching metadata, even if no result text was retained', () => {
+    const meta = rangeResult()
+    const content = rangeReadContent(meta).filter(block => block.type === 'file')
+    expect(mediaCardModel(settled({ content, meta }))?.files.map(file => file.clip?.requested.start)).toEqual([30_000, 45_000])
+  })
+
+  it('keeps both labels for repeated intervals and preserves text appended to a prepared summary', () => {
+    const meta = rangeResult(), clip = meta.clips[0]!
+    meta.clips = [clip, { ...clip, range_index: 2 }]
+    const content = rangeReadContent(meta).map(block => block.type === 'text' ? { ...block, text: `${block.text}\nHook detail` } : block)
+    const result = mediaCardModel(settled({ meta, content }))
+    expect(result?.files.map(file => [file.clip?.index, file.attachment.name])).toEqual([[1, 'clip-1.mp4'], [2, 'clip-1.mp4']])
+    expect(result?.extraText).toBe('Hook detail\nHook detail')
+  })
+
+  it('preserves unrecognized summary text alongside a single verified clip', () => {
+    const meta = rangeResult()
+    meta.clips = meta.clips.slice(0, 1)
+    const content = [{ type: 'text' as const, text: 'Different summary' }, ...rangeReadContent(meta).filter(part => part.type === 'file')]
+    const result = mediaCardModel(settled({ meta, content, parentCallId: 'program' }))
+    expect(result?.files).toHaveLength(1)
+    expect(result?.extraText).toBe('Different summary')
+  })
+
+  it('keeps generic output for missing or inconsistent clip metadata and attachments', () => {
+    const meta = rangeResult(), content = rangeReadContent(meta)
+    const [first, second] = meta.clips
+    for (const malformed of [
+      {}, { ...meta, path: '' }, { ...meta, source_duration_ms: 0 }, { ...meta, clips: null },
+      { ...meta, clips: [second, first] }, { ...meta, clips: [first] }, { ...meta, clips: [null, second] },
+      { ...meta, clips: [{ ...first, file: {} }, second] }, { ...meta, clips: [{ ...first, width: 0 }, second] },
+      { ...meta, clips: [{ ...first, audio_stream: null }, second] }, { ...meta, source_duration_ms: 52_000 },
+      { ...meta, clips: [{ ...first, actual_end_ms: 10 }, second] }, { ...meta, source_version: null },
+      { ...meta, clips: [{ ...first, video_end_ms: 100_000 }, second] },
+    ]) expect(mediaCardModel(settled({ meta: malformed, content }))).toBeNull()
   })
 
   it('declines a block type the card does not render', () => {
@@ -213,6 +275,7 @@ describe('ReadMediaRow keyed toolview', () => {
     ...('kind' in block ? { phase: 'result' as const, block } : { phase: block.phase, block }),
     openFile: vi.fn(), loadImage: vi.fn(() => Promise.reject(new Error('not used'))),
     useContextMenu: contextMenuHook(), resolveFilePath: path => path,
+    useFilmDiscovery: bindSnapshotSelector(createSnapshotStore(true)), openDiscover: vi.fn(() => true),
     sessionId: SID, useSessions: bindSnapshotSelector(list()), cwd: '/w/app',
     t,
   } as Parameters<typeof ReadMediaRow>[0])
@@ -256,6 +319,68 @@ describe('ReadMediaRow keyed toolview', () => {
     expect(text).not.toContain('it is shown below')
   })
 
+  it.each([undefined, 'program'])('shows all selected occurrences using the recorded source intervals, parent %s', (parentCallId) => {
+    const meta = rangeResult()
+    const content = [...rangeReadContent(meta), { type: 'text' as const, text: 'Processing note' }]
+    const view = render(<ReadMediaRow {...rowProps(settled({ ...(parentCallId && { parentCallId }), meta, content }))} />)
+    toggleRow(view)
+    const tiles = view.container.querySelectorAll<HTMLElement>('[data-media-kind="video"]')
+    expect(tiles).toHaveLength(2)
+    const first = within(tiles[0]!), second = within(tiles[1]!)
+    expect(first.getByText('片段 1 · 原片 30–45 秒')).toBeTruthy()
+    expect(first.getByText('视频轨 2 · 实际 30.04–45 秒 · 640×360')).toBeTruthy()
+    expect(first.getByText('音轨 0 · 30.01–44.99 秒')).toBeTruthy()
+    expect(first.getByText('H.264; stereo AAC')).toBeTruthy()
+    expect(second.getByText('片段 2 · 原片 45–60 秒')).toBeTruthy()
+    expect(second.getByText('无音轨')).toBeTruthy()
+    expect(view.getByText(sourcePath)).toBeTruthy()
+    expect(view.getByText('原片时长：80 秒')).toBeTruthy()
+    expect(view.getByText('Processing note')).toBeTruthy()
+    expect(view.queryByText(/Prepared clip/u)).toBeNull()
+  })
+
+  it('only offers navigation for a host-classified, failed read_media result', () => {
+    const content = [{ type: 'text' as const, text: 'MEDIA_RANGE_FILM_NOT_INSTALLED: install Film' }]
+    const openDiscover = vi.fn(() => true)
+    const props = rowProps(settled({ isError: true, error: missingFilm, content }))
+    const view = render(<ReadMediaRow {...props} openDiscover={openDiscover} />)
+    expect(openDiscover).not.toHaveBeenCalled()
+    const button = view.getByRole('button', { name: '查看插件' })
+    button.focus()
+    expect(document.activeElement).toBe(button)
+    fireEvent.click(button)
+    expect(openDiscover).toHaveBeenCalledOnce()
+    for (const over of [
+      { isError: false, error: missingFilm }, { isError: true },
+      { isError: true, meta: { error: missingFilm } },
+      { isError: true, error: { ...missingFilm, name: 'OtherError' } },
+      { isError: true, error: missingFilm, call: null },
+      { isError: true, error: missingFilm, call: { name: 'run_code', argsRaw: ARGS } },
+    ]) {
+      view.rerender(<ReadMediaRow {...rowProps(settled({ content, ...over }))} />)
+      expect(view.queryByRole('button', { name: '查看插件' })).toBeNull()
+    }
+  })
+
+  it('keeps each recorded unavailability reason, including enable and update, without an install action', () => {
+    const error = { name: 'MediaInputError', code: 'MEDIA_RANGE_UNAVAILABLE' }
+    for (const text of ['Enable the existing Film plugin.', 'Update Film.', 'Clipping is unavailable on this host.']) {
+      const view = render(<ReadMediaRow {...rowProps(settled({ isError: true, error, content: [{ type: 'text', text }] }))} />)
+      expect(view.getByText(text)).toBeTruthy()
+      expect(view.queryByRole('button', { name: '查看插件' })).toBeNull()
+      view.unmount()
+    }
+  })
+
+  it('shows the text path when discovery is missing or the tab disappears before a click', () => {
+    const props = rowProps(settled({ isError: true, error: missingFilm }))
+    const view = render(<ReadMediaRow {...props} useFilmDiscovery={bindSnapshotSelector(createSnapshotStore(false))} />)
+    expect(view.getByRole('status').textContent).toContain('插件 → 发现')
+    view.rerender(<ReadMediaRow {...props} openDiscover={() => false} />)
+    fireEvent.click(view.getByRole('button', { name: '查看插件' }))
+    expect(view.getByRole('status').textContent).toContain('插件 → 发现')
+  })
+
   it('labels audio and omits an unknown media type', () => {
     const song = { ...sampleFile, name: 'memo.m4a', bytes: 2048 }
     const view = render(<ReadMediaRow {...rowProps(settled({
@@ -285,7 +410,7 @@ describe('ReadMediaRow keyed toolview', () => {
 
   it('registers under the read_media key of the keyed toolview slot', () => {
     const registered: { name: unknown; key?: unknown; locale?: unknown; children?: unknown }[] = []
-    const ctx = { slots: {
+    const ctx = { inject: () => undefined, slots: {
       inject: (_name: string, callback: () => () => void) => callback(),
       register: (options: { name: unknown; key?: unknown }) => {
         registered.push(options)

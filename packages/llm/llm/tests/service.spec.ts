@@ -1363,9 +1363,10 @@ describe('LlmRuntime', () => {
     async function route(
       modalities: LlmResolvedModelInfo['inputModalities'],
       targets: boolean,
+      config: { nativeMediaDedup?: boolean } = {},
     ): Promise<{ ctx: Context; seen: GenerateOptions[]; asked: string[] }> {
       const ctx = new Context()
-      await ctx.plugin(LlmRuntime)
+      await ctx.plugin(LlmRuntime, config)
       const seen: GenerateOptions[] = []
       const asked: string[] = []
       class MediaAdapter extends ScriptedAdapter {
@@ -1382,7 +1383,8 @@ describe('LlmRuntime', () => {
         ? new class extends MediaAdapter {
           override fileRequestTarget(provider: string, model: string, file: { name: string }) {
             asked.push(`${provider}/${model}/${file.name}`)
-            return { maxBytes: 1024 }
+            if (file.name === 'unsupported.mp4') throw new Error('no target')
+            return { maxBytes: 1024, mediaTypes: ['video/mp4'], supportsRangeLabels: true }
           }
         }(SCRIPT)
         : new MediaAdapter(SCRIPT)
@@ -1402,6 +1404,35 @@ describe('LlmRuntime', () => {
       await collect(ctx.llm.stream(request()))
       expect(seen[0]?.messages[0]?.content).toEqual([{ type: 'text', text: 'watch' }, handle, video])
       expect(asked).toEqual(['route/omni/clip.mp4'])
+      expect(seen[0]?.nativeFilePolicy).toBe('unique-v1')
+      expect(seen[0]?.nativeFileOccurrences?.[0]?.handle).toBe(seen[0]?.messages[0]?.content[1])
+      expect(seen[0]?.nativeFileOccurrences?.[0]?.file).toBe(seen[0]?.messages[0]?.content[2])
+    })
+
+    it('exposes the active adapter file target and its support for range labels', async () => {
+      const { ctx } = await route(['video'], true)
+      expect(ctx.llm.fileRequestTarget('route', 'omni', video.attachment)).toEqual({
+        maxBytes: 1024, mediaTypes: ['video/mp4'], supportsRangeLabels: true,
+      })
+      expect(ctx.llm.fileRequestTarget('absent', 'omni', video.attachment)).toBeUndefined()
+      expect(ctx.llm.fileRequestTarget('route', 'omni', { ...video.attachment, name: 'unsupported.mp4' })).toBeUndefined()
+    })
+
+    it('sends the explicit legacy policy and a separate block per occurrence when deduplication is disabled', async () => {
+      const { ctx, seen } = await route(['video'], true, { nativeMediaDedup: false })
+      const messages = twoTurns()
+      const input = request({ messages, turnStartMessageId: messages[0].id })
+      await collect(ctx.llm.stream(input))
+      expect(seen[0]?.nativeFilePolicy).toBe('legacy')
+      const occurrences = seen[0]!.nativeFileOccurrences!
+      expect(occurrences.map(item => item.status)).toEqual(['selected', 'selected'])
+      expect(occurrences[0]!.file).not.toBe(occurrences[1]!.file)
+      expect(input).not.toHaveProperty('nativeFilePolicy')
+      expect(input).not.toHaveProperty('nativeFileOccurrences')
+
+      await collect(ctx.llm.stream(request({ messages: [], nativeFilePolicy: 'unique-v1', nativeFileOccurrences: occurrences })))
+      expect(seen[1]).not.toHaveProperty('nativeFilePolicy')
+      expect(seen[1]).not.toHaveProperty('nativeFileOccurrences')
     })
 
     it.each([
@@ -1424,16 +1455,17 @@ describe('LlmRuntime', () => {
       ]
     }
     const textMatching = (pattern: RegExp): unknown => expect.stringMatching(pattern)
-    const earlierTurn = { type: 'text', text: textMatching(/ Its audio\/video content was shown only in the turn it arrived; .*if one is available\.\]$/u) }
+    const earlierTurn = { type: 'text', text: textMatching(/Reference only in this request: this file is from an earlier turn\./u) }
 
     it('starts the current turn at the request\'s turnStartMessageId', async () => {
       const { ctx, seen } = await route(['text', 'video'], true)
       const messages = twoTurns()
       await collect(ctx.llm.stream(request({ messages, turnStartMessageId: messages[0].id })))
       expect(seen[0]?.messages.map(message => message.content)).toEqual([
-        [{ type: 'text', text: 'watch' }, handle, video],
+        [{ type: 'text', text: 'watch' }, handle],
         [{ type: 'text', text: 'and again' }, handle, video],
       ])
+      expect(seen[0]?.nativeFileOccurrences?.map(item => item.status)).toEqual(['duplicate', 'selected'])
       // Without the marker, the latest user-sent message starts the turn.
       await collect(ctx.llm.stream(request({ messages })))
       expect(seen[1]?.messages.map(message => message.content)).toEqual([

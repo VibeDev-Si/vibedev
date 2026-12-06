@@ -27,7 +27,9 @@ kind: "package-reference"
 
 `listModels` 描述目录驱动界面提供的模型。核心解析与流式调用仍可接受未列出的 ID。GUI 的模型选择与提交要求模型出现在目录中，`isModelInCatalog(provider, model)` 判断这一点；供 GUI 使用的适配器必须实现 `listModels`，公布其可用模型。基类实现返回空列表，因此不向 GUI 提供模型。条目可选的 `badge` 包含选择器文字（单一文字，或以小写语言 id 为键且包含 `en` 的译文）和 `neutral`、`info`、`success` 或 `warning` 语调；`resolveModelInfo` 不返回它，模型请求也不携带它。 提供方在公布的目录变化时发出 `llm/models-updated(provider)`；客户端重新加载完整目录，省略的角标也随之清除。
 
-任何调用模型提供方的组合——agent loop（智能体循环）、会话标题生成器、压缩（compaction）摘要器——都会通过本服务流式发起请求。与至少一个提供方适配器一起挂载它；服务本身没有任何配置，也不包含提供方协议代码。
+将本服务与至少一个提供方适配器一起挂载，即可流式调用模型。`nativeMediaDedup` 默认为 `true`。每次普通请求中，服务按完整附件 ID 对合格的音视频分组，每组取最后一个合格位置，再从最早的代表开始移除，直到剩余文件的 Base64 总量不超过 20 MiB。每个原始文件还须同时满足路由上限和 14 MiB 单文件上限。在 LLM 服务上设置 `nativeMediaDedup: false` 会改为每次出现分别计入预算。
+
+适配器可以从包根检查 `NATIVE_FILE_POLICY_VERSION === 'unique-v1'`，并读取同一入口导出的 `NATIVE_FILE_MAX_BYTES` 和 `NATIVE_FILE_MAX_REQUEST_BASE64_BYTES`。投影后，`GenerateOptions.nativeFilePolicy` 携带当前策略，关闭去重时显式传 `legacy`。在缺少该字段的宿主上，适配器沿用逐次出现策略。`nativeFileOccurrences` 将原始出现位置关联到本次请求中实际生成的句柄块和入选文件块。适配器可以在字节核验或序列化失败后更新这些句柄。准备带标签的片段时，通过 `resolveModelInfo()` 确认模型支持视频输入，再从 `ctx.llm.fileRequestTarget(provider, model, file)` 查询字节上限、媒体类型和 `supportsRangeLabels`。
 
 使用 `import type` 从 `@deepseek-ai/dsh-llm/types` 或包根入口导入消息、工具调用、提供方请求、尝试和推理强度标识符类型。通过 `@deepseek-ai/dsh-brand` 的 `brandString<IdentifierType>(value)` 为字符串添加品牌；此操作保留原字符串，不执行校验。
 
@@ -90,7 +92,8 @@ const configure = (maxTokens: number): ConfigureCall =>
 - **流式发起一次模型调用**——`ctx.llm.stream(options)` 为任何已注册提供方与模型产出原始分片（token 级增量）；消费方用 `BlockAssembler` 组装。
 - **注册提供方适配器**——一个适配器拥有一个或多个提供方路由，其注册会捕获该路由的重试策略；重复注册同一路由会以 `DUPLICATE_ADAPTER` 失败。
 - **通过配置暴露并激活提供方**——适配器声明可配置提供方路由与 settings namespace，配置界面因此可以激活休眠提供方并编辑连接信息，无需重启。`LlmConfigurableProvider.error` 报告供修复的配置诊断；未受影响的模型仍可提供服务。条目还可携带 `defaultBaseURL`，即配置未设置端点时适配器使用的端点；以及 `nativeAuth`，即配置未指定凭据引用时适配器认证读取的环境变量与 OAuth 登录；`baseURLEnv` 列出配置端点所用的环境变量。配置界面直接从目录读取这些字段，无需调用适配器。
-- **发现与解析模型**——列出适配器公布的模型、询问端点它提供哪些模型（候选携带可选的 `inputModalities`；缺省表示未知），并解析某个精确模型的上下文窗口、输出默认值、推理（reasoning）强度、输入模态与系统提示词更新模式：当模型把任意位置最新的 `system` 消息读作有效系统提示词时，`LlmResolvedModelInfo.systemPromptUpdate` 为 `'in-history'`；只读取开头 system 消息时该字段缺失；`normalizeModelInfo` 以 `INVALID_MODEL_INFO` 拒绝任何其他值。
+- **发现可配置的模型**——`discoverModels` 为提供方配置草稿返回候选模型。省略 `inputModalities` 或 `reasoningPreset` 表示对应能力未知。配置草稿继承 `catalog` 来源的推理（reasoning）预设，也可以采用 `endpoint` 来源的预设。预设将可选强度 ID 映射到协议值，并可用 `defaultEffort` 指定其中一个 ID 为默认值。显式的 `efforts: false` 表示模型不提供推理强度控制。
+- **解析调用所用的模型**——列出适配器公布的模型，或查询某个模型的上下文窗口、输出默认值、推理强度、输入模态和系统提示词更新模式。模型使用任意位置最新的 `system` 消息时，`LlmResolvedModelInfo.systemPromptUpdate` 为 `'in-history'`，只读取开头的系统消息时则省略该字段。`normalizeModelInfo` 遇到其他值会报 `INVALID_MODEL_INFO`。
 - **校验调用配置**——显式或配置的推理强度会在任何提供方 I/O 之前对照精确模型校验；请求省略输出上限时，会填入适配器配置的输出上限。
 - **不展开即读取内嵌 Assistant 流**——`assistantStreamFirstTokenTime`（首 token）、`assistantStreamHasVisibleContent`（任一可见内容）与 `assistantStreamHasVisibleText`（任一可见文本）通过可提前退出的扫描直接从紧凑记录得出结果；`lastAssistantStreamChunk` 反向扫描到某一类型的最后一个原始 chunk，`assistantStreamChunks` 与 `joinAssistantStreamText` 扫描整个流，`assembleAssistantStream` 向 `BlockAssembler` 每个 run 喂一段拼接 delta，blocks／usage／replayState 与逐成员展开相同。`runFirstTokenTime` 与 `runFirstVisibleTime` 对单个打包 run 做提前退出扫描，`isTokenDelta`、`isVisibleChunk` 与 `chunkHasVisibleText` 定义单个 chunk 的 token 与可见性规则。`expandAssistantStream` 仍是持久边界读取记录的校验路径；它不被记忆化，因为保留的展开在事件生命周期内约花费紧凑流的十倍内存。
 
@@ -130,7 +133,7 @@ const configure = (maxTokens: number): ConfigureCall =>
 
 ### 主流程
 
-请求会对照其精确模型的能力校验，包括上下文窗口、输出默认值、推理强度、输入模态与 `systemPromptUpdate` 模式，并填入任何适配器配置的默认值。运行时保留已冻结输入的冻结状态；手动构建请求的调用方负责保证输入不可变。`prepareCall()` 把这些事实、分离的上下文与重试策略绑定到执行最终分发的精确适配器代次，因此 HMR（热模块替换）或动态设置无法把一个代次的图片能力与另一代次的端点混用。支持图片的适配器把持久引用投影为路由专用请求版本；`resolveImageAttachmentAccess()` 会单独把附件提供方的可选宿主对象映射进当前工具执行世界，而不改变请求图片或其 `variantId`。纯文本路由接收确定性的逐图片占位符，包括 tool-role 结果图片，而不会改写仅追加会话历史。请求组装为每个持久 `FileBlock` 出现位置（包括 tool-role 结果中的出现）生成确定性句柄文本，指出文件与其只读保存路径，路径经由挂载的附件与文件系统提供方解析。只有同时满足以下条件时，`projectFilesForRoute()` 才在句柄文本之后保留原文件块：它是音频或视频文件（由 `fileMediaKind()` 按扩展名判定）；位于当前轮的用户消息或工具结果消息中；精确模型的 `inputModalities` 声明了 `'audio'`/`'video'`；适配器的可选钩子 `fileRequestTarget(provider, model, file)` 返回了目标；文件不超过 14 MiB 且不超过该目标；本次请求原生文件的 base64 总量不超过 20 MiB（超出时从本轮最早的出现位置开始降级）；调用未设置 `purpose`。当前轮从 `GenerateOptions.turnStartMessageId` 指向的消息开始，到请求末尾为止；`dsh-agent-loop` 把它设为最近一次 `turn/start` 之后的第一条 `user/message`，因此本轮的每一步和中途插话都保留媒体。标记缺失或已不在请求中（例如压缩之后）时，当前轮从最近一条由用户发出、属于请求临时输入或带文件的用户消息开始。在接受该媒体类型的路由上，没有原生投递的出现位置会在句柄文本末尾说明原因：`fileHandleText(ref, path, note)` 对超过大小上限的文件不论轮次都追加 `'too-large'` 对应的英文句子，否则追加 `'over-budget'` 或 `'earlier-turn'` 对应的句子，其中 earlier-turn 句子提示模型使用 `read_media` 等媒体读取工具。适配器用 `AttachmentStore.readFileRequest()` 读取这些字节并序列化，该方法还会拒绝嗅探出的媒体类型不在目标可选 `mediaTypes` 中的文件；读取失败时只保留句柄文本。`turnStartMessageId` 是请求数据而非调用配置，预备调用与 `callConfigEquals()` 都忽略它。文件永远不会使请求失败。`ctx.llm.fileRequestText(ref)` 向请求计量公开句柄文本，因此原生投递的媒体仍按句柄文本大小计量（已知偏差）。派生后带有 `offloaded: true` 的图片出现位置，经 `projectOffloadedImages()` 以占位文本到达每条路由。支持图片的路由在保留的出现位置按精确字节超过其 `LlmImageRequestBudget` 时，以 `IMAGE_OFFLOAD_REQUIRED` 失败并说明还需省略多少最老的出现位置（`requiredImageOffload()`），绝不发送未记录的投影；`dsh-compaction-image-offload` 用一条 `image/offload` 事件记录所选位置并重试。对视觉 token 收费的适配器声明按路由的 `imageRequestPricing`，`ctx.llm.imageRequestPricing(provider, model)` 为 token meter 同步解析它。分发经过 `llm/stream` waterfall（瀑布式事件），随后分片以 token 级增量返回，每个适配器结果都以唯一一个终止 `finish` 分片到达消费方。 `imageRequestTarget(provider, model, image)` 提供最大尺寸和字节预算；截图调用方使用 `readImageRequest` 执行字节限制后返回的实际尺寸。
+请求会对照其精确模型的能力校验，包括上下文窗口、输出默认值、推理强度、输入模态与 `systemPromptUpdate` 模式，并填入任何适配器配置的默认值。运行时保留已冻结输入的冻结状态；手动构建请求的调用方负责保证输入不可变。`prepareCall()` 把这些事实、分离的上下文与重试策略绑定到执行最终分发的精确适配器代次，因此 HMR（热模块替换）或动态设置无法把一个代次的图片能力与另一代次的端点混用。支持图片的适配器把持久引用投影为路由专用请求版本；`resolveImageAttachmentAccess()` 会单独把附件提供方的可选宿主对象映射进当前工具执行世界，而不改变请求图片或其 `variantId`。纯文本路由接收确定性的逐图片占位符，包括 tool-role 结果图片，而不会改写仅追加会话历史。请求组装为每个持久 `FileBlock` 出现位置（包括 tool-role 结果中的出现）生成确定性句柄文本，指出文件与其只读保存路径，路径经由挂载的附件与文件系统提供方解析。只有同时满足以下条件时，`projectFilesForRoute()` 才在句柄文本之后保留原文件块：它是音频或视频文件（由 `fileMediaKind()` 按扩展名判定）；位于当前轮的用户消息或工具结果消息中；精确模型的 `inputModalities` 声明了 `'audio'`/`'video'`；适配器的可选钩子 `fileRequestTarget(provider, model, file)` 返回了目标；文件不超过 14 MiB 且不超过该目标；本次请求按已配置媒体策略选择的原生文件的 Base64 总量不超过 20 MiB；调用未设置 `purpose`。当前轮从 `GenerateOptions.turnStartMessageId` 指向的消息开始，到请求末尾为止；`dsh-agent-loop` 把它设为最近一次 `turn/start` 之后的第一条 `user/message`，因此本轮的每一步和中途插话都保留媒体。标记缺失或已不在请求中（例如压缩之后）时，当前轮从最近一条由用户发出、属于请求临时输入或带文件的用户消息开始。在接受该媒体类型的路由上，没有原生投递的出现位置会在句柄文本末尾说明原因：`fileHandleText(ref, path, note)` 对超过大小上限的文件不论轮次都追加 `'too-large'` 对应的英文句子，否则追加 `'over-budget'` 或 `'earlier-turn'` 对应的句子，其中 earlier-turn 句子提示模型使用 `read_media` 等媒体读取工具。适配器用 `AttachmentStore.readFileRequest()` 读取这些字节并序列化，该方法还会拒绝嗅探出的媒体类型不在目标可选 `mediaTypes` 中的文件；读取失败时只保留句柄文本。`turnStartMessageId` 是请求数据而非调用配置，预备调用与 `callConfigEquals()` 都忽略它。文件永远不会使请求失败。`ctx.llm.fileRequestText(ref)` 向请求计量公开句柄文本，因此原生投递的媒体仍按句柄文本大小计量（已知偏差）。派生后带有 `offloaded: true` 的图片出现位置，经 `projectOffloadedImages()` 以占位文本到达每条路由。支持图片的路由在保留的出现位置按精确字节超过其 `LlmImageRequestBudget` 时，以 `IMAGE_OFFLOAD_REQUIRED` 失败并说明还需省略多少最老的出现位置（`requiredImageOffload()`），绝不发送未记录的投影；`dsh-compaction-image-offload` 用一条 `image/offload` 事件记录所选位置并重试。对视觉 token 收费的适配器声明按路由的 `imageRequestPricing`，`ctx.llm.imageRequestPricing(provider, model)` 为 token meter 同步解析它。分发经过 `llm/stream` waterfall（瀑布式事件），随后分片以 token 级增量返回，每个适配器结果都以唯一一个终止 `finish` 分片到达消费方。 `imageRequestTarget(provider, model, image)` 提供最大尺寸和字节预算；截图调用方使用 `readImageRequest` 执行字节限制后返回的实际尺寸。
 
 文件检测在每次请求时读取当前内容，包括 tool-role 结果内容，不缓存消息身份或冻结状态。[已归档的文件扫描决策](../../../.agents/notes/archived/simplification/2026-09-07-file-content-scan.md)记录了实测遍历成本。
 
@@ -168,11 +171,11 @@ const configure = (maxTokens: number): ConfigureCall =>
 <a id="model-experience"></a>
 ## 模型体验
 
-没有直接影响，因为 LLM 服务不添加内容；适配器决定何时添加本包导出的共享图片描述符与逐图片占位符。
+每个媒体出现位置都有文件句柄和本次请求内的标签（如 `m1`），同一附件的多处引用共用标签。入选文件先标为预选，等待适配器核验字节。同组的合格引用若存在字节数或音视频类别冲突，整组仅保留引用。其余略过的句柄会说明原因。`read_media` 的结果或 PTC 延后消息里，文件与准备摘要匹配时，片段标签可注明原片区间。早先轮次的文件只说明本次请求保留引用。已保存的会话保留原始事实和原文。
 
 #### KV Cache 影响
 
-推理强度的具体化会保留已组装请求前缀。图片身份与请求预览文本是确定性的，可选执行世界路径则按请求解析；路径变化或一次省略决策可能从该图片起阻止复用。
+推理强度的具体化会保留已组装请求前缀。执行世界路径变化、图片省略或同一文件有了更晚的合格位置，都可能从对应句柄开始改变请求前缀。
 
 ## 已知限制与延期工作
 

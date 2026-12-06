@@ -28,6 +28,7 @@ import { defineTool } from '@deepseek-ai/dsh-tools'
 import * as ToolFs from '@deepseek-ai/dsh-tool-fs'
 import { afterEach, beforeEach, describe, expect, it, onTestFinished } from 'vitest'
 import { applyReadMediaTool } from '../src/read-media.ts'
+import { previewFixture } from './media-preview-fixture.ts'
 
 const MIB = 1024 * 1024
 const MEDIA: readonly ModelModality[] = ['text', 'image', 'audio', 'video']
@@ -71,7 +72,7 @@ class MediaModel extends LlmAdapter {
   }
 
   override fileRequestTarget(_provider: string, _model: string, _file: FileAttachmentRef): FileRequestTarget {
-    return { maxBytes: 14 * MIB }
+    return { maxBytes: 14 * MIB, supportsRangeLabels: true }
   }
 
   async * stream(options: GenerateOptions): AsyncIterable<StreamChunk> {
@@ -176,8 +177,8 @@ describe('read_media in PTC programs', () => {
     expect(roles.slice(-2)).toEqual(['tool', 'user'])
     expect(request.messages.at(-2)?.content).toEqual([{ type: 'text', text: 'read the clip' }])
     expect(programContext(request).content).toEqual([
-      { type: 'text', text: matching(/^Read video "clip\.mp4" \(video\/mp4, 64 bytes\) from .*; it is shown below for the rest of this turn\.$/u) },
-      { type: 'text', text: matching(/^\[File "clip\.mp4" \(64 bytes, sha256:[0-9a-f]{8}\): verbatim read-only copy saved at .*\]$/u) },
+      { type: 'text', text: matching(/^Read video "clip\.mp4" \(video\/mp4, 64 bytes\) from .*clip\.mp4\.$/u) },
+      { type: 'text', text: matching(/^\[File "clip\.mp4" \(64 bytes, sha256:[0-9a-f]{8}\): verbatim read-only copy saved at .*attachment m1\. Preselected for this request\.$/u) },
       { type: 'file', attachment: { attachmentId: matching(/^sha256:/u), name: 'clip.mp4', bytes: MP4.byteLength } },
     ])
     expect(fileBlocks(request)).toHaveLength(1)
@@ -200,7 +201,7 @@ describe('read_media in PTC programs', () => {
     expect(fileBlocks(request)).toEqual([])
     const [summary, handle, ...rest] = programContext(request).content
     expect(summary).toMatchObject({ type: 'text', text: containing('Read video "clip.mp4"') })
-    expect(handle).toMatchObject({ type: 'text', text: matching(/^\[File "clip\.mp4" .*saved at .*delegation prompt; only subagents sharing this execution environment can read it\.\]$/u) })
+    expect(handle).toMatchObject({ type: 'text', text: containing('Reference only in this request: native media is unavailable at this position on the current route.') })
     expect(rest).toEqual([])
     expect(agent.session.deriveMessages().at(-1)).toMatchObject({ role: 'assistant', content: [{ type: 'text', text: 'Seen it.' }] })
   })
@@ -242,7 +243,7 @@ describe('read_media in PTC programs', () => {
     expect(fileBlocks(request)).toEqual([])
     expect(programContext(request).content).toEqual([
       { type: 'text', text: 'Fetched the recording' },
-      { type: 'text', text: containing('It exceeds the 14 MiB limit for audio/video shown to the model, so only this reference was sent.]') },
+      { type: 'text', text: containing('Reference only in this request: the file exceeds the single-file media limit for this route.') },
     ])
   })
 
@@ -284,7 +285,30 @@ describe('read_media in PTC programs', () => {
     const later = model.requests[2]!
     expect(fileBlocks(later)).toEqual([])
     expect(programContext(later).content.at(-1)).toMatchObject({
-      type: 'text', text: containing('Its audio/video content was shown only in the turn it arrived'),
+      type: 'text', text: containing('Reference only in this request: this file is from an earlier turn.'),
     })
+  })
+
+  it('returns structured intervals to a program and defers each time label with its clip', async () => {
+    const { ctx, runtime, model, agent, ask } = await setup(['compare'])
+    ctx.provide('mediaRangePreview', previewFixture())
+    runtime.programs.set('compare', async (tools) => {
+      const value = await tools.read_media!({ file_path: 'clip.mp4', ranges: [
+        { start_seconds: 30, end_seconds: 45 }, { start_seconds: 45, end_seconds: 60 },
+      ] })
+      expect(value).toMatchObject({ mode: 'ranges', clips: [{ range_index: 1 }, { range_index: 2 }] })
+      return 'prepared comparison'
+    })
+    await ask('compare two intervals of the workspace clip')
+    expect(toolResults(agent).map(result => result.isError)).toEqual([false])
+    const [first, second] = model.requests
+    expect(fileBlocks(first)).toEqual([])
+    const blocks = programContext(second).content
+    expect(blocks.map(block => block.type)).toEqual(['text', 'text', 'file', 'text', 'text', 'file'])
+    expect(blocks[0]).toMatchObject({ text: containing('Prepared clip 1 · source 30000–45000 ms') })
+    expect(blocks[3]).toMatchObject({ text: containing('Prepared clip 2 · source 45000–60000 ms') })
+    expect(fileBlocks(second).map(block => block.type === 'file' && block.attachment.name)).toEqual([
+      matching(/^clip-[0-9a-f]{12}-30000-45000ms\.mp4$/u), matching(/^clip-[0-9a-f]{12}-45000-60000ms\.mp4$/u),
+    ])
   })
 })

@@ -2,6 +2,8 @@
  * Model-facing read, read_image, read_media, write, edit, and apply_patch tools over `ctx.fs`. This package owns schemas, validation,
  * read windows, formatting, and observation events, never a concrete provider. An optional
  * event policy supplies mutation guards; without one the tools use unconditional provider calls.
+ * A call bound to a non-local execution environment uses that environment's files through the optional
+ * `ctx.environments` service instead of `ctx.fs` (`EnvironmentFiles` from `@deepseek-ai/dsh-fs-env`).
  * @module @deepseek-ai/dsh-tool-fs
  */
 
@@ -15,8 +17,10 @@ import { applyApplyPatchTool } from './apply-patch.ts'
 import { applyEditTool } from './edit.ts'
 import { applyReadImageTool } from './read-image.ts'
 import { applyReadMediaTool } from './read-media.ts'
+import { DEFAULT_MEDIA_RANGE_OPTIONS } from './media-range-preview.ts'
 import { READ_MAX_BYTES, READ_MAX_LINE_LENGTH } from './read-render.ts'
 import { FsSandboxController } from './sandbox.ts'
+import { CallFileSelection } from './environment.ts'
 
 /** Cordis plugin name used by loader diagnostics. */
 export const name = 'tool-fs'
@@ -35,6 +39,16 @@ export interface Config {
    * model declares audio or video input. Defaults to true.
    */
   readMedia?: boolean
+  /** Allow workspaces to request local video intervals. Whole-file reads have their own switch. */
+  mediaRanges?: boolean
+  /** Largest local video which may be staged for an interval preview. */
+  mediaRangeMaxSourceBytes?: number
+  /** Maximum number of prepared range references per session. */
+  mediaRangeCacheEntries?: number
+  /** Maximum number of intervals in a single call. */
+  mediaRangeMaxCount?: number
+  /** Maximum combined requested playback duration, in milliseconds. */
+  mediaRangeMaxTotalMs?: number
   /** Register `write` and its guidance. Defaults to true. */
   write?: boolean
   /** Register `edit` and its guidance. Defaults to true. */
@@ -55,6 +69,11 @@ export const Config: z<Config> = z.object({
   read: z.boolean().default(true),
   readImage: z.boolean().default(true),
   readMedia: z.boolean().default(true),
+  mediaRanges: z.boolean().default(DEFAULT_MEDIA_RANGE_OPTIONS.enabled),
+  mediaRangeMaxSourceBytes: z.number().default(DEFAULT_MEDIA_RANGE_OPTIONS.maxSourceBytes),
+  mediaRangeCacheEntries: z.number().default(DEFAULT_MEDIA_RANGE_OPTIONS.cacheEntries),
+  mediaRangeMaxCount: z.number().default(DEFAULT_MEDIA_RANGE_OPTIONS.maxRanges),
+  mediaRangeMaxTotalMs: z.number().default(DEFAULT_MEDIA_RANGE_OPTIONS.maxTotalMs),
   write: z.boolean().default(true),
   edit: z.boolean().default(true),
   applyPatch: z.boolean(),
@@ -77,9 +96,15 @@ function resolveConfig(config: ParsedConfig): ResolvedConfig {
 
 /** Every read cap counts lines/chars/bytes — a positive integer, or windowing arithmetic misbehaves silently. */
 function assertPositiveInteger(name: string, value: number): void {
-  if (!Number.isInteger(value) || value < 1) {
+  if (!Number.isSafeInteger(value) || value < 1) {
     throw new Error(`tool-fs: ${name} must be a positive integer`)
   }
+}
+
+/** Local deployments can tighten the maximum work accepted by the v1 provider. */
+function checkRangeLimit(name: string, value: number, ceiling: number): void {
+  assertPositiveInteger(name, value)
+  if (value > ceiling) throw new Error(`tool-fs: ${name} must be at most ${ceiling}`)
 }
 
 /** Register the selected filesystem tools; `read_image` and `read_media` additionally require a mounted attachment store. */
@@ -90,36 +115,47 @@ export function apply(ctx: Context, config: Config): void {
   assertPositiveInteger('readMaxLineLength', resolved.readMaxLineLength)
   assertPositiveInteger('readMaxBytes', resolved.readMaxBytes)
   assertPositiveInteger('readStreamMinSize', resolved.readStreamMinSize)
+  checkRangeLimit('mediaRangeMaxSourceBytes', resolved.mediaRangeMaxSourceBytes, DEFAULT_MEDIA_RANGE_OPTIONS.maxSourceBytes)
+  assertPositiveInteger('mediaRangeCacheEntries', resolved.mediaRangeCacheEntries)
+  checkRangeLimit('mediaRangeMaxCount', resolved.mediaRangeMaxCount, DEFAULT_MEDIA_RANGE_OPTIONS.maxRanges)
+  checkRangeLimit('mediaRangeMaxTotalMs', resolved.mediaRangeMaxTotalMs, DEFAULT_MEDIA_RANGE_OPTIONS.maxTotalMs)
+  const selection = new CallFileSelection(ctx)
   if (resolved.read) {
     applyReadTool(ctx, {
       limit: resolved.readLimit,
       maxLineLength: resolved.readMaxLineLength,
       maxBytes: resolved.readMaxBytes,
       streamMinSize: resolved.readStreamMinSize,
-    })
+    }, selection)
   }
   // read_image is composition-conditional: without a mounted attachment store
   // the deployment cannot durably commit image bytes, so the tool never
   // registers; the execute body keeps a defensive re-check for direct callers.
   if (resolved.readImage) {
     ctx.inject(['attachments'], (imageCtx) => {
-      applyReadImageTool(imageCtx)
+      applyReadImageTool(imageCtx, selection)
     })
   }
   // read_media shares the attachments gate and is additionally offered to an
   // Agent only while the route of its next step declares audio or video input.
   if (resolved.readMedia) {
     ctx.inject(['attachments'], (mediaCtx) => {
-      applyReadMediaTool(mediaCtx)
+      applyReadMediaTool(mediaCtx, {
+        enabled: resolved.mediaRanges,
+        maxSourceBytes: resolved.mediaRangeMaxSourceBytes,
+        cacheEntries: resolved.mediaRangeCacheEntries,
+        maxRanges: resolved.mediaRangeMaxCount,
+        maxTotalMs: resolved.mediaRangeMaxTotalMs,
+      }, selection)
     })
   }
   // One escalation API shared by the mutating tools: advertisement gating,
   // per-call policy resolution, and denial-marker mapping, all keyed off whether
   // the mounted ctx.fs confines (ctx.fs.sandboxMode).
   if (resolved.write || resolved.edit || resolved.applyPatch) {
-    const sandbox = new FsSandboxController(ctx)
-    if (resolved.write) applyWriteTool(ctx, sandbox, resolved.edit)
-    if (resolved.edit) applyEditTool(ctx, sandbox)
-    if (resolved.applyPatch) applyApplyPatchTool(ctx, sandbox)
+    const sandbox = new FsSandboxController(ctx, selection)
+    if (resolved.write) applyWriteTool(ctx, sandbox, resolved.edit, selection)
+    if (resolved.edit) applyEditTool(ctx, sandbox, selection)
+    if (resolved.applyPatch) applyApplyPatchTool(ctx, sandbox, selection)
   }
 }

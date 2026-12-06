@@ -10,8 +10,8 @@
 
 import type { FileAttachmentRef, FileRequestTarget } from '@deepseek-ai/dsh-attachment'
 import type { Message } from './message.ts'
-import type { ContentBlock, MessageId, ModelModality, RequestMessage } from './types.ts'
-import { contentHasFile, fileHandleText, projectFilesToText } from './content.ts'
+import type { ContentBlock, FileBlock, MessageId, ModelModality, RequestMessage, TextBlock, ToolCallId } from './types.ts'
+import { contentHasFile, fileHandleText } from './content.ts'
 import type { FileHandleNote } from './content.ts'
 import { base64Length } from './request-images.ts'
 /** Media kind a file may be delivered natively as. */
@@ -22,6 +22,35 @@ export const NATIVE_FILE_MAX_BYTES = 14 * 1024 * 1024
 
 /** Default ceiling on the base64 total of every natively delivered file in one request (20 MiB). */
 export const NATIVE_FILE_MAX_REQUEST_BASE64_BYTES = 20 * 1024 * 1024
+
+/** Package-root capability for adapters that also run on hosts with occurrence-based selection. */
+export const NATIVE_FILE_POLICY_VERSION = 'unique-v1'
+
+/** Per-appearance budgeting, or one representative per distinct attachment before budgeting. */
+export type NativeFilePolicy = 'legacy' | typeof NATIVE_FILE_POLICY_VERSION
+
+/** Decision at one original file position, before byte verification by the adapter. */
+export type NativeFileStatus = 'selected' | 'duplicate' | FileHandleNote
+
+/** Original position plus the generated block identities in this attempt's adapter input. */
+export interface NativeFileOccurrence {
+  readonly messageIndex: number
+  readonly blockIndex: number
+  readonly attachmentId: FileAttachmentRef['attachmentId']
+  /** Request-local, unambiguous shorthand for the full attachment id. */
+  readonly mediaId: string
+  readonly status: NativeFileStatus
+  /** File name or source interval with its request-local media id. */
+  readonly label: string
+  /** Source interval verified against a prepared clip's generated summary and file in this history. */
+  readonly rangeLabel?: string
+  /** Exact projected block. Only this generated text may be updated on delivery failure. */
+  readonly handle: TextBlock
+  /** Exact projected block at the selected position. */
+  readonly file?: FileBlock
+  /** Handle without a preselection statement, for a final adapter-specific delivery report. */
+  readonly referenceText: string
+}
 
 const VIDEO_EXTENSIONS: ReadonlySet<string> = new Set([
   'mp4', 'm4v', 'mov', 'webm', 'mkv', 'avi', 'mpeg', 'mpg', '3gp', 'flv', 'wmv',
@@ -51,6 +80,8 @@ export function fileMediaKind(ref: FileAttachmentRef): FileMediaKind | undefined
 
 /** One route's rules for delivering files natively; see {@link projectFilesForRoute}. */
 export interface FileRouteProjectionPolicy {
+  /** Defaults to the current host policy. Use `legacy` to charge every eligible occurrence. */
+  readonly nativeFilePolicy?: NativeFilePolicy
   /** The exact model's declared input modalities; only `'audio'` and `'video'` admit files. */
   readonly modalities: readonly ModelModality[]
   /**
@@ -90,10 +121,10 @@ function currentTurnStart(messages: readonly RequestMessage[], turnStartMessageI
   return 0
 }
 
-/** One file occurrence's projection: its handle note, and whether its block follows the handle. */
-interface FileOccurrenceProjection {
-  readonly note?: FileHandleNote
-  readonly native: boolean
+interface FileCandidate {
+  readonly key: string
+  readonly ref: FileAttachmentRef
+  readonly kind: FileMediaKind
 }
 
 /** Position of one block within the request: message index, then block index. */
@@ -112,86 +143,218 @@ function routeTarget(policy: FileRouteProjectionPolicy, ref: FileAttachmentRef):
 }
 
 /**
- * Decide every audio/video file occurrence the route accepts by kind, in the
- * precedence too large, then over budget, then earlier turn. An occurrence
- * whose recorded size exceeds the per-file ceiling or a defined target's
- * `maxBytes` is `'too-large'` in any turn, because no reading tool could show
- * it either. Any other occurrence before the current turn is `'earlier-turn'`.
- * In the current turn, an occurrence in a user or tool message whose target
- * is defined is a candidate; candidates, in request order, are dropped
- * earliest first with `'over-budget'` until their base64 total fits the
- * request ceiling, and repeated references count once per occurrence.
- * Occurrences this map omits (unsupported kind; in the current turn, no
- * target, a throwing target, or assistant content) receive plain handle text.
+ * Select the last eligible occurrence of each complete attachment id (or every
+ * occurrence under `legacy`), then remove the earliest representatives until
+ * the remaining suffix fits. Ineligible occurrences cannot displace a candidate.
+ * @param messages - original request messages within one attachment store.
+ * @param policy - current turn, model modalities, target, limits and selection policy.
+ * @returns one decision per media occurrence, keyed by original `messageIndex:blockIndex`.
  */
-function fileOccurrenceProjections(
+export function fileOccurrenceProjections(
   messages: readonly RequestMessage[],
   policy: FileRouteProjectionPolicy,
-): ReadonlyMap<string, FileOccurrenceProjection> {
+): ReadonlyMap<string, NativeFileStatus> {
   const maxFileBytes = policy.maxFileBytes ?? NATIVE_FILE_MAX_BYTES
   const maxTotal = policy.maxRequestBase64Bytes ?? NATIVE_FILE_MAX_REQUEST_BASE64_BYTES
   const start = currentTurnStart(messages, policy.turnStartMessageId)
-  const decided = new Map<string, FileOccurrenceProjection>()
-  const candidates: { key: string; encoded: number }[] = []
+  const decided = new Map<string, NativeFileStatus>()
+  const candidates: FileCandidate[] = []
   for (const [messageIndex, message] of messages.entries()) {
     for (const [blockIndex, block] of message.content.entries()) {
       if (block.type !== 'file') continue
       const kind = fileMediaKind(block.attachment)
-      if (kind === undefined || !policy.modalities.includes(kind)) continue
+      if (kind === undefined) continue
       const key = occurrenceKey(messageIndex, blockIndex)
+      decided.set(key, 'unsupported')
+      if (!policy.modalities.includes(kind)) continue
       const current = messageIndex >= start
       if (current && message.role !== 'user' && message.role !== 'tool') continue
       const target = routeTarget(policy, block.attachment)
-      // The current turn gives a file the route cannot target no note: it was never deliverable.
       if (current && target === undefined) continue
       const bytes = block.attachment.bytes
       const sized = Number.isSafeInteger(bytes) && bytes >= 0
       if (sized && (bytes > maxFileBytes || (target !== undefined && bytes > target.maxBytes))) {
-        decided.set(key, { note: 'too-large', native: false })
+        decided.set(key, 'too-large')
         continue
       }
       if (!current) {
-        decided.set(key, { note: 'earlier-turn', native: false })
+        decided.set(key, 'earlier-turn')
         continue
       }
-      if (!sized) continue
-      candidates.push({ key, encoded: base64Length(bytes) })
+      if (!sized) {
+        decided.set(key, 'invalid-ref')
+        continue
+      }
+      candidates.push({ key, ref: block.attachment, kind })
     }
   }
-  let total = candidates.reduce((sum, candidate) => sum + candidate.encoded, 0)
-  for (const candidate of candidates) {
-    if (total > maxTotal) {
-      total -= candidate.encoded
-      decided.set(candidate.key, { note: 'over-budget', native: false })
+  const unique = policy.nativeFilePolicy !== 'legacy'
+  const last = new Map<FileAttachmentRef['attachmentId'], FileCandidate>()
+  const conflicts = new Set<FileAttachmentRef['attachmentId']>()
+  if (unique) {
+    for (const candidate of candidates) {
+      const id = candidate.ref.attachmentId
+      const previous = last.get(id)
+      if (previous && (previous.ref.bytes !== candidate.ref.bytes || previous.kind !== candidate.kind)) conflicts.add(id)
+      last.set(id, candidate)
+    }
+  }
+  // Walk from the latest position so duplicates inherit the representative's final decision.
+  let remaining = maxTotal
+  for (let index = candidates.length - 1; index >= 0; index--) {
+    const candidate = candidates[index]
+    if (candidate === undefined) continue
+    const id = candidate.ref.attachmentId
+    const rep = last.get(id)
+    if (conflicts.has(id)) {
+      decided.set(candidate.key, 'invalid-ref')
+    } else if (rep && candidate !== rep) {
+      decided.set(candidate.key, decided.get(rep.key) === 'selected' ? 'duplicate' : 'over-budget')
     } else {
-      decided.set(candidate.key, { native: true })
+      remaining -= base64Length(candidate.ref.bytes)
+      decided.set(candidate.key, remaining < 0 ? 'over-budget' : 'selected')
     }
   }
   return decided
 }
 
+const OLD_READ_MEDIA_SUFFIX = '; it is shown below for the rest of this turn.'
+const OLD_READ_MEDIA_SUMMARY = new RegExp(
+  '^Read (audio|video) "[\\s\\S]+" \\(\\1\\/[a-z0-9.+-]+, '
+  + '(?:\\d+ bytes|\\d+\\.\\d (?:KiB|MiB))\\) from '
+  + '[\\s\\S]+; it is shown below for the rest of this turn\\.$',
+  'u',
+)
+
+function readMediaResults(messages: readonly RequestMessage[]): Set<number> {
+  const pending = new Map<ToolCallId, boolean>()
+  const results = new Set<number>()
+  for (const [index, message] of messages.entries()) {
+    if (message.role === 'assistant') {
+      pending.clear()
+      for (const block of message.content) {
+        if (block.type === 'tool-call') pending.set(block.id, !pending.has(block.id) && block.name === 'read_media')
+      }
+    } else if (message.role === 'tool') {
+      if (pending.get(message.toolCallId) && !message.isError) results.add(index)
+      pending.delete(message.toolCallId)
+    }
+  }
+  return results
+}
+
+function projectReadMediaSummaries(messages: readonly RequestMessage[], results: ReadonlySet<number>): readonly RequestMessage[] {
+  let next: RequestMessage[] | undefined
+  for (const index of results) {
+    const message = messages[index]
+    if (message === undefined) continue
+    const content = message.content.map(block => block.type === 'text' && block.text.endsWith(OLD_READ_MEDIA_SUFFIX)
+      && OLD_READ_MEDIA_SUMMARY.test(block.text)
+      ? { type: 'text' as const, text: `${block.text.slice(0, -OLD_READ_MEDIA_SUFFIX.length)}.` }
+      : block)
+    if (content.some((block, i) => block !== message.content[i])) {
+      next ??= [...messages]
+      next[index] = { ...message, content }
+    }
+  }
+  return next ?? messages
+}
+
+const CLIP_SUMMARY = /^Prepared clip ([1-9]\d*) · source (0|[1-9]\d*)–([1-9]\d*) ms · (clip-[a-f0-9]{12}-\2-\3ms\.mp4)(?:\n|$)/u
+
+/** Trusted read_media or PTC output must pair the summary with the exact adjacent file. */
+function preparedRangeLabel(ref: FileAttachmentRef, mediaId: string, previous: ContentBlock | undefined): string | undefined {
+  if (previous?.type !== 'text') return undefined
+  const match = CLIP_SUMMARY.exec(previous.text)
+  if (!match || match[4] !== ref.name || !Number.isSafeInteger(Number(match[3])) || Number(match[2]) >= Number(match[3])) return undefined
+  return `Clip ${match[1]} · source ${match[2]}–${match[3]} ms · attachment ${mediaId}`
+}
+
+/** Messages and per-appearance block identities derived solely for the current attempt. */
+export interface NativeFileProjection {
+  readonly messages: readonly RequestMessage[]
+  readonly occurrences: readonly NativeFileOccurrence[]
+}
+
 /**
- * Project request file content for one exact route. Every occurrence becomes
- * its deterministic handle text, as {@link projectFilesToText} renders it. An
- * occurrence the route delivers natively additionally keeps its original
- * {@link FileBlock} right after that text, for the adapter to replace with the
- * file's bytes; an adapter that cannot read them drops the block and the
- * handle text still stands.
- *
- * Only audio/video occurrences whose kind the model declares are affected, and
- * only those in the current turn are delivered natively: from the message
- * whose id is `policy.turnStartMessageId` to the end of the request, or, when
- * that id is absent or not in the request, from the latest user-role message
- * that a user sent, that is request-only input, or that carries a file (from
- * the first message when there is none). Within the turn, user and tool
- * messages qualify alike, including input that arrived mid-turn. An accepted
- * kind that is not delivered gets a {@link FileHandleNote} in its handle text,
- * in this precedence: `'too-large'` over the per-file ceiling or the target's
- * `maxBytes`, in any turn; `'over-budget'` when the request's base64 total
- * would exceed its ceiling, dropping the earliest current-turn candidates
- * first; and `'earlier-turn'` for any other occurrence before the current
- * turn. See {@link FileRouteProjectionPolicy} for the remaining rules. Pure
- * and deterministic: the same history and policy always give the same projection.
+ * Produce the native file blocks and their handles together. The adapter uses
+ * their object identities even when subsequent message projections remove or
+ * move other blocks. Original position indexes are for diagnostics only.
+ * @param messages - complete request inputs from one attachment store.
+ * @param resolvePath - the execution-world read path for a reference, if available.
+ * @param policy - route capabilities, limits, turn marker and selection policy.
+ * @returns the projection and links to its actual blocks for this attempt.
+ */
+export function projectNativeFiles(
+  messages: readonly RequestMessage[],
+  resolvePath: (ref: FileAttachmentRef) => string | undefined,
+  policy: FileRouteProjectionPolicy,
+): NativeFileProjection {
+  const results = readMediaResults(messages)
+  const history = projectReadMediaSummaries(messages, results)
+  const occurrences: NativeFileOccurrence[] = []
+  if (!history.some(message => contentHasFile(message.content))) return { messages: history, occurrences }
+  const decisions = fileOccurrenceProjections(history, policy)
+  const ids = new Map<FileAttachmentRef['attachmentId'], string>()
+  const prepared = new Map<FileAttachmentRef['attachmentId'], Map<string, string>>()
+  const projected = history.map((message, messageIndex) => {
+    if (!contentHasFile(message.content)) return message
+    const sourceKind: string | undefined = message.source?.kind
+    const fromMediaTool = results.has(messageIndex) || (message.role === 'user' && sourceKind === 'ptc-mode')
+    const content: ContentBlock[] = []
+    for (const [blockIndex, block] of message.content.entries()) {
+      if (block.type !== 'file') {
+        content.push(block)
+        continue
+      }
+      const ref = block.attachment
+      const path = resolvePath(ref)
+      const status = decisions.get(occurrenceKey(messageIndex, blockIndex))
+      if (status === undefined) {
+        content.push({ type: 'text', text: fileHandleText(ref, path) })
+        continue
+      }
+      const id = ref.attachmentId
+      const mediaId = ids.get(id) ?? `m${ids.size + 1}`
+      ids.set(id, mediaId)
+      const previous = message.content[blockIndex - 1]
+      let rangeLabel: string | undefined
+      if (fromMediaTool) {
+        rangeLabel = preparedRangeLabel(ref, mediaId, previous)
+        if (rangeLabel) {
+          const names = prepared.get(id) ?? new Map<string, string>()
+          names.set(ref.name, rangeLabel)
+          prepared.set(id, names)
+        } else if (previous?.type === 'text' && previous.text.startsWith(`Read video "${ref.name}" (video/`)) {
+          rangeLabel = prepared.get(id)?.get(ref.name)
+        }
+      }
+      const label = rangeLabel ?? `${JSON.stringify(ref.name)} · attachment ${mediaId}`
+      const referenceText = `${fileHandleText(ref, path)} ${label}.`
+      const text = status === 'selected'
+        ? `${referenceText} Preselected for this request.`
+        : status === 'duplicate'
+          ? `${referenceText} Same content as the copy preselected at its last eligible position in this request.`
+          : `${fileHandleText(ref, path, status)} ${label}.`
+      const handle: TextBlock = { type: 'text', text }
+      const file = status === 'selected' ? { ...block } : undefined
+      content.push(handle)
+      if (file) content.push(file)
+      occurrences.push({
+        messageIndex, blockIndex, attachmentId: id, mediaId, status, label, referenceText, handle,
+        ...rangeLabel === undefined ? {} : { rangeLabel },
+        ...file === undefined ? {} : { file },
+      })
+    }
+    return { ...message, content }
+  })
+  return { messages: projected, occurrences }
+}
+
+/**
+ * Return just the messages from {@link projectNativeFiles}. Only selected
+ * representatives carry a native block following their text. All other media
+ * occurrences retain their handles and their reason for this request.
  * @param messages - complete request history.
  * @param resolvePath - resolve one reference's current execution-world read path.
  * @param policy - the route's declared modalities, per-file target, size ceilings, and turn marker.
@@ -219,21 +382,5 @@ export function projectFilesForRoute(
   resolvePath: (ref: FileAttachmentRef) => string | undefined,
   policy: FileRouteProjectionPolicy,
 ): readonly RequestMessage[] {
-  if (!messages.some(message => contentHasFile(message.content))) return messages
-  const decided = fileOccurrenceProjections(messages, policy)
-  if (decided.size === 0) return projectFilesToText(messages, resolvePath)
-  return messages.map((message, messageIndex) => {
-    if (!contentHasFile(message.content)) return message
-    const content: ContentBlock[] = []
-    for (const [blockIndex, block] of message.content.entries()) {
-      if (block.type !== 'file') {
-        content.push(block)
-        continue
-      }
-      const projection = decided.get(occurrenceKey(messageIndex, blockIndex))
-      content.push({ type: 'text', text: fileHandleText(block.attachment, resolvePath(block.attachment), projection?.note) })
-      if (projection?.native === true) content.push(block)
-    }
-    return { ...message, content }
-  })
+  return projectNativeFiles(messages, resolvePath, policy).messages
 }

@@ -15,8 +15,8 @@
   en: d152484eb41ac6b4
   zh: 09388d293f9be9cb
 /deepseek-ai-dsh-llm/use-this-package:
-  en: 0550bcf69eed1b63
-  zh: 8cf2cb165c11595a
+  en: e479dd39cdcd9e25
+  zh: dba83031e87a6f26
 /deepseek-ai-dsh-llm/use-this-package/when-to-choose-it:
   en: c3ecb5a1421f27db
   zh: 4bbd3c0e513845e1
@@ -24,8 +24,8 @@
   en: 3774971ae87ad549
   zh: db7d1b49d45cce6b
 /deepseek-ai-dsh-llm/use-this-package/what-you-can-do:
-  en: 5d9cf8f9561a5ce3
-  zh: abfee48a26ce63a2
+  en: 41bb0dcd176da63a
+  zh: 41fc3ea913e375a1
 /deepseek-ai-dsh-llm/use-this-package/failures-and-recovery:
   en: 47f4dab3c377a4cd
   zh: 49ac1c366de19136
@@ -39,8 +39,8 @@
   en: 609088b848beb7b3
   zh: 41ea0b3e0a289cd8
 /deepseek-ai-dsh-llm/understand-the-implementation/main-flow:
-  en: 55dea0ac67b5d0d8
-  zh: 7164a974eecf6f5b
+  en: be75004586f372a9
+  zh: 9cb963ffd823faf8
 /deepseek-ai-dsh-llm/understand-the-implementation/invariants:
   en: e1f1fe8d600eadc7
   zh: 8fe963753ef207c7
@@ -48,11 +48,11 @@
   en: 37e1d696afef8a88
   zh: 81f99c4507663cad
 /deepseek-ai-dsh-llm/model-experience:
-  en: fa5677003ad6bc0a
-  zh: ba33cfc860d9c37c
+  en: cd1c11a19d77f89f
+  zh: 90d22dfdd8425f7b
 /deepseek-ai-dsh-llm/model-experience/kv-cache-effect:
-  en: a81634136baef72f
-  zh: b92dda883986b0e1
+  en: 9c62a8a6d4d76fb4
+  zh: 95ac6aa566c699c8
 /deepseek-ai-dsh-llm/known-limitations-and-deferred-work:
   en: 3dc4b5997e71996f
   zh: 082a1226bf4c7ea5

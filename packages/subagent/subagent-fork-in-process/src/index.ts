@@ -63,17 +63,16 @@ export const Config: z<Config> = z.object({
 
 /**
  * The balanced completed-turn prefix of `parent`'s log: every event up to and including the
- * last `turn/end`. The in-flight turn is excluded; before any completed turn the child starts
- * fresh. Because live sequence numbers equal array indexes, the result remains a valid seed
- * beginning at sequence zero.
+ * last `turn/end` in the log as read. The in-flight turn is excluded; before any completed
+ * turn the child starts fresh. Because live sequence numbers equal array indexes, the result
+ * remains a valid seed beginning at sequence zero.
  * @param parent - the agent whose session log to slice.
  * @param budget - the seed admission limits applied before the prefix is cut.
  * @returns the seed events, contiguous from seq 0; empty when no turn has completed.
  * @throws {@link SubagentError} `FORK_CONTEXT_TOO_LARGE` when the prefix exceeds a limit.
  */
-function completedTurnPrefix(parent: Agent, budget: SeedBudget): SessionEvent[] {
-  // oxlint-disable-next-line typescript/no-deprecated -- Existing Session history read; migration deferred.
-  const events = parent.session.snapshotEvents()
+async function completedTurnPrefix(parent: Agent, budget: SeedBudget): Promise<SessionEvent[]> {
+  const events = await parent.session.readEvents()
   const lastEnd = events.findLast(e => e.type === 'turn/end')
   if (lastEnd === undefined) return []
   // seq === array index (the append contract), so the prefix ends at lastEnd.seq + 1.
@@ -99,13 +98,13 @@ class ForkInProcessProvider implements SubagentProvider {
 
   constructor(readonly name: string, private readonly budget: SeedBudget) {}
 
-  prepareContinuable(request: ContinuableCreateRequest): Promise<ContinuableCreateSpec> {
+  async prepareContinuable(request: ContinuableCreateRequest): Promise<ContinuableCreateSpec> {
     // The fork prefix is captured ONCE, at creation: it becomes part of the
     // child's own durable transcript, so a later cold resume replays that
     // prefix instead of re-forking the parent's newer history. Admission runs
-    // against the parent's frozen snapshot before the prefix is cut or copied.
-    const seed = completedTurnPrefix(request.parent, this.budget)
-    return Promise.resolve(seed.length > 0 ? { seed } : {})
+    // against the parent's log as read, before the prefix is cut or copied.
+    const seed = await completedTurnPrefix(request.parent, this.budget)
+    return seed.length > 0 ? { seed } : {}
   }
 }
 

@@ -1,34 +1,46 @@
-// read_media toolview registrant: the keyed toolview hole for the read_media
-// tool. The row composes the shared read-family assembly and feeds it the media
-// card material as ToolRow's `media` card, so a settled read shows the returned
-// audio or video file — name, kind, media type, size, and read path — inside the
-// collapsed-by-default expanded body.
-//
-// No player is embedded: a file reference carries no Gateway-authorized byte URL
-// on the Client (the Session attachment read serves images only), so the card is
-// the file tile a user message shows for an attached file.
-//
-// Claiming the `read_media` key suppresses the generic fallback for EVERY
-// read_media result, so this component covers all of the tool's shapes: a
-// running call (summary row alone), a settled media read, a refusal (a route
-// without audio/video input, an oversized or unsupported file, a missing
-// attachment service), and a cancelled call. Each of those but the media read
-// settles without a `media` card, and the row falls back to its text body.
-
+/** The read-family row for original files, prepared clips and recorded Film availability errors. */
+import { useState } from 'react'
 import type { Context } from '@deepseek-ai/cordis'
+import type {} from '@deepseek-ai/dsh-client-ui-plugin-manager/client'
+import type { HostObservable, InjectFace } from '@deepseek-ai/dsh-client-ui-slots/client'
+import { Button, IconPluginPinwheelOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import { toolFileInject } from '../file-menu.ts'
 import { mediaCardModel } from '../models/media-card-model.ts'
+import { filmNoticeDefinition, needsFilm } from '../models/media-film-notice.ts'
 import { readFamilyRow, type ReadFamilyRowProps } from './read-family-row.tsx'
 import { CONVERSATION_NS as NS } from '../../locale.ts'
+import css from '../components/ToolRow.module.css'
+
+interface DiscoveryInjected {
+  hooks: { filmDiscovery: HostObservable<boolean> }
+  openDiscover: () => boolean
+}
+
+type ReadMediaProps = ReadFamilyRowProps & InjectFace<DiscoveryInjected>
+
+function FilmDiscovery({ t, useFilmDiscovery, openDiscover }: Pick<ReadMediaProps, 't' | 'useFilmDiscovery' | 'openDiscover'>) {
+  const navigable = useFilmDiscovery(available => available)
+  const [showPath, setShowPath] = useState(false)
+  return <div className={css.filmDiscovery}>
+    {navigable && <Button variant="outline" size="sm" icon={<IconPluginPinwheelOutlineRegular size={16} />}
+      onClick={() => { setShowPath(!openDiscover()) }}>{t('row.mediaBrowseFilm')}</Button>}
+    {(!navigable || showPath) && <div role="status">{t('row.mediaFindFilm')}</div>}
+  </div>
+}
 
 /**
- * read_media row: the read-family chrome with the read media file as the row's
- * collapsed-by-default card body.
+ * Show a media result and, for a verified missing Film plugin, the path to discovery.
+ * @param props - Recorded call, file actions, and optional plugin navigation.
+ * @returns A collapsible read row with its applicable discovery hint.
  */
-export function ReadMediaRow(props: ReadFamilyRowProps) {
+export function ReadMediaRow(props: ReadMediaProps) {
   const { block } = props
   const { getTriggerProps } = props.useContextMenu()
-  return readFamilyRow(props, { media: mediaCardModel(block) }, getTriggerProps)
+  const missing = props.toolName === 'read_media' && needsFilm(block)
+  return <>
+    {readFamilyRow(props, { media: mediaCardModel(block), ...(missing ? { errorSummary: props.t('row.mediaFilmMissing') } : {}) }, getTriggerProps)}
+    {missing && !props.suppressFilmDiscovery && <FilmDiscovery {...props} />}
+  </>
 }
 
 /**
@@ -43,12 +55,34 @@ export const readMediaToolview = {
    * @param ctx - registrant context (disposal rides ctx.effect inside slots.register).
    */
   apply(ctx: Context): void {
+    ctx.inject(['uiConversation'], (scope) => { scope.uiConversation.events.register(filmNoticeDefinition) })
+    const fileInject = toolFileInject(ctx)
+    const navigation = () => {
+      const service = ctx.get('pluginNavigation')
+      return typeof service?.openTab === 'function' && ctx.slots.entries('plugins.tab').some(entry => entry.options.id === 'discover')
+        ? service : undefined
+    }
+    const filmDiscovery: HostObservable<boolean> = {
+      getSnapshot: () => navigation() !== undefined,
+      subscribe: (notify) => {
+        const offService = ctx.on('internal/service', (name) => { if (name === 'pluginNavigation') notify() })
+        const offTabs = ctx.slots.subscribe('plugins.tab', notify)
+        return () => { offService(); offTabs() }
+      },
+    }
+    const openDiscover = () => {
+      const service = navigation()
+      if (service === undefined) return false
+      try { service.openTab('discover') }
+      catch (error) { ctx.logger.warn(error); return false }
+      return true
+    }
     ctx.slots.inject('tool.call.toolview', () =>
       ctx.slots.register({
         name: 'tool.call.toolview',
         key: 'read_media',
         locale: NS,
-        inject: toolFileInject(ctx),
+        inject: sessionId => ({ ...fileInject(sessionId), hooks: { filmDiscovery }, openDiscover }),
       }, ReadMediaRow))
   },
 }
