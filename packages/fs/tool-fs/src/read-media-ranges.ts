@@ -16,7 +16,7 @@ import { unavailableMediaRangeError } from './media-range-availability.ts'
 import type { MediaRangeOptions, MediaRangePreview, MediaRangePreviewRequest, MediaRangeResult, MediaTimeRange, PreparedMediaClip } from './media-range-preview.ts'
 import { mediaRefFromValue, type RangeReadValue } from './read-media-output.ts'
 import { resolveRegularReadTarget } from './read-target.ts'
-import type { CallFiles } from './environment.ts'
+import type { CallFiles } from './exec-host.ts'
 
 /**
  * Parameters offered on routes that can carry labelled source intervals.

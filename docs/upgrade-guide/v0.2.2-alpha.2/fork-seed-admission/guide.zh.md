@@ -9,7 +9,7 @@ description: "fork 初始内容现在会在创建子 agent 之前拒绝超大的
 
 ## 变更
 
-`fork` 后端现在会在裁剪或复制初始内容之前，对父级的已完成轮次前缀执行准入检查。`@deepseek-ai/dsh-subagent-fork-in-process` 新增三个部署字段：`maxSeedEvents`（默认 10,000）、`maxSeedTextBytes`（默认 16 MiB 的 UTF-8 字符串与键文本）和 `maxSeedNodes`（默认 200,000 个 JSON 值）。前缀超出任一限制时，`prepareContinuable` 会抛出带有 `FORK_CONTEXT_TOO_LARGE` 代码的 `SubagentError`；错误消息要求调用方改用自包含任务启动一个全新 subagent。拒绝发生在子会话、目录条目、持久化记录或模型请求存在之前。不会截断内容，不会启动替代子 agent，也不会重写已有会话或已存储的子 agent。
+`fork` 后端现在会在裁剪或复制初始内容之前，对父级的已完成轮次前缀执行准入检查。`@deepseek-ai/dsh-subagent-fork-in-process` 新增三个部署字段：`maxSeedEvents`（默认 10,000）、`maxSeedTextBytes`（默认 16 MiB 的 UTF-8 字符串与键文本）和 `maxSeedNodes`（默认 200,000 个 JSON 值）。前缀超出任一限制时，准入检查会抛出带有 `FORK_CONTEXT_TOO_LARGE` 代码的 `SubagentError`（dsh 0.3.0-alpha.1 之前由提供方的 `prepareContinuable` 执行；之后由提供方的 `admitSeed` 执行，subagent 管理器在复制前缀之前调用它）；错误消息要求调用方改用自包含任务启动一个全新 subagent。拒绝发生在子会话、目录条目、持久化记录或模型请求存在之前。不会截断内容，不会启动替代子 agent，也不会重写已有会话或已存储的子 agent。
 
 这些限制是保守的准入代理，而不是精确的内存测量：检查统计父级快照中的事件数、字符串与键文本字节数，以及 JSON 值数量。它不衡量 JSON 结构字符、转义、复制的对象图、JSONL 帧、压缩缓冲或进程 RSS。
 

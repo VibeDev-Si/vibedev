@@ -111,7 +111,7 @@ export function vibedevIdentity(view: PluginAccountView): VibeDevIdentity {
 export function pluginAccountView(value: unknown): PluginAccountView {
   if (!record(value) || !['host', 'plugin', 'key', 'none'].includes(String(value.source)) || !record(value.links)
     || typeof value.links.topUp !== 'string' || typeof value.links.usage !== 'string') {
-    throw new Error('vibedev account: invalid state')
+    throw /* plain-error: Callers treat an unreadable answer like any failed read: no plugin, an unknown account, a failed poll or welcome step. */ new Error('vibedev account: invalid state')
   }
   const pending = record(value.pending) && typeof value.pending.url === 'string' && typeof value.pending.expiresAt === 'number'
     ? { url: value.pending.url, expiresAt: value.pending.expiresAt } : undefined
@@ -180,7 +180,7 @@ export async function connectVibeDevAccount(
   let issued = 0
   const read = async (fresh = false): Promise<PluginAccountView> => {
     const response = await send(url(fresh ? '?fresh=1' : ''), { redirect: 'error', headers: { cookie } })
-    if (!response.ok) throw new Error(`vibedev account: HTTP ${response.status}`)
+    if (!response.ok) throw /* plain-error: Callers treat every failed account request alike: an unknown account, a failed poll or welcome step. */ new Error(`vibedev account: HTTP ${response.status}`)
     const view = pluginAccountView(await response.json())
     latestAttempt = view.attempt?.id
     return view
@@ -190,7 +190,7 @@ export async function connectVibeDevAccount(
       method: 'POST', redirect: 'error',
       headers: { 'content-type': 'application/json', cookie }, body: JSON.stringify(body),
     })
-    if (!response.ok) throw new Error(`vibedev account: HTTP ${response.status}`)
+    if (!response.ok) throw /* plain-error: Callers treat every failed account request alike: an unknown account, a failed poll or welcome step. */ new Error(`vibedev account: HTTP ${response.status}`)
     await response.body?.cancel()
   }
   // Asked once the Host is ready, when its plugins have registered their routes. A network failure or an HTTP error is
@@ -233,7 +233,7 @@ export async function connectVibeDevAccount(
       // Listener/storage startup failures are retained by the Host even when the POST returns an error.
       // A previous attempt is not evidence that this new request reached the Host.
       if (refused && (view.attempt === undefined || view.attempt.id === previousAttempt)) {
-        throw new Error('vibedev account: sign-in could not start')
+        throw /* plain-error: The welcome page treats any rejection as a failed start and offers sign-in again. */ new Error('vibedev account: sign-in could not start')
       }
       if (view.attempt !== undefined) waiting = ['initializing', 'waiting-browser', 'exchanging', 'committing'].includes(view.attempt.phase)
         ? { id: view.attempt.id, expiresAt: view.attempt.expiresAt ?? now() } : undefined

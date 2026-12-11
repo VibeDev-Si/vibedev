@@ -75,7 +75,7 @@ function own(target: object, name: string, value: unknown): void {
 
 function method(target: object, name: string): (...args: unknown[]) => unknown {
   const value: unknown = Reflect.get(target, name)
-  if (typeof value !== 'function') throw new TypeError(`guest guard: ${name} is not a method of the guest`)
+  if (typeof value !== 'function') throw /* plain-error: The rule tables name Electron's own guest methods; a missing one is a defect. */ new TypeError(`guest guard: ${name} is not a method of the guest`)
   return (...args: unknown[]): unknown => {
     const result: unknown = Reflect.apply(value, target, args)
     return result

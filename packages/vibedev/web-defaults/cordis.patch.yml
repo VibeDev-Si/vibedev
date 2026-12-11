@@ -107,7 +107,7 @@
 - id: preset-cordis
   config:
     id: cordis
-    order: 4
+    order: 5
     plugins:
       # The dsh-doc skill owns plugin implementation and authorization guidance.
       - id: persona
@@ -238,3 +238,37 @@
       - id: tool-plugin-market
         name: '@deepseek-ai/dsh-plugin-market/tools'
         disabled: true
+
+# The Chat preset (dsh 0.3.0-alpha.1), restated because a patch replaces its whole
+# config. One change: upstream's complete persona has every model introduce itself
+# as DeepSeek, made by DeepSeek, while VibeDev runs the model the person picks on
+# its own routes; the persona names VibeDev and that model instead.
+# tests/patch.spec.ts keeps the rest equal to dsh-web-app's presets/chat.patch.yml.
+- id: preset-chat
+  config:
+    id: chat
+    order: 2
+    plugins:
+      - id: persona
+        name: '@deepseek-ai/dsh-persona'
+        config:
+          prefix: 该助手是 VibeDev 中的 AI 助手，由 {{model}} 模型驱动。
+          complete: true
+          includeRuntimeContext: false
+      - id: latest-reminder
+        name: '@deepseek-ai/dsh-latest-reminder'
+      - id: tool-web
+        name: '@deepseek-ai/dsh-tool-web'
+        config:
+          fetch: true
+          searchTimeoutMs: 60000
+      - id: compaction
+        name: cordis:group
+        group: true
+        isolate:
+          compaction: true
+        config:
+          - id: compaction-basic
+            name: '@deepseek-ai/dsh-compaction-basic'
+          - id: command-compact
+            name: '@deepseek-ai/dsh-command-compact'

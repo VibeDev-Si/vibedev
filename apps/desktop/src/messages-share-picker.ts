@@ -113,14 +113,14 @@ export class DesktopSharePicker {
       const owned = (event: IpcMainInvokeEvent): void => {
         if (this.active?.window !== window || window.isDestroyed() || event.sender !== contents
           || event.senderFrame !== contents.mainFrame || event.senderFrame.url !== SHARE_PICKER_PAGE) {
-          throw new Error('desktop messages: rejected an unowned share picker renderer')
+          throw /* plain-error: Rejects IPC from any renderer but the picker page; Electron's invoke carries only the message. */ new Error('desktop messages: rejected an unowned share picker renderer')
         }
       }
       this.active = { window, finish }
       ipcMain.handle(SHARE_PICKER_IPC.view, (event) => { owned(event); return view })
       ipcMain.handle(SHARE_PICKER_IPC.choose, (event, id: unknown) => {
         owned(event)
-        if (id !== null && (typeof id !== 'string' || !offered.has(id))) throw new Error('desktop messages: invalid share picker answer')
+        if (id !== null && (typeof id !== 'string' || !offered.has(id))) throw /* plain-error: Rejects an answer the picker did not offer; Electron's invoke carries only the message. */ new Error('desktop messages: invalid share picker answer')
         finish(id ?? undefined)
       })
       parent.once('closed', parentClosed)

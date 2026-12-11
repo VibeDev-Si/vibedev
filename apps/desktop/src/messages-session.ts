@@ -168,7 +168,7 @@ export async function clearMessagesPartition(
   const results = await Promise.allSettled([partition.clearStorageData(), partition.clearCache(), partition.clearAuthCache(),
     partition.clearCodeCaches({ urls: [] })])
   const failures = results.filter(result => result.status === 'rejected')
-  if (failures.length > 0) throw new AggregateError(failures.map((result): unknown => result.reason), 'Messages storage cleanup failed')
+  if (failures.length > 0) throw /* plain-error: Groups the storage failures; clearPartitions logs them and reports the clear as failed. */ new AggregateError(failures.map((result): unknown => result.reason), 'Messages storage cleanup failed')
 }
 
 /** A device of the call page's media requests. */

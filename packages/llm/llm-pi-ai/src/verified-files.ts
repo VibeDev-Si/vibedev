@@ -251,7 +251,7 @@ function reconciler(prefix: string, markers: Map<string, Slot>, captions: readon
     const invalid = new Set<Slot>()
     const ordered: Slot[] = []
     // A changed envelope might put text outside messages. Do not start a request carrying opaque tokens.
-    if (!isRecord(payload) || !Array.isArray(payload.messages)) throw new Error('Unable to verify the Chat Completions message envelope.')
+    if (!isRecord(payload) || !Array.isArray(payload.messages)) throw /* plain-error: pi-ai turns an onPayload throw into a failed request with this message; nothing routes on it. */ new Error('Unable to verify the Chat Completions message envelope.')
     if (!markers.size) {
       const messages = stripVisibleNativeFiles(payload.messages)
       written?.(receiptFiles(slots, invalid))

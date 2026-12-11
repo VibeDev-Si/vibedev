@@ -120,7 +120,7 @@ interface MessagesLease {
 function within<T>(promise: Promise<T>, milliseconds: number): Promise<T> {
   let timer: ReturnType<typeof setTimeout> | undefined
   const deadline = new Promise<never>((_resolve, reject) => {
-    timer = setTimeout(() => { reject(new Error(`desktop messages: no answer within ${String(milliseconds)} ms`)) }, milliseconds)
+    timer = setTimeout(() => { reject(/* plain-error: Every caller logs a missed deadline and goes on as if the work failed. */ new Error(`desktop messages: no answer within ${String(milliseconds)} ms`)) }, milliseconds)
   })
   return Promise.race([promise, deadline]).finally(() => { clearTimeout(timer) })
 }
@@ -228,10 +228,12 @@ export class DesktopMessagesController {
     return this.exclusive(async () => {
       const identity = await this.refresh()
       const messages = this.host.locale().messages
-      if (identity.kind === 'signed-out') throw new Error(messages.messagesSignInRequired)
+      if (identity.kind === 'signed-out') {
+        throw /* plain-error: localized text; Electron's invoke carries only the message */ new Error(messages.messagesSignInRequired)
+      }
       if (identity.kind === 'unknown') {
         this.answeredUnknown = true
-        throw new Error(messages.messagesAccountUnavailable)
+        throw /* plain-error: localized text; Electron's invoke carries only the message */ new Error(messages.messagesAccountUnavailable)
       }
       const { deployment, guests } = this.host
       const { subject } = identity
@@ -247,7 +249,9 @@ export class DesktopMessagesController {
       }
       await this.releaseWhere(() => true)
       // The account can change while the earlier guests close; a lease is reserved only for the account still known.
-      if (!this.isKnownAccount(subject)) throw new Error(messages.messagesAccountUnavailable)
+      if (!this.isKnownAccount(subject)) {
+        throw /* plain-error: localized text; Electron's invoke carries only the message */ new Error(messages.messagesAccountUnavailable)
+      }
       // The policy exists before the lease it decides for; it reads the lease once reserved.
       const reserved: { lease?: DesktopBrowserLeaseId } = {}
       const live = (guest: WebContents): boolean => reserved.lease !== undefined && this.held().has(reserved.lease)
@@ -325,7 +329,7 @@ export class DesktopMessagesController {
    * @returns after the guest is destroyed.
    */
   async release(owner: WebContents, id: unknown): Promise<void> {
-    if (typeof id !== 'string') throw new Error('desktop messages: invalid lease')
+    if (typeof id !== 'string') throw /* plain-error: Rejects a malformed IPC argument from the app document; Electron's invoke carries only the message. */ new Error('desktop messages: invalid lease')
     const lease = id as DesktopBrowserLeaseId
     if (!this.held().has(lease)) return
     await this.host.guests.release(owner, lease)
@@ -363,11 +367,11 @@ export class DesktopMessagesController {
    * @throws Error for a value that is not a lease, or a lease of another window.
    */
   async contactSupport(owner: WebContents, id: unknown): Promise<DesktopMessagesSupportResult> {
-    if (typeof id !== 'string') throw new Error('desktop messages: invalid lease')
+    if (typeof id !== 'string') throw /* plain-error: Rejects a malformed IPC argument from the app document; Electron's invoke carries only the message. */ new Error('desktop messages: invalid lease')
     const lease = id as DesktopBrowserLeaseId
     const entry = this.held().get(lease)
     if (entry === undefined) return { status: 'failed' }
-    if (entry.owner !== owner) throw new Error('desktop messages: the lease belongs to another window')
+    if (entry.owner !== owner) throw /* plain-error: Rejects a lease of another window; Electron's invoke carries only the message. */ new Error('desktop messages: the lease belongs to another window')
     const { deployment, guests } = this.host
     if (deployment.supportPath === undefined) return { status: 'unavailable' }
     const guest = guests.attachedGuest(owner, lease)
@@ -456,7 +460,7 @@ export class DesktopMessagesController {
     try {
       const removals = (await partitions()).map(partition => within(this.host.clear(partition), CLEAR_TIMEOUT_MS))
       const failures = (await Promise.allSettled(removals)).filter(result => result.status === 'rejected')
-      if (failures.length > 0) throw new AggregateError(failures.map((result): unknown => result.reason), 'Messages partitions were not cleared')
+      if (failures.length > 0) throw /* plain-error: Caught below: the failures are logged together and the clear reports failed. */ new AggregateError(failures.map((result): unknown => result.reason), 'Messages partitions were not cleared')
     } catch (error) {
       console.error('desktop messages: clearing Messages data failed', error)
       return 'failed'

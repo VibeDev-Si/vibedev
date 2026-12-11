@@ -38,30 +38,30 @@ const IPV4 = /^\d{1,3}(?:\.\d{1,3}){3}$/u
  * @throws Error naming the first violation.
  */
 export function parseMessagesEmbedList(deployment: MessagesDeployment, value: unknown): readonly string[] {
-  if (typeof value !== 'object' || value === null || Array.isArray(value)) throw new Error('the list must be a JSON object')
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) throw /* plain-error: MessagesEmbedList logs why a list was refused and keeps the origins in force. */ new Error('the list must be a JSON object')
   const record = value as Readonly<Record<string, unknown>>
   const extra = Object.keys(record).find(key => key !== 'version' && key !== 'origins')
-  if (extra !== undefined) throw new Error(`unknown field ${extra}`)
-  if (record.version !== 1) throw new Error('version must be 1')
+  if (extra !== undefined) throw /* plain-error: MessagesEmbedList logs why a list was refused and keeps the origins in force. */ new Error(`unknown field ${extra}`)
+  if (record.version !== 1) throw /* plain-error: MessagesEmbedList logs why a list was refused and keeps the origins in force. */ new Error('version must be 1')
   const origins = record.origins
   if (!Array.isArray(origins) || origins.length > MESSAGES_EMBED_LIST_MAX_ORIGINS) {
-    throw new Error(`origins must be an array of at most ${String(MESSAGES_EMBED_LIST_MAX_ORIGINS)} entries`)
+    throw /* plain-error: MessagesEmbedList logs why a list was refused and keeps the origins in force. */ new Error(`origins must be an array of at most ${String(MESSAGES_EMBED_LIST_MAX_ORIGINS)} entries`)
   }
   const own = [deployment.chatUrl, deployment.homeserverUrl, ...deployment.accountOrigins,
     ...deployment.integrationsOrigin === undefined ? [] : [deployment.integrationsOrigin]]
     .map(value => new URL(value).hostname.split('.').slice(-2).join('.'))
   const seen = new Set<string>()
   for (const entry of origins) {
-    if (typeof entry !== 'string' || entry.length > 255 || !URL.canParse(entry)) throw new Error('every origin must be an HTTPS origin')
+    if (typeof entry !== 'string' || entry.length > 255 || !URL.canParse(entry)) throw /* plain-error: MessagesEmbedList logs why a list was refused and keeps the origins in force. */ new Error('every origin must be an HTTPS origin')
     const url = new URL(entry)
     if (url.protocol !== 'https:' || url.origin !== entry || url.port !== '' || url.hostname.startsWith('[') || IPV4.test(url.hostname)
       || url.hostname.endsWith('.')) {
-      throw new Error(`${entry.slice(0, 80)} is not an HTTPS origin written as https://host`)
+      throw /* plain-error: MessagesEmbedList logs why a list was refused and keeps the origins in force. */ new Error(`${entry.slice(0, 80)} is not an HTTPS origin written as https://host`)
     }
     if (own.some(domain => url.hostname === domain || url.hostname.endsWith(`.${domain}`))) {
-      throw new Error(`${entry} is on the deployment's own domains, which the list does not cover`)
+      throw /* plain-error: MessagesEmbedList logs why a list was refused and keeps the origins in force. */ new Error(`${entry} is on the deployment's own domains, which the list does not cover`)
     }
-    if (seen.has(entry)) throw new Error(`${entry} is listed twice`)
+    if (seen.has(entry)) throw /* plain-error: MessagesEmbedList logs why a list was refused and keeps the origins in force. */ new Error(`${entry} is listed twice`)
     seen.add(entry)
   }
   return [...seen]
@@ -83,7 +83,7 @@ export type MessagesEmbedListRead = 'updated' | 'emptied' | 'kept'
 
 async function boundedText(response: Response): Promise<string> {
   const declared = Number(response.headers.get('content-length') ?? '0')
-  if (declared > MESSAGES_EMBED_LIST_MAX_BYTES) throw new Error('the list is too large')
+  if (declared > MESSAGES_EMBED_LIST_MAX_BYTES) throw /* plain-error: refresh() logs an oversized list and keeps the origins in force. */ new Error('the list is too large')
   const reader = response.body?.getReader()
   if (reader === undefined) return ''
   const chunks: Uint8Array[] = []
@@ -94,7 +94,7 @@ async function boundedText(response: Response): Promise<string> {
     size += value.byteLength
     if (size > MESSAGES_EMBED_LIST_MAX_BYTES) {
       await reader.cancel().catch(() => undefined)
-      throw new Error('the list is too large')
+      throw /* plain-error: refresh() logs an oversized list and keeps the origins in force. */ new Error('the list is too large')
     }
     chunks.push(value)
   }
@@ -158,11 +158,11 @@ export class MessagesEmbedList {
       }
       if (response.status !== 200) {
         await response.body?.cancel().catch(() => undefined)
-        throw new Error(`the chat site answered ${String(response.status)}`)
+        throw /* plain-error: Caught below: refresh() logs the message and keeps the origins in force. */ new Error(`the chat site answered ${String(response.status)}`)
       }
       if (!/^application\/json(?:;|$)/iu.test(response.headers.get('content-type') ?? '')) {
         await response.body?.cancel().catch(() => undefined)
-        throw new Error('the list is not served as application/json')
+        throw /* plain-error: Caught below: refresh() logs the message and keeps the origins in force. */ new Error('the list is not served as application/json')
       }
       const origins = parseMessagesEmbedList(deployment, JSON.parse(await boundedText(response)))
       return await this.apply(origins) ? 'updated' : 'kept'

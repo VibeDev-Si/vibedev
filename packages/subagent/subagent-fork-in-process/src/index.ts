@@ -1,22 +1,13 @@
 /**
- * The in-process FORK subagent backend: registers a {@link SubagentProvider} on
- * `ctx.subagents` that runs each child as a child {@link Agent} SEEDED with a prefix of the
- * parent's session log — so the child inherits the parent's conversation context instead of
- * starting fresh. The seed ends at the last `turn/end`: the current tool-call turn is
- * unbalanced and cannot be replayed as a valid child session.
+ * The in-process fork provider: a continuable provider whose children start
+ * with the parent's completed turns. The subagent
+ * manager selects and forks that history.
  * @module @deepseek-ai/dsh-subagent-fork-in-process
  */
 
 import type { Context } from '@deepseek-ai/cordis'
 import z from '@deepseek-ai/schemastery'
-import type { SessionEvent } from '@deepseek-ai/dsh-session'
-import type { Agent } from '@deepseek-ai/dsh-agent'
-import type {
-  ContinuableCreateRequest,
-  ContinuableCreateSpec,
-  SubagentCapabilities,
-  SubagentProvider,
-} from '@deepseek-ai/dsh-subagent'
+import type { SubagentCapabilities, SubagentProvider } from '@deepseek-ai/dsh-subagent'
 import { assertSeedWithinBudget } from './seed-budget.ts'
 import type { SeedBudget } from './seed-budget.ts'
 
@@ -62,26 +53,6 @@ export const Config: z<Config> = z.object({
 })
 
 /**
- * The balanced completed-turn prefix of `parent`'s log: every event up to and including the
- * last `turn/end` in the log as read. The in-flight turn is excluded; before any completed
- * turn the child starts fresh. Because live sequence numbers equal array indexes, the result
- * remains a valid seed beginning at sequence zero.
- * @param parent - the agent whose session log to slice.
- * @param budget - the seed admission limits applied before the prefix is cut.
- * @returns the seed events, contiguous from seq 0; empty when no turn has completed.
- * @throws {@link SubagentError} `FORK_CONTEXT_TOO_LARGE` when the prefix exceeds a limit.
- */
-async function completedTurnPrefix(parent: Agent, budget: SeedBudget): Promise<SessionEvent[]> {
-  const events = await parent.session.readEvents()
-  const lastEnd = events.findLast(e => e.type === 'turn/end')
-  if (lastEnd === undefined) return []
-  // seq === array index (the append contract), so the prefix ends at lastEnd.seq + 1.
-  const end = lastEnd.seq + 1
-  assertSeedWithinBudget(events, end, budget)
-  return events.slice(0, end)
-}
-
-/**
  * The fork provider. Supports `depthLimit` and `outputSchema` (via the shared
  * in-process structured runtime), `agentOptions` (merged over the parent
  * route). The child inherits its parent's preset composition.
@@ -93,18 +64,20 @@ class ForkInProcessProvider implements SubagentProvider {
     outputSchema: true,
     depthLimit: true,
   }
-  // Context contract: a forked child IS seeded with the parent's completed-turn prefix.
   readonly inheritsParentContext = true
+  readonly continuable = true
 
   constructor(readonly name: string, private readonly budget: SeedBudget) {}
 
-  async prepareContinuable(request: ContinuableCreateRequest): Promise<ContinuableCreateSpec> {
-    // The fork prefix is captured ONCE, at creation: it becomes part of the
-    // child's own durable transcript, so a later cold resume replays that
-    // prefix instead of re-forking the parent's newer history. Admission runs
-    // against the parent's log as read, before the prefix is cut or copied.
-    const seed = await completedTurnPrefix(request.parent, this.budget)
-    return seed.length > 0 ? { seed } : {}
+  /**
+   * VibeDev fork: the manager forks the parent's completed turns; this admits that prefix against the
+   * configured limits, as read and before it is copied, so an oversized one fails before any child exists.
+   * @param events - the parent's events as read at admission.
+   * @param eventCount - the completed-turn prefix length; `events[0, eventCount)` is measured.
+   * @throws {@link SubagentError} `FORK_CONTEXT_TOO_LARGE` when the prefix exceeds a limit.
+   */
+  admitSeed(events: readonly unknown[], eventCount: number): void {
+    assertSeedWithinBudget(events, eventCount, this.budget)
   }
 }
 

@@ -21,7 +21,7 @@ async function invoke<T>(channel: string, ...args: unknown[]): Promise<T> {
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error)
     const prefix = `Error invoking remote method '${channel}': `
-    throw new Error(message.startsWith(prefix) ? message.slice(prefix.length).replace(/^Error: /u, '') : message)
+    throw /* plain-error: The bridge rejects with the shell's own message; Electron's invoke carries no name or code. */ new Error(message.startsWith(prefix) ? message.slice(prefix.length).replace(/^Error: /u, '') : message)
   }
 }
 

@@ -107,10 +107,10 @@ export async function normalizeReleaseAgePolicy(dir: string): Promise<boolean> {
   if (document.errors[0] !== undefined) throw document.errors[0]
   // A file holding only comments is pnpm's empty settings, not a document to refuse.
   if (document.contents === null) return false
-  if (!isMap(document.contents)) throw new Error('pnpm-workspace.yaml must be a YAML mapping')
+  if (!isMap(document.contents)) throw /* plain-error: foldReleaseAgePolicy prints the error as a warning and leaves the file as it is. */ new Error('pnpm-workspace.yaml must be a YAML mapping')
   const node = document.get(EXCLUDE_KEY, true)
   if (node === undefined || (isScalar(node) && node.value === null)) return false
-  if (!isSeq(node)) throw new TypeError(`pnpm-workspace.yaml: ${EXCLUDE_KEY} must be a YAML sequence`)
+  if (!isSeq(node)) throw /* plain-error: foldReleaseAgePolicy prints the error as a warning and leaves the file as it is. */ new TypeError(`pnpm-workspace.yaml: ${EXCLUDE_KEY} must be a YAML sequence`)
   const entries: { index: number; node: Scalar; exemption: Exemption; commented: boolean }[] = []
   for (const [index, item] of node.items.entries()) {
     const read = readItem(item)

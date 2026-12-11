@@ -17,6 +17,7 @@
 import { createHash, randomBytes } from 'node:crypto'
 import type { EventEmitter } from 'node:events'
 import type { BrowserWindow, Session, View, WebContents, WebContentsView } from 'electron'
+import { HarnessError } from '@deepseek-ai/dsh-error'
 import { MACHINE_ID, type MachineTab, type MachinesSnapshot } from './machines-protocol.ts'
 import { WINDOWS_TITLEBAR_HEIGHT } from './windows-layout.ts'
 
@@ -55,10 +56,10 @@ const CONNECT_TIMEOUT_MS = 20_000
 const CONNECT_POLL_MS = 500
 
 /** A device login that did not succeed, with the error code the plugin or the Edge gave. */
-export class DeviceLoginError extends Error {
+export class DeviceLoginError extends HarnessError {
   /** @param code - Stable code such as REMOTE_TUNNEL_OFFLINE, REMOTE_DEVICE_LOGIN_REFUSED or HTTP_503. */
-  constructor(readonly code: string) {
-    super(`vibedev machines: device login failed (${code})`)
+  constructor(code: string) {
+    super(`vibedev machines: device login failed (${code})`, code)
     this.name = 'DeviceLoginError'
   }
 }
@@ -116,9 +117,9 @@ export function createLocalRemoteAccess(request: LocalRequest): LocalRemoteAcces
     async status() {
       const response = await request(STATUS_PATH)
       if (response === undefined || response.status === 404) return undefined
-      if (response.status !== 200) throw new Error(`vibedev machines: plugin status ${String(response.status)}`)
+      if (response.status !== 200) throw /* plain-error: Callers drop a failed status read: a refresh shows the error state, the tunnel wait asks again. */ new Error(`vibedev machines: plugin status ${String(response.status)}`)
       const body = record(await response.json())
-      if (body === undefined) throw new Error('vibedev machines: invalid plugin status')
+      if (body === undefined) throw /* plain-error: Callers drop a failed status read: a refresh shows the error state, the tunnel wait asks again. */ new Error('vibedev machines: invalid plugin status')
       const tunnel = record(body.tunnel)
       return {
         signedIn: body.signedIn === true,

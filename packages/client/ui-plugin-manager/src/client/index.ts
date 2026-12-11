@@ -30,7 +30,6 @@ import { PluginManagerPage } from './PluginManagerPage.tsx'
 import { createPluginHeaderRef } from './header-scroll.ts'
 import { PluginRefreshToast, type PluginRefreshToastFace } from './PluginRefreshToast.tsx'
 import { PluginsPanelIcon, type PluginsPanelIconFace } from './PluginsPanelIcon.tsx'
-import { PluginsSettingsLink, type PluginsSettingsLinkInjected } from './PluginsSettingsLink.tsx'
 import { configLedgerSource } from './config-ledger.ts'
 import { tabLedgerSource } from './tab-ledger.ts'
 import { PluginManagerController } from './manager-store.ts'
@@ -195,7 +194,7 @@ export function apply(ctx: ClientContext): void {
         },
         openTab: (tab: string) => {
           if (tab !== 'installed' && !ctx.slots.entries('plugins.tab').some(entry => entry.options.id === tab)) {
-            throw new Error(`The Plugins page has no tab ${JSON.stringify(tab)}`)
+            throw /* plain-error: The calling client plugin learns only that the tab is absent; nothing routes on a code. */ new Error(`The Plugins page has no tab ${JSON.stringify(tab)}`)
           }
           ctx.layout.selectPanel(PANEL_ID)
           instance.actions.setTab(tab)
@@ -203,14 +202,6 @@ export function apply(ctx: ClientContext): void {
         },
       })
       yield () => { void disposeNavigation() }
-      // Settings lists one entry that leads here.
-      yield ctx.slots.inject('settings.section', () => ctx.slots.register({
-        name: 'settings.section',
-        id: PANEL_ID,
-        order: 15,
-        label: () => t('settingsEntry'),
-        inject: (): PluginsSettingsLinkInjected => ({ openPlugins: openList }),
-      }, PluginsSettingsLink))
     })
     // VibeDev fork: the entry marks available updates, so someone who never opens the page still learns of one. One
     // check runs a while after the entry appears, and again a few times while it cannot finish; the page's own checks

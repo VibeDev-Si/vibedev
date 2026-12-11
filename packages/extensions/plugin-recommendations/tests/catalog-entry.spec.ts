@@ -34,6 +34,8 @@ describe('the official-plugins catalog entry', () => {
     // VibeDev: the product name costs four characters more than DSH; "users ask … or say" wins five back.
     expect(ALL_APPS).toHaveLength(497)
     expect(NO_APP).toHaveLength(407)
+    // Only the connectors' records compose the entry, so the lookup reads no other bundle.
+    expect(f.manager.listBundles).toHaveBeenCalledExactlyOnceWith({ names: CONNECTORS })
   })
 
   it.each([

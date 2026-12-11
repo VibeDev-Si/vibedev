@@ -11,6 +11,7 @@ const root = fileURLToPath(new URL('..', import.meta.url))
 const webAppDir = resolve(root, '../../bundle/web-app')
 const webAppPatch = resolve(webAppDir, 'cordis.patch.yml')
 const creatorPatch = resolve(webAppDir, 'presets/cordis.patch.yml')
+const chatPatch = resolve(webAppDir, 'presets/chat.patch.yml')
 /** Upstream's optional custom plugin markets bundle, which mounts the same Discover rows. */
 const marketBundlePatch = resolve(root, '../../experimental/plugin-market-bundle/cordis.patch.yml')
 /** The dsh family version every packed member shares. */
@@ -156,6 +157,24 @@ describe('VibeDev Web defaults bundle', () => {
     })
     const oursPersona = (ours?.config as { plugins: Row[] }).plugins.find(row => row.id === 'persona')?.config as { prefix: string }
     expect(oursPersona.prefix).toBe('You are a coding agent powered by the {{model}} model. You help the user customize VibeDev itself.')
+  })
+
+  it('restates the Chat preset with a persona that names VibeDev and the chosen model instead of DeepSeek', () => {
+    const upstream = rows(load(chatPatch)).find(row => row.id === 'preset-chat')?.config as { plugins: Row[] }
+    const ours = targeted.find(row => row.id === 'preset-chat')
+    // No `name`: the row stays dsh-web-app's `@deepseek-ai/dsh-agent-preset` declaration.
+    expect(ours?.name).toBeUndefined()
+    // Upstream's complete persona is DeepSeek's own introduction; if it is reworded, this fails and the restatement is
+    // read again.
+    const persona = upstream.plugins.find(row => row.id === 'persona')?.config as { prefix: string; complete: boolean }
+    expect(persona).toMatchObject({ prefix: '该助手为DeepSeek，由深度求索公司创造。', complete: true })
+    const prefix = '该助手是 VibeDev 中的 AI 助手，由 {{model}} 模型驱动。'
+    expect(ours?.config).toEqual({
+      ...upstream,
+      plugins: upstream.plugins.map(row => row.id === 'persona' ? { ...row, config: { ...row.config, prefix } } : row),
+    })
+    // Templates are strict: the only variable is one the system prompt defines.
+    expect([...prefix.matchAll(/\{\{(\w+)\}\}/g)].map(match => match[1])).toEqual(['model'])
   })
 
   it('restates the web persona with the VibeDev identity and adds how VibeDev installs plugins', () => {

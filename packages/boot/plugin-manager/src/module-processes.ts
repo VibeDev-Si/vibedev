@@ -108,7 +108,7 @@ async function listWindowsProcesses(): Promise<ProcessRow[]> {
     '-NoLogo', '-NoProfile', '-NonInteractive', '-Command',
     'Get-CimInstance Win32_Process | Select-Object ProcessId,ParentProcessId,ExecutablePath | ConvertTo-Json -Compress',
   ], { reject: false, stdin: 'ignore', timeout: LIST_TIMEOUT_MS, windowsHide: true })
-  if (result.exitCode !== 0) throw new Error(`listing processes failed: ${result.stderr.trim() || result.shortMessage || String(result.exitCode)}`)
+  if (result.exitCode !== 0) throw /* plain-error: Both callers print the message as a warning and let pnpm run anyway. */ new Error(`listing processes failed: ${result.stderr.trim() || result.shortMessage || String(result.exitCode)}`)
   const parsed: unknown = JSON.parse(result.stdout.trim() || '[]')
   const list = Array.isArray(parsed) ? parsed : [parsed]
   return list.flatMap((item) => {

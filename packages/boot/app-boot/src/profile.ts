@@ -446,7 +446,7 @@ export async function createRuntimeResolution(
     : collectProfileScopePackages(profile, packageNames, profileDeclarers, profileVersions)
   const linkedRoots = profile === undefined ? [] : linkedProfileRoots(profile, profilesDir)
   for (const name of installationPlugins) {
-    if (!packageNames.has(name)) throw new Error(`Application-owned plugin ${JSON.stringify(name)} is missing from the installation`)
+    if (!packageNames.has(name)) throw /* plain-error: An installation without its application-owned plugin is a broken package no caller can repair. */ new Error(`Application-owned plugin ${JSON.stringify(name)} is missing from the installation`)
   }
   // The shipped copy is the floor; a newer compatible copy the profile installed takes its place.
   const owned = options.ownedPlugins ?? (profile === undefined ? installationPlugins
