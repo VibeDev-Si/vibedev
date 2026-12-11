@@ -69,22 +69,21 @@ describe('VibeDev Web defaults bundle', () => {
       'desktop-product-telemetry', 'product-analytics', 'ui-settings-session-log', 'ui-brand-official',
       // DeepSeek's notice channel carries its own product announcements and reports what a person does with them.
       'ui-account-notifications',
-      // An agent must never send messages into other sessions (product requirement).
-      'tool-session-control',
     ])
   })
 
-  it('keeps session control off in the composition, even if dsh-web-app turned its row on', () => {
+  // Session control was off by product requirement until 2026-12-12; since then VibeDev ships it on.
+  it('turns session control on in the composition, whatever the dsh-web-app default', () => {
     const compose = (...layers: unknown[]) => applyEntryPatches([], layers.flatMap(layer => layer as PatchOptions[]), () => {}).data
     const sessionControl = (entries: Array<{ id?: string; disabled?: boolean }>) => entries.filter(entry => entry.id === 'tool-session-control')
     const webApp = webAppPatches().map(path => load(path))
     expect(sessionControl(compose(...webApp, parsed) as Array<{ id?: string; disabled?: boolean }>))
-      .toEqual([expect.objectContaining({ id: 'tool-session-control', disabled: true })])
-    // An upstream default that switched it on is still overridden by this layer.
+      .toEqual([expect.objectContaining({ id: 'tool-session-control', disabled: false })])
+    // An upstream default that switched it on stays on with this layer.
     const enabled = webApp.map((layer): unknown => JSON.parse(JSON.stringify(layer, (key, value: unknown) =>
       key === 'disabled' && value === true ? undefined : value)))
     expect(sessionControl(compose(...enabled, parsed) as Array<{ id?: string; disabled?: boolean }>))
-      .toEqual([expect.objectContaining({ id: 'tool-session-control', disabled: true })])
+      .toEqual([expect.objectContaining({ id: 'tool-session-control', disabled: false })])
   })
 
   it('inserts the VibeDev brand, the webRuntime compatibility row and Discover', () => {

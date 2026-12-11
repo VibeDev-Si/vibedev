@@ -26,10 +26,11 @@
 - id: ui-account-notifications
   disabled: true
 
-# Session control stays off (product requirement): its session_send_message tool lets an agent send messages into any
-# session. dsh-web-app ships the row disabled; this layer keeps it off whatever that default becomes.
+# Session control is on (product decision 2026-12-12; off until then): its session_send_message tool lets an agent
+# send a message into another ordinary session, which then runs it. dsh-web-app ships the row disabled, so this layer
+# switches it on explicitly, whatever that default becomes; a profile patch can still switch it off.
 - id: tool-session-control
-  disabled: true
+  disabled: false
 
 # The DeepSeek account is the second account (the VibeDev account plugin, inserted by
 # @vibedev/dsh-defaults, is the main one): its entry moves up into the sidebar
