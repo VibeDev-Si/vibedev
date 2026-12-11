@@ -1,7 +1,8 @@
 /**
- * VibeDev fork: `.github/workflows/vibedev-release.yml` builds, signs, notarizes and stages the macOS Computer Use helper
- * before each macOS job packages, and checks the shipped ZIP for it. Without that step the Mac installer has no helper and
- * Computer Use reports "helper application is missing" (desktop-v0.2.3-alpha.2.20261123.1 and earlier).
+ * VibeDev fork: `.github/workflows/vibedev-release.yml` builds, signs and notarizes the macOS Computer Use helper once in
+ * the `macos-helper` job, and each macOS packaging job stages that artifact before it packages and checks the shipped ZIP
+ * for it. Without the helper the Mac installer has no Computer Use and reports "helper application is missing"
+ * (desktop-v0.2.3-alpha.2.20261123.1 and earlier).
  */
 import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
@@ -25,8 +26,13 @@ interface Job {
   readonly env?: Readonly<Record<string, unknown>>
   readonly steps?: readonly Step[]
 }
-/** Xcode both macos-15 images ship (actions/runner-images macos-15-Readme.md and macos-15-arm64-Readme.md). */
-const HELPER_XCODE = '/Applications/Xcode_26.3.app/Contents/Developer'
+/**
+ * The default Xcode of the macos-26 image (actions/runner-images macos-26-arm64-Readme.md). dsh 0.3.0-alpha.1's helper
+ * needs Xcode 26.5 or later; the macos-15 images stop at Xcode 26.3, whose Swift 6.2.4 rejects five of its closure captures.
+ */
+const HELPER_XCODE = '/Applications/Xcode_26.6.app/Contents/Developer'
+/** The artifact the helper job uploads and both macOS packaging jobs download. */
+const HELPER_ARTIFACT = 'cua-helper-macos-${{ github.run_id }}'
 
 const workflow = parse(readFileSync(new URL('../../../.github/workflows/vibedev-release.yml', import.meta.url), 'utf8')) as {
   readonly jobs: Readonly<Record<string, Job>>
@@ -44,56 +50,100 @@ function index(job: string, predicate: (step: Step) => boolean, label: string): 
   return position
 }
 
-describe.each([['macos', 'arm64'], ['macos-x64', 'x64']] as const)('the %s job (%s)', (job, arch) => {
-  const run = (step: Step): string => step.run ?? ''
-  const helper = (): Step => steps(job)[index(job, step => run(step).includes('scripts/cua-helper/package.ts'), 'helper step')]!
+const run = (step: Step): string => step.run ?? ''
 
-  it('stages the notarized helper after writing .env.macos and before packaging, then checks the ZIP before uploading', () => {
-    const settings = index(job, step => run(step).includes("writeFileSync('apps/desktop/.env.macos'"), 'write .env.macos')
-    const check = index(job, step => run(step).includes(`package:mac:${arch} --check`), 'configuration check')
-    const staged = index(job, step => run(step).includes('scripts/cua-helper/package.ts'), 'helper step')
-    const packaged = index(job, step => new RegExp(`package:mac:${arch} --build-version`, 'u').test(run(step)), 'packaging')
-    const verified = index(job, step => run(step).includes('zipinfo -1'), 'ZIP check')
-    const uploaded = index(job, step => run(step).includes('gh release upload'), 'upload')
-    expect(settings).toBeLessThan(staged)
-    expect(check).toBeLessThan(staged)
-    expect(staged).toBeLessThan(packaged)
-    expect(packaged).toBeLessThan(verified)
-    expect(verified).toBeLessThan(uploaded)
+describe('the macos-helper job', () => {
+  const job = 'macos-helper'
+  const build = (): Step => steps(job)[index(job, step => run(step).includes('scripts/cua-helper/package.ts'), 'helper build')]!
+  const upload = (): Step => steps(job)[index(job, step => step.with?.name === HELPER_ARTIFACT, 'helper upload')]!
+
+  it('runs once on the macos-26 image, after the draft exists', () => {
+    expect(workflow.jobs[job]?.['runs-on']).toBe('macos-26')
+    expect(workflow.jobs[job]?.needs).toBe('prepare')
   })
 
-  it('builds with package.ts and stages with stage.ts in one failing step, never skipping', () => {
-    const step = helper()
-    const script = run(step)
+  it('builds with package.ts after writing .env.macos, in one failing step, then uploads the archive', () => {
+    const settings = index(job, step => run(step).includes("writeFileSync('apps/desktop/.env.macos'"), 'write .env.macos')
+    const built = index(job, step => run(step).includes('scripts/cua-helper/package.ts'), 'helper build')
+    const uploaded = index(job, step => step.with?.name === HELPER_ARTIFACT, 'helper upload')
+    expect(settings).toBeLessThan(built)
+    expect(built).toBeLessThan(uploaded)
+    const script = run(build())
     expect(script).toMatch(/^set -euo pipefail$/mu)
-    const lines = script.split('\n').map(line => line.trim())
-    const packageLine = lines.indexOf('pnpm exec tsx scripts/cua-helper/package.ts --out dist/cua-helper')
-    const extractLine = lines.indexOf('tar -xzf dist/cua-helper/cua-helper.tgz -C dist/cua-helper/extracted')
-    const stageLine = lines.indexOf('pnpm exec tsx scripts/cua-helper/stage.ts --from dist/cua-helper/extracted')
-    expect([packageLine, extractLine, stageLine].every(line => line >= 0)).toBe(true)
-    expect(packageLine).toBeLessThan(extractLine)
-    expect(extractLine).toBeLessThan(stageLine)
+    expect(script.split('\n').map(line => line.trim())).toContain('pnpm exec tsx scripts/cua-helper/package.ts --out dist/cua-helper')
     // Upstream's macos-package.yml skips with exit 0 or a warning; a VibeDev release fails instead.
     expect(script).not.toMatch(/exit 0|::warning::|\|\| true/u)
-    expect(step.if).toBeUndefined()
-    expect(step['continue-on-error']).toBeUndefined()
+    for (const step of [build(), upload()]) {
+      expect(step.if).toBeUndefined()
+      expect(step['continue-on-error']).toBeUndefined()
+    }
+    expect(upload().uses).toMatch(/^actions\/upload-artifact@[0-9a-f]{40}$/u)
+    expect(upload().with).toMatchObject({ path: 'dist/cua-helper/cua-helper.tgz', 'if-no-files-found': 'error', overwrite: true })
   })
 
-  it('compiles the helper with Xcode 26.3 in that step only, leaving the application toolchain unchanged', () => {
-    const step = helper()
+  it('compiles the helper with Xcode 26.6 in that step only', () => {
+    const step = build()
     expect(step.env).toEqual({ DEVELOPER_DIR: HELPER_XCODE })
     const script = run(step)
     expect(script).toContain('xcode="$(xcodebuild -version)"')
     expect(script).toContain('xcrun swift --version')
-    expect(script).toContain("if ! grep -qx 'Xcode 26.3' <<<\"$xcode\" || ! grep -qx 'Build version 17C529' <<<\"$xcode\"; then")
+    expect(script).toContain("if ! grep -qx 'Xcode 26.6' <<<\"$xcode\" || ! grep -qx 'Build version 17F113' <<<\"$xcode\"; then")
     expect(script.indexOf('xcodebuild -version')).toBeLessThan(script.indexOf('scripts/cua-helper/package.ts'))
     expect(workflow.jobs[job]?.env?.DEVELOPER_DIR).toBeUndefined()
     const others = steps(job).filter(other => other !== step)
     expect(others.some(other => other.env?.DEVELOPER_DIR !== undefined || /DEVELOPER_DIR|xcode-select/u.test(run(other)))).toBe(false)
   })
+})
+
+describe.each([['macos', 'arm64'], ['macos-x64', 'x64']] as const)('the %s job (%s)', (job, arch) => {
+  const isDownload = (step: Step): boolean => step.uses?.startsWith('actions/download-artifact@') === true
+  const isStage = (step: Step): boolean => run(step).includes('scripts/cua-helper/stage.ts')
+  const stage = (): Step => steps(job)[index(job, isStage, 'helper staging')]!
+
+  it('stages the helper job\'s artifact after the configuration check and before packaging, then checks the ZIP before uploading', () => {
+    const settings = index(job, step => run(step).includes("writeFileSync('apps/desktop/.env.macos'"), 'write .env.macos')
+    const check = index(job, step => run(step).includes(`package:mac:${arch} --check`), 'configuration check')
+    const downloaded = index(job, isDownload, 'helper download')
+    const staged = index(job, isStage, 'helper staging')
+    const packaged = index(job, step => new RegExp(`package:mac:${arch} --build-version`, 'u').test(run(step)), 'packaging')
+    const verified = index(job, step => run(step).includes('zipinfo -1'), 'ZIP check')
+    const uploaded = index(job, step => run(step).includes('gh release upload'), 'upload')
+    expect(settings).toBeLessThan(check)
+    expect(check).toBeLessThan(downloaded)
+    expect(downloaded).toBeLessThan(staged)
+    expect(staged).toBeLessThan(packaged)
+    expect(packaged).toBeLessThan(verified)
+    expect(verified).toBeLessThan(uploaded)
+    expect(workflow.jobs[job]?.needs).toEqual(['prepare', 'macos-helper'])
+  })
+
+  it('downloads exactly the archive the helper job uploads', () => {
+    const step = steps(job)[index(job, isDownload, 'helper download')]!
+    expect(step.uses).toMatch(/^actions\/download-artifact@[0-9a-f]{40}$/u)
+    expect(step.with).toEqual({ name: HELPER_ARTIFACT, path: 'dist/cua-helper' })
+  })
+
+  it('extracts and stages with stage.ts in one failing step, never skipping', () => {
+    const step = stage()
+    const script = run(step)
+    expect(script).toMatch(/^set -euo pipefail$/mu)
+    const lines = script.split('\n').map(line => line.trim())
+    const extractLine = lines.indexOf('tar -xzf dist/cua-helper/cua-helper.tgz -C dist/cua-helper/extracted')
+    const stageLine = lines.indexOf('pnpm exec tsx scripts/cua-helper/stage.ts --from dist/cua-helper/extracted')
+    expect(extractLine).toBeGreaterThanOrEqual(0)
+    expect(extractLine).toBeLessThan(stageLine)
+    expect(script).not.toMatch(/exit 0|::warning::|\|\| true/u)
+    expect(step.if).toBeUndefined()
+    expect(step['continue-on-error']).toBeUndefined()
+  })
+
+  it('packages with the runner\'s own toolchain: no step selects another Xcode', () => {
+    expect(workflow.jobs[job]?.env?.DEVELOPER_DIR).toBeUndefined()
+    expect(steps(job).some(step => step.env?.DEVELOPER_DIR !== undefined || /DEVELOPER_DIR|xcode-select/u.test(run(step)))).toBe(false)
+  })
 
   it('verifies both staged architectures under the VibeDev identity', () => {
-    const script = run(helper())
+    const script = run(stage())
     expect(script).toContain('for arch in arm64 x64; do')
     expect(script).toContain('VibeDev Computer Use.app')
     expect(script).toContain('studio.vibedev.computer-use')
@@ -119,7 +169,6 @@ it('builds no macOS helper in the Windows job', () => {
 
 describe('the windows job', () => {
   const job = 'windows'
-  const run = (step: Step): string => step.run ?? ''
   const at = (predicate: (step: Step) => boolean, label: string): Step => steps(job)[index(job, predicate, label)]!
   const isBuild = (step: Step): boolean => run(step).includes('scripts/vibedev/windows-cua-helper.ts write')
   const isCheck = (step: Step): boolean => run(step).includes('win-unpacked/resources/app.asar.unpacked')
@@ -200,7 +249,7 @@ describe('the windows job', () => {
   })
 })
 
-describe.each(['windows', 'macos', 'macos-x64'])('the %s job', (job) => {
+describe.each(['windows', 'macos-helper', 'macos', 'macos-x64'])('the %s job', (job) => {
   it('removes its generated settings and credentials in the last step, whatever happened before', () => {
     const last = steps(job).at(-1)!
     expect(last.name).toMatch(/^删掉本次生成的设置文件/u)
@@ -209,7 +258,7 @@ describe.each(['windows', 'macos', 'macos-x64'])('the %s job', (job) => {
 
   it('never traces commands or prints the environment in the Computer Use steps', () => {
     const helperSteps = steps(job).filter(step => /Computer Use|setup-dotnet/u.test(`${step.name ?? ''} ${step.uses ?? ''}`))
-    expect(helperSteps.length).toBe(job === 'windows' ? 3 : 2)
+    expect(helperSteps.length).toBe(job === 'macos-helper' ? 1 : 3)
     for (const step of helperSteps) {
       const script = step.run ?? ''
       expect(script, step.name).not.toMatch(LEAKS)
@@ -220,7 +269,7 @@ describe.each(['windows', 'macos', 'macos-x64'])('the %s job', (job) => {
 it('braces every shell variable that a non-ASCII character follows in the bash steps', () => {
   // macOS runners run steps with bash 3.2, which reads the bytes of a following multibyte character as part of the name:
   // `"darwin-$arch：$app"` failed with "arch\xef: unbound variable" under `set -u` (desktop-v0.2.3-alpha.2.20261123.5).
-  for (const job of ['prepare', 'macos', 'macos-x64']) {
+  for (const job of ['prepare', 'macos-helper', 'macos', 'macos-x64']) {
     for (const step of steps(job)) {
       for (const line of (step.run ?? '').split('\n')) {
         expect(line, `${job}: ${step.name ?? step.uses ?? ''}`).not.toMatch(/\$[A-Za-z_][A-Za-z0-9_]*[^\x00-\x7F]/u)
@@ -229,10 +278,11 @@ it('braces every shell variable that a non-ASCII character follows in the bash s
   }
 })
 
-it('runs each platform independently of the others once the draft exists', () => {
-  // A failure in one platform must not stop the others: no matrix fail-fast, no job-level conditions, only `prepare` needed.
-  for (const job of ['windows', 'macos', 'macos-x64']) {
-    expect(workflow.jobs[job]?.needs, job).toBe('prepare')
+it('runs Windows and the helper once the draft exists, and each macOS package once the helper exists', () => {
+  // A failure in Windows must not stop macOS and the reverse: no matrix fail-fast and no job-level conditions. The macOS
+  // packages need the helper, so they wait for that job alone besides `prepare`.
+  for (const job of ['windows', 'macos-helper', 'macos', 'macos-x64']) {
+    expect(workflow.jobs[job]?.needs, job).toEqual(job === 'macos' || job === 'macos-x64' ? ['prepare', 'macos-helper'] : 'prepare')
     expect(workflow.jobs[job]?.if, job).toBeUndefined()
     expect(workflow.jobs[job]?.strategy, job).toBeUndefined()
   }

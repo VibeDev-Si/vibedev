@@ -12,7 +12,8 @@
 # 然后：
 #   1. Windows 和 macOS 两台托管机器各自打包（公开仓库的标准 runner 不花分钟数）
 #      · Windows：未签名
-#      · macOS：用 Developer ID 正常签名 + 公证（凭据来自仓库 secrets，见 RELEASE-CI.md）
+#      · macOS：用 Developer ID 正常签名 + 公证（凭据来自仓库 secrets，见 RELEASE-CI.md）；
+#        Computer Use helper 先由 macos-helper job 在 macos-26 上构建一次，两个 Mac 包都用这一份
 #   2. 安装包和更新清单自动传到一个【草稿 Release】—— 此时除了仓库成员没人看得到
           #      · 每个目标一份清单，名字带目标名：electron-builder 只写安装包自己那个渠道的清单
           #        （合入上游 0.2.3-alpha.3 后默认是 stable；显式选 develop 时是 develop），哪一份都可以
@@ -304,9 +305,175 @@ jobs:
         run: |
           if (Test-Path -LiteralPath apps/desktop/.env.windows) { Remove-Item -LiteralPath apps/desktop/.env.windows }
 
+  # Computer Use 的 macOS helper（VibeDev Computer Use.app）是一个独立签名、公证的应用：它不在 git 里，两个 macOS
+  # 打包 job 在打包前下载并放入它。这里用和主 app 相同的 Developer ID 与公证凭据（下面写好的 .env.macos，
+  # scripts/cua-helper/package.ts 自己读）构建一次；和上游一样，arm64 和 x64 两个架构都构建：helper 清单要求两者齐全，
+  # 两个安装包也都带两者。任何一步失败都让整个 job 失败，两个 macOS 打包 job 也就不会开始。
+  # 为什么单独一个 job、用 macos-26：dsh 0.3.0-alpha.1 的 helper 源码要 Xcode 26.5 以上才能编译。Xcode 26.3（Swift 6.2.4）
+  # 在 Swift 6 语言模式下把 AXWorker.swift 和 WindowShow.swift 的 5 处闭包捕获判为数据竞争（desktop-v0.3.0-alpha.1.20261212.1
+  # 的两个 macOS job 都停在这里），Xcode 26.5 与 26.6 编译通过（临时分支 ci/cua-macos-xcode-probe 在 GitHub 镜像上实测）。
+  # macos-15 和 macos-15-intel 镜像最高只有 Xcode 26.3，macos-26（Apple 芯片）镜像默认就是 26.6。
+  # 主 app 的打包、签名、公证仍在原来的机器上、用原来的工具链，和以往发版相同。
+  macos-helper:
+    name: macOS Computer Use helper（Developer ID 签名 + 公证）
+    needs: prepare
+    runs-on: macos-26
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.prepare.outputs.tag }}
+          persist-credentials: false
+
+      - uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v5.0.0
+        with:
+          dest: ${{ runner.temp }}/setup-pnpm-${{ github.run_id }}-${{ github.run_attempt }}
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: '24'
+
+      - name: 装依赖
+        run: pnpm install --frozen-lockfile
+
+      # 证书和公证密钥只存在于本次运行的临时目录里，跑完就随 runner 一起消失。
+      # 需要哪些 secrets 见 RELEASE-CI.md。
+      - name: 展开签名证书与公证密钥
+        env:
+          CSC_P12_BASE64: ${{ secrets.MACOS_CSC_P12 }}
+          APPLE_API_KEY_P8_BASE64: ${{ secrets.APPLE_API_KEY_P8 }}
+          APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
+          APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: |
+          set -euo pipefail
+          umask 077
+          api_count=0
+          apple_id_count=0
+          for value in "$APPLE_API_KEY_P8_BASE64" "$APPLE_API_KEY_ID" "$APPLE_API_ISSUER"; do
+            if [ -n "$value" ]; then api_count=$((api_count + 1)); fi
+          done
+          for value in "$APPLE_ID" "$APPLE_APP_SPECIFIC_PASSWORD" "$APPLE_TEAM_ID"; do
+            if [ -n "$value" ]; then apple_id_count=$((apple_id_count + 1)); fi
+          done
+          if [ "$api_count" -eq 3 ] && [ "$apple_id_count" -eq 0 ]; then
+            notary_auth=api-key
+          elif [ "$apple_id_count" -eq 3 ] && [ "$api_count" -eq 0 ]; then
+            notary_auth=apple-id
+          else
+            echo "::error::公证凭据必须二选一且三项完整：APPLE_API_KEY_P8 / APPLE_API_KEY_ID / APPLE_API_ISSUER，或 APPLE_ID / APPLE_APP_SPECIFIC_PASSWORD / APPLE_TEAM_ID。请删除另一组 secrets。"
+            exit 1
+          fi
+          work="$RUNNER_TEMP/vibedev-signing"
+          mkdir -p "$work"
+          # CSC_LINK 要的是一个存在文件的路径，所以先把它落盘。
+          printf '%s' "$CSC_P12_BASE64" | base64 --decode > "$work/certificate.p12"
+          chmod 600 "$work/certificate.p12"
+          if [ "$notary_auth" = api-key ]; then
+            printf '%s' "$APPLE_API_KEY_P8_BASE64" | base64 --decode > "$work/AuthKey.p8"
+            chmod 600 "$work/AuthKey.p8"
+          fi
+          echo "WORK=$work" >> "$GITHUB_ENV"
+          echo "NOTARY_AUTH=$notary_auth" >> "$GITHUB_ENV"
+
+      # DSH_DESKTOP_MESSAGES: 'production' 打开内置「消息」；带消息的 macOS 构建改用含摄像头权限的
+      # macos-entitlements-messages.plist，签名与公证照常（见 RELEASE-CI.md）。
+      - name: 写打包设置 .env.macos
+        env:
+          SIGNING_IDENTITY: ${{ secrets.MACOS_SIGNING_IDENTITY }}
+          TEAM_ID: ${{ secrets.MACOS_TEAM_ID }}
+          CSC_PASSWORD: ${{ secrets.MACOS_CSC_PASSWORD }}
+          APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
+          APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: |
+          set -euo pipefail
+          umask 077
+          node --input-type=module <<'NODE'
+          import { writeFileSync } from 'node:fs'
+          import { parseEnv } from 'node:util'
+          const env = process.env
+          // Preserve password characters through the same parser used by the package entry.
+          const quoteValue = (name, value) => {
+            if (value === undefined || /[\r\n\0]/u.test(value)) throw new Error(`${name} must be a single-line value`)
+            for (const quote of ['"', "'", '`']) {
+              if (value.includes(quote)) continue
+              const line = `${name}=${quote}${value}${quote}`
+              if (parseEnv(line)[name] === value) return line
+            }
+            throw new Error(`${name} cannot be preserved in dotenv; replace its value`)
+          }
+          const settings = {
+            DSH_DESKTOP_APP_ID: 'studio.vibedev.app',
+            DSH_DESKTOP_AUTO_UPDATE_ENV: 'production',
+            DSH_DESKTOP_MANDATORY_UPDATE_PROD_ORIGIN: 'https://api.vibedev.studio',
+            DSH_DESKTOP_NPM_REGISTRY: 'https://registry.npmmirror.com',
+            DSH_DESKTOP_MESSAGES: 'production',
+            DSH_DESKTOP_MACOS_SIGNING_IDENTITY: env.SIGNING_IDENTITY,
+            DSH_DESKTOP_MACOS_TEAM_ID: env.TEAM_ID,
+            CSC_LINK: `${env.WORK}/certificate.p12`,
+            CSC_KEY_PASSWORD: env.CSC_PASSWORD,
+          }
+          if (env.NOTARY_AUTH === 'api-key') Object.assign(settings, {
+            APPLE_API_KEY: `${env.WORK}/AuthKey.p8`, APPLE_API_KEY_ID: env.APPLE_API_KEY_ID, APPLE_API_ISSUER: env.APPLE_API_ISSUER,
+          })
+          else if (env.NOTARY_AUTH === 'apple-id') Object.assign(settings, {
+            APPLE_ID: env.APPLE_ID, APPLE_APP_SPECIFIC_PASSWORD: env.APPLE_APP_SPECIFIC_PASSWORD, APPLE_TEAM_ID: env.APPLE_TEAM_ID,
+          })
+          else throw new Error('NOTARY_AUTH must select one validated notarization strategy')
+          writeFileSync('apps/desktop/.env.macos', `${Object.entries(settings).map(([name, value]) => quoteValue(name, value)).join('\n')}\n`, { mode: 0o600 })
+          NODE
+          chmod 600 apps/desktop/.env.macos
+
+      - name: 构建、签名并公证 Computer Use helper
+        env:
+          DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
+        run: |
+          set -euo pipefail
+          xcode="$(xcodebuild -version)"
+          echo "$xcode"
+          xcrun swift --version
+          if ! grep -qx 'Xcode 26.6' <<<"$xcode" || ! grep -qx 'Build version 17F113' <<<"$xcode"; then
+            echo "::error::需要 Xcode 26.6（17F113），runner 镜像里没有：$DEVELOPER_DIR"
+            exit 1
+          fi
+          rm -rf dist/cua-helper
+          mkdir -p dist
+          pnpm exec tsx scripts/cua-helper/package.ts --out dist/cua-helper
+
+      # 同一次运行里只有这一份；重跑这个 job 时覆盖上一次的。
+      - name: 交给两个 macOS 打包 job
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: cua-helper-macos-${{ github.run_id }}
+          path: dist/cua-helper/cua-helper.tgz
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 14
+
+      - name: 保留构建日志（失败时排查用）
+        if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: macos-helper-logs-${{ github.run_id }}-${{ github.run_attempt }}
+          include-hidden-files: true
+          path: apps/desktop/.desktop-build/packaging-runs/
+          if-no-files-found: warn
+          retention-days: 14
+
+      # 凭据文件不进任何产物；runner 是临时的，这里只是保险。
+      - name: 删掉本次生成的设置文件与凭据
+        if: always()
+        run: |
+          rm -f apps/desktop/.env.macos
+          rm -rf "${RUNNER_TEMP:-/tmp}/vibedev-signing"
+
   macos:
     name: macOS arm64（Developer ID 签名 + 公证）
-    needs: prepare
+    needs: [prepare, macos-helper]
     # macos-15 是 Apple 芯片的标准机器；macos-14 已于 2026-11-02 退役，
     # 再用它排队的任务会连 runner 都拿不到就被取消（0 步、1 秒结束）。
     runs-on: macos-15
@@ -425,33 +592,20 @@ jobs:
           PACKAGE_VERSION: ${{ needs.prepare.outputs.version }}
         run: pnpm --dir apps/desktop run package:mac:arm64 --check --build-version "$PACKAGE_VERSION"
 
-      # Computer Use 的 macOS helper（VibeDev Computer Use.app）是一个独立签名、公证的应用：它不在 git 里，
-      # 打包时整体解包到 app.asar.unpacked，打包只校验它、不重签。所以必须在打包之前用和主 app 相同的
-      # Developer ID 与公证凭据（上面写好的 .env.macos，scripts/cua-helper/package.ts 自己读）把它构建出来，
-      # 再放进 packages/experimental/cua-macos/native/bin。和上游 macos-package.yml 一样，arm64 和 x64
-      # 两个架构都构建：helper 清单要求两者齐全，安装包也两者都带。
-      # 没有这一步，Mac 上的 Computer Use 只会报「helper application is missing」（0.2.3-alpha.2.20261123.1 就是这样）。
-      # 任何一步失败都让整个 job 失败，不会出一个不带 helper 的安装包。
-      # helper 用 Xcode 26.3（Swift 6.2）编译：runner 默认的 Xcode 16.4（Swift 6.1）在 Swift 6 语言模式下把
-      # AXWorker.swift 的一处闭包捕获判为数据竞争（desktop-v0.2.3-alpha.2.20261123.2 的 Intel job 就停在这里），
-      # Swift 6.2 的 region-based isolation 不再报它。macos-15 和 macos-15-intel 镜像都装了 Xcode_26.3.app（17C529）。
-      # 只有这一步换 Xcode（DEVELOPER_DIR 只对本步生效），主 app 的打包、签名、公证仍用 runner 默认工具链，和以往发版相同；
-      # 之后打包对 helper 的校验（codesign、stapler validate、spctl）与 Xcode 版本无关。
-      - name: 构建、签名、公证并放入 Computer Use helper
-        env:
-          DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
+      # Computer Use 的 macOS helper（VibeDev Computer Use.app，arm64 与 x64 两个架构）由 macos-helper job 构建、
+      # 签名、公证一次（原因见那个 job 的说明），这里下载后放进 packages/experimental/cua-macos/native/bin。
+      # 打包时它整体解包到 app.asar.unpacked，打包只校验它、不重签。没有它，Mac 上的 Computer Use 只会报
+      # 「helper application is missing」（0.2.3-alpha.2.20261123.1 就是这样）。任何一步失败都让整个 job 失败，
+      # 不会出一个不带 helper 的安装包。这两步不换 Xcode：校验（codesign、stapler validate、spctl）与 Xcode 版本无关。
+      - name: 下载 Computer Use helper
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: cua-helper-macos-${{ github.run_id }}
+          path: dist/cua-helper
+
+      - name: 放入并核对 Computer Use helper
         run: |
           set -euo pipefail
-          xcode="$(xcodebuild -version)"
-          echo "$xcode"
-          xcrun swift --version
-          if ! grep -qx 'Xcode 26.3' <<<"$xcode" || ! grep -qx 'Build version 17C529' <<<"$xcode"; then
-            echo "::error::需要 Xcode 26.3（17C529），runner 镜像里没有：$DEVELOPER_DIR"
-            exit 1
-          fi
-          rm -rf dist/cua-helper
-          mkdir -p dist
-          pnpm exec tsx scripts/cua-helper/package.ts --out dist/cua-helper
           mkdir dist/cua-helper/extracted
           tar -xzf dist/cua-helper/cua-helper.tgz -C dist/cua-helper/extracted
           pnpm exec tsx scripts/cua-helper/stage.ts --from dist/cua-helper/extracted
@@ -553,7 +707,7 @@ jobs:
   # 这一步是独立 job：它失败不影响 arm64 和 Windows 出包。
   macos-x64:
     name: macOS x64 / Intel（Developer ID 签名 + 公证）
-    needs: prepare
+    needs: [prepare, macos-helper]
     runs-on: macos-15-intel
     timeout-minutes: 180
     steps:
@@ -667,33 +821,20 @@ jobs:
           PACKAGE_VERSION: ${{ needs.prepare.outputs.version }}
         run: pnpm --dir apps/desktop run package:mac:x64 --check --build-version "$PACKAGE_VERSION"
 
-      # Computer Use 的 macOS helper（VibeDev Computer Use.app）是一个独立签名、公证的应用：它不在 git 里，
-      # 打包时整体解包到 app.asar.unpacked，打包只校验它、不重签。所以必须在打包之前用和主 app 相同的
-      # Developer ID 与公证凭据（上面写好的 .env.macos，scripts/cua-helper/package.ts 自己读）把它构建出来，
-      # 再放进 packages/experimental/cua-macos/native/bin。和上游 macos-package.yml 一样，arm64 和 x64
-      # 两个架构都构建：helper 清单要求两者齐全，安装包也两者都带。
-      # 没有这一步，Mac 上的 Computer Use 只会报「helper application is missing」（0.2.3-alpha.2.20261123.1 就是这样）。
-      # 任何一步失败都让整个 job 失败，不会出一个不带 helper 的安装包。
-      # helper 用 Xcode 26.3（Swift 6.2）编译：runner 默认的 Xcode 16.4（Swift 6.1）在 Swift 6 语言模式下把
-      # AXWorker.swift 的一处闭包捕获判为数据竞争（desktop-v0.2.3-alpha.2.20261123.2 的 Intel job 就停在这里），
-      # Swift 6.2 的 region-based isolation 不再报它。macos-15 和 macos-15-intel 镜像都装了 Xcode_26.3.app（17C529）。
-      # 只有这一步换 Xcode（DEVELOPER_DIR 只对本步生效），主 app 的打包、签名、公证仍用 runner 默认工具链，和以往发版相同；
-      # 之后打包对 helper 的校验（codesign、stapler validate、spctl）与 Xcode 版本无关。
-      - name: 构建、签名、公证并放入 Computer Use helper
-        env:
-          DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
+      # Computer Use 的 macOS helper（VibeDev Computer Use.app，arm64 与 x64 两个架构）由 macos-helper job 构建、
+      # 签名、公证一次（原因见那个 job 的说明），这里下载后放进 packages/experimental/cua-macos/native/bin。
+      # 打包时它整体解包到 app.asar.unpacked，打包只校验它、不重签。没有它，Mac 上的 Computer Use 只会报
+      # 「helper application is missing」（0.2.3-alpha.2.20261123.1 就是这样）。任何一步失败都让整个 job 失败，
+      # 不会出一个不带 helper 的安装包。这两步不换 Xcode：校验（codesign、stapler validate、spctl）与 Xcode 版本无关。
+      - name: 下载 Computer Use helper
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: cua-helper-macos-${{ github.run_id }}
+          path: dist/cua-helper
+
+      - name: 放入并核对 Computer Use helper
         run: |
           set -euo pipefail
-          xcode="$(xcodebuild -version)"
-          echo "$xcode"
-          xcrun swift --version
-          if ! grep -qx 'Xcode 26.3' <<<"$xcode" || ! grep -qx 'Build version 17C529' <<<"$xcode"; then
-            echo "::error::需要 Xcode 26.3（17C529），runner 镜像里没有：$DEVELOPER_DIR"
-            exit 1
-          fi
-          rm -rf dist/cua-helper
-          mkdir -p dist
-          pnpm exec tsx scripts/cua-helper/package.ts --out dist/cua-helper
           mkdir dist/cua-helper/extracted
           tar -xzf dist/cua-helper/cua-helper.tgz -C dist/cua-helper/extracted
           pnpm exec tsx scripts/cua-helper/stage.ts --from dist/cua-helper/extracted
