@@ -41,12 +41,13 @@ describe('Optional Office bundle', () => {
 })
 
 describe('Shipped profile templates', () => {
-  it('stack each mode bundle on base and end with the VibeDev defaults, except the standalone minimal SDK', () => {
+  it('stack each mode bundle on base and end with the VibeDev defaults, except the standalone minimal SDK, and the preset roster on the SDK app', () => {
     expect(PROFILE_TEMPLATES).toEqual({
       acp: { bundles: ['@deepseek-ai/dsh-base', '@deepseek-ai/dsh-acp-app', '@vibedev/dsh-defaults'] },
       web: { bundles: ['@deepseek-ai/dsh-base', '@deepseek-ai/dsh-web-app', '@vibedev/dsh-defaults', '@vibedev/dsh-web-defaults'] },
       headless: { bundles: ['@deepseek-ai/dsh-base', '@deepseek-ai/dsh-headless', '@vibedev/dsh-defaults'] },
       sdk: { bundles: ['@deepseek-ai/dsh-base', '@deepseek-ai/dsh-sdk-app', '@vibedev/dsh-defaults'] },
+      'sdk-preset': { bundles: ['@deepseek-ai/dsh-base', '@deepseek-ai/dsh-sdk-app', '@deepseek-ai/dsh-sdk-preset', '@vibedev/dsh-defaults'] },
       'sdk-minimal': { bundles: ['@deepseek-ai/dsh-sdk-minimal'] },
     })
   })

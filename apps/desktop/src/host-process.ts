@@ -441,7 +441,7 @@ export class DesktopHostProcess {
   async translateMessagesSelection(request: MessagesTranslateRequest, signal?: AbortSignal): Promise<unknown> {
     const response = await this.control({ type: 'messages-translate', ...request }, MESSAGES_TRANSLATE_DEADLINE_MS,
       'desktop messages: translation timed out', 'desktop messages', signal)
-    if (response.type !== 'messages-translate') throw new Error('desktop messages: Host answered with a different control response')
+    if (response.type !== 'messages-translate') throw /* plain-error: Host and shell ship together; the translation panel shows only the message. */ new Error('desktop messages: Host answered with a different control response')
     return response.result
   }
 

@@ -68,7 +68,7 @@ const USER_ID_TEMPLATE = /^@([a-z0-9._=/+-]*)\{sub\}([a-z0-9._=/+-]*):([A-Za-z0-
 const ROOM_ALIAS = /^#[^\s:#]{1,200}:[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*(?::[0-9]{1,5})?$/u
 
 function fail(field: string, requirement: string): never {
-  throw new Error(`desktop messages: ${field} ${requirement}`)
+  throw /* plain-error: An invalid deployment stops packaging or startup, which report this message. */ new Error(`desktop messages: ${field} ${requirement}`)
 }
 
 function optionalText(record: Readonly<Record<string, unknown>>, field: string): string | undefined {
@@ -214,7 +214,7 @@ export function selectMessagesDeployment(
   if (development === undefined || development === '') return undefined
   let value: unknown
   try { value = JSON.parse(development) } catch (error) {
-    throw new Error('desktop messages: the development launcher passed a deployment that is not JSON', { cause: error })
+    throw /* plain-error: An invalid development deployment stops the unpackaged launch, which reports this message. */ new Error('desktop messages: the development launcher passed a deployment that is not JSON', { cause: error })
   }
   return parseMessagesDeployment(value)
 }

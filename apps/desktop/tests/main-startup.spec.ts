@@ -599,6 +599,16 @@ describe('desktop main startup', () => {
     else expect(harness.app.setAppUserModelId).not.toHaveBeenCalled()
   })
 
+  it('starts the packaged Linux Host with Electron Node mode and the archived dsh directory', async () => {
+    vi.stubGlobal('process', { ...process, platform: 'linux' })
+    harness.app.isPackaged = true
+    await readyForUpdate()
+    expect(harness.hosts[0]).toMatchObject({
+      node: process.execPath,
+      runtime: join('desktop-test-app', 'dsh'),
+    })
+  })
+
   it.each([true, false])('selects the package manager before Host startup (packaged=%s)', async (packaged) => {
     harness.app.isPackaged = packaged
     await readyForUpdate()

@@ -2,8 +2,8 @@
  * Model-facing read, read_image, read_media, write, edit, and apply_patch tools over `ctx.fs`. This package owns schemas, validation,
  * read windows, formatting, and observation events, never a concrete provider. An optional
  * event policy supplies mutation guards; without one the tools use unconditional provider calls.
- * A call bound to a non-local execution environment uses that environment's files through the optional
- * `ctx.environments` service instead of `ctx.fs` (`EnvironmentFiles` from `@deepseek-ai/dsh-fs-env`).
+ * A call bound to a non-local execution host uses that host's files through the optional
+ * `ctx.execHosts` service instead of `ctx.fs` (`ExecHostFiles` from `@deepseek-ai/dsh-fs-exec-host`).
  * @module @deepseek-ai/dsh-tool-fs
  */
 
@@ -20,7 +20,7 @@ import { applyReadMediaTool } from './read-media.ts'
 import { DEFAULT_MEDIA_RANGE_OPTIONS } from './media-range-preview.ts'
 import { READ_MAX_BYTES, READ_MAX_LINE_LENGTH } from './read-render.ts'
 import { FsSandboxController } from './sandbox.ts'
-import { CallFileSelection } from './environment.ts'
+import { CallFileSelection } from './exec-host.ts'
 
 /** Cordis plugin name used by loader diagnostics. */
 export const name = 'tool-fs'
@@ -104,7 +104,7 @@ function assertPositiveInteger(name: string, value: number): void {
 /** Local deployments can tighten the maximum work accepted by the v1 provider. */
 function checkRangeLimit(name: string, value: number, ceiling: number): void {
   assertPositiveInteger(name, value)
-  if (value > ceiling) throw new Error(`tool-fs: ${name} must be at most ${ceiling}`)
+  if (value > ceiling) throw /* plain-error: Plugin load-time config validation, like assertPositiveInteger above. */ new Error(`tool-fs: ${name} must be at most ${ceiling}`)
 }
 
 /** Register the selected filesystem tools; `read_image` and `read_media` additionally require a mounted attachment store. */

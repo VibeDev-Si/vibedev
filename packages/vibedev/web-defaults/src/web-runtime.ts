@@ -54,6 +54,6 @@ export interface WebRuntimeSources {
  */
 export function provideWebRuntime(sources: WebRuntimeSources): void {
   const server = sources.get('webServer')
-  if (server === undefined) throw new Error('vibedev-web-runtime: the injected webServer service is unavailable')
+  if (server === undefined) throw /* plain-error: The plugin injects webServer, so its absence breaks the Cordis contract and fails loading the plugin. */ new Error('vibedev-web-runtime: the injected webServer service is unavailable')
   sources.provide('webRuntime', resolveLanTrust(server.host, sources.get('webStartup')?.trustedHosts ?? []))
 }

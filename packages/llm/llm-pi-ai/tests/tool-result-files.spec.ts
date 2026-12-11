@@ -113,7 +113,7 @@ interface Harness {
  * A Gemini-like Chat Completions route (`media/gem`, images too) next to
  * Claude over Anthropic Messages. Request assembly is bypassed: each test
  * hands the adapter the projection request assembly makes for a natively
- * delivered tool-result file 鈥?its handle text, then the kept file block.
+ * delivered tool-result file — its handle text, then the kept file block.
  */
 async function harness(
   baseURL: string,

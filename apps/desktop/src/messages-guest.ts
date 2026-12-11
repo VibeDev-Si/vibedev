@@ -116,7 +116,7 @@ export function messagesGuestRules(deployment: MessagesDeployment): GuestGuardRu
     withheld: MESSAGES_GUEST_WITHHELD,
     loadable: url => messagesGuestLoadable(deployment, url),
     redact: redactMessagesSecrets,
-    refusal: method => new Error(`desktop messages: ${method} is not available for the chat`),
+    refusal: method => /* plain-error: The refused webview call fails in the app document through Electron's guest-view IPC; nothing routes on it. */ new Error(`desktop messages: ${method} is not available for the chat`),
   }
 }
 

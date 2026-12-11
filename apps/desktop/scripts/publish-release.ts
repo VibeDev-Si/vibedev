@@ -34,8 +34,14 @@ import { githubAssetDownloadUrl, githubRelease, quote, sshRemote, type GitHubAss
 
 const APP_ROOT = resolve(import.meta.dirname, '..')
 
+/**
+ * The targets a VibeDev release publishes. dsh 0.3.0-alpha.1 adds a linux-x64 AppImage target to packaging; VibeDev
+ * publishes no Linux release yet, so this script refuses it like any unknown target.
+ */
+type PublishTarget = Exclude<DesktopPackageTargetName, 'linux-x64'>
+
 /** Platform and architecture of each publishable target. */
-const TARGET_PLATFORM: Readonly<Record<DesktopPackageTargetName, { platform: 'darwin' | 'win32'; arch: string }>> = {
+const TARGET_PLATFORM: Readonly<Record<PublishTarget, { platform: 'darwin' | 'win32'; arch: string }>> = {
   'win-x64': { platform: 'win32', arch: 'x64' },
   'mac-arm64': { platform: 'darwin', arch: 'arm64' },
   'mac-x64': { platform: 'darwin', arch: 'x64' },
@@ -75,7 +81,7 @@ export interface ReleasePublishStep {
 /** What one publish will do. */
 export interface ReleasePublishPlan {
   readonly version: string
-  readonly target: DesktopPackageTargetName
+  readonly target: PublishTarget
   readonly origin: string
   /** The absolute payload URL every feed of the plan names. */
   readonly payloadUrl: string
@@ -166,7 +172,7 @@ export function planReleasePublish(input: {
   readonly assets: readonly GitHubAsset[]
   readonly tag: string
   readonly productVersion: string
-  readonly target: DesktopPackageTargetName
+  readonly target: PublishTarget
   readonly environment: 'test' | 'production'
   readonly latest: boolean
   readonly feedText: string
@@ -338,7 +344,7 @@ export async function publishReleasePlan(plan: ReleasePublishPlan, options: {
  * @returns the asset to rewrite, or undefined when the release holds neither name.
  */
 export function feedAssetFor(
-  assets: readonly GitHubAsset[], target: DesktopPackageTargetName, metadataFilename: string,
+  assets: readonly GitHubAsset[], target: PublishTarget, metadataFilename: string,
 ): GitHubAsset | undefined {
   return assets.find(asset => asset.name === `${target}-${metadataFilename}`)
     ?? assets.find(asset => asset.name === metadataFilename)
@@ -356,7 +362,7 @@ export function feedAssetFor(
  * @returns the feed asset of each channel the release holds one for, in channel order.
  */
 export function feedAssetsFor(
-  assets: readonly GitHubAsset[], target: DesktopPackageTargetName, version: string,
+  assets: readonly GitHubAsset[], target: PublishTarget, version: string,
 ): { readonly channel: ReleaseChannel; readonly asset: GitHubAsset }[] {
   const { platform } = TARGET_PLATFORM[target]
   return RELEASE_CHANNELS.flatMap((channel) => {
@@ -375,7 +381,7 @@ export function feedAssetsFor(
 export async function readReleaseFeed(input: {
   readonly assets: readonly GitHubAsset[]
   readonly tag: string
-  readonly target: DesktopPackageTargetName
+  readonly target: PublishTarget
   readonly version: string
   readonly read: (asset: GitHubAsset) => Promise<string>
 }): Promise<{ readonly text: string; readonly sources: readonly string[] }> {
@@ -432,8 +438,8 @@ export async function publishReleaseToServer(args: string[]): Promise<void> {
   for (const name of ['tag', 'target', 'ssh', 'identity', 'known-hosts', 'root'] as const) {
     if (values[name] === undefined || values[name] === '') throw new Error(`desktop release publish: --${name} is required`)
   }
-  const target = values.target as DesktopPackageTargetName
-  if (TARGET_PLATFORM[target] === undefined) throw new Error('desktop release publish: --target must be win-x64, mac-arm64 or mac-x64')
+  const target = values.target as PublishTarget
+  if (!Object.hasOwn(TARGET_PLATFORM, target)) throw new Error('desktop release publish: --target must be win-x64, mac-arm64 or mac-x64')
   if (values.environment !== 'test' && values.environment !== 'production') {
     throw new Error('desktop release publish: --environment must be test or production')
   }

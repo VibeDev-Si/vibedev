@@ -34,7 +34,7 @@ export type RunnerConsoleBindings = Pick<
 >
 
 /** AllocConsoleWithOptions failed or left the runner without a console; the runner spawns nothing. */
-export class ConsoleAllocationError extends Error {
+export class ConsoleAllocationError extends /* plain-error: the runner prints the message and exits 127 */ Error {
   /** The HRESULT AllocConsoleWithOptions returned. */
   readonly hresult: number
   /** The ALLOC_CONSOLE_RESULT it reported. */

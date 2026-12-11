@@ -461,6 +461,8 @@ jobs:
             app="$dir/$bundle/VibeDev Computer Use.app"
             test -f "$app/Contents/_CodeSignature/CodeResources"
             test -x "$app/Contents/MacOS/dsh-cua-native"
+            # dsh 0.3.0: the application cast helper ships inside the same signed bundle.
+            test -x "$app/Contents/Helpers/dsh-app-cast-helper"
             id="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$app/Contents/Info.plist")"
             if [ "$id" != studio.vibedev.computer-use ]; then echo "::error::helper 的 bundle id 是 $id"; exit 1; fi
             codesign --verify --deep --strict "$app"
@@ -485,9 +487,9 @@ jobs:
           if [ ${#zips[@]} -ne 1 ]; then echo "::error::应当正好有一个 mac-arm64 ZIP，找到 ${#zips[@]} 个"; exit 1; fi
           listing="$(zipinfo -1 "${zips[0]}")"
           for helper in arm64 x64; do
-            pattern="app\.asar\.unpacked/dsh/node_modules/@deepseek-ai/dsh-cua-macos/native/bin/darwin-$helper/[0-9a-f]{64}/VibeDev Computer Use\.app/Contents/(_CodeSignature/CodeResources|MacOS/dsh-cua-native|CodeResources)$"
+            pattern="app\.asar\.unpacked/dsh/node_modules/@deepseek-ai/dsh-cua-macos/native/bin/darwin-$helper/[0-9a-f]{64}/VibeDev Computer Use\.app/Contents/(_CodeSignature/CodeResources|MacOS/dsh-cua-native|Helpers/dsh-app-cast-helper|CodeResources)$"
             found="$(grep -Ec "$pattern" <<<"$listing" || true)"
-            if [ "$found" -lt 3 ]; then
+            if [ "$found" -lt 4 ]; then
               echo "::error::${zips[0]} 里没有完整的 darwin-$helper Computer Use helper"
               grep -E 'dsh-cua-macos/native/bin' <<<"$listing" | head -20 || true
               exit 1
@@ -701,6 +703,8 @@ jobs:
             app="$dir/$bundle/VibeDev Computer Use.app"
             test -f "$app/Contents/_CodeSignature/CodeResources"
             test -x "$app/Contents/MacOS/dsh-cua-native"
+            # dsh 0.3.0: the application cast helper ships inside the same signed bundle.
+            test -x "$app/Contents/Helpers/dsh-app-cast-helper"
             id="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$app/Contents/Info.plist")"
             if [ "$id" != studio.vibedev.computer-use ]; then echo "::error::helper 的 bundle id 是 $id"; exit 1; fi
             codesign --verify --deep --strict "$app"
@@ -725,9 +729,9 @@ jobs:
           if [ ${#zips[@]} -ne 1 ]; then echo "::error::应当正好有一个 mac-x64 ZIP，找到 ${#zips[@]} 个"; exit 1; fi
           listing="$(zipinfo -1 "${zips[0]}")"
           for helper in arm64 x64; do
-            pattern="app\.asar\.unpacked/dsh/node_modules/@deepseek-ai/dsh-cua-macos/native/bin/darwin-$helper/[0-9a-f]{64}/VibeDev Computer Use\.app/Contents/(_CodeSignature/CodeResources|MacOS/dsh-cua-native|CodeResources)$"
+            pattern="app\.asar\.unpacked/dsh/node_modules/@deepseek-ai/dsh-cua-macos/native/bin/darwin-$helper/[0-9a-f]{64}/VibeDev Computer Use\.app/Contents/(_CodeSignature/CodeResources|MacOS/dsh-cua-native|Helpers/dsh-app-cast-helper|CodeResources)$"
             found="$(grep -Ec "$pattern" <<<"$listing" || true)"
-            if [ "$found" -lt 3 ]; then
+            if [ "$found" -lt 4 ]; then
               echo "::error::${zips[0]} 里没有完整的 darwin-$helper Computer Use helper"
               grep -E 'dsh-cua-macos/native/bin' <<<"$listing" | head -20 || true
               exit 1

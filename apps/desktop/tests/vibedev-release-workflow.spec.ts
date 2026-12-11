@@ -97,6 +97,7 @@ describe.each([['macos', 'arm64'], ['macos-x64', 'x64']] as const)('the %s job (
     expect(script).toContain('for arch in arm64 x64; do')
     expect(script).toContain('VibeDev Computer Use.app')
     expect(script).toContain('studio.vibedev.computer-use')
+    expect(script).toContain('test -x "$app/Contents/Helpers/dsh-app-cast-helper"')
     for (const command of ['codesign --verify --deep --strict', 'xcrun stapler validate', 'spctl --assess --type execute']) {
       expect(script).toContain(command)
     }
@@ -106,8 +107,9 @@ describe.each([['macos', 'arm64'], ['macos-x64', 'x64']] as const)('the %s job (
     const script = run(steps(job)[index(job, step => run(step).includes('zipinfo -1'), 'ZIP check')]!)
     expect(script).toContain(`targets/mac-${arch}/artifacts/vibedev-"$PACKAGE_VERSION"-mac-${arch}*.zip`)
     expect(script).toContain('for helper in arm64 x64; do')
-    expect(script).toContain('VibeDev Computer Use\\.app/Contents/(_CodeSignature/CodeResources|MacOS/dsh-cua-native|CodeResources)$')
-    expect(script).toContain('-lt 3')
+    // dsh 0.3.0 ships the application cast helper inside the same bundle.
+    expect(script).toContain('VibeDev Computer Use\\.app/Contents/(_CodeSignature/CodeResources|MacOS/dsh-cua-native|Helpers/dsh-app-cast-helper|CodeResources)$')
+    expect(script).toContain('-lt 4')
   })
 })
 

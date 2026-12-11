@@ -225,7 +225,7 @@ export async function* streamLocalFileVersion(
   }
 
   throwIfAborted(signal, 'read')
-  if (!Number.isSafeInteger(maxBytes) || maxBytes < 0) throw new RangeError('maxBytes must be a non-negative safe integer')
+  if (!Number.isSafeInteger(maxBytes) || maxBytes < 0) throw /* plain-error: maxBytes is a documented precondition; read_media passes a cap validated at plugin load. */ new RangeError('maxBytes must be a non-negative safe integer')
   try {
     await checkPath()
     // Refuse a substituted final symlink or a blocking FIFO on platforms with these flags.

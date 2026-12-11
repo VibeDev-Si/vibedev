@@ -111,7 +111,8 @@ it.each([false, true])('retains helper packaging outcome and restores the inheri
       const architecture: unknown = expect.stringMatching(/^(?:arm64|x86_64)$/u)
       for (const args of lipo) {
         expect(args).toHaveLength(3)
-        expect(args[0]).toMatch(/Contents[\\/]MacOS[\\/]dsh-cua-native$/u)
+        // Both executables of the helper bundle: the Computer Use helper and the application cast helper (dsh 0.3.0).
+        expect(args[0]).toMatch(/Contents[\\/](?:MacOS[\\/]dsh-cua-native|Helpers[\\/]dsh-app-cast-helper)$/u)
         expect(args.slice(1)).toEqual(['-verify_arch', architecture])
       }
     }

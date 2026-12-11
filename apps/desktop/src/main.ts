@@ -728,7 +728,7 @@ async function main(): Promise<void> {
         } finally { ordinaryDialogs.delete(controller) }
       },
       translate: async (request, signal) => {
-        if (backend.host === undefined) throw new Error('the Host is not running')
+        if (backend.host === undefined) throw /* plain-error: The translation panel shows only the message as the failure reason. */ new Error('the Host is not running')
         return await backend.host.translateMessagesSelection(request, signal)
       },
       copy: selected => clipboard.writeText(selected),
@@ -851,7 +851,7 @@ async function main(): Promise<void> {
     return next.promise
   }
   const platformView = new DesktopPlatformView(join(app.getAppPath(), 'lib', 'preload-platform-account.cjs'),
-    () => locale.id === 'zh-CN' ? 'zh_CN' : 'en_US', process.platform === 'win32' ? 'win32' : 'darwin',
+    () => locale.id === 'zh-CN' ? 'zh_CN' : 'en_US', process.platform === 'win32' || process.platform === 'linux' ? process.platform : 'darwin',
     owner => isMandatory() || updateOverlays.input(owner).blocked)
   const backend = new DesktopBackendController((onFailure) => {
     const host = new DesktopHostProcess(resources.node, resources.dsh, activeProject, {
@@ -1255,7 +1255,7 @@ async function main(): Promise<void> {
   })
   ipcMain.handle(DESKTOP_IPC.machinesOpen, (event, id: unknown) => {
     assertProductSender(event)
-    if (id !== null && (typeof id !== 'string' || !MACHINE_ID.test(id))) throw new Error('dsh desktop: invalid machine id')
+    if (id !== null && (typeof id !== 'string' || !MACHINE_ID.test(id))) throw /* plain-error: Rejects a malformed IPC argument from the product renderer; Electron's invoke carries only the message. */ new Error('dsh desktop: invalid machine id')
     machines?.open(id)
   })
   ipcMain.handle(DESKTOP_IPC.machinesConnect, (event) => {
@@ -2080,10 +2080,10 @@ async function main(): Promise<void> {
         () => mandatoryUI?.confirmationWindow ?? currentDialogWindow(),
         (event) => { console.info(`desktop policy authentication: ${event}`); updateJournal?.action(`policy-login-${event}`) })
     }
-    if (!['win32', 'darwin'].includes(process.platform) || !['x64', 'arm64'].includes(process.arch)) throw new Error('desktop policy: unsupported platform')
+    if ((process.platform !== 'win32' && process.platform !== 'darwin' && process.platform !== 'linux') || (process.arch !== 'x64' && process.arch !== 'arm64')) throw new Error('desktop policy: unsupported platform')
     let wasBlocking = false
     mandatoryPolicy = new DesktopMandatoryUpdatePolicy(policyConfig, {
-      platform: process.platform as 'win32' | 'darwin', arch: process.arch as 'x64' | 'arm64',
+      platform: process.platform, arch: process.arch,
       get channel() { return updates.selectedChannel },
       bundledDshVersion: readBundledDshVersion(),
     }, (state) => {

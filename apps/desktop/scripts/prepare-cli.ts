@@ -8,11 +8,11 @@ import { join } from 'node:path'
  * @param destination - Physical runtime/cli directory prepared for the application.
  * @param platform - Target Desktop operating system.
  */
-export function prepareDesktopCli(destination: string, platform: 'darwin' | 'win32'): void {
+export function prepareDesktopCli(destination: string, platform: 'darwin' | 'win32' | 'linux'): void {
   // VibeDev fork: the public command is `vibedev-app`, so an installed DeepSeek Harness keeps `dsh`.
   const name = platform === 'win32' ? 'vibedev-app.cmd' : 'vibedev-app'
   const command = join(destination, 'bin', name)
   mkdirSync(join(destination, 'bin'), { recursive: true })
   copyFileSync(join(import.meta.dirname, '..', 'cli', name), command)
-  if (platform === 'darwin') chmodSync(command, 0o755)
+  if (platform !== 'win32') chmodSync(command, 0o755)
 }

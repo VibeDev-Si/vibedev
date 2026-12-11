@@ -20,7 +20,7 @@ import { DEFAULT_MEDIA_RANGE_OPTIONS, type MediaRangeOptions } from './media-ran
 import { mediaRefFromValue, RANGE_MEDIA_SCHEMA, rangeReadContent, WHOLE_MEDIA_SCHEMA, type MediaReadValue } from './read-media-output.ts'
 import { normalizeRanges, rangeParameters, rangeRouteLimit, readMediaRanges } from './read-media-ranges.ts'
 import { resolveRegularReadTarget } from './read-target.ts'
-import { localFiles, type CallFileSelection } from './environment.ts'
+import { localFiles, type CallFileSelection } from './exec-host.ts'
 
 export { mediaRefFromValue, type MediaReadValue } from './read-media-output.ts'
 

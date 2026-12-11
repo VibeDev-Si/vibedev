@@ -112,7 +112,7 @@ async function setup(calls: readonly (string | undefined)[], toolFs: ToolFs.Conf
   await ctx.plugin(LocalFileSystem, { cwd: dir })
   await ctx.plugin(LocalAttachmentStore, { dshHome: home })
   await mountAgentLoopTestDependencies(ctx, { workingDirectory: true, tools: { mode: 'ptc' } })
-  await ctx.plugin(AgentLoop, { agents: [] })
+  await ctx.plugin(AgentLoop)
   await ctx.plugin(ProgramRuntime)
   const runtime = ctx.ptcRuntime as ProgramRuntime
   runtime.cwd = dir
