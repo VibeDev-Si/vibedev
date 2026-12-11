@@ -2590,13 +2590,13 @@ describe('version checks and updates', () => {
       face.ensure()
       await vi.waitFor(() => { expect(state().status).toBe('ready') })
       expect(listBundles).toHaveBeenCalledTimes(2)
-      // A transport that throws is swallowed too, and does not leave the page loading for ever.
-      const inventory = vi.fn<() => Promise<unknown>>(() => Promise.reject(new Error('socket closed')))
-      const thrown = bench({ listVersions, inventory })
+      // A transport that throws is swallowed too, and does not leave the page loading for ever. Since dsh 0.3.0-alpha.1
+      // the read asks the manager first and the inventory only after a refusal, so the manager's transport throws here.
+      const thrownList = vi.fn().mockRejectedValueOnce(new Error('socket closed')).mockResolvedValue(ok([UPDATABLE]))
+      const thrown = bench({ listVersions, listBundles: thrownList })
       await expect(thrown.controller.checkUpdatesInBackground()).resolves.toBe(false)
       expect(listVersions).not.toHaveBeenCalled()
       expect(thrown.state().status).toBe('idle')
-      inventory.mockResolvedValue(ok({ entries: [], managementAvailable: true }))
       thrown.face.ensure()
       await vi.waitFor(() => { expect(thrown.state().status).toBe('ready') })
     })
