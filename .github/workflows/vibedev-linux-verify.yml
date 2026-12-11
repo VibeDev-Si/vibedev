@@ -1,0 +1,152 @@
+# VibeDev Linux x64 AppImage：只验证，不发布
+#
+# 跑的是 vibedev-release.yml 里 linux job 的同一套步骤（vibedev-release-workflow.spec.ts 逐条比对），区别只有：
+#   · 不需要 tag：检出触发它的分支或 PR；版本号是 <产品版本>.0.ci.<运行号>.<尝试次数>，低于任何已发布的版本，
+#     所以装上它点「检查更新」会拿到正式源里的 Linux 最新版（正式 Linux 源发布之后，可以用它测升级）；
+#   · 权限只有 contents: read，不用任何 secrets；产物存成 7 天的 workflow artifact，不碰 Release，也不碰下载服务器。
+#
+# 怎么用：
+#   · Actions → VibeDev Linux AppImage verification → Run workflow，选分支（工作流进了 main 之后才能这样手动运行）；
+#   · 改动本文件或 scripts/vibedev/linux-appimage.ts 的 PR 会自动跑一次（所以加入本文件的 PR 合并前就能验证）。
+# 产物：vibedev-linux-x64-<版本>（AppImage、清单、完成记录）和 linux-package-logs-<运行号>-<尝试次数>（打包与启动日志）。
+# 人工冒烟步骤见 RELEASE-CI.md「Linux x64（AppImage）」一节。
+
+name: VibeDev Linux AppImage verification
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - .github/workflows/vibedev-linux-verify.yml
+      - scripts/vibedev/linux-appimage.ts
+
+permissions:
+  contents: read
+
+concurrency:
+  group: vibedev-linux-verify-${{ github.ref }}
+  cancel-in-progress: true
+
+# 上游要求每个工作流都从这个仓库变量读实验编译器开关（scripts/ci-workflow.spec.ts）；本仓库没设这个变量，展开为空，开关关闭。
+env:
+  DSH_EXPERIMENTAL_TYPESCRIPT_COMPILER: ${{ vars.DSH_EXPERIMENTAL_TYPESCRIPT_COMPILER }}
+
+jobs:
+  linux:
+    name: Linux x64 AppImage（只验证，不发布）
+    runs-on: ubuntu-24.04
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # 打包会在检出目录下写十几 GB（运行时、dsh 依赖树、linux-unpacked、AppImage 暂存），托管机的根分区不宽裕，
+      # 先删掉用不到的预装工具链。Electron 即使以 Node 模式跑运行时冒烟也要 GTK、NSS 等系统库（和官方打包 VM 装的一致）；
+      # xvfb 给下面的启动冒烟用。
+      - name: 腾出磁盘空间并装系统库
+        run: |
+          set -euo pipefail
+          df -h /
+          sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libnss3 libatk-bridge2.0-0t64 libgtk-3-0t64 libgbm1 libasound2t64 libfuse2t64 xvfb
+          df -h /
+          echo "- 打包前根分区可用：$(df -h --output=avail / | tail -n 1 | tr -d ' ')" >> "$GITHUB_STEP_SUMMARY"
+
+      - uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v5.0.0
+        with:
+          dest: ${{ runner.temp }}/setup-pnpm-${{ github.run_id }}-${{ github.run_attempt }}
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: '24'
+
+      - name: 装依赖
+        run: pnpm install --frozen-lockfile
+
+      # 版本号要以产品版本开头（desktop-build-version.mjs）；稳定版产品号按 test 构建的规则加 -test。
+      - name: 定验证版本号
+        id: meta
+        run: |
+          set -euo pipefail
+          product="$(node -p "require('./apps/desktop/package.json').version")"
+          case "$product" in
+            *-*) version="${product}.0.ci.${GITHUB_RUN_NUMBER}.${GITHUB_RUN_ATTEMPT}" ;;
+            *) version="${product}-test.0.ci.${GITHUB_RUN_NUMBER}.${GITHUB_RUN_ATTEMPT}" ;;
+          esac
+          echo "version=${version}" >> "$GITHUB_OUTPUT"
+          echo "- 验证版本：\`${version}\`（提交 \`$(git rev-parse HEAD)\`）" >> "$GITHUB_STEP_SUMMARY"
+
+      # 和 Windows 的 .env.windows 是同一套正式设置，只是没有签名开关（Linux 不签名）。该文件在 .gitignore 里，
+      # 不会让构建记录变成 dirty；CI 每次现写，最后一步删掉。
+      # DSH_DESKTOP_MESSAGES=production：正式版内置「消息」，连正式聊天站（见 RELEASE-CI.md）。
+      - name: 写打包设置 .env.linux
+        run: |
+          set -euo pipefail
+          cat > apps/desktop/.env.linux <<'SETTINGS'
+          DSH_DESKTOP_APP_ID=studio.vibedev.app
+          DSH_DESKTOP_AUTO_UPDATE_ENV=production
+          DSH_DESKTOP_MANDATORY_UPDATE_PROD_ORIGIN=https://api.vibedev.studio
+          DSH_DESKTOP_NPM_REGISTRY=https://registry.npmmirror.com
+          DSH_DESKTOP_MESSAGES=production
+          SETTINGS
+
+      - name: 先做配置校验（快，省得白等）
+        env:
+          PACKAGE_VERSION: ${{ steps.meta.outputs.version }}
+        run: pnpm --dir apps/desktop run package:linux:x64 --check --build-version "$PACKAGE_VERSION"
+
+      # 打包流程自己会跑两次运行时冒烟（Host、插件安装、Office 转换），都通过才写完成记录 linux-x64-release.json。
+      - name: 打包
+        env:
+          PACKAGE_VERSION: ${{ steps.meta.outputs.version }}
+        run: pnpm --dir apps/desktop run package:linux:x64 --build-version "$PACKAGE_VERSION"
+
+      # 再核对要交出去的 AppImage：清单与完成记录；用它自己的运行时解包（不需要 FUSE），与做过冒烟的 linux-unpacked
+      # 逐个文件一致；更新源、桌面入口、Landlock 启动器、LibreOffice 引擎；解出来的 vibedev-app --version 和 sharp 的
+      # PNG 往返。任何一项不对都不上传。
+      - name: 核对 AppImage
+        env:
+          PACKAGE_VERSION: ${{ steps.meta.outputs.version }}
+        run: |
+          set -euo pipefail
+          commit="$(git rev-parse HEAD)"
+          pnpm exec tsx scripts/vibedev/linux-appimage.ts check apps/desktop/.desktop-build/targets/linux-x64/artifacts \
+            --version "$PACKAGE_VERSION" --commit "$commit" --extract "$RUNNER_TEMP/linux-appimage" --summary "$GITHUB_STEP_SUMMARY"
+
+      # 在虚拟显示器里启动解出来的应用（临时的 HOME 和 DSH_HOME），等它加载出页面、再稳定 10 秒，然后结束。
+      # 真实桌面上的 FUSE 挂载、Wayland、输入法、通知和自动更新仍要按 RELEASE-CI.md 人工冒烟。
+      - name: 在虚拟显示器里启动（xvfb）
+        run: |
+          set -euo pipefail
+          xvfb-run --auto-servernum --server-args='-screen 0 1280x800x24' \
+            pnpm exec tsx scripts/vibedev/linux-appimage.ts launch "$RUNNER_TEMP/linux-appimage/squashfs-root/AppRun" \
+            --log "$RUNNER_TEMP/linux-appimage-logs/launch.log" --summary "$GITHUB_STEP_SUMMARY"
+
+      # 发版工作流在这里传草稿 Release；验证只把要人工冒烟的文件存 7 天。
+      - name: 保存 AppImage（7 天）
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: vibedev-linux-x64-${{ steps.meta.outputs.version }}
+          path: |
+            apps/desktop/.desktop-build/targets/linux-x64/artifacts/*.AppImage
+            apps/desktop/.desktop-build/targets/linux-x64/artifacts/*-linux.yml
+            apps/desktop/.desktop-build/targets/linux-x64/artifacts/linux-x64-release.json
+          if-no-files-found: error
+          retention-days: 7
+
+      - name: 保留打包与启动日志（失败时排查用）
+        if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: linux-package-logs-${{ github.run_id }}-${{ github.run_attempt }}
+          include-hidden-files: true
+          path: |
+            apps/desktop/.desktop-build/packaging-runs/
+            ${{ runner.temp }}/linux-appimage-logs/
+          if-no-files-found: warn
+          retention-days: 14
+
+      - name: 删掉本次生成的设置文件
+        if: always()
+        run: rm -f apps/desktop/.env.linux

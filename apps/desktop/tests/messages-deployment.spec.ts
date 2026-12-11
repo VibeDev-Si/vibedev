@@ -26,9 +26,9 @@ const ACCOUNT_PLUGIN_CALLBACKS: Readonly<Record<string, string>> = {
   test: 'https://matrix-test.vibedev.studio/_synapse/client/oidc/callback',
 }
 /**
- * `DEFAULT_CHAT_CONSENT_CALLBACK_URL` of `@vibedev-si/dsh-vibedev` 0.13.0 (`src/chat-consent/contract.ts`, unchanged
- * since 0.11.0), the version the desktop bundles: the production homeserver's callback (design/messages-port/production.md,
- * 2026-11-22). Update it with the account plugin version the desktop bundles.
+ * `DEFAULT_CHAT_CONSENT_CALLBACK_URL` of `@vibedev-si/dsh-vibedev` 0.13.2 (`src/chat-consent/contract.ts`, unchanged
+ * since 0.11.0; `lib/index.js` of the bundled 0.13.2 archive), the version the desktop bundles: the production homeserver's
+ * callback (design/messages-port/production.md, 2026-11-22). Update it with the account plugin version the desktop bundles.
  */
 const PLUGIN_DEFAULT_CALLBACK = 'https://matrix.vibedev.studio/_synapse/client/oidc/callback'
 
@@ -42,7 +42,10 @@ function bundledAccountPluginVersion(): string | undefined {
   return typeof version === 'string' ? version : undefined
 }
 
-/** The deployment each release target selects in `.github/workflows/vibedev-release.yml`: Windows, macOS arm64 and x64. */
+/**
+ * The deployment each settings file of `.github/workflows/vibedev-release.yml` selects: Windows, the macOS Computer Use
+ * helper, macOS arm64 and x64, and Linux x64.
+ */
 function releaseDeployments(): string[] {
   const workflow = readFileSync(new URL('../../../.github/workflows/vibedev-release.yml', import.meta.url), 'utf8')
   // Setting lines only: the dotenv heredoc line and the settings object entries, not the comments that name them.
@@ -143,8 +146,8 @@ describe('checked-in deployments', () => {
   })
 
   it('ships the production deployment from every release target', () => {
-    // Windows `.env.windows` and both macOS `.env.macos` settings objects.
-    expect(releaseDeployments()).toEqual(['production', 'production', 'production'])
+    // Windows `.env.windows`, the `.env.macos` settings objects of the helper job and both macOS jobs, and Linux `.env.linux`.
+    expect(releaseDeployments()).toEqual(['production', 'production', 'production', 'production', 'production'])
   })
 
   it('keeps the account plugin default on the callback of the deployment release builds ship', () => {
@@ -158,7 +161,7 @@ describe('checked-in deployments', () => {
     // One defaults file serves every build; release builds ship one deployment, which must lead to that callback.
     for (const name of new Set(releaseDeployments())) expect(ACCOUNT_PLUGIN_CALLBACKS[name], name).toBe(effective)
     // PLUGIN_DEFAULT_CALLBACK states the default of this version; a new pin needs that constant checked again.
-    expect(bundledAccountPluginVersion(), 'the account plugin version whose default PLUGIN_DEFAULT_CALLBACK names').toBe('0.13.0')
+    expect(bundledAccountPluginVersion(), 'the account plugin version whose default PLUGIN_DEFAULT_CALLBACK names').toBe('0.13.2')
   })
 })
 

@@ -3,13 +3,23 @@
  * the `macos-helper` job, and each macOS packaging job stages that artifact before it packages and checks the shipped ZIP
  * for it. Without the helper the Mac installer has no Computer Use and reports "helper application is missing"
  * (desktop-v0.2.3-alpha.2.20261123.1 and earlier).
+ *
+ * The `linux` job packages the Linux x64 AppImage on ubuntu-24.04 with the production settings, checks it with
+ * `scripts/vibedev/linux-appimage.ts` and starts it under xvfb before attaching it; `vibedev-linux-verify.yml` runs the
+ * same steps without a tag or a release.
  */
-import { readFileSync } from 'node:fs'
-import { describe, expect, it } from 'vitest'
+import { spawnSync } from 'node:child_process'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { lt } from 'semver'
+import { describe, expect, it, onTestFinished } from 'vitest'
 import { parse } from 'yaml'
+import { validateDesktopBuildVersion } from '../scripts/desktop-build-version.mjs'
 
 interface Step {
   readonly name?: string
+  readonly id?: string
   readonly run?: string
   readonly if?: string
   readonly uses?: string
@@ -37,6 +47,15 @@ const HELPER_ARTIFACT = 'cua-helper-macos-${{ github.run_id }}'
 const workflow = parse(readFileSync(new URL('../../../.github/workflows/vibedev-release.yml', import.meta.url), 'utf8')) as {
   readonly jobs: Readonly<Record<string, Job>>
 }
+/** Runs the `linux` job's steps on any branch, without a tag, a release or a secret. */
+const verification = parse(readFileSync(new URL('../../../.github/workflows/vibedev-linux-verify.yml', import.meta.url), 'utf8')) as {
+  readonly on?: unknown
+  readonly permissions?: unknown
+  readonly env?: unknown
+  readonly jobs: Readonly<Record<string, Job>>
+}
+/** Where packaging leaves the Linux x64 artifacts. */
+const LINUX_ARTIFACTS = 'apps/desktop/.desktop-build/targets/linux-x64/artifacts'
 
 function steps(job: string): readonly Step[] {
   const found = workflow.jobs[job]?.steps
@@ -269,21 +288,175 @@ describe.each(['windows', 'macos-helper', 'macos', 'macos-x64'])('the %s job', (
 it('braces every shell variable that a non-ASCII character follows in the bash steps', () => {
   // macOS runners run steps with bash 3.2, which reads the bytes of a following multibyte character as part of the name:
   // `"darwin-$arch：$app"` failed with "arch\xef: unbound variable" under `set -u` (desktop-v0.2.3-alpha.2.20261123.5).
-  for (const job of ['prepare', 'macos-helper', 'macos', 'macos-x64']) {
+  // The Linux runners have a newer bash, but the Linux steps keep the same rule.
+  for (const job of ['prepare', 'macos-helper', 'macos', 'macos-x64', 'linux']) {
     for (const step of steps(job)) {
       for (const line of (step.run ?? '').split('\n')) {
         expect(line, `${job}: ${step.name ?? step.uses ?? ''}`).not.toMatch(/\$[A-Za-z_][A-Za-z0-9_]*[^\x00-\x7F]/u)
       }
     }
   }
+  for (const step of verification.jobs.linux?.steps ?? []) {
+    for (const line of (step.run ?? '').split('\n')) expect(line, `verify: ${step.name ?? step.uses ?? ''}`).not.toMatch(/\$[A-Za-z_][A-Za-z0-9_]*[^\x00-\x7F]/u)
+  }
 })
 
-it('runs Windows and the helper once the draft exists, and each macOS package once the helper exists', () => {
+it('runs Windows, Linux and the helper once the draft exists, and each macOS package once the helper exists', () => {
   // A failure in Windows must not stop macOS and the reverse: no matrix fail-fast and no job-level conditions. The macOS
-  // packages need the helper, so they wait for that job alone besides `prepare`.
-  for (const job of ['windows', 'macos-helper', 'macos', 'macos-x64']) {
+  // packages need the helper, so they wait for that job alone besides `prepare`. Linux waits for nothing but the draft.
+  for (const job of ['windows', 'macos-helper', 'macos', 'macos-x64', 'linux']) {
     expect(workflow.jobs[job]?.needs, job).toEqual(job === 'macos' || job === 'macos-x64' ? ['prepare', 'macos-helper'] : 'prepare')
     expect(workflow.jobs[job]?.if, job).toBeUndefined()
     expect(workflow.jobs[job]?.strategy, job).toBeUndefined()
   }
+})
+
+/** The dotenv lines a step writes through a bash heredoc ending in `marker`, or a PowerShell here-string. */
+function settingsLines(script: string, marker?: string): string[] {
+  const lines = script.split('\n').map(line => line.trim())
+  const start = lines.findIndex(line => marker === undefined ? line === "@'" : line.endsWith(`<<'${marker}'`))
+  // A here-string ends at a line starting with `'@` (the Windows job pipes it on into Set-Content).
+  const end = lines.findIndex((line, position) => position > start && (marker === undefined ? line.startsWith("'@") : line === marker))
+  expect(start, 'settings start').toBeGreaterThanOrEqual(0)
+  expect(end, 'settings end').toBeGreaterThan(start)
+  return lines.slice(start + 1, end)
+}
+
+const isLinuxCheck = (step: Step): boolean => run(step).includes('scripts/vibedev/linux-appimage.ts check')
+const isLinuxLaunch = (step: Step): boolean => run(step).includes('scripts/vibedev/linux-appimage.ts launch')
+
+describe('the linux job', () => {
+  const job = 'linux'
+  const at = (predicate: (step: Step) => boolean, label: string): Step => steps(job)[index(job, predicate, label)]!
+
+  it('packages on ubuntu-24.04 and reads no secret', () => {
+    expect(workflow.jobs[job]?.['runs-on']).toBe('ubuntu-24.04')
+    expect(JSON.stringify(workflow.jobs[job])).not.toMatch(/secrets\./u)
+  })
+
+  it('writes the settings, checks the configuration, packages, checks the AppImage and starts it before uploading', () => {
+    const system = index(job, step => run(step).includes('apt-get install'), 'system libraries')
+    const install = index(job, step => run(step) === 'pnpm install --frozen-lockfile', 'pnpm install')
+    const settings = index(job, step => run(step).includes("cat > apps/desktop/.env.linux <<'SETTINGS'"), 'write .env.linux')
+    const check = index(job, step => run(step).includes('package:linux:x64 --check --build-version "$PACKAGE_VERSION"'), 'configuration check')
+    const packaged = index(job, step => run(step) === 'pnpm --dir apps/desktop run package:linux:x64 --build-version "$PACKAGE_VERSION"', 'packaging')
+    const verified = index(job, isLinuxCheck, 'AppImage check')
+    const started = index(job, isLinuxLaunch, 'xvfb start')
+    const uploaded = index(job, step => run(step).includes('gh release upload'), 'upload')
+    const order = [system, install, settings, check, packaged, verified, started, uploaded]
+    expect(order).toEqual([...order].sort((a, b) => a - b))
+    for (const position of [check, packaged, verified]) {
+      expect(steps(job)[position]?.env?.PACKAGE_VERSION).toBe('${{ needs.prepare.outputs.version }}')
+    }
+  })
+
+  it('writes the production settings of the Windows job, without its signing switch', () => {
+    const linux = settingsLines(run(at(step => run(step).includes('apps/desktop/.env.linux <<'), 'write .env.linux')), 'SETTINGS')
+    expect(linux).toEqual([
+      'DSH_DESKTOP_APP_ID=studio.vibedev.app',
+      'DSH_DESKTOP_AUTO_UPDATE_ENV=production',
+      'DSH_DESKTOP_MANDATORY_UPDATE_PROD_ORIGIN=https://api.vibedev.studio',
+      'DSH_DESKTOP_NPM_REGISTRY=https://registry.npmmirror.com',
+      'DSH_DESKTOP_MESSAGES=production',
+    ])
+    const windows = settingsLines(run(steps('windows')[index('windows', step => run(step).includes('apps/desktop/.env.windows -Encoding'), 'write .env.windows')]!))
+    expect(windows.filter(line => !line.startsWith('DSH_DESKTOP_WINDOWS_'))).toEqual(linux)
+  })
+
+  it('checks the AppImage with the shared script, then starts the extracted application under xvfb, never skipping', () => {
+    const check = at(isLinuxCheck, 'AppImage check')
+    const launch = at(isLinuxLaunch, 'xvfb start')
+    const checkScript = run(check).replaceAll('\\\n', ' ')
+    expect(checkScript).toMatch(/^set -euo pipefail$/mu)
+    expect(checkScript).toContain('commit="$(git rev-parse HEAD)"')
+    expect(checkScript).toMatch(new RegExp(`linux-appimage\\.ts check ${LINUX_ARTIFACTS.replaceAll('.', '\\.')}\\s+--version "\\$PACKAGE_VERSION" --commit "\\$commit" --extract "\\$RUNNER_TEMP/linux-appimage"`, 'u'))
+    const launchScript = run(launch).replaceAll('\\\n', ' ')
+    expect(launchScript).toMatch(/xvfb-run --auto-servernum/u)
+    // The launch starts what the check extracted.
+    expect(launchScript).toContain('linux-appimage.ts launch "$RUNNER_TEMP/linux-appimage/squashfs-root/AppRun"')
+    for (const step of [check, launch]) {
+      expect(run(step)).not.toMatch(/exit 0|::warning::|\|\| true/u)
+      expect(step.if).toBeUndefined()
+      expect(step['continue-on-error']).toBeUndefined()
+    }
+  })
+
+  it('never traces commands or prints the environment', () => {
+    for (const step of steps(job)) expect(run(step), step.name).not.toMatch(LEAKS)
+  })
+
+  it('keeps the packaging and launch logs, and removes .env.linux in its last step, whatever happened before', () => {
+    const logs = at(step => step.with?.name === 'linux-package-logs-${{ github.run_id }}-${{ github.run_attempt }}', 'logs')
+    expect(logs.if).toBe('always()')
+    expect(String(logs.with?.path)).toContain('${{ runner.temp }}/linux-appimage-logs/')
+    const last = steps(job).at(-1)!
+    expect(last).toMatchObject({ name: '删掉本次生成的设置文件', if: 'always()', run: 'rm -f apps/desktop/.env.linux' })
+  })
+})
+
+describe('the Linux verification workflow', () => {
+  const verify = (): readonly Step[] => verification.jobs.linux?.steps ?? []
+
+  it('only reads the repository: no tag, release, token or secret', () => {
+    expect(verification.permissions).toEqual({ contents: 'read' })
+    expect(verification.env).toEqual({ DSH_EXPERIMENTAL_TYPESCRIPT_COMPILER: '${{ vars.DSH_EXPERIMENTAL_TYPESCRIPT_COMPILER }}' })
+    expect(Object.keys(verification.jobs)).toEqual(['linux'])
+    expect(verification.on).toEqual({
+      workflow_dispatch: null,
+      pull_request: { paths: ['.github/workflows/vibedev-linux-verify.yml', 'scripts/vibedev/linux-appimage.ts'] },
+    })
+    const text = JSON.stringify(verification.jobs)
+    expect(text).not.toMatch(/secrets\.|gh release|GH_TOKEN|github\.token|needs\.prepare/u)
+  })
+
+  it('runs the steps of the release linux job, apart from the checkout ref, the version and the hand-off', () => {
+    const normalize = (step: Step): Step => JSON.parse(JSON.stringify(step)
+      .replaceAll('${{ needs.prepare.outputs.version }}', '<version>')
+      .replaceAll('${{ steps.meta.outputs.version }}', '<version>')) as Step
+    const release = steps('linux').filter(step => !run(step).includes('gh release upload')).map(normalize).map((step) => {
+      if (!step.uses?.startsWith('actions/checkout@')) return step
+      const { ref, ...rest } = step.with ?? {}
+      expect(ref).toBe('${{ needs.prepare.outputs.tag }}')
+      return { ...step, with: rest }
+    })
+    const verified = verify().filter(step => step.id !== 'meta' && step.name !== '保存 AppImage（7 天）').map(normalize)
+    expect(verified).toEqual(release)
+  })
+
+  it('keeps the AppImage, its feed and its completion record for a week, failing when they are missing', () => {
+    const kept = verify().find(step => step.name === '保存 AppImage（7 天）')
+    expect(kept?.uses).toMatch(/^actions\/upload-artifact@[0-9a-f]{40}$/u)
+    expect(kept?.with).toEqual({
+      name: 'vibedev-linux-x64-${{ steps.meta.outputs.version }}',
+      path: [`${LINUX_ARTIFACTS}/*.AppImage`, `${LINUX_ARTIFACTS}/*-linux.yml`, `${LINUX_ARTIFACTS}/linux-x64-release.json`, ''].join('\n'),
+      'if-no-files-found': 'error',
+      'retention-days': 7,
+    })
+    const positions = ['meta', 'kept'].map(label => verify().findIndex(step => label === 'meta' ? step.id === 'meta' : step === kept))
+    expect(positions[0]).toBeLessThan(verify().findIndex(step => run(step).includes('package:linux:x64 --check')))
+    expect(positions[1]).toBeGreaterThan(verify().findIndex(isLinuxLaunch))
+  })
+
+  const BASH = process.platform === 'win32'
+    ? [join(process.env.ProgramFiles ?? 'C:\\Program Files', 'Git', 'bin', 'bash.exe')].find(path => existsSync(path))
+    : ['/bin/bash', '/usr/bin/bash'].find(path => existsSync(path))
+  it.runIf(BASH !== undefined).each(['0.3.0-alpha.1', '0.3.0'])('numbers a build of %s below every release of it', (product) => {
+    const root = mkdtempSync(join(tmpdir(), 'vibedev-linux-verify-'))
+    onTestFinished(() => { rmSync(root, { recursive: true, force: true }) })
+    mkdirSync(join(root, 'apps', 'desktop'), { recursive: true })
+    writeFileSync(join(root, 'apps', 'desktop', 'package.json'), JSON.stringify({ version: product }))
+    const output = join(root, 'output').replaceAll('\\', '/')
+    const summary = join(root, 'summary').replaceAll('\\', '/')
+    const script = run(verify().find(step => step.id === 'meta') ?? {})
+    const result = spawnSync(BASH as string, ['-c', script], {
+      cwd: root, encoding: 'utf8', timeout: 60_000,
+      env: { ...process.env, GITHUB_RUN_NUMBER: '17', GITHUB_RUN_ATTEMPT: '2', GITHUB_OUTPUT: output, GITHUB_STEP_SUMMARY: summary },
+    })
+    expect(result.status, `${result.stdout}${result.stderr}`).toBe(0)
+    const version = /^version=(.+)$/mu.exec(readFileSync(output, 'utf8'))?.[1]?.trim() ?? ''
+    expect(version).toBe(product.includes('-') ? `${product}.0.ci.17.2` : `${product}-test.0.ci.17.2`)
+    // Packaging accepts it, and it sorts below the first release a tag could name for that product.
+    expect(validateDesktopBuildVersion(version, product)).toBe(version)
+    expect(lt(version, product.includes('-') ? `${product}.20261212.1` : `${product}-test.20261212.1`)).toBe(true)
+  })
 })
