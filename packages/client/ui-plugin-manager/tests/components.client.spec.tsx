@@ -940,7 +940,8 @@ describe('PluginManagerPage', () => {
   })
 
   it('keeps a shipped bundle out of both lists until one of its declared rows runs', () => {
-    const hidden = '@deepseek-ai/dsh-experimental-liveshare'
+    // VibeDev fork: LiveShare is on the More list in VibeDev, so a package that declares listedByDefault: false stands in.
+    const hidden = '@deepseek-ai/dsh-experimental-default-hidden'
     const shown = '@deepseek-ai/dsh-experimental-voice-input-bundle'
     const offer = (rows: readonly PackageRow[]): PackageView => pkg({
       name: hidden, official: true, installed: false, optional: true, removable: false, enabled: false, listedByDefault: false, rows,
@@ -981,7 +982,8 @@ describe('PluginManagerPage', () => {
   })
 
   it('does not open a default-hidden bundle by id while its card is hidden', () => {
-    const hidden = '@deepseek-ai/dsh-experimental-liveshare'
+    // VibeDev fork: LiveShare is on the More list in VibeDev, so a package that declares listedByDefault: false stands in.
+    const hidden = '@deepseek-ai/dsh-experimental-default-hidden'
     const b = renderTab({
       packages: [pkg({
         name: hidden, official: true, installed: false, optional: true, removable: false, enabled: false,
