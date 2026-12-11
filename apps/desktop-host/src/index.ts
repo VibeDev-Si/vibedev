@@ -21,6 +21,7 @@ import { removeEcosystemLeftover } from './ecosystem-leftover.ts'
 import { MessagesConsentControl } from './messages-consent.ts'
 import { MessagesTranslateControl } from './messages-translate.ts'
 import { DesktopAuthenticationEnd, receiveDesktopSecret } from './authentication.ts'
+import { installDesktopDevice } from './desktop-device.ts'
 import * as DesktopAuthentication from '@deepseek-ai/dsh-host-authentication-desktop'
 
 async function main(): Promise<void> {
@@ -197,6 +198,13 @@ async function main(): Promise<void> {
     headers: { cookie: `dsh-desktop-session=${secret}` },
   })
   if ('rejection' in admission) throw new Error('Desktop authentication provider did not accept its startup credential')
+  // VibeDev fork: Device Hub lists the window as this profile's desktop device, so it can sign other devices out.
+  // The device list is optional: a failure is reported and never stops the start.
+  try {
+    installDesktopDevice(ctx, admission.peer, projectDir)
+  } catch (error) {
+    console.error('desktop device: the window could not join the device list', error)
+  }
   const url = `${ctx.webServer.protocol}//127.0.0.1:${String(ctx.webServer.port)}/`
   const injections = ctx.webServer.collectIndexInjections(admission.peer)
   if (!canPublish()) return
