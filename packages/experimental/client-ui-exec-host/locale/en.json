@@ -1,6 +1,6 @@
 {
   "meta": {
-    "title": "Host",
+    "title": "SSH execution host",
     "description": "Add a New Session option that runs the Session's tool calls on a registered execution host, in a chosen directory.",
     "detail": "docs/DETAIL.md"
   }
