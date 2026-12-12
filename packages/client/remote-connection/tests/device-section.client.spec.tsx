@@ -53,6 +53,25 @@ function setup(value = list) {
   return { locale, read, logoutDevice, setFrame, setState }
 }
 
+it('distinguishes remote phones and Electron from the native window when choosing a sign-out target', () => {
+  const remote = { 'vibedev/remote': true }
+  setup({ ...list, devices: [
+    { ...phone, id: macId },
+    { ...phone, id: brandString<DeviceId>('id-ab0001'), attributes: remote },
+    { ...phone, id: brandString<DeviceId>('id-ab0002'), attributes: remote },
+    { id: brandString<DeviceId>('desktop'), kind: 'desktop', platform: 'windows', secure: false, states: [],
+      attributes: { 'vibedev/local-desktop': true } },
+    { id: brandString<DeviceId>('id-cc0001'), kind: 'desktop', platform: 'linux', secure: true, states: [],
+      browser: { name: 'Electron' }, attributes: remote },
+  ] })
+  expect(screen.getAllByRole('button')).toHaveLength(3)
+  expect(screen.getByText('Desktop client on Windows does not support remote sign-out')).toBeTruthy()
+  expect(screen.getByRole('button', { name: 'Sign out on Linux · Electron (CC0001)' })).toBeTruthy()
+  expect(screen.getByRole('button', { name: 'Sign out on Pixel 8 · Chrome (AB0002)' })).toBeTruthy()
+  fireEvent.click(screen.getByRole('button', { name: 'Sign out on Pixel 8 · Chrome (AB0001)' }))
+  expect(screen.getByRole('dialog', { name: 'Sign out on Pixel 8 · Chrome (AB0001)?' })).toBeTruthy()
+})
+
 it('pins the calling device and lists other devices by most recent sign-in', () => {
   const { locale, setFrame } = setup({ ...list, currentDeviceId: null })
   const rows = within(screen.getByRole('list', { name: 'Devices' })).getAllByRole('listitem')

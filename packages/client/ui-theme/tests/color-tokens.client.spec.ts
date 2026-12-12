@@ -65,11 +65,18 @@ const roots = scanned.filter(file => file.endsWith('/package.json')).flatMap((fi
 
 /** Whether a file is feature source covered by the checks: Client package `src/`, not ui-theme sheets or exemptions. */
 function featureSource(file: string): boolean {
+  // An ancestor of the checkout itself can be named src (e.g. C:/src/checkout).
+  const packagePath = file.slice(file.lastIndexOf('/packages/'))
   return (file.includes('/packages/client/') || roots.some(root => file.startsWith(root)))
-    && file.includes('/src/')
+    && packagePath.includes('/src/')
     && !file.includes('/packages/client/ui-theme/src/styles/')
     && !exempt(file)
 }
+
+it('only treats a package source directory as src even when the checkout is under src', () => {
+  expect(featureSource('C:/src/checkout/packages/client/ui-x/tests/colors.spec.ts')).toBe(false)
+  expect(featureSource('C:/src/checkout/packages/client/ui-x/src/client/colors.ts')).toBe(true)
+})
 
 it('rejects static palette steps and literal colors outside box shadows, masks and alpha-0 literals', () => {
   expect(colorViolations(`

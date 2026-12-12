@@ -23,6 +23,7 @@
 .details { grid-area: details; display: grid; grid-template-columns: var(--identity-indent) minmax(0, 1fr); }
 .icon { margin-block-start: 3px; }
 .text { min-width: 0; }
+.local { flex-basis: 100%; color: var(--dsw-alias-label-secondary); font-size: 12px; overflow-wrap: anywhere; }
 .titleLine, .record { display: flex; flex-wrap: wrap; align-items: baseline; }
 .titleLine { align-items: center; gap: 2px 8px; }
 .name { font-size: 14px; line-height: 22px; font-weight: 500; overflow-wrap: anywhere; text-wrap: balance; }

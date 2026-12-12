@@ -113,7 +113,9 @@ try {
     const resolution = await createRuntimeResolution({ installAnchor, profile, home: process.env.DSH_HOME,
       installationPlugins: profileContext.installationPlugins })
     const systemPromptEntry = createRequire(require.resolve('@deepseek-ai/dsh-tools')).resolve('@deepseek-ai/dsh-system-prompt')
+    const base = createRequire(installAnchor).resolve('@deepseek-ai/dsh-base/package.json')
     const rows = [
+      { id: 'session-data-persisted', name: pathToFileURL(createRequire(base).resolve('@deepseek-ai/dsh-session-data-persisted')).href },
       { id: 'session-projection', name: pathToFileURL(createRequire(systemPromptEntry).resolve('@deepseek-ai/dsh-session-projection')).href },
       { id: 'system-prompt', name: pathToFileURL(createRequire(require.resolve('@deepseek-ai/dsh-tools')).resolve('@deepseek-ai/dsh-system-prompt')).href },
       { id: 'llm', name: pathToFileURL(require.resolve('@deepseek-ai/dsh-llm')).href },
