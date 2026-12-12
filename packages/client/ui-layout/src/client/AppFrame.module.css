@@ -378,6 +378,34 @@
   left: 12px;
 }
 
+/* The VibeDev caption owns both leading controls and stays visible in fullscreen.
+   In-frame pages already clear it; fixed overlays and the drawer use viewport insets. */
+:global(html[data-platform='darwin'][data-vibedev-mac-caption]) {
+  --dsh-frame-chrome-top: var(--vd-machine-height);
+  --dsh-frame-overlay-top: calc(var(--vd-machine-height) + 20px);
+}
+
+:global(html[data-platform='darwin'][data-vibedev-mac-caption]) .frame {
+  padding-top: var(--vd-machine-height);
+  --dsh-frame-top-clearance: 0px;
+}
+
+:global(html[data-platform='darwin'][data-vibedev-mac-caption]) .frame:is([data-sidebar-collapsed], [data-sidebar-drawer]) {
+  --dsh-frame-leading-clearance: 0px;
+}
+
+:global(html[data-vibedev-mac-caption]) .leadingSeat {
+  display: none;
+}
+
+:global(html[data-vibedev-mac-caption]) .frame[data-sidebar-drawer] .sidebarCol {
+  top: var(--vd-machine-height);
+}
+
+:global(html[data-vibedev-mac-caption]) .frame[data-sidebar-drawer] .mainPanel[data-global-panel] {
+  padding-top: 0;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .frame[data-sidebar-drawer] .sidebarCol,
   .frame[data-sidebar-drawer][data-sidebar-collapsed] .sidebarCol,

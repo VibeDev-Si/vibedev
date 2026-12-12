@@ -33,13 +33,16 @@ export function viewKeyCode(code: string): string | undefined {
  * @param overlayInput - Current shell-owned input blocking state for the product window.
  * @param editTarget - VibeDev: what receives Edit keys for a contents; a guest that refuses `sendInputEvent` to its
  * `<webview>` element (Messages) answers the method the shell kept. Defaults to the contents itself.
+ * @param frontMachine - macOS native menu and caption actions follow the machine in front.
  * @returns menu construction, editor key delivery, window attachment, and teardown operations.
  */
 export function installDesktopShortcuts(
   getWindow: () => BrowserWindow | undefined, userData: string, platform: ShortcutPlatform, updateMenu: () => void,
   overlayInput: (window: BrowserWindow) => { readonly revision: number; readonly blocked: boolean },
   editTarget: (contents: WebContents) => Pick<WebContents, 'sendInputEvent'> = contents => contents,
+  frontMachine: () => WebContents | undefined = () => undefined,
 ): {
+  captionAction(command: 'sidebar.left.toggle' | 'session.new'): void
   fileMenu(labels: { fileMenu: string; closePage: string }): MenuItemConstructorOptions
   settingsMenuItem(label: string, available?: boolean, focusWindow?: () => void): MenuItemConstructorOptions
   /**
@@ -81,11 +84,44 @@ export function installDesktopShortcuts(
   const guestInputs = new Map<WebContents, { window: BrowserWindow; reset(): void }>()
   const menuAccelerator = (binding: NormalizedBinding | null): string | undefined => presentBinding(binding, platform).aria
     ?.replace('Meta+', platform === 'macos' ? 'Command+' : 'Super+').replace(/Arrow(Up|Down|Left|Right)$/u, '$1')
-  const sendMenuClose = (): void => {
+  const webCommands = new Map<string, NormalizedBinding>()
+  const replaying = new WeakSet<WebContents>()
+  const replay = (contents: WebContents, keyCode: string, binding: NormalizedBinding): void => {
+    replaying.add(contents)
+    try {
+      contents.sendInputEvent({ type: 'keyDown', keyCode, modifiers: [...binding.modifiers] })
+      contents.sendInputEvent({ type: 'keyUp', keyCode, modifiers: [...binding.modifiers] })
+    } finally { replaying.delete(contents) }
+  }
+  const command = (commandId: 'page.close' | 'settings.open' | 'sidebar.left.toggle' | 'session.new'): void => {
     const window = getWindow()
     if (window === undefined || window.isDestroyed() || !window.isFocused() || !window.isEnabled()
       || revision === undefined || recording || overlayInput(window).blocked) return
-    window.webContents.send(DESKTOP_IPC.shortcutsInput, { kind: 'menu', commandId: 'page.close', revision })
+    const front = frontMachine()
+    if (front === undefined) {
+      window.webContents.send(DESKTOP_IPC.shortcutsInput, { kind: 'menu', commandId, revision })
+      return
+    }
+    // Never fall through to the hidden product page if the remote lacks a usable binding.
+    const binding = webCommands.get(commandId)
+    if (binding === undefined || front.isDestroyed()) return
+    if (commandId === 'sidebar.left.toggle' || commandId === 'session.new') {
+      if (front.isLoadingMainFrame()) return
+      // Target the top-level page, not the focused terminal or embedded editor. No preload,
+      // user gesture privilege, renderer-provided script, or new bridge in the remote view.
+      const key = JSON.stringify({ code: binding.code, key: viewKeyCode(binding.code), bubbles: true, cancelable: true,
+        altKey: binding.modifiers.includes('alt'), metaKey: binding.modifiers.includes('meta'),
+        ctrlKey: binding.modifiers.includes('control'), shiftKey: binding.modifiers.includes('shift') })
+      front.focus()
+      void front.executeJavaScriptInIsolatedWorld(1001, [{
+        code: `document.body?.dispatchEvent(new KeyboardEvent('keydown', ${key}))`,
+      }]).catch(() => { /* A navigating or closed machine no longer owns this action. */ })
+      return
+    }
+    const keyCode = viewKeyCode(binding.code)
+    if (keyCode === undefined) return
+    front.focus()
+    replay(front, keyCode, binding)
   }
   let keys = new Set<string>()
   /** VibeDev: desktop binding key -> the same command's web binding, where the two differ (attachView). */
@@ -105,9 +141,14 @@ export function installDesktopShortcuts(
       row !== undefined && row.binding !== null && row.issue === null && row.conflicts.length === 0
         && row.binding.secondCode === undefined ? row.binding : undefined
     const webRows = snapshot.status === 'loading' ? [] : effectiveShortcuts(definitions, snapshot.document, 'web', platform)
+    webCommands.clear()
+    for (const row of webRows) {
+      const binding = usable(row)
+      if (binding !== undefined) webCommands.set(row.id, binding)
+    }
     translations = new Map(rows.flatMap((row) => {
       const desktop = usable(row)
-      const web = usable(webRows.find(entry => entry.id === row.id))
+      const web = webCommands.get(row.id)
       return desktop === undefined || web === undefined || bindingKey(web) === bindingKey(desktop)
         || viewKeyCode(web.code) === undefined ? [] : [[bindingKey(desktop), web] as const]
     }))
@@ -176,7 +217,7 @@ export function installDesktopShortcuts(
     const clear = (): void => {
       resetInput()
       if (guestName !== undefined) return
-      definitions = []; keys.clear(); translations.clear(); recording = false; settingsEnabled = false
+      definitions = []; keys.clear(); translations.clear(); webCommands.clear(); recording = false; settingsEnabled = false
       persistence.setDefinitions(null)
     }
     const navigation = (event: Electron.Event<Electron.WebContentsDidStartNavigationEventParams>): void => {
@@ -287,10 +328,9 @@ export function installDesktopShortcuts(
   }
 
   function attachView(window: BrowserWindow, contents: WebContents): () => void {
-    let delivering = false
     const beforeInput = (event: Electron.Event, input: Input): void => {
       // The replayed web binding comes back through this listener; it belongs to the page.
-      if (delivering) return
+      if (replaying.has(contents)) return
       // An update overlay that blocks the window blocks the machine page under it as well.
       if (overlayInput(window).blocked) { event.preventDefault(); return }
       if (event.defaultPrevented || input.type !== 'keyDown' || recording || revision === undefined) return
@@ -303,13 +343,7 @@ export function installDesktopShortcuts(
       event.preventDefault()
       // A held key runs its command once, as the desktop's own toggles do.
       if (input.isAutoRepeat) return
-      delivering = true
-      try {
-        contents.sendInputEvent({ type: 'keyDown', keyCode, modifiers: [...web.modifiers] })
-        contents.sendInputEvent({ type: 'keyUp', keyCode, modifiers: [...web.modifiers] })
-      } finally {
-        delivering = false
-      }
+      replay(contents, keyCode, web)
     }
     const dispose = (): void => {
       contents.off('before-input-event', beforeInput)
@@ -323,6 +357,7 @@ export function installDesktopShortcuts(
   }
 
   return {
+    captionAction: command,
     sendEditingKey(keyCode, modifiers) {
       const window = getWindow()
       if (window === undefined || window.isDestroyed() || overlayInput(window).blocked) return
@@ -346,7 +381,7 @@ export function installDesktopShortcuts(
       return { label: labels.fileMenu, submenu: [{
         id: 'dsh-page-close', label: labels.closePage, enabled: revision !== undefined,
         ...accelerator === undefined ? {} : { accelerator },
-        click: sendMenuClose,
+        click: () => { command('page.close') },
       }] }
     },
     settingsMenuItem(label, available = true, focusWindow) {
@@ -364,9 +399,8 @@ export function installDesktopShortcuts(
           const window = getWindow()
           if (window === undefined || window.isDestroyed() || (focusWindow === undefined && !window.isFocused()) || !window.isEnabled()
             || overlayInput(window).blocked) return
-          window.webContents.send(DESKTOP_IPC.shortcutsInput, {
-            kind: 'menu', commandId: 'settings.open', revision,
-          })
+          if (frontMachine() !== undefined) command('settings.open')
+          else window.webContents.send(DESKTOP_IPC.shortcutsInput, { kind: 'menu', commandId: 'settings.open', revision })
         },
       }
     },

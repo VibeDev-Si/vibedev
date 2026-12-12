@@ -1,5 +1,5 @@
 /**
- * VibeDev: the owner's other machines as tabs in the Windows caption (plan desktop-machine-tabs.md).
+ * VibeDev: the owner's other machines as tabs in the Windows and macOS captions.
  *
  * Every machine other than this computer is the remote VibeDev web page of that machine, reached through the VibeDev
  * Edge (`https://<id>.h.vibedev.studio`) and shown in its own WebContentsView laid over the window below the caption
@@ -302,7 +302,7 @@ function parseEdge(status: LocalRemoteStatus): Edge | undefined {
 
 function isLoginPath(path: string): boolean { return path === '/login' || path.startsWith('/login/') }
 
-/** Manages the machine views, the portal session and the machine list of the Windows caption tabs. */
+/** Manages the machine views, portal session and machine list of the desktop caption. */
 export class DesktopMachines {
   private readonly native: MachinesNative
   private readonly local: LocalRemoteAccess
@@ -332,6 +332,9 @@ export class DesktopMachines {
   private readonly connectFailed: (code: string) => void
   private lastSent: string | undefined
   private disposed = false
+  private workspace = 0
+  private suspended = false
+  private loginView: Entry | undefined
   /** True after dispose (a method, so that a flow resuming after an await does not trust a narrowed flag). */
   private isStopped(): boolean { return this.disposed }
   private readonly timers = new Set<ReturnType<typeof setTimeout>>()
@@ -394,13 +397,40 @@ export class DesktopMachines {
     return front === undefined || front.contents.isDestroyed() ? undefined : front.contents
   }
 
+  /** Forget the previous workspace before a reused window can show its welcome screen. */
+  leaveWorkspace(): void {
+    if (this.disposed || this.suspended) return
+    this.workspace++
+    this.suspended = true
+    this.inflight = undefined
+    this.connecting = false
+    this.loginBlockedUntil = 0
+    this.lastFailure = undefined
+    if (this.loginView !== undefined) this.drop(this.loginView)
+    this.becomeUnavailable()
+  }
+
+  /** Only the remote-access plugin decides whether the new workspace has a machine session. */
+  enterWorkspace(): void {
+    if (!this.suspended || this.disposed) return
+    this.suspended = false
+    void this.refresh()
+  }
+
+  private stale(workspace: number): boolean {
+    return this.disposed || this.suspended || this.workspace !== workspace
+  }
+
   /**
    * Read this computer's plugin and the Edge again; single-flight.
    * @returns Completion of the refresh, including a device login it had to run.
    */
   refresh(): Promise<void> {
-    if (this.isStopped()) return Promise.resolve()
-    this.inflight ??= this.doRefresh().catch(() => { this.fail() }).finally(() => { this.inflight = undefined })
+    if (this.disposed || this.suspended) return Promise.resolve()
+    const workspace = this.workspace
+    this.inflight ??= this.doRefresh(workspace).catch(() => {
+      if (!this.stale(workspace)) this.fail()
+    }).finally(() => { if (this.workspace === workspace) this.inflight = undefined })
     return this.inflight
   }
 
@@ -445,31 +475,33 @@ export class DesktopMachines {
    */
   async connect(): Promise<void> {
     if (this.isStopped() || this.session !== 'off' || this.connecting) return
+    const workspace = this.workspace
     this.connecting = true
     try {
-      if (!await this.confirmConnect() || this.isStopped()) return
+      if (!await this.confirmConnect() || this.stale(workspace) || this.snapshot().session !== 'off') return
       this.session = 'connecting'
       this.publish()
       try {
         await this.local.enable()
       } catch (error) {
-        if (this.isStopped()) return
+        if (this.stale(workspace)) return
         this.session = 'off'
         this.publish()
         this.connectFailed(error instanceof DeviceLoginError ? error.code : 'REMOTE_CONNECT_FAILED')
         return
       }
-      await this.waitForTunnel()
-      if (this.isStopped()) return
+      await this.waitForTunnel(workspace)
+      if (this.stale(workspace)) return
       // The owner just asked: an earlier failed device login does not hold this one back. A look that started before
       // the switch was on ends first; then a fresh one logs in.
       this.loginBlockedUntil = 0
       await this.inflight?.catch(() => undefined)
+      if (this.stale(workspace)) return
       await this.refresh()
       // (snapshot(): the refresh changed the session.)
-      if (!this.isStopped() && this.snapshot().session === 'error') this.connectFailed(this.lastFailure ?? 'REMOTE_CONNECT_FAILED')
+      if (!this.stale(workspace) && this.snapshot().session === 'error') this.connectFailed(this.lastFailure ?? 'REMOTE_CONNECT_FAILED')
     } finally {
-      this.connecting = false
+      if (this.workspace === workspace) this.connecting = false
     }
   }
 
@@ -479,22 +511,23 @@ export class DesktopMachines {
     if (this.poll !== undefined) { clearInterval(this.poll); this.poll = undefined }
     for (const timer of this.timers) clearTimeout(timer)
     this.timers.clear()
+    if (this.loginView !== undefined) this.drop(this.loginView)
     this.dropAll()
     this.releaseOwner()
   }
 
   // ---- list and session ----
 
-  private async doRefresh(): Promise<void> {
-    let status: LocalRemoteStatus | undefined
-    try { status = await this.local.status() } catch { this.fail(); return }
-    if (this.isStopped()) return
+  private async doRefresh(workspace: number): Promise<void> {
+    const status = await this.local.status()
+    if (this.stale(workspace)) return
     if (status === undefined || !status.signedIn) { this.becomeUnavailable(); return }
     const edge = parseEdge(status)
     if (edge === undefined) { this.fail(); return }
     this.edge = edge
     this.available = true
     let list = await this.fetchList(edge)
+    if (this.stale(workspace)) return
     if (list.kind === 'unauthorized') {
       // Remote access is switched off here: no device login is possible, and the caption offers to connect.
       if (status.enabled !== true) {
@@ -517,14 +550,15 @@ export class DesktopMachines {
       this.publish()
       try {
         await this.deviceLogin('/account')
+        if (this.stale(workspace)) return
         list = await this.fetchList(edge)
         if (list.kind === 'unauthorized') throw new DeviceLoginError('REMOTE_SESSION_NOT_SET')
       } catch (error) {
-        if (!this.isStopped()) this.loginFailed(error)
+        if (!this.stale(workspace)) this.loginFailed(error)
         return
       }
     }
-    if (this.isStopped()) return
+    if (this.stale(workspace)) return
     if (list.kind === 'ok') {
       this.apply(list.machines)
       this.session = 'ready'
@@ -549,10 +583,11 @@ export class DesktopMachines {
   }
 
   /** After switching remote access on: until this computer's tunnel is connected, at most CONNECT_TIMEOUT_MS. */
-  private async waitForTunnel(): Promise<boolean> {
+  private async waitForTunnel(workspace: number): Promise<boolean> {
     for (let waited = 0; waited < CONNECT_TIMEOUT_MS; waited += CONNECT_POLL_MS) {
+      if (this.stale(workspace)) return false
       const status = await this.local.status().catch(() => undefined)
-      if (this.isStopped()) return false
+      if (this.stale(workspace)) return false
       if (status?.tunnel?.connected === true) return true
       await this.sleep(CONNECT_POLL_MS)
     }
@@ -632,8 +667,11 @@ export class DesktopMachines {
    * @param target - The view to load it in; without one, a hidden view that is destroyed after the load.
    */
   private deviceLogin(returnPath: string, target?: Entry): Promise<void> {
+    const workspace = this.workspace
     return this.serial(async () => {
+      if (this.stale(workspace)) return
       const ticket = await this.local.deviceLogin()
+      if (this.stale(workspace)) return
       const edge = this.edge
       if (edge === undefined || ticket.hostId !== edge.hostId || new URL(ticket.portal).origin !== edge.portal) {
         throw new DeviceLoginError('REMOTE_PORTAL_MISMATCH')
@@ -647,6 +685,7 @@ export class DesktopMachines {
       // The machine views' device id stays the same across logins (the Edge's device cookie in this partition), so a
       // computer that approved it once is not asked again; this computer approves it while it confirms the login.
       const device = await this.deviceId(edge.portal)
+      if (this.stale(workspace)) return
       const response = await this.browser.fetch(`${edge.portal}/device-login`, {
         method: 'POST', headers: { 'content-type': 'application/json' }, credentials: 'omit', cache: 'no-store',
         redirect: 'error', signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
@@ -654,6 +693,7 @@ export class DesktopMachines {
           ...device === undefined ? {} : { device } }),
       }).catch(() => { throw new DeviceLoginError('REMOTE_EDGE_UNREACHABLE') })
       const body = record(await response.json().catch(() => undefined))
+      if (this.stale(workspace)) return
       if (response.status !== 200) throw new DeviceLoginError(errorCode(body, response.status))
       const finish = body?.finish
       if (typeof finish !== 'string' || !finish.startsWith(`${edge.portal}/device-login/finish?code=`)) {
@@ -666,7 +706,8 @@ export class DesktopMachines {
         return
       }
       const hidden = this.createEntry('hidden', null, false)
-      try { await this.loadWithin(hidden, url) } finally { this.drop(hidden) }
+      this.loginView = hidden
+      try { await this.loadWithin(hidden, url) } finally { this.loginView = undefined; this.drop(hidden) }
     })
   }
 

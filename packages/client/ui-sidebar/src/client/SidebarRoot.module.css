@@ -239,6 +239,17 @@
   margin-top: -12px;
 }
 
+/* VibeDev: the signed-in caption owns the toggle. Keep the open drawer's
+   own dismissal control within its modal focus boundary. */
+:global(html[data-vibedev-mac-caption]) .root:not([role='dialog']) .topStrip {
+  display: none;
+}
+
+:global(html[data-vibedev-mac-caption]) .root:not([role='dialog']) .topStrip + .logoRow {
+  margin-top: 0;
+  height: 44px;
+}
+
 /* Logo row: 8px vertical and leading padding, with no trailing padding or
    bottom margin. Expanded keeps the panel toggle at the
    right edge; the rail gives every control the same base left anchor before

@@ -75,6 +75,22 @@ it('consumes bound macOS Web Option+Command+N without leaving dead-key state on 
   expect(newSession).toHaveBeenCalledTimes(2)
 })
 
+it('routes a Mac caption command to the page even with the terminal focused, respecting the top modal', () => {
+  const { input, newSession } = mountMacNewSession()
+  const terminal = document.createElement('div')
+  terminal.className = 'xterm'
+  document.body.append(terminal)
+  terminal.append(input)
+  input.focus()
+  const binding = { ...optionCommandN, key: 'N' }
+  expect(press(input, binding).defaultPrevented).toBe(false)
+  expect(press(document.body, binding).defaultPrevented).toBe(true)
+  expect(newSession).toHaveBeenCalledOnce()
+  document.body.insertAdjacentHTML('beforeend', '<div role="dialog" aria-modal="true"></div>')
+  press(document.body, binding)
+  expect(newSession).toHaveBeenCalledOnce()
+})
+
 it('preserves an unbound Dead key and the following input', () => {
   const { input, unregister, newSession, run } = mountMacNewSession()
   unregister()

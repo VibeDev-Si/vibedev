@@ -383,6 +383,42 @@ it('keeps the last list on a network error and recovers', async () => {
   expect(f.machines.snapshot().session).toBe('error')
 })
 
+it('drops a remote on workspace exit and fences a delayed list after re-entry', async () => {
+  const f = await ready()
+  f.machines.open('study')
+  const delayed = Promise.withResolvers<ReturnType<typeof response>>()
+  f.fetch.mockReturnValueOnce(delayed.promise)
+  const previous = f.machines.refresh()
+  await wait()
+  f.machines.leaveWorkspace()
+  expect(f.views[0]!.webContents.close).toHaveBeenCalledOnce()
+  expect(f.machines.snapshot()).toEqual({ available: false, active: null, machines: [], session: 'ready' })
+  const calls = f.local.status.mock.calls.length
+  f.owner.emit('focus')
+  await f.machines.refresh()
+  expect(f.local.status).toHaveBeenCalledTimes(calls)
+  f.state.list = [{ id: 'new', name: 'New', kind: 'computer', online: true }]
+  f.machines.enterWorkspace()
+  await f.machines.refresh()
+  delayed.resolve(response(200, { machines: [{ id: 'old', name: 'Old', kind: 'computer', online: true }] }))
+  await previous
+  expect(f.machines.snapshot()).toMatchObject({ active: null, machines: [{ id: 'new' }] })
+})
+
+it('ignores an earlier workspace confirmation even if the new workspace also has remote access off', async () => {
+  const question = Promise.withResolvers<boolean>()
+  const f = fixture({ status: OFF_STATUS }, { confirmConnect: () => question.promise })
+  await f.machines.refresh()
+  const pending = f.machines.connect()
+  f.machines.leaveWorkspace()
+  f.machines.enterWorkspace()
+  await f.machines.refresh()
+  question.resolve(true)
+  await pending
+  expect(f.local.enable).not.toHaveBeenCalled()
+  expect(f.machines.snapshot().session).toBe('off')
+})
+
 it('is single-flight', async () => {
   const f = fixture(); f.state.session = true
   await Promise.all([f.machines.refresh(), f.machines.refresh(), f.machines.refresh()])

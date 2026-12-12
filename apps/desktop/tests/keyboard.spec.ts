@@ -51,7 +51,8 @@ type WindowFixture = EventEmitter & Pick<BrowserWindow, 'isDestroyed' | 'isFocus
   webContents: ContentsFixture
 }
 type InvokeFixture = { sender: object; senderFrame: object | null }
-type ViewFixture = EventEmitter & Pick<WebContents, 'isDestroyed' | 'sendInputEvent'>
+type ViewFixture = EventEmitter & Pick<WebContents,
+  'isDestroyed' | 'sendInputEvent' | 'focus' | 'isLoadingMainFrame' | 'executeJavaScriptInIsolatedWorld'>
 type KeyboardFixture = Omit<ReturnType<typeof installDesktopShortcuts>, 'attach' | 'attachGuest' | 'attachView'> & {
   attach(window: WindowFixture): void
   attachGuest(window: WindowFixture, guest: ContentsFixture, name: DesktopBrowserLeaseId): () => void
@@ -63,6 +64,7 @@ const installFixture = installDesktopShortcuts as (
   platform: Parameters<typeof installDesktopShortcuts>[2], updateMenu: () => void,
   overlayInput: (window: WindowFixture) => { readonly revision: number; readonly blocked: boolean },
   editTarget?: (contents: ContentsFixture) => Pick<WebContents, 'sendInputEvent'>,
+  frontMachine?: () => ViewFixture | undefined,
 ) => KeyboardFixture
 type GuestsFixture = {
   acquire(owner: ContentsFixture, workspace: unknown): DesktopBrowserReservation
@@ -97,7 +99,9 @@ async function fixture(platform: 'macos' | 'windows' | 'linux' = 'macos',
   let current: WindowFixture | undefined = window
   const updateMenu = vi.fn()
   const updateOverlays = new DesktopUpdateOverlays()
-  const keyboard = installFixture(() => current, root, platform, updateMenu, window => updateOverlays.input(window), editTarget)
+  const frontMachine = vi.fn<() => ViewFixture | undefined>()
+  const keyboard = installFixture(() => current, root, platform, updateMenu,
+    window => updateOverlays.input(window), editTarget, frontMachine)
   keyboard.attach(current)
   onTestFinished(() => { keyboard.dispose() })
   const handlers = new Map<string, (event: InvokeFixture, ...args: unknown[]) => unknown>(
@@ -107,7 +111,7 @@ async function fixture(platform: 'macos' | 'windows' | 'linux' = 'macos',
   const definitions: readonly ShortcutDefinition[] = [
     { id: 'sidebar.left.toggle' as ShortcutCommandId, defaults: desktopDefaults({ code: 'KeyB', modifiers: ['primary'] }) },
   ]
-  return { keyboard, window, updateOverlays, contents, frame, event, handlers, call, definitions, updateMenu,
+  return { keyboard, window, updateOverlays, contents, frame, event, handlers, call, definitions, updateMenu, frontMachine,
     detach: () => { current = undefined } }
 }
 
@@ -957,7 +961,8 @@ function machineView() {
       key: input.keyCode, modifiers: [], meta: false, control: modifiers.includes('control'), alt: modifiers.includes('alt'),
       shift: modifiers.includes('shift'), isAutoRepeat: false, isComposing: false })
   })
-  const view: ViewFixture = Object.assign(new EventEmitter(), { isDestroyed: () => false, sendInputEvent })
+  const view: ViewFixture = Object.assign(new EventEmitter(), { isDestroyed: () => false, sendInputEvent, focus: vi.fn(),
+    isLoadingMainFrame: () => false, executeJavaScriptInIsolatedWorld: vi.fn(async () => true) })
   const press = (code: string, modifiers: { control?: boolean; alt?: boolean; shift?: boolean } = {}, extra: object = {}): boolean => {
     const event = { defaultPrevented: false, preventDefault() { this.defaultPrevented = true } }
     view.emit('before-input-event', event, { type: 'keyDown', code, key: code.replace(/^Key/u, ''), modifiers: [], meta: false,
@@ -1017,6 +1022,34 @@ it('replays a desktop binding on a machine view as the same command\'s web bindi
   dispose()
   expect(press('KeyM', { control: true })).toBe(false)
   expect(sendInputEvent).not.toHaveBeenCalled()
+})
+
+it('keeps Mac menu and caption commands on the active machine, including when a binding is unavailable', async () => {
+  const f = await fixture('macos')
+  const { view, sendInputEvent } = machineView()
+  f.frontMachine.mockReturnValue(view)
+  f.keyboard.attachView(f.window, view)
+  await f.call(DESKTOP_IPC.shortcutsGet, ['page.close', 'settings.open', 'session.new'].map((id, i) => {
+    const code = ['KeyW', 'Comma', 'KeyN'][i]
+    return { id, defaults: { 'desktop:macos': { code, modifiers: ['primary'] }, 'web:macos': { code, modifiers: ['primary', 'alt'] } } }
+  }))
+  const closeMenu = f.keyboard.fileMenu({ fileMenu: 'File', closePage: 'Close' }).submenu
+  if (!Array.isArray(closeMenu)) throw new Error('File menu expected')
+  const closePage = closeMenu[0]!.click as () => void
+  const settings = f.keyboard.settingsMenuItem('Settings').click as () => void
+  closePage()
+  settings()
+  f.keyboard.captionAction('session.new')
+  f.keyboard.captionAction('sidebar.left.toggle')
+  expect(sendInputEvent.mock.calls.map(([input]) => input.keyCode)).toEqual(['W', 'W', ',', ','])
+  const scripts = vi.mocked(view.executeJavaScriptInIsolatedWorld).mock.calls
+  expect(scripts).toHaveLength(1)
+  expect(scripts[0]?.[0]).toBe(1001)
+  expect(scripts[0]?.[1][0]?.code).toContain('document.body?.dispatchEvent')
+  expect(f.contents.send).not.toHaveBeenCalledWith(DESKTOP_IPC.shortcutsInput, expect.anything())
+  f.frontMachine.mockReturnValue(undefined)
+  closePage()
+  expect(f.contents.send).toHaveBeenCalledWith(DESKTOP_IPC.shortcutsInput, expect.objectContaining({ commandId: 'page.close' }))
 })
 
 it('blocks a machine view\'s keys while an update overlay blocks the window', async () => {

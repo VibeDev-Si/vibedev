@@ -4,6 +4,7 @@ import { JSDOM } from 'jsdom'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { installMandatoryUpdateOverlay } from '../src/preload-mandatory-overlay.ts'
 import { syncWindowsAppearance } from '../src/preload-windows.ts'
+import { syncMacMachineCaption } from '../src/preload-macos.ts'
 import { DESKTOP_IPC, type DshDesktopProductApi } from '../src/ipc.ts'
 
 const electron = vi.hoisted(() => ({
@@ -16,6 +17,7 @@ vi.mock('electron', () => electron)
 vi.mock('../src/preload-platform.ts', () => ({ markDocumentPlatform: vi.fn(), syncWindowFullscreen: vi.fn() }))
 vi.mock('../src/preload-theme.ts', () => ({ syncNativeTheme: vi.fn() }))
 vi.mock('../src/preload-windows.ts', () => ({ syncWindowsAppearance: vi.fn() }))
+vi.mock('../src/preload-macos.ts', () => ({ syncMacMachineCaption: vi.fn() }))
 vi.mock('../src/preload-mandatory-overlay.ts', () => ({ installMandatoryUpdateOverlay: vi.fn() }))
 
 beforeEach(() => {
@@ -152,6 +154,16 @@ it.each(['dsh-app://app/', 'dsh-app://shell/plugin-manager.html', 'https://examp
     expect(syncWindowsAppearance).toHaveBeenCalledTimes(url === 'dsh-app://app/' ? 1 : 0)
   },
 )
+
+it.each([
+  ['darwin', 'dsh-app://app/', true, 1], ['win32', 'dsh-app://app/', true, 0], ['linux', 'dsh-app://app/', true, 0],
+  ['darwin', 'https://example.com/', true, 0], ['darwin', 'dsh-app://shell/', true, 0], ['darwin', 'dsh-app://app/', false, 0],
+] as const)('limits Mac caption to the main product document (%s, %s, main=%s)', async (platform, url, isMainFrame, count) => {
+  vi.stubGlobal('process', { ...process, platform, isMainFrame })
+  vi.stubGlobal('location', new URL(url))
+  await import('../src/preload-app.ts')
+  expect(syncMacMachineCaption).toHaveBeenCalledTimes(count)
+})
 
 it('moves welcome-entry focus to the document without changing keyboard tab order', async () => {
   const dom = new JSDOM('<body><button>Sidebar</button><input></body>')
