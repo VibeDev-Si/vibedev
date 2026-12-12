@@ -15,6 +15,7 @@ import { deviceLocales } from './device-locales.ts'
 import { DeviceSection } from './DeviceSection.tsx'
 import { DeviceOperations } from './device-operations.ts'
 import { DeviceLogoutToast } from './DeviceLogoutToast.tsx'
+import { desktopDevices } from './desktop-devices.ts'
 import { RemoteConnectionController } from './remote-connection-controller.ts'
 import { LoginLinkController } from './login-link-controller.ts'
 import { LoginLinkToast } from './LoginLinkToast.tsx'
@@ -45,7 +46,8 @@ export const inject = ['slots', 'locale', 'remote', 'remoteAccess', 'resources',
  */
 export async function apply(ctx: Context): Promise<void> {
   await ctx.remote.$mount(remoteConnectionRemote)
-  if ('dshDesktop' in globalThis) return
+  // VibeDev fork: the Desktop window lists devices alone, without the QR, link and pairing panel (FORK-DELTA.md).
+  const desktop = 'dshDesktop' in globalThis
   ctx.effect(() => ctx.locale.register('remoteConnection', { en, zh, ja, es, fr, de, ru, pt }), 'remote-connection: dictionaries')
   let loginLink: LoginLinkController | undefined
   function checkOnFailure<Args extends unknown[], T>(call: (...args: Args) => Promise<RemoteResult<T>>) {
@@ -68,7 +70,8 @@ export async function apply(ctx: Context): Promise<void> {
         return () => { operations.setAvailable(false) }
       })
       const face = operations.inject()
-      yield scope.slots.inject('settings.remoteConnection.extensions', () => scope.slots.register({
+      if (desktop) yield* desktopDevices(scope, face)
+      else yield scope.slots.inject('settings.remoteConnection.extensions', () => scope.slots.register({
         name: 'settings.remoteConnection.extensions', id: 'devices', order: 0, locale: 'remoteDevices',
         inject: () => ({ ...face, hooks: { ...face.hooks, locale: scope.locale } }),
       }, DeviceSection))
@@ -77,6 +80,7 @@ export async function apply(ctx: Context): Promise<void> {
       }, DeviceLogoutToast))
     })
   })
+  if (desktop) return
   const t = ctx.locale.bind('remoteConnection')
   ctx.inject(['remote.remoteConnection'], (scope) => {
     const remote = scope.remote.remoteConnection

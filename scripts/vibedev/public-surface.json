@@ -1,5 +1,5 @@
 {
-  "upstream": "upstream/dsh-v0.2.3-alpha.3",
+  "upstream": "upstream/dsh-v0.3.0-alpha.1",
   "reviewed": {
     "packages/boot/plugin-manager/src/types.ts#PluginInfo": {
       "kind": "compatible",
