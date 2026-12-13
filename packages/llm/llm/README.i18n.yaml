@@ -39,8 +39,8 @@
   en: 609088b848beb7b3
   zh: 41ea0b3e0a289cd8
 /deepseek-ai-dsh-llm/understand-the-implementation/main-flow:
-  en: be75004586f372a9
-  zh: 9cb963ffd823faf8
+  en: c919d0b96f19fb7d
+  zh: 1d0ee3d927dbee34
 /deepseek-ai-dsh-llm/understand-the-implementation/invariants:
   en: e1f1fe8d600eadc7
   zh: 8fe963753ef207c7
@@ -48,8 +48,8 @@
   en: 37e1d696afef8a88
   zh: 81f99c4507663cad
 /deepseek-ai-dsh-llm/model-experience:
-  en: cd1c11a19d77f89f
-  zh: 90d22dfdd8425f7b
+  en: 5670de5a71d11946
+  zh: afd5fbd669f1685b
 /deepseek-ai-dsh-llm/model-experience/kv-cache-effect:
   en: 9c62a8a6d4d76fb4
   zh: 95ac6aa566c699c8

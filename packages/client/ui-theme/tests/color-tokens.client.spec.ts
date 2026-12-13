@@ -74,8 +74,8 @@ function featureSource(file: string): boolean {
 }
 
 it('only treats a package source directory as src even when the checkout is under src', () => {
-  expect(featureSource('C:/src/checkout/packages/client/ui-x/tests/colors.spec.ts')).toBe(false)
-  expect(featureSource('C:/src/checkout/packages/client/ui-x/src/client/colors.ts')).toBe(true)
+  expect(featureSource('C:/src/checkout/packages/client/remote-connection/tests/device-section.client.spec.tsx')).toBe(false)
+  expect(featureSource('C:/src/checkout/packages/client/remote-connection/src/client/DeviceSection.tsx')).toBe(true)
 })
 
 it('rejects static palette steps and literal colors outside box shadows, masks and alpha-0 literals', () => {

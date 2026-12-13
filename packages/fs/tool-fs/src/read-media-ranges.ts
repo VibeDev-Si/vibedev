@@ -23,7 +23,22 @@ import type { CallFiles } from './exec-host.ts'
  * @param options - the call's interval count and duration limits.
  * @returns tool parameter definitions for selecting and re-reading intervals.
  */
-export function rangeParameters(options: MediaRangeOptions) {
+export function rangeParameters(options: MediaRangeOptions): {
+  readonly ranges: {
+    readonly type: 'array'
+    readonly description: string
+    readonly items: {
+      readonly type: 'object'
+      readonly additionalProperties: false
+      readonly properties: Readonly<Record<'start_seconds' | 'end_seconds', {
+        readonly type: 'number'
+        readonly required: true
+        readonly description: string
+      }>>
+    }
+  }
+  readonly expected_source_version: { readonly type: 'string'; readonly description: string }
+} {
   return {
     ranges: {
       type: 'array', description: `1–${options.maxRanges} half-open intervals on one workspace video's original timeline, totaling at most ${options.maxTotalMs / 1000} seconds. Omit for a whole-file read.`,
@@ -232,6 +247,7 @@ async function prepareClips(
  * @param exec - caller and cancellation.
  * @param options - preparation bounds.
  * @param cache - bounded Session index owned by the registering tool.
+ * @param files - filesystem operations selected for this call.
  * @param path - source path in the current workspace.
  * @param ranges - validated source intervals in caller order.
  * @param expectedVersion - optional prior source version to match.

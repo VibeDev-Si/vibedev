@@ -372,6 +372,13 @@ interface SubagentProvider {
    */
   readonly continuable?: true
   /**
+   * VibeDev fork: admit the inherited prefix of a {@link SubagentProvider.continuable} provider that sets
+   * {@link SubagentProvider.inheritsParentContext}. The manager calls it with the parent's events as read at
+   * admission and the completed-turn prefix length, before the prefix is copied and before any child Session,
+   * activation or model request exists; a throw rejects the creation with that error.
+   */
+  admitSeed?(events: readonly unknown[], eventCount: number): void
+  /**
    * Establish one external execution and return its owned handle.
    * The service has already validated that every requested start-time
    * capability is supported. Before fulfillment, the provider owns setup and

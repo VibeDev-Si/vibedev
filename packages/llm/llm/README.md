@@ -139,6 +139,8 @@ File detection reads current content, including tool-role result content, on eve
 
 `uniqueRequestImageRefs()` from `@deepseek-ai/dsh-llm/message` returns one reference per retained attachment. Each adapter supplies its model's dimensions and byte limits to `AttachmentStore.readImageRequest()`. Once the wire representation is selected, `requestImageBudgetFailure()` counts the actual encoded size of every retained occurrence, including repeats.
 
+Each media occurrence retains a file handle and a request-local label such as `m1`. Repeated copies share the label. A selected file is marked as preselected pending byte verification. Conflicting sizes or audio/video kinds among eligible references leave the entire group as references. Other handles give the reason for omission. A prepared clip can carry its source interval when the file and its preparation summary match in a `read_media` result or deferred PTC output. Earlier turns report reference-only delivery for this request. The saved session retains the original facts and text.
+
 ### Invariants
 
 - **Model-visible ⟺ logged** — callers must keep every provider request's model-visible input reconstructable from the session log; loop-built requests arrive deep-frozen and cannot be rewritten.
@@ -171,7 +173,7 @@ Read these pages when the package-level contract is not enough. They move from t
 <a id="model-experience"></a>
 ## Model Experience
 
-Each media occurrence retains a file handle and a request-local label such as `m1`. Repeated copies share the label. A selected file is marked as preselected pending byte verification. Conflicting sizes or audio/video kinds among eligible references leave the entire group as references. Other handles give the reason for omission. A prepared clip can carry its source interval when the file and its preparation summary match in a `read_media` result or deferred PTC output. Earlier turns report reference-only delivery for this request. The saved session retains the original facts and text.
+None, as the adapter registry adds no prompts or tools to the request assembled by the caller.
 
 #### KV Cache effect
 
