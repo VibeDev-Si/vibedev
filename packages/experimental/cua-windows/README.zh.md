@@ -24,7 +24,9 @@ kind: "package-reference"
 
 Windows x64 的 Desktop 和 npm 安装包在 `native/bin/win-x64` 下自带 helper。在原生 Windows 的源码检出中，提供方启用时通过 PATH 中的 .NET 10 SDK 构建当前架构的 helper，输出到 `native/bin/win-<arch>`。`helperPath` 可指定现有 exe 的绝对路径，例如在已安装的 Windows ARM64 Host 上指向 ARM64 构建产物。手动构建时，在本包中执行 `pnpm run build:native:x64` 或 `pnpm run build:native:arm64`。使用独立 win-x64 ZIP 时，需要完整解压，并将 `helperPath` 指向其中的 exe。使用 `build:native` 生成的 `native/bin/local` 产物时，需要匹配的 Windows .NET 运行时，并显式配置 `helperPath`。
 
-`buildTimeoutMs` 默认 300000，`connectTimeoutMs` 默认 600000，`pollIntervalMs` 默认 25。空闲的共享辅助服务会等待 `connectTimeoutMs` 以接受新连接；在原生 Windows 上，辅助进程和该服务还会监视 Host 进程，Host 退出后服务随最后一个连接结束，因此应用退出后不会再有辅助进程占用安装目录。辅助功能树默认最多读取 2000 个节点、深度 25。一次读取可传入 `maxElements` 和 `maxDepth`。组合包仅在原生 Windows 上加载此提供方。显式在 WSL 中配置提供方时，`windowsPowerShellPath` 默认是 `powershell.exe`。目前 WSL 缓存只复制 exe，多文件发布目录不能直接从该缓存启动。
+`--serve` 连接器通过显式 breakaway 在自身的子进程 Job 之外启动共享服务。服务在接受连接前加入按 Windows 用户、会话和可执行文件摘要区分的命名 kill-on-close Job。每个 Windows Host 都会得到该 Job 的一个句柄，并持有到进程退出或被终止。连接器也会监视自己的 Host，以便在标准输入仍打开时也能随 Host 退出而释放自己的句柄。WSL 中的 Host 无法持有 Windows 句柄，只有连接器代为持有。最后一个句柄关闭时，Windows 会结束服务，即使原生清理受阻或 `helperPath` 指向安装目录外也一样。没有连接的服务也会在 `connectTimeoutMs` 后退出。
+
+`buildTimeoutMs` 默认 300000，`connectTimeoutMs` 默认 600000，`pollIntervalMs` 默认 25。辅助功能树默认最多读取 2000 个节点、深度 25。一次读取可传入 `maxElements` 和 `maxDepth`。组合包仅在原生 Windows 上加载此提供方。显式在 WSL 中配置提供方时，`windowsPowerShellPath` 默认是 `powershell.exe`。目前 WSL 缓存只复制 exe，多文件发布目录不能直接从该缓存启动。
 
 <a id="interface-semantics"></a>
 ## 接口语义

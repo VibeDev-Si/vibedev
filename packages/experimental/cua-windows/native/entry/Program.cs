@@ -16,11 +16,11 @@ try
     var sharedServer = new Option<bool>("--shared-server") { Arity = ArgumentArity.Zero };
     var bridge = new Option<bool>("--bridge") { Arity = ArgumentArity.Zero };
     var instanceId = new Option<Guid>("--instance-id");
+    // A Windows Host names its own process; a WSL Host omits this, leaving zero.
+    var hostPid = new Option<int>("--host-pid");
     var runtimeKey = new Option<string>("--runtime-key") { Required = true };
     var connectTimeoutMs = new Option<int>("--connect-timeout-ms") { Required = true };
-    var graceMs = new Option<int>("--grace-ms") ;
-    // The native Windows Host's process ID; helpers end when it exits. WSL Hosts omit it.
-    var parentPid = new Option<int>("--parent-pid");
+    var graceMs = new Option<int>("--grace-ms");
 
     var rootCommand = new RootCommand
     {
@@ -30,10 +30,10 @@ try
             sharedServer,
             bridge,
             instanceId,
+            hostPid,
             runtimeKey,
             connectTimeoutMs,
             graceMs,
-            parentPid,
         }
     };
 
@@ -43,11 +43,12 @@ try
 
     var runtime = Applications.Digest(Environment.ProcessPath!);
     if (runtime != parseResult.GetValue(runtimeKey)) throw new NativeFailure("NATIVE_STARTUP", "The helper executable changed before startup");
-    var host = parseResult.GetValue(parentPid);
-    if (host < 0) throw new NativeFailure("INVALID_ARGUMENT", "The Host process ID must be positive");
+    var host = parseResult.GetValue(hostPid);
+    if (parseResult.GetResult(hostPid) is not null && host <= 0)
+        throw new NativeFailure("INVALID_ARGUMENT", "The Host process ID must be positive");
 
     if (parseResult.GetValue(sharedServer))
-        SharedRuntime.Serve(runtime, parseResult.GetRequiredValue(connectTimeoutMs), parseResult.GetRequiredValue(graceMs), host);
+        SharedRuntime.Serve(runtime, parseResult.GetRequiredValue(connectTimeoutMs), parseResult.GetRequiredValue(graceMs));
     else if (parseResult.GetValue(bridge))
         await SharedRuntime.Bridge(runtime, parseResult.GetRequiredValue(connectTimeoutMs));
     else if (parseResult.GetValue(serve))

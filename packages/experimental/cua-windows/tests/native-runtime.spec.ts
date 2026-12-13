@@ -169,10 +169,6 @@ it('shares one Host helper while closing only the selected Agent connection', as
   const b = f.client()
   expect(await b.request('two', {}, signal)).toMatchObject({ connection: 2, pid: 100 })
   expect(f.spawn).toHaveBeenCalledOnce()
-  // The helper and its shared service watch this Host's process so that neither outlives it and locks the installation.
-  const argv = f.spawn.mock.calls[0]![0].argv
-  expect(argv.slice(1)).toEqual(['--serve', '--instance-id', expect.any(String), '--runtime-key', expect.any(String),
-    '--connect-timeout-ms', '5000', '--grace-ms', '3000', '--parent-pid', String(process.pid)])
   expect(f.generations[0]!.received[0]?.config?.pollIntervalMs).toBe(25)
   const hellos = f.generations[0]!.received.filter(frame => frame.type === 'hello')
   expect(hellos[0]?.config?.maxDiffNotifications).toBe(7)
@@ -438,6 +434,16 @@ it('recognizes fragmented cleanup controls without buffering operation payloads'
   await channel.waitForClose()
 })
 
+it.each([
+  { transport: 'pipe', owner: ['--host-pid', String(process.pid)] },
+  { transport: 'stdio', owner: [] },
+] as const)('names this process as the service lifetime owner only on Windows ($transport)', async ({ transport, owner }) => {
+  const f = await fixture({ transport })
+  await f.client().request('ready', {}, new AbortController().signal)
+  const { argv } = f.spawn.mock.calls.find(([spec]) => spec.argv.includes('--serve'))![0]
+  expect(argv.slice(1)).toEqual(['--serve', '--instance-id', expect.any(String), '--runtime-key', expect.any(String),
+    '--connect-timeout-ms', '5000', '--grace-ms', '3000', ...owner])
+})
 
 it('joins WSL bridge EOF after cleanup while keeping other Agents usable', async () => {
   const f = await fixture({ transport: 'stdio', split: true })
@@ -446,8 +452,8 @@ it('joins WSL bridge EOF after cleanup while keeping other Agents usable', async
   expect(await b.request('second', {}, signal)).toMatchObject({ connection: 2 })
   expect(f.spawn.mock.calls.filter(([spec]) => spec.argv.includes('--serve'))).toHaveLength(1)
   expect(f.spawn.mock.calls.filter(([spec]) => spec.argv.includes('--bridge'))).toHaveLength(2)
-  // A WSL process ID names no Windows process, so the helper is not asked to watch it.
-  expect(f.spawn.mock.calls.some(([spec]) => spec.argv.includes('--parent-pid'))).toBe(false)
+  // Neither the connector nor a bridge may hand a Windows Job to a WSL process ID.
+  expect(f.spawn.mock.calls.some(([spec]) => spec.argv.includes('--host-pid'))).toBe(false)
   await a.dispose()
   expect(await b.request('still-open', {}, signal)).toMatchObject({ connection: 2 })
   await b.dispose()

@@ -10,6 +10,9 @@ namespace DeepSeek.Cua.Windows;
 
 internal static class SharedRuntime
 {
+    private const uint CreateBreakawayFromJob = 0x01000000;
+    private const uint CreateNoWindow = 0x08000000;
+
     internal static string PipeName(string runtime)
     {
         using var identity = WindowsIdentity.GetCurrent();
@@ -19,7 +22,8 @@ internal static class SharedRuntime
         return $"dsh-cua-{scope}-{runtime}";
     }
 
-    // hostPid is the Host's process ID, or 0 when the Host cannot name a Windows process (WSL).
+    internal static string JobName(string runtime) => @"Local\" + PipeName(runtime) + "-job";
+
     internal static async Task Connect(string launcherId, string runtime, int timeoutMs, int graceMs, int hostPid)
     {
         using var watch = new CancellationTokenSource();
@@ -29,10 +33,17 @@ internal static class SharedRuntime
 
     private static async Task Lease(string launcherId, string runtime, int timeoutMs, int graceMs, int hostPid, CancellationToken watch)
     {
-        // The Host's kill-on-close Job normally ends this launcher; the watch also covers Hosts whose Job did not.
-        var hostExited = hostPid > 0
-            ? HostProcess.WaitForExit(hostPid, HostProcess.CurrentStart(), TimeSpan.FromSeconds(1), watch)
-            : Task.Delay(Timeout.Infinite, watch);
+        // Each Windows Host keeps a copy until it exits. WSL cannot hold Windows handles, so its connector owns the lease.
+        using var job = SharedJob.OpenOrCreate(JobName(runtime));
+        Task hostExited;
+        if (hostPid > 0)
+        {
+            var started = HostProcess.CurrentStart();
+            job.HandTo(hostPid, started);
+            // This watch ends only the connector if its subprocess Job is unavailable and stdin stays open.
+            hostExited = HostProcess.WaitForExit(hostPid, started, TimeSpan.FromSeconds(1), watch);
+        }
+        else hostExited = Task.Delay(Timeout.Infinite, watch);
         using var deadline = new CancellationTokenSource(timeoutMs);
         _ = hostExited.ContinueWith(_ =>
         {
@@ -45,17 +56,7 @@ internal static class SharedRuntime
         catch (TimeoutException)
         {
             deadline.Token.ThrowIfCancellationRequested();
-            var executable = Environment.ProcessPath!;
-            // VibeDev fork: the service learns the Host so that it does not outlive it while idle.
-            var host = hostPid > 0 ? $" --parent-pid {hostPid}" : "";
-            using var process = Process.Start(new ProcessStartInfo
-            {
-                FileName = executable,
-                Arguments = $"--shared-server --runtime-key {runtime} --connect-timeout-ms {timeoutMs} --grace-ms {graceMs}{host}",
-                WorkingDirectory = Path.GetDirectoryName(executable)!,
-                UseShellExecute = false,
-                CreateNoWindow = true,
-            }) ?? throw new NativeFailure("NATIVE_STARTUP", "The Windows desktop service could not be started");
+            StartSharedService(Environment.ProcessPath!, runtime, timeoutMs, graceMs);
             await pipe.ConnectAsync(deadline.Token);
         }
         var pid = VerifyServer(pipe, runtime);
@@ -82,6 +83,21 @@ internal static class SharedRuntime
             throw new NativeFailure("NATIVE_EXITED", "The shared desktop service stopped; select applications again");
         // A vanished Host ends the lease like closed standard input; a failed watch reports its error.
         await completed;
+    }
+
+    // The shared service outlives its connector while other Hosts lease it. Its parent Job permits
+    // explicit breakaway, so the service stays outside this connector's kill-on-close Job and only
+    // the named lifetime Job decides when it ends.
+    private static void StartSharedService(string executable, string runtime, int timeoutMs, int graceMs)
+    {
+        var commandLine = new StringBuilder(
+            $"\"{executable}\" --shared-server --runtime-key {runtime} --connect-timeout-ms {timeoutMs} --grace-ms {graceMs}");
+        var startup = new StartupInfo { Size = Marshal.SizeOf(typeof(StartupInfo)) };
+        if (!CreateProcessW(executable, commandLine, 0, 0, false, CreateBreakawayFromJob | CreateNoWindow,
+                0, Path.GetDirectoryName(executable), ref startup, out var process))
+            throw Marshal.GetExceptionForHR(Marshal.GetHRForLastWin32Error());
+        if (process.Thread != 0) Win32.CloseHandle(process.Thread);
+        if (process.Process != 0) Win32.CloseHandle(process.Process);
     }
 
     // Windows owns the named pipe; WSL forwards the unchanged protocol over standard streams.
@@ -121,18 +137,47 @@ internal static class SharedRuntime
         return pid;
     }
 
-    internal static void Serve(string runtime, int timeoutMs, int graceMs, int hostPid)
+    internal static void Serve(string runtime, int timeoutMs, int graceMs)
     {
         using var mutex = FrameworkIpc.CreateMutex(PipeName(runtime));
         bool acquired;
         try { acquired = mutex.WaitOne(0); }
         catch (AbandonedMutexException) { acquired = true; }
         if (!acquired) return;
-        try { NativeServer.Run(Guid.NewGuid().ToString("N"), runtime, timeoutMs, graceMs, hostPid).GetAwaiter().GetResult(); }
+        try
+        {
+            SharedJob.JoinCurrentProcess(JobName(runtime));
+            NativeServer.Run(Guid.NewGuid().ToString("N"), runtime, timeoutMs, graceMs).GetAwaiter().GetResult();
+        }
         finally { mutex.ReleaseMutex(); }
     }
 
     [DllImport("kernel32.dll", SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]
     private static extern bool GetNamedPipeServerProcessId(Microsoft.Win32.SafeHandles.SafePipeHandle pipe, out uint serverProcessId);
+
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, ExactSpelling = true, SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool CreateProcessW(string applicationName, StringBuilder commandLine,
+        nint processAttributes, nint threadAttributes, [MarshalAs(UnmanagedType.Bool)] bool inheritHandles,
+        uint creationFlags, nint environment, string? currentDirectory,
+        ref StartupInfo startupInfo, out ProcessInfo processInformation);
+
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    private struct StartupInfo
+    {
+        internal int Size;
+        internal string? Reserved, Desktop, Title;
+        internal uint X, Y, XSize, YSize, XCountChars, YCountChars, FillAttribute;
+        internal uint Flags;
+        internal ushort ShowWindow, Reserved2Size;
+        internal nint Reserved2, StdInput, StdOutput, StdError;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct ProcessInfo
+    {
+        internal nint Process, Thread;
+        internal uint ProcessId, ThreadId;
+    }
 }
