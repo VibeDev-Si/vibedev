@@ -29,6 +29,9 @@
       "path": "../../packages/client/connection/tsconfig.host.json"
     },
     {
+      "path": "../../packages/host/device-hub/tsconfig.host.json"
+    },
+    {
       "path": "../../packages/host/webserver"
     },
     {
