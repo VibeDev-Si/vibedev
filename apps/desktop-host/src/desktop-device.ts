@@ -17,6 +17,13 @@ import type {} from '@deepseek-ai/dsh-device-hub'
 import type { DeviceId, DeviceLoginIdentity } from '@deepseek-ai/dsh-device-hub/types'
 import type {} from '@deepseek-ai/dsh-host-webserver'
 
+declare module '@deepseek-ai/dsh-device-hub/types' {
+  interface DeviceAttributeMap {
+    /** This is the native window running the Host, not a remote Electron browser. */
+    'vibedev/local-desktop': boolean
+  }
+}
+
 /** Logout issuer that claims the Desktop window's device ID without revoking anything. */
 export const DESKTOP_DEVICE_ISSUER = 'vibedev-desktop'
 
@@ -80,7 +87,10 @@ export function installDesktopDevice(ctx: Context, peer: PeerScope, profileDir: 
       onLogoutFailed: (failure, cause) => { scope.logger.warn('Desktop device logout failed: %o', failure, cause) },
     })
     // A Peer that ended has nothing to show; one another provider bound keeps that binding.
-    if (!peer.signal.aborted && scope.deviceHub.lookup(peer) === undefined) scope.deviceHub.bind(peer, device)
+    if (!peer.signal.aborted && scope.deviceHub.lookup(peer) === undefined) {
+      scope.deviceHub.bind(peer, device)
+      scope.deviceHub.registerAttribute('vibedev/local-desktop').set(id, true)
+    }
   })
   return id
 }

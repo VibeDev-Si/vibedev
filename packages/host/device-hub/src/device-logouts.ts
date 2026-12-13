@@ -60,13 +60,14 @@ export class DeviceLogouts {
   /**
    * Ask the current issuers to revoke any credentials they hold for the device.
    * @param id - selected device.
+   * @param initiator - for Host-local management, require this exact issuer to own the target.
    * @returns each participating issuer's outcome, or the reason dispatch was refused.
    */
-  request(id: DeviceId): Promise<DeviceLogoutResult> {
+  request(id: DeviceId, initiator?: DeviceLogoutProvider): Promise<DeviceLogoutResult> {
     if (this.requests.has(id)) return Promise.resolve({ status: 'rejected', reason: 'in-progress' })
     const registrations = [...this.providers.values()]
     const changes = new Map<string, Registration>()
-    const result = Promise.resolve().then(() => this.dispatch(id, registrations, changes))
+    const result = Promise.resolve().then(() => this.dispatch(id, registrations, changes, initiator))
     this.requests.set(id, { changes, result })
     return result
   }
@@ -89,11 +90,13 @@ export class DeviceLogouts {
   }
 
   private async dispatch(
-    deviceId: DeviceId, registrations: Registration[], changes: Map<string, Registration>,
+    deviceId: DeviceId, registrations: Registration[], changes: Map<string, Registration>, initiator?: DeviceLogoutProvider,
   ): Promise<DeviceLogoutResult> {
     const failures: FailureReport[] = []
     try {
       const claims = await Promise.all(registrations.map(registration => this.checkOwner(deviceId, registration, failures)))
+      if (initiator && !claims.some(claim => claim?.state === 'owned' && claim.registration.provider === initiator
+        && this.providers.get(claim.registration.issuer) === claim.registration)) return { status: 'rejected', reason: 'not-found' }
       const markSignedOut = this.target(deviceId)
       const participants = new Map<string, Claim>()
       for (const claim of claims) {

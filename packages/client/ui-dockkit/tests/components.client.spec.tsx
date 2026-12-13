@@ -1348,6 +1348,19 @@ describe('FloatLayer', () => {
     expect(computedStyle).not.toHaveBeenCalled()
   })
 
+  it.each([['50px', 50], ['40px', 40], ['', 0]] as const)('keeps the restored float below the Mac caption (%s)', (height, top) => {
+    const root = document.documentElement
+    root.setAttribute('data-vibedev-mac-caption', '')
+    root.style.setProperty('--vd-machine-height', height)
+    onTestFinished(() => {
+      root.removeAttribute('data-vibedev-mac-caption')
+      root.style.removeProperty('--vd-machine-height')
+    })
+    const { intents, paneId, panel } = floating(undefined, 0)
+    drag(panel.querySelector('[data-dockkit-float-grip]')!, [150, top + 10], [170, top + 30])
+    expect(intents.moveFloat).toHaveBeenCalledWith(paneId, 120, top + 20)
+  })
+
   /** Two floating panels, `lower` under `upper`, with `upper` active. */
   function twoFloats(): {
     intents: ReturnType<typeof spyIntents>

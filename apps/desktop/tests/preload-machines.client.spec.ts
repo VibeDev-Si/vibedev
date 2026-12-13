@@ -117,6 +117,34 @@ it('marks the active machine as selected and keeps it the only tab stop', async 
   expect(tabEls().map(tab => tab.tabIndex)).toEqual([-1, -1, 0, -1])
 })
 
+it('keeps reconnect outside the tab list and targets only the current remote view', async () => {
+  await mountWith()
+  const retry = (): HTMLButtonElement | null => root().querySelector('[data-icon=reconnect]')
+  expect(retry()).toBeNull()
+  push(snapshot({ active: 'laptop' }))
+  const old = retry()!
+  expect(old.getAttribute('aria-label')).toBe('Reconnect to the current machine')
+  expect(tablist().contains(old)).toBe(false)
+  old.click()
+  expect(mocks.invoke).toHaveBeenLastCalledWith(DESKTOP_IPC.machinesReconnect, 'laptop')
+  push(snapshot({ active: 'laptop', reconnect: 'loading' }))
+  expect(retry()!.disabled).toBe(true)
+  mocks.invoke.mockClear()
+  retry()!.click()
+  push(snapshot({ active: 'cloud-1' }))
+  old.click()
+  expect(mocks.invoke).not.toHaveBeenCalled()
+  document.documentElement.lang = 'zh-CN'
+  push(snapshot({ active: 'cloud-1', reconnect: 'failed' }))
+  expect(retry()!.title).toBe('重新连接当前机器')
+  expect(root().querySelector('[role=status]')!.textContent).toContain('重连失败')
+  retry()!.click()
+  expect(mocks.invoke).toHaveBeenLastCalledWith(DESKTOP_IPC.machinesReconnect, 'cloud-1')
+  push(snapshot({ active: 'desk', reconnect: 'offline' }))
+  expect(retry()!.disabled).toBe(false)
+  expect(root().querySelector('[role=status]')!.textContent).toBe('离线')
+})
+
 it('asks the main process to open the clicked machine, or null for this computer', async () => {
   await mountWith(snapshot({ active: 'laptop' }))
   tabEls()[1]!.click()

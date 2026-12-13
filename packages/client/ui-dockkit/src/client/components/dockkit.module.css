@@ -799,6 +799,10 @@
   --dsh-dockkit-float-top: 20px;
 }
 
+:global(html[data-vibedev-mac-caption]) .float {
+  --dsh-dockkit-float-top: var(--vd-machine-height);
+}
+
 .float {
   position: fixed;
   /* A resting panel publishes its rectangle in these variables (`floatStyle`).

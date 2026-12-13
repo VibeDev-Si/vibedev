@@ -3,10 +3,16 @@ export const TOOL_RESULT_MEDIA_TEXT = 'Attached media from tool result:'
 const imageHeading = 'Attached image(s) from tool result:'
 const bridge = 'I have processed the tool results.'
 
+/**
+ * Distinguish message objects from arrays and scalar content.
+ * @param value - untrusted SDK payload field.
+ * @returns whether the field is a non-null, non-array object.
+ */
 export function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
 
+/** One Chat Completions file part with inline data and an optional display name. */
 export interface NativeFilePart {
   type: 'file'
   file: { file_data: string; filename?: string }
@@ -39,7 +45,8 @@ export function mapMediaText(
  * @returns the filtered messages, or undefined if the body already has no files.
  */
 export function stripVisibleNativeFiles(messages: readonly unknown[]): unknown[] | undefined {
-  let changed = false
+  // Synchronous collection callbacks can set these flags; the compiler does not track their writes.
+  let changed = false as boolean
   const stripped = messages.map((message) => {
     if (!isRecord(message) || !Array.isArray(message.content)) return message
     const content = (message.content as unknown[]).filter(part => !isRecord(part) || part.type !== 'file')
@@ -64,12 +71,18 @@ function imageFollowUp(item: unknown): item is Record<string, unknown> & { conte
     && item.content.some((part: unknown) => isRecord(part) && part.type === 'image_url')
 }
 
-/** Resolve exact user parts or tool-result lines. All other messages, calls and image parts keep their order. */
+/**
+ * Resolve exact user parts or tool-result lines. All other messages, calls and image parts keep their order.
+ * @param payload - outbound Chat Completions request.
+ * @param resolve - supplies replacement parts for a matching marker.
+ * @param assistantAfterToolResult - insert a bridge before a new user message when the provider requires one.
+ * @returns the updated payload, or undefined if no marker was replaced.
+ */
 export function placeNativeFiles(payload: unknown, resolve: Resolve, assistantAfterToolResult = false): unknown {
   if (!isRecord(payload) || !Array.isArray(payload.messages)) return undefined
   const original: readonly unknown[] = payload.messages
   const messages: unknown[] = []
-  let changed = false
+  let changed = false as boolean
   let index = 0
   while (index < original.length) {
     const message = original[index]
@@ -90,7 +103,7 @@ export function placeNativeFiles(payload: unknown, resolve: Resolve, assistantAf
     const moved: Part[] = []
     for (; index < original.length && toolMessage(original[index]); index++) {
       const tool = original[index] as Record<string, unknown>
-      let stripped = false
+      let stripped = false as boolean
       const keep = (line: string): boolean => {
         const replacement = resolve(line, 'tool', index)
         if (replacement === undefined) return true

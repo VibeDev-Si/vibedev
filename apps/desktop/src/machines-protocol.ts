@@ -1,5 +1,5 @@
 /**
- * VibeDev: the owner's other machines as tabs in the Windows caption (see the VibeDev plan desktop-machine-tabs.md).
+ * VibeDev: the owner's other machines in the Windows and macOS captions.
  * Shared between the main process (machines.ts: one isolated WebContentsView per opened machine, the portal
  * session, the machine list) and the application preload (preload-machines.ts: the tabs). The preload only shows a
  * snapshot and asks for a switch; every decision and every network call stays in the main process.
@@ -9,9 +9,15 @@
  * - machinesChanged  send    main -> page: MachinesSnapshot, after every change
  * - machinesOpen     invoke  (id: string | null) => void; null shows this computer (本机); an unknown or offline id
  *                    is ignored
+ * - machinesReconnect invoke (id: string) => void; retry the current remote machine only, never this computer
  * - machinesConnect  invoke  () => void; only while session is 'off': asks the owner, then switches remote access
  *                    on and logs in (the main process shows the question; no password page ever opens)
+ * - machinesMenu     invoke  (anchorX) => void; macOS builds the menu from main's own list, never renderer labels
+ * - machinesAction   invoke  (action, active) => void; macOS toolbar buttons target only the page still in front
  */
+
+/** Native view inset in logical points, shared with the unzoomed macOS caption. */
+export const MAC_MACHINE_CAPTION_HEIGHT = 50
 
 /** One of the owner's other machines, as the Edge lists it (names and presence only). */
 export interface MachineTab {
@@ -33,6 +39,8 @@ export interface MachinesSnapshot {
   readonly machines: readonly MachineTab[]
   /** The machine in front: the id of one of `machines`, or null for this computer (本机). */
   readonly active: string | null
+  /** Result of the user's reload action, separate from portal sign-in and list polling. */
+  readonly reconnect?: 'loading' | 'offline' | 'failed'
   /**
    * The machines' portal session:
    * - 'ready': signed in; `machines` is current;

@@ -383,6 +383,42 @@ it('keeps the last list on a network error and recovers', async () => {
   expect(f.machines.snapshot().session).toBe('error')
 })
 
+it('drops a remote on workspace exit and fences a delayed list after re-entry', async () => {
+  const f = await ready()
+  f.machines.open('study')
+  const delayed = Promise.withResolvers<ReturnType<typeof response>>()
+  f.fetch.mockReturnValueOnce(delayed.promise)
+  const previous = f.machines.refresh()
+  await wait()
+  f.machines.leaveWorkspace()
+  expect(f.views[0]!.webContents.close).toHaveBeenCalledOnce()
+  expect(f.machines.snapshot()).toEqual({ available: false, active: null, machines: [], session: 'ready' })
+  const calls = f.local.status.mock.calls.length
+  f.owner.emit('focus')
+  await f.machines.refresh()
+  expect(f.local.status).toHaveBeenCalledTimes(calls)
+  f.state.list = [{ id: 'new', name: 'New', kind: 'computer', online: true }]
+  f.machines.enterWorkspace()
+  await f.machines.refresh()
+  delayed.resolve(response(200, { machines: [{ id: 'old', name: 'Old', kind: 'computer', online: true }] }))
+  await previous
+  expect(f.machines.snapshot()).toMatchObject({ active: null, machines: [{ id: 'new' }] })
+})
+
+it('ignores an earlier workspace confirmation even if the new workspace also has remote access off', async () => {
+  const question = Promise.withResolvers<boolean>()
+  const f = fixture({ status: OFF_STATUS }, { confirmConnect: () => question.promise })
+  await f.machines.refresh()
+  const pending = f.machines.connect()
+  f.machines.leaveWorkspace()
+  f.machines.enterWorkspace()
+  await f.machines.refresh()
+  question.resolve(true)
+  await pending
+  expect(f.local.enable).not.toHaveBeenCalled()
+  expect(f.machines.snapshot().session).toBe('off')
+})
+
 it('is single-flight', async () => {
   const f = fixture(); f.state.session = true
   await Promise.all([f.machines.refresh(), f.machines.refresh(), f.machines.refresh()])
@@ -429,6 +465,110 @@ it('opens a machine in a view below the overlays, laid out under the caption, an
   expect(f.machines.snapshot().active).toBeNull()
   expect(f.machines.activeContents()).toBeUndefined()
   expect(first.webContents.loadURL).toHaveBeenCalledOnce()
+})
+
+describe('reconnecting a single machine', () => {
+  it('re-enters only the active view, with no replay of the original workspace or duplicate requests', async () => {
+    const f = await ready()
+    f.machines.open('cloud1')
+    f.machines.open('study', 'initial workspace')
+    const study = f.views[1]!.webContents
+    const loading = Promise.withResolvers<undefined>()
+    study.loadURL.mockReturnValueOnce(loading.promise)
+    const pending = f.machines.reconnect('study')
+    expect(f.machines.snapshot().reconnect).toBe('loading')
+    await f.machines.reconnect('study')
+    await f.machines.reconnect('cloud1')
+    await wait()
+    expect(study.loadURL).toHaveBeenCalledTimes(2)
+    expect(study.loadURL).toHaveBeenLastCalledWith(`${PORTAL}/hosts/study/open`)
+    expect(f.views[0]!.webContents.loadURL).toHaveBeenCalledOnce()
+    expect(f.views).toHaveLength(2)
+    loading.resolve(undefined)
+    await pending
+    expect(f.machines.snapshot().reconnect).toBeUndefined()
+    expect(f.machines.activeContents()).toBe(study)
+    expect(f.local.enable).not.toHaveBeenCalled()
+  })
+
+  it('leaves the existing page alone when offline and allows an explicit retry once online', async () => {
+    const f = await ready()
+    f.machines.open('study')
+    const view = f.views[0]!.webContents
+    const original = f.state.list
+    f.state.list = [{ id: 'study', name: 'Study', kind: 'computer', online: false }]
+    await f.machines.reconnect('study')
+    expect(f.machines.snapshot()).toMatchObject({ reconnect: 'offline', active: 'study' })
+    expect(view.loadURL).toHaveBeenCalledOnce()
+    expect(view.close).not.toHaveBeenCalled()
+    f.state.list = original
+    await f.machines.refresh()
+    expect(f.machines.snapshot().reconnect).toBeUndefined()
+    expect(view.loadURL).toHaveBeenCalledOnce()
+    f.state.listStatus = 503
+    await f.machines.reconnect('study')
+    expect(f.machines.snapshot().reconnect).toBe('failed')
+    expect(view.loadURL).toHaveBeenCalledOnce()
+    f.state.listStatus = 200
+    view.loadURL.mockRejectedValueOnce(new Error('connection lost'))
+    await f.machines.reconnect('study')
+    expect(f.machines.snapshot().reconnect).toBe('failed')
+    await f.machines.reconnect('study')
+    expect(f.machines.snapshot().reconnect).toBeUndefined()
+    expect(view.loadURL).toHaveBeenCalledTimes(3)
+  })
+
+  it('discards a slow refresh after switching away and back or removing the machine', async () => {
+    const f = await ready()
+    f.machines.open('study')
+    const status = Promise.withResolvers<LocalRemoteStatus>()
+    f.local.status.mockReturnValueOnce(status.promise)
+    const pending = f.machines.reconnect('study')
+    f.machines.open(null)
+    f.machines.open('study')
+    status.resolve(ONLINE_STATUS)
+    await pending
+    expect(f.machines.snapshot().reconnect).toBeUndefined()
+    expect(f.views[0]!.webContents.loadURL).toHaveBeenCalledOnce()
+    f.state.list = []
+    await f.machines.reconnect('study')
+    expect(f.machines.snapshot().active).toBeNull()
+    expect(f.views[0]!.webContents.close).toHaveBeenCalledOnce()
+    expect(f.views[0]!.webContents.loadURL).toHaveBeenCalledOnce()
+  })
+
+  it('cannot silently enable remote access, even if the previous portal login expired', async () => {
+    const f = await ready()
+    f.machines.open('study')
+    f.state.status = OFF_STATUS
+    f.state.session = false
+    await f.machines.reconnect('study')
+    expect(f.machines.snapshot().session).toBe('off')
+    expect(f.local.enable).not.toHaveBeenCalled()
+    expect(f.local.deviceLogin).not.toHaveBeenCalled()
+    expect(f.views[0]!.webContents.loadURL).toHaveBeenCalledOnce()
+    f.machines.leaveWorkspace()
+    await f.machines.reconnect('study')
+    expect(f.machines.snapshot().available).toBe(false)
+  })
+
+  it('releases the button after the loading deadline and ignores the obsolete completion', async () => {
+    const f = await ready()
+    f.machines.open('study')
+    vi.useFakeTimers()
+    try {
+      const load = Promise.withResolvers<undefined>()
+      f.views[0]!.webContents.loadURL.mockReturnValueOnce(load.promise)
+      const pending = f.machines.reconnect('study')
+      await vi.advanceTimersByTimeAsync(30_001)
+      await pending
+      expect(f.machines.snapshot().reconnect).toBe('failed')
+      await f.machines.reconnect('study')
+      load.resolve(undefined)
+      await vi.advanceTimersByTimeAsync(0)
+      expect(f.machines.snapshot().reconnect).toBeUndefined()
+    } finally { f.machines.dispose(); vi.useRealTimers() }
+  })
 })
 
 it('ignores unknown, offline, invalid and this computer', async () => {
@@ -600,7 +740,9 @@ it('logs in again through the device login when a view is sent to the portal log
   const contents = f.views[0]!.webContents
   const details = navigate(contents, 'will-redirect', `${PORTAL}/login?return=%2Fhosts%2Fstudy%2Fopen`)
   expect(details.preventDefault).toHaveBeenCalledOnce()
+  expect(f.machines.snapshot().reconnect).toBe('loading')
   await wait(); await wait()
+  expect(f.machines.snapshot().reconnect).toBeUndefined()
   expect(f.cookies.set).toHaveBeenCalledOnce()
   expect(contents.loadURL).toHaveBeenLastCalledWith(`${FINISH}&return=${encodeURIComponent('/hosts/study/open')}`)
   expect(f.views).toHaveLength(1)

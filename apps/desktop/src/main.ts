@@ -87,7 +87,8 @@ import type { MessagesDialogOptions } from './messages-consent.ts'
 import { MESSAGES_EMBED_SCHEME, messagesPartitionOfDirectory } from './messages-policy.ts'
 import { MessagesEmbedList } from './messages-embeds.ts'
 import { createLocalRemoteAccess, DesktopMachines, MACHINES_PARTITION } from './machines.ts'
-import { MACHINE_ID, NO_MACHINES } from './machines-protocol.ts'
+import { MACHINE_ID, NO_MACHINES, MAC_MACHINE_CAPTION_HEIGHT } from './machines-protocol.ts'
+import { showMacMachinesMenu } from './mac-machines-menu.ts'
 import { MessagesTranslationPanel } from './messages-translate.ts'
 import { WindowAttention } from './window-attention.ts'
 import { clearMessagesPartition, configureMessagesSession, messagesWhoami } from './messages-session.ts'
@@ -570,10 +571,11 @@ async function main(): Promise<void> {
   let hostUrl: string | undefined
   let hostCookie: string | undefined
   const browserGuests = new DesktopBrowserGuests(() => hostUrl)
-  // VibeDev: the owner's other machines as tabs in the Windows caption (machines.ts). Each is the remote web page of
+  // VibeDev: the owner's other machines as tabs on Windows and macOS. Each is the remote web page of
   // that machine in its own view of one isolated partition; this computer's remote-access plugin signs it in. The tabs
   // are an addition: if they cannot start, the application starts without them.
-  const machines = process.platform === 'win32' ? (() => {
+  let macMachinesAvailable = false
+  const machines = process.platform === 'win32' || process.platform === 'darwin' ? (() => {
     try { return startMachines() } catch (error) {
       console.error('desktop: machine tabs are unavailable', error)
       return undefined
@@ -582,6 +584,7 @@ async function main(): Promise<void> {
   function startMachines(): DesktopMachines {
     const machinesSession = session.fromPartition(MACHINES_PARTITION)
     const manager = new DesktopMachines({
+      captionHeight: () => process.platform === 'darwin' ? MAC_MACHINE_CAPTION_HEIGHT : WINDOWS_TITLEBAR_HEIGHT,
       native: {
         session: () => machinesSession,
         createView: () => new WebContentsView({ webPreferences: {
@@ -596,6 +599,10 @@ async function main(): Promise<void> {
         })
       }),
       send: (snapshot) => {
+        if (process.platform === 'darwin' && macMachinesAvailable !== snapshot.available) {
+          macMachinesAvailable = snapshot.available
+          if (!quitting) refreshApplicationMenu()
+        }
         const window = mainWindow
         if (window !== undefined && !window.isDestroyed() && !window.webContents.isDestroyed()) {
           window.webContents.send(DESKTOP_IPC.machinesChanged, snapshot)
@@ -606,7 +613,7 @@ async function main(): Promise<void> {
       // F12 and Ctrl+Shift+I inside a machine view toggle the DevTools of the page in front, like everywhere else; the
       // desktop's own shortcuts (Ctrl+B for the left sidebar...) act on that page too.
       onView: (contents) => {
-        attachDevToolsShortcut(contents, () => { devToolsTarget.toggle() })
+        if (process.platform !== 'darwin') attachDevToolsShortcut(contents, () => { devToolsTarget.toggle() })
         const window = mainWindow
         if (window !== undefined && !window.isDestroyed()) shortcuts.attachView(window, contents)
       },
@@ -1220,7 +1227,8 @@ async function main(): Promise<void> {
   const shortcuts = installDesktopShortcuts(() => mainWindow, app.getPath('userData'),
     process.platform === 'darwin' ? 'macos' : process.platform === 'win32' ? 'windows' : 'linux', () => { refreshApplicationMenu() }, window => updateOverlays.input(window),
     // VibeDev fork: a chat guest refuses sendInputEvent to its <webview>; the Edit menu uses the method the shell kept.
-    contents => messagesController?.shellMethods(contents) ?? contents)
+    contents => messagesController?.shellMethods(contents) ?? contents,
+    () => process.platform === 'darwin' ? machines?.activeContents() : undefined)
   app.on('will-quit', () => { shortcuts.dispose() })
 
   ipcMain.handle(DESKTOP_IPC.boot, async (event) => {
@@ -1249,20 +1257,45 @@ async function main(): Promise<void> {
   })
 
   // VibeDev: machine tabs (machines.ts); the caption only shows a snapshot and asks for a switch.
+  const machineInputAllowed = (window: BrowserWindow): boolean => process.platform !== 'darwin' || (window === mainWindow
+    && !window.isDestroyed() && !window.webContents.isDestroyed() && window.isEnabled() && window.isVisible()
+    && window.webContents.mainFrame.url.startsWith(applicationUrl) && !isMandatory() && !updateOverlays.input(window).blocked)
   ipcMain.handle(DESKTOP_IPC.machinesState, (event) => {
     assertProductSender(event)
     return machines?.snapshot() ?? NO_MACHINES
   })
   ipcMain.handle(DESKTOP_IPC.machinesOpen, (event, id: unknown) => {
-    assertProductSender(event)
+    const window = assertProductSender(event)
     if (id !== null && (typeof id !== 'string' || !MACHINE_ID.test(id))) throw /* plain-error: Rejects a malformed IPC argument from the product renderer; Electron's invoke carries only the message. */ new Error('dsh desktop: invalid machine id')
-    machines?.open(id)
+    if (machineInputAllowed(window)) machines?.open(id)
+  })
+  ipcMain.handle(DESKTOP_IPC.machinesReconnect, (event, id: unknown) => {
+    const window = assertProductSender(event)
+    if (typeof id !== 'string' || !MACHINE_ID.test(id) || !machineInputAllowed(window)
+      || !window.isEnabled() || isMandatory() || updateOverlays.input(window).blocked) return
+    void machines?.reconnect(id)
   })
   ipcMain.handle(DESKTOP_IPC.machinesConnect, (event) => {
-    assertProductSender(event)
+    const window = assertProductSender(event)
     // Not awaited: the question, the switch-on and the login run here; the caption follows the snapshots.
-    void machines?.connect()
+    if (machineInputAllowed(window)) void machines?.connect()
   })
+  if (process.platform === 'darwin' && machines !== undefined) {
+    ipcMain.handle(DESKTOP_IPC.machinesMenu, (event, anchor: unknown) => {
+      const window = assertProductSender(event)
+      const frame = event.senderFrame
+      return showMacMachinesMenu(window, machines, locale.messages, anchor,
+        () => machineInputAllowed(window) && window.webContents.mainFrame === frame)
+    })
+    ipcMain.handle(DESKTOP_IPC.machinesAction, (event, command: unknown, active: unknown) => {
+      const window = assertProductSender(event)
+      const state = machines.snapshot()
+      if (!machineInputAllowed(window) || !state.available || state.active !== active) return
+      if (command !== 'sidebar.left.toggle' && command !== 'session.new') return
+      if (state.active !== null && machines.activeContents() === undefined) return
+      shortcuts.captionAction(command)
+    })
+  }
 
   session.defaultSession.webRequest.onBeforeSendHeaders({ urls: ['ws://127.0.0.1/*', 'wss://127.0.0.1/*'] }, (details, callback) => {
     if (hostUrl === undefined || hostCookie === undefined || details.webContentsId !== mainWindow?.webContents.id) {
@@ -1684,6 +1717,12 @@ async function main(): Promise<void> {
     { type: 'separator' },
     shortcuts.settingsMenuItem(currentDesktopLocale().messages.settingsMenu,
       enteredWorkspace && !isMandatory(), () => { focusPrimaryWindow() }),
+    ...macMachinesAvailable ? [{ id: 'vibedev-machines', label: locale.messages.machinesBar, click: () => {
+      const window = mainWindow
+      if (window === undefined || machines === undefined || !machineInputAllowed(window) || !window.isFocused()) return
+      void showMacMachinesMenu(window, machines, locale.messages, 12, () => machineInputAllowed(window))
+        ?.catch((error: unknown) => { console.error('Desktop machine menu failed', error) })
+    } }] : [],
     { type: 'separator' },
     { label: currentDesktopLocale().messages.checkUpdatesMenu, click: () => { void openUpdatePrompt(true) } },
     ...process.platform === 'darwin' || process.platform === 'win32'
@@ -1872,6 +1911,7 @@ async function main(): Promise<void> {
     else window.showInactive()
     const wasInWorkspace = enteredWorkspace
     enteredWorkspace = true
+    if (process.platform === 'darwin') machines?.enterWorkspace()
     if (!wasInWorkspace) refreshApplicationMenu()
     if (welcomeWindow !== undefined) {
       welcomeWindow.close()
@@ -1890,6 +1930,7 @@ async function main(): Promise<void> {
   let openingWelcome: Promise<void> | undefined
   const showWelcome = (): Promise<void> => {
     if (quitting) return Promise.resolve()
+    if (process.platform === 'darwin' && !enteredWorkspace) machines?.leaveWorkspace()
     if (welcomeWindow !== undefined && !welcomeWindow.isDestroyed()) {
       if (!welcomeWindow.isVisible()) void track('auth_page_view', {})
       welcomeWindow.show()

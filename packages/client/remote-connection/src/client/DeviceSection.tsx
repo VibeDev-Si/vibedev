@@ -27,6 +27,10 @@ function identity(device: DeviceInfo, t: Copy['t']) {
   const { model, browser } = device
   const platform = device.platform && (platforms.get(device.platform) ?? device.platform)
   const kind = t(device.kind === 'phone' || device.kind === 'browser' || device.kind === 'desktop' ? device.kind : 'unknownDevice')
+  if (device.attributes?.['vibedev/remote'] === true) {
+    const label = [model ?? platform, browser?.name].filter(Boolean).join(' · ') || kind
+    return `${label} (${device.id.slice(-6).toUpperCase()})`
+  }
   if (model !== undefined) return model
   if (browser && platform) return t('browserOnPlatform', { browser: browser.name, platform })
   if (browser) return browser.name
@@ -139,7 +143,8 @@ function DeviceRow({ device, current, canLogout: hasLogoutAccess, pending, headi
     void logoutDevice(device.id, name)
   }, [logoutDevice, device.id, name])
   const presence = presenceOf(device.states)
-  const canLogout = hasLogoutAccess && presence !== 'pairing'
+  const localWindow = device.attributes?.['vibedev/local-desktop'] === true
+  const canLogout = hasLogoutAccess && presence !== 'pairing' && !localWindow
   const login = device.lastLoginAt === undefined ? null : new Date(device.lastLoginAt)
   if (confirming && !canLogout) setConfirming(false)
   const Icon = device.kind === 'phone' ? IconRemoteConnectionOutlineRegular : IconGlobeOutlineRegular
@@ -166,6 +171,7 @@ function DeviceRow({ device, current, canLogout: hasLogoutAccess, pending, headi
           <span className={css.name} id={id}>{name}</span>
           <span id={`${id}-presence`} className={css.presence} data-live={presence === 'live' || undefined}>{t(presence)}</span>
           {current && <span className={css.current}>{t('current')}</span>}
+          {!current && localWindow && <span className={css.local}>{t('logout.unsupported', { name })}</span>}
         </div>
       </div>
     </div>
