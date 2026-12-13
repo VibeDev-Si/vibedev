@@ -32,6 +32,31 @@ function provider(id: DeviceId, mode: DeviceLogoutProvider['mode'] = 'revoke') {
   }
 }
 
+it('limits local sign-out to the registered owner and hides the row only after complete revocation', async () => {
+  const { hub, target, online, list, device } = await management()
+  const managed = await online()
+  const local = provider(target)
+  const other = provider(device.id)
+  const off = hub.registerLogoutProvider('local', local)
+  hub.registerLogoutProvider('other', other)
+  const refused = { status: 'rejected', reason: 'not-found' }
+  expect(await hub.requestProviderLogout(undefined, target)).toEqual({ status: 'rejected', reason: 'unsupported' })
+  expect(await hub.requestProviderLogout(provider(target, 'none'), target)).toEqual({ status: 'rejected', reason: 'unsupported' })
+  expect(await hub.requestProviderLogout(provider(target), target)).toEqual(refused)
+  expect(await hub.requestProviderLogout(other, target)).toEqual(refused)
+  expect(await hub.requestProviderLogout(local, device.id)).toEqual(refused)
+  expect(other.revokeDevice).not.toHaveBeenCalled()
+  expect(local.revokeDevice).not.toHaveBeenCalled()
+  local.revokeDevice.mockReturnValueOnce({ state: 'partial' })
+  expect(await hub.requestProviderLogout(local, target)).toMatchObject({ status: 'failed' })
+  expect(list().some(row => row.id === target)).toBe(true)
+  local.revokeDevice.mockImplementationOnce(async () => { await managed.dispose(); return { state: 'revoked' } })
+  expect(await hub.requestProviderLogout(local, target)).toMatchObject({ status: 'completed' })
+  expect(list().some(row => row.id === target)).toBe(false)
+  off()
+  expect(await hub.requestProviderLogout(local, target)).toEqual(refused)
+})
+
 it('revokes all participating issuers even when the first closes the target’s gateway connection', async () => {
   const { ctx, hub, api, list, device, target, online, signal } = await management()
   const managed = await online()

@@ -373,6 +373,7 @@ function declaresRanges(schema: Record<string, unknown>): boolean {
  * the next model route. Paths and cached clips are checked again on execution.
  * @param ctx - registration scope, also owning the preparation cache and cancellation on unload.
  * @param options - resolved local processing limits. Omission uses the package defaults.
+ * @param selection - optional filesystem selector shared with the other read tools.
  * @returns the canonical registry, whose per-Agent membership tracks media capability for wrappers.
  */
 export function applyReadMediaTool(

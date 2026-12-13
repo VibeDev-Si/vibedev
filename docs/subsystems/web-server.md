@@ -204,6 +204,14 @@ Registers provider-attested devices and reports the presence of their authentica
 registerLogoutProvider(issuer: string, provider: DeviceLogoutProvider): () => void
 
 /**
+ * Coordinate a credential issuer's local management action. Not exposed through the Remote.
+ * @param provider - the exact registered revoker, which must own the target.
+ * @param deviceId - the browser this issuer manages.
+ * @returns the same per-issuer outcomes and directory update as a device-initiated logout.
+ */
+requestProviderLogout(provider: DeviceLogoutProvider | null | undefined, deviceId: DeviceId): Promise<DeviceLogoutResult>
+
+/**
  * Report a newly associated credential synchronously when its issuer identifies the device.
  * An active logout includes owners reported during discovery. A new owner reported during revocation or a credential reported
  * after its issuer starts revoking leaves that issuer's outcome unconfirmed.

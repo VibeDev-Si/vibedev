@@ -1,11 +1,12 @@
 /**
- * VibeDev: the owner's other machines as tabs in the Windows caption (see machines-protocol.ts). This preload only
+ * VibeDev: the owner's machines as desktop tabs (see machines-protocol.ts). This preload only
  * shows the snapshot the main process sends and asks for a switch; every decision and network call stays there.
  */
 import { ipcRenderer } from 'electron'
 import { DESKTOP_IPC } from './ipc.ts'
 import { resolveDesktopLocale, formatDesktopMessage } from './locale.ts'
 import { NO_MACHINES, type MachinesSnapshot } from './machines-protocol.ts'
+import { installMacCaption, macMachineIcons, macMachineLabels } from './mac-machine-caption.ts'
 
 const CLOUD_ICON = '<svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.2" '
   + 'stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.6 12.5h7a2.9 2.9 0 0 0 .3-5.8A4 4 0 0 0 4.2 6 3.25 3.25 0 0 0 4.6 12.5Z"/></svg>'
@@ -18,13 +19,16 @@ const REMOTE_STYLE = "html[data-vibedev-machine='remote'] [data-sidebar-toggle] 
 
 /** Tab-stop key of 本机 (machine ids are DNS labels, never empty). */
 const LOCAL_KEY = ''
+const RECONNECT_ICON = '<svg viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" '
+  + 'stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'
+  + '<path d="M16.5 8a6.8 6.8 0 1 0-.5 5M16.5 3.5V8H12"/></svg>'
 
 /**
- * Mount the machine tabs in the Windows caption, right after the caption menu, without moving focus out of the
- * active editor. Nothing is shown until the main process reports remote access as signed in.
+ * Mount the machine tabs without moving focus out of the active editor. Nothing is shown until signed in.
+ * @param platform - Use the separate macOS caption or the existing Windows menu row.
  * @returns Language refresh and document teardown operations.
  */
-export function installMachineTabs(): { update(): void; dispose(): void } {
+export function installMachineTabs(platform: 'windows' | 'mac' = 'windows'): { update(): void; dispose(): void } {
   const host = document.createElement('div')
   host.dataset.machineTabs = ''
   host.hidden = true
@@ -53,7 +57,19 @@ export function installMachineTabs(): { update(): void; dispose(): void } {
     .dot { width: 6px; height: 6px; border-radius: 50%; flex: none; background: var(--dsw-alias-label-tertiary, #8a8a8a); }
     .dot[data-online] { background: #34c759; }
     .hint { color: var(--dsw-alias-label-secondary); font-size: 13px; padding: 0 8px; white-space: nowrap; }
+    :host([data-windows]) [role=tablist] { overflow-x: auto; scrollbar-width: none; }
+    :host([data-windows]) .hint { min-width: 0; max-width: 40%; overflow: hidden; text-overflow: ellipsis; }
+    :host([data-windows]) button:not([data-icon]) { display: block; min-width: 0; overflow: hidden; text-overflow: ellipsis; flex-shrink: 1; }
+    [data-icon=reconnect] { flex: none; justify-content: center; width: 28px; padding: 0; -webkit-app-region: no-drag; }
+    [data-icon=reconnect]:not(:disabled) { cursor: pointer; }
+    [data-icon=reconnect]:disabled { opacity: .65; }
+    [data-icon=reconnect][data-failed] { color: var(--dsw-alias-state-warning-primary, currentColor); }
+    @keyframes machine-reconnecting { to { transform: rotate(360deg); } }
+    @media (prefers-reduced-motion: no-preference) {
+      [data-icon=reconnect]:disabled svg { animation: machine-reconnecting 1s linear infinite; }
+    }
   `
+  if (platform === 'windows') host.dataset.windows = ''
   const bar = document.createElement('div')
   bar.setAttribute('role', 'tablist')
   const extra = document.createElement('div')
@@ -77,7 +93,26 @@ export function installMachineTabs(): { update(): void; dispose(): void } {
     element.addEventListener('pointerdown', (event) => { event.preventDefault() })
     element.addEventListener('mousedown', (event) => { event.preventDefault() })
   }
-  const enabledTabs = (): HTMLElement[] => Array.from(bar.querySelectorAll<HTMLElement>('[role=tab]:not([aria-disabled=true])'))
+  const enabledTabs = (): HTMLElement[] => Array.from(bar.querySelectorAll<HTMLElement>('[role=tab]:not([aria-disabled=true]):not([hidden])'))
+  const syncStop = (): void => {
+    const tabs = enabledTabs()
+    const stop = tabs.find(tab => tab.dataset.machine === tabStop)
+      ?? tabs.find(tab => tab.getAttribute('aria-selected') === 'true') ?? tabs[0]
+    for (const tab of bar.querySelectorAll<HTMLElement>('[role=tab]')) tab.tabIndex = tab === stop ? 0 : -1
+  }
+  const mac = platform === 'mac' ? installMacCaption(host, shadow, bar, extra, keepFocusInEditor, syncStop) : undefined
+  const icons = mac === undefined ? { local: COMPUTER_ICON, computer: COMPUTER_ICON, cloud: CLOUD_ICON } : macMachineIcons
+  const revealCurrent = (): void => {
+    const selected = bar.querySelector<HTMLElement>('[aria-selected=true]')
+    if (!selected || bar.scrollWidth <= bar.clientWidth) return
+    const left = selected.offsetLeft - bar.offsetLeft
+    if (left < bar.scrollLeft) bar.scrollLeft = left
+    else if (left + selected.offsetWidth > bar.scrollLeft + bar.clientWidth) {
+      bar.scrollLeft = Math.max(left, left + selected.offsetWidth - bar.clientWidth)
+    }
+  }
+  const resize = mac === undefined && typeof ResizeObserver !== 'undefined' ? new ResizeObserver(revealCurrent) : undefined
+  resize?.observe(bar)
 
   const createTab = (key: string, icon: string, label: string, selected: boolean): HTMLElement => {
     const tab = document.createElement('div')
@@ -126,16 +161,19 @@ export function installMachineTabs(): { update(): void; dispose(): void } {
     root.dataset.vibedevMachine = snapshot.available && snapshot.active !== null ? 'remote' : 'local'
     const refocus = shadow.activeElement instanceof HTMLElement && bar.contains(shadow.activeElement)
       ? shadow.activeElement.dataset.machine : undefined
+    const retryFocus = shadow.activeElement instanceof HTMLElement && shadow.activeElement.dataset.icon === 'reconnect'
     bar.replaceChildren()
     extra.replaceChildren()
-    if (!snapshot.available) return
+    if (!snapshot.available) { mac?.update(snapshot, messages); return }
     const when = new Intl.DateTimeFormat(localeId, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })
-    const local = createTab(LOCAL_KEY, COMPUTER_ICON, messages.machineLocal, snapshot.active === null)
+    const local = createTab(LOCAL_KEY, icons.local, messages.machineLocal, snapshot.active === null)
+    if (mac !== undefined) local.title = messages.machineLocal
     activate(local)
     bar.append(local)
-    for (const machine of snapshot.machines) {
-      const tab = createTab(machine.id, machine.kind === 'cloud' ? CLOUD_ICON : COMPUTER_ICON,
-        machine.kind === 'cloud' ? messages.machineCloud : machine.name, machine.id === snapshot.active)
+    const labels = mac === undefined ? undefined : macMachineLabels(snapshot, messages)
+    for (const [index, machine] of snapshot.machines.entries()) {
+      const label = labels?.[index] ?? (machine.kind === 'cloud' ? messages.machineCloud : machine.name)
+      const tab = createTab(machine.id, icons[machine.kind], label, machine.id === snapshot.active)
       tab.title = machine.name
       const dot = document.createElement('span')
       dot.className = 'dot'
@@ -145,31 +183,61 @@ export function installMachineTabs(): { update(): void; dispose(): void } {
       else {
         disable(tab)
         tab.title = `${machine.name} · ${messages.machineOffline}`
-          + (machine.lastSeen === undefined ? ''
+          + (machine.lastSeen === undefined || machine.lastSeen > 8.64e15 ? ''
             : ` · ${formatDesktopMessage(messages.machineLastSeen, { time: when.format(machine.lastSeen) })}`)
       }
       tab.append(dot)
       activate(tab)
       bar.append(tab)
     }
-    const tabs = enabledTabs()
-    const stop = tabs.find(tab => tab.dataset.machine === tabStop)
-      ?? tabs.find(tab => tab.getAttribute('aria-selected') === 'true') ?? tabs[0]
-    for (const tab of Array.from(bar.children) as HTMLElement[]) tab.tabIndex = tab === stop ? 0 : -1
-    if (snapshot.session === 'connecting') {
+    const active = snapshot.active
+    if (active !== null && snapshot.machines.some(m => m.id === active)) {
+      const retry = document.createElement('button')
+      retry.type = 'button'
+      retry.dataset.icon = 'reconnect'
+      retry.innerHTML = RECONNECT_ICON
+      retry.disabled = snapshot.reconnect === 'loading'
+      retry.toggleAttribute('data-failed', snapshot.reconnect === 'failed' || snapshot.reconnect === 'offline')
+      retry.setAttribute('aria-label', messages.machineReconnect)
+      retry.setAttribute('aria-busy', String(retry.disabled))
+      retry.title = retry.disabled ? messages.machinesConnecting : messages.machineReconnect
+      keepFocusInEditor(retry)
+      retry.addEventListener('click', () => {
+        if (disposed || snapshot.active !== active || !retry.isConnected || retry.disabled) return
+        void ipcRenderer.invoke(DESKTOP_IPC.machinesReconnect, active)
+          .catch((error: unknown) => { console.error('Desktop machine reconnect failed', error) })
+      })
+      extra.append(retry)
+      if (retryFocus && !retry.disabled) retry.focus({ preventScroll: true })
+    }
+    if (snapshot.session !== 'off' && (snapshot.reconnect !== undefined || snapshot.session === 'connecting'
+      || (mac !== undefined && snapshot.session === 'error'))) {
       const hint = document.createElement('span')
       hint.className = 'hint'
-      hint.textContent = messages.machinesConnecting
+      hint.textContent = snapshot.reconnect === 'offline' ? messages.machineOffline
+        : snapshot.reconnect === 'failed' ? messages.machineRetryFailed
+          : snapshot.reconnect === 'loading' || snapshot.session === 'connecting' ? messages.machinesConnecting : messages.machinesConnectFailed
+      hint.title = hint.textContent
+      hint.setAttribute('role', 'status')
       extra.append(hint)
     } else if (snapshot.session === 'off') {
       const button = document.createElement('button')
       button.type = 'button'
       button.textContent = messages.machinesConnect
+      button.title = messages.machinesConnect
       keepFocusInEditor(button)
       button.addEventListener('click', () => { void connect() })
       extra.append(button)
     }
-    if (refocus !== undefined) enabledTabs().find(tab => tab.dataset.machine === refocus)?.focus()
+    if (mac === undefined) {
+      syncStop()
+      revealCurrent()
+    } else mac.update(snapshot, messages)
+    if (refocus !== undefined) {
+      const previous = enabledTabs().find(tab => tab.dataset.machine === refocus)
+      const fallback = mac === undefined ? undefined : enabledTabs().find(tab => tab.tabIndex === 0)
+      ;(previous ?? fallback)?.focus({ preventScroll: true })
+    }
   }
 
   const remoteStyle = document.createElement('style')
@@ -199,6 +267,7 @@ export function installMachineTabs(): { update(): void; dispose(): void } {
     if (document.querySelector('[data-shell-overlay]') === null) return
     document.body.append(host)
     observer.disconnect()
+    if (mac !== undefined) mac.update(snapshot, resolveDesktopLocale(document.documentElement.lang).messages)
   }
   const observer = new MutationObserver(mount)
   observer.observe(document.body, { childList: true, subtree: true })
@@ -209,6 +278,8 @@ export function installMachineTabs(): { update(): void; dispose(): void } {
     dispose: () => {
       disposed = true
       observer.disconnect()
+      resize?.disconnect()
+      mac?.dispose()
       ipcRenderer.removeListener(DESKTOP_IPC.machinesChanged, onChanged)
       host.remove()
       remoteStyle.remove()

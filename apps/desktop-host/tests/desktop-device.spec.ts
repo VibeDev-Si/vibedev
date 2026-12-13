@@ -58,6 +58,7 @@ it('binds the Desktop window as the current desktop device, so it can sign other
   expect(list.hostId).not.toBe(id)
   expect(list.devices).toContainEqual({
     id, kind: 'desktop', platform: desktopPlatform(), secure: false, lastLoginAt: loginAt,
+    attributes: { 'vibedev/local-desktop': true },
     states: [{ source: 'dsh/admission', status: 'preparing' }],
   })
   expect(list.devices.map(device => device.id)).toContain(phoneId)

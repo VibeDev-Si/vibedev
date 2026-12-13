@@ -205,6 +205,12 @@
       "fork": "5b0b7c1b825a",
       "upstream": "c62f4a9c73cd"
     },
+    "packages/host/device-hub/src/device-logouts.ts#DeviceLogouts": {
+      "kind": "compatible",
+      "reason": "An optional Host-only initiator argument restricts management requests to the registered issuer that owns the device. Existing request(id) callers, the Remote API and response fields are unchanged.",
+      "fork": "2a74c7ac0fc5",
+      "upstream": "ace1c20814b6"
+    },
     "packages/llm/llm-deepseek/src/listing.ts#ListedFacts": {
       "kind": "compatible",
       "reason": "The `inputModalities` element type is spelled with the new `DeepSeekModality` (`Extract<ModelModality, 'text' | 'image'>`), which is exactly the upstream type (`'text' | 'image'`) now that `ModelModalityMap` also names audio and video. FORK-DELTA: native audio/video file delivery.",

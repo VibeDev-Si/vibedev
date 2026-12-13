@@ -67,11 +67,14 @@ export const DESKTOP_IPC = {
   sharedTexture: 'dsh-desktop:shared-texture',
   sharedTextureImported: 'dsh-desktop:shared-texture-imported',
   sharedTextureReleased: 'dsh-desktop:shared-texture-released',
-  // VibeDev: the owner's other machines in the Windows caption (machines.ts, preload-machines.ts).
+  // VibeDev: the owner's machines in the desktop caption (machines.ts, preload-machines.ts).
   machinesState: 'dsh-desktop:machines-state',
   machinesChanged: 'dsh-desktop:machines-changed',
   machinesOpen: 'dsh-desktop:machines-open',
+  machinesReconnect: 'dsh-desktop:machines-reconnect',
   machinesConnect: 'dsh-desktop:machines-connect',
+  machinesMenu: 'dsh-desktop:machines-menu',
+  machinesAction: 'dsh-desktop:machines-action',
 } as const
 
 /** Desktop release update state rendered by desktop-owned UI. */

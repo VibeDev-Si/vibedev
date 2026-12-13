@@ -159,7 +159,13 @@ export interface NativeFileInjectionOptions {
   readonly assistantAfterToolResult?: boolean
 }
 
-/** Place each marker from a request projected by a legacy host. */
+/**
+ * Place each marker from a request projected by a legacy host.
+ * @param payload - outgoing SDK request.
+ * @param delivered - file parts in marker order.
+ * @param options - provider-specific message ordering requirements.
+ * @returns the updated payload, or undefined when no substitution was made.
+ */
 export function injectNativeFiles(
   payload: unknown,
   delivered: readonly NativeFilePart[],

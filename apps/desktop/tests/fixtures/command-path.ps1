@@ -1,4 +1,4 @@
-﻿param([string]$Worker, [string]$Root, [Parameter(Mandatory)][string]$Electron)
+param([string]$Worker, [string]$Root, [Parameter(Mandatory)][string]$Electron)
 $ErrorActionPreference = 'Stop'
 [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
 . $Worker
@@ -37,6 +37,7 @@ try {
     Require ($before.activeCommand -eq (Join-Path $npm 'vibedev-app.cmd')) 'existing npm command was not detected'
     [void](Apply 'install' $desktop)
     Require ((UserPath) -eq ($desktop + ';' + $npm)) 'installation changed unrelated PATH entries'
+    Require ((State $desktop).available) 'the VibeDev launcher was not reported as available'
     $key = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey($environmentKey, $true)
     try { $key.SetValue('Path', (UserPath) + ';extra-user-entry', [Microsoft.Win32.RegistryValueKind]::ExpandString) }
     finally { $key.Dispose() }
@@ -96,7 +97,7 @@ try {
     $app = Join-Path $Root 'Uninstall A'
     $bin = Join-Path $app 'resources\runtime\cli\bin'
     New-Item -ItemType Directory -Force $bin | Out-Null
-    [IO.File]::WriteAllText((Join-Path $bin 'dsh.cmd'), 'fixture')
+    [IO.File]::WriteAllText((Join-Path $bin 'vibedev-app.cmd'), 'fixture')
     [void](Apply 'install' $other)
     $protocolKey = $keyRoot + '\Protocol'
     $foreignCommand = '"' + (Join-Path $other 'DeepSeek Harness.exe') + '" "%1"'

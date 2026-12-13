@@ -30,10 +30,11 @@ type ProjectedRequest = GenerateOptions & {
 }
 
 interface Target { maxBytes: number; mediaTypes?: readonly string[] }
-interface FileRead { attachment: FileAttachmentRef; data: Uint8Array; mediaType: string; bytes: number }
+interface FileRead { attachment?: FileAttachmentRef; data: Uint8Array; mediaType: string; bytes: number }
 
 /** Only request-local ordinal, anonymous media ID and byte count enter debug diagnostics. */
 interface ReceiptFile { position: number; mediaId: string; bytes: number; state: 'included' | 'reference-only' | 'shared' }
+/** Bounded file-delivery diagnostics for one stage of a provider request. */
 export interface NativeFileReceipt {
   attemptId: string
   stage: 'payload' | 'fetch' | 'response'
@@ -41,7 +42,16 @@ export interface NativeFileReceipt {
   files: readonly ReceiptFile[]
   httpStatus?: number
 }
-export function fileReceiptAttempt(observe?: (receipt: NativeFileReceipt) => void) {
+/**
+ * Correlate file diagnostics across a single request attempt without logging file content.
+ * @param observe - optional diagnostics sink; failures do not affect the request.
+ * @returns stage callbacks, or undefined when no sink is configured.
+ */
+export function fileReceiptAttempt(observe?: (receipt: NativeFileReceipt) => void): {
+  payload: (files: ReceiptFile[]) => void
+  fetching: () => void
+  responded: (status: number) => void
+} | undefined {
   if (!observe) return undefined
   const attemptId = randomUUID()
   let snapshot: Pick<NativeFileReceipt, 'fileCount' | 'files'> | undefined
@@ -204,6 +214,7 @@ async function readSelected(slots: readonly Slot[], options: ReadOptions): Promi
   }
 }
 
+/** Projected messages and the marker operations bound to their verified file data. */
 export interface VerifiedFiles {
   messages: RequestMessage[]
   isMarker: (value: string) => boolean
@@ -333,7 +344,12 @@ function reconciler(prefix: string, markers: Map<string, Slot>, captions: readon
   }
 }
 
-/** Prepare only the blocks already handed to this adapter. An old host's absent policy keeps its legacy path. */
+/**
+ * Prepare only the blocks already handed to this adapter.
+ * @param request - projected messages with their native file policy and occurrence data.
+ * @param options - attachment access and model-specific file limits.
+ * @returns prepared messages and substitutions, or undefined to retain the legacy delivery path.
+ */
 export async function prepareVerifiedFiles(request: ProjectedRequest, options: ReadOptions): Promise<VerifiedFiles | undefined> {
   if (request.nativeFilePolicy !== 'unique-v1' && (request.nativeFilePolicy !== 'legacy' || !request.nativeFileOccurrences)) return undefined
   const occurrences = request.nativeFileOccurrences
@@ -360,7 +376,7 @@ export async function prepareVerifiedFiles(request: ProjectedRequest, options: R
       // A caller may reuse the very same block object in multiple positions. Give each placement its own identity.
       const file = { ...block }
       const slot: Slot = { file, role, mediaId, label: describe(ref, mediaId, entry), range: !!entry?.rangeLabel }
-      if (request.purpose !== undefined) slot.reason = 'auxiliary requests use file references'
+      if ((request as { purpose?: unknown }).purpose !== undefined) slot.reason = 'auxiliary requests use file references'
       else if (occurrences && (!entry || entry.attachmentId !== ref.attachmentId || message.content[position - 1] !== entry.handle)) {
         slot.reason = noSelection
       }

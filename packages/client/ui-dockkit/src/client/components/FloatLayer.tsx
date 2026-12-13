@@ -78,6 +78,10 @@ function raised(state: LayoutState, paneId: PaneId): boolean {
  */
 function floatBounds(): FloatBounds {
   const root = document.documentElement
+  if (root.hasAttribute('data-vibedev-mac-caption')) {
+    const top = Number.parseFloat(root.style.getPropertyValue('--vd-machine-height'))
+    return { top: Number.isFinite(top) ? top : 0, width: window.innerWidth, height: window.innerHeight }
+  }
   const windows = root.hasAttribute('data-windows-titlebar')
   // Desktop publishes the caption height in pixels on the root's inline style;
   // a root without it keeps the 20px floor.

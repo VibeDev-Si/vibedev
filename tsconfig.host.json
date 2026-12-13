@@ -87,6 +87,7 @@
     "apps/web/tests/sidechat-branch-reminder.snapshot.ts",
     "apps/web/tests/subagent-fork-schedule.snapshot.ts",
     "apps/web/tests/live-interactions.e2e.ts",
+    "apps/web/tests/qa-phone-question.e2e.ts",
     "apps/web/tests/question-composer.e2e.ts",
     "apps/web/tests/question-composer-recommended.e2e.ts",
     "apps/web/tests/question-ptc.e2e.ts",

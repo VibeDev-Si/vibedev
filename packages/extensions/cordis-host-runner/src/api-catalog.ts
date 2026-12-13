@@ -1436,6 +1436,12 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         returns: 'a disposer scoped to the registering plugin.',
       },
       {
+        signature: 'requestProviderLogout(provider: DeviceLogoutProvider | null | undefined, deviceId: DeviceId): Promise<DeviceLogoutResult>',
+        description: 'Coordinate a credential issuer\'s local management action. Not exposed through the Remote.',
+        parameters: [{ name: 'provider', description: 'the exact registered revoker, which must own the target.' }, { name: 'deviceId', description: 'the browser this issuer manages.' }],
+        returns: 'the same per-issuer outcomes and directory update as a device-initiated logout.',
+      },
+      {
         signature: 'notifyDeviceCredentialsChanged(issuer: string, deviceId: DeviceId): void',
         description: 'Report a newly associated credential synchronously when its issuer identifies the device. An active logout includes owners reported during discovery. A new owner reported during revocation or a credential reported after its issuer starts revoking leaves that issuer\'s outcome unconfirmed.',
         parameters: [{ name: 'issuer', description: 'registered credential owner.' }, { name: 'deviceId', description: 'device now recognized by the issuer.' }],

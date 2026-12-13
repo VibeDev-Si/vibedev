@@ -257,6 +257,8 @@ Hub 保留以下两个来源名称。设备没有可显示的 Gateway 或插件�
 
 签发方通过 `registerLogoutProvider(issuer, provider)` 登记。Hub 调用 `ownsDevice(deviceId)` 查询哪些签发方能识别目标设备。支持远程退登的签发方将 `mode` 设为 `revoke`，不支持时设为 `none`。签发方在 `revokeDevice(deviceId)` 中撤销该设备的所有匹配凭据，并关闭对应的连接。即使某个签发方关闭了设备的最后一条连接，其他签发方仍会完成本次请求。
 
+在 VibeDev 中，Host 插件可在自己已鉴权的本地管理路由中，使用登记时的同一个签发方对象调用 `requestProviderLogout(provider, deviceId)`。签发方必须支持撤销并能识别目标设备。该方法不通过 Remote 暴露，和 `requestLogout` 一样协调所有签发方并更新同一份管理列表。不要在 `revokeDevice` 里调用它。
+
 `revokeDevice` 返回 `DeviceRevokeResult`。全部撤销时返回 `{ state: 'revoked' }`，只能确认部分完成时返回 `partial`，无法确认任何进展时返回 `failed`。后两种状态都会让整次请求返回 `failed`。发起插件可以通过这些状态判断每个签发方的结果，只读取自己认识的签发方的 `details`。例如，Cookie 签发方可以返回 `{ state: 'partial', details: { sessionsClosed: 2, sessionsRemaining: 1 } }`。`details` 只包含可以向调用方公开的 JSON。Cookie、令牌和私有诊断信息由签发方自己保管。
 
 签发方确认某份凭据属于该设备时，应同步调用 `notifyDeviceCredentialsChanged(issuer, deviceId)`。正在执行的退登请求会纳入归属查询期间报告的签发方。如果签发方在撤销阶段才首次报告归属，或者在自己开始撤销后又报告了其他凭据，调用方需要重新发起退登请求，才能处理这些凭据。支持退登的签发方在本次结果中标为 `failed`，不支持的标为 `unsupported`。

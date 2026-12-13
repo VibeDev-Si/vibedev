@@ -107,11 +107,13 @@ const harness = await vi.hoisted(async () => {
       isDevToolsOpened: vi.fn(() => false),
       getURL: () => this.urls.at(-1) ?? '',
       mainFrame: { url: '' },
-      getZoomFactor: () => 1,
+      getZoomFactor: (): number => 1,
       isDestroyed: () => this.destroyed,
       setIgnoreMenuShortcuts: vi.fn(),
       focus: vi.fn(),
       sendInputEvent: vi.fn(),
+      isLoadingMainFrame: vi.fn(() => false),
+      executeJavaScriptInIsolatedWorld: vi.fn(async (_world: number, _scripts: Electron.WebSource[]) => true),
       undo: vi.fn(),
       redo: vi.fn(),
       cut: vi.fn(),
@@ -164,7 +166,7 @@ const harness = await vi.hoisted(async () => {
     static getAllWindows() { return windows.filter(window => !window.destroyed) }
     setMenu() {}
     getContentBounds() { return { x: 0, y: 0, width: 900, height: 650 } }
-    setBounds() {}
+    readonly setBounds = vi.fn()
     setTitle = vi.fn()
     destroy() { this.destroyed = true; this.emit('closed') }
     close() {
@@ -1643,8 +1645,8 @@ describe('desktop main startup', () => {
     expect(guest.isDevToolsOpened).not.toHaveBeenCalled()
   })
 
-  it('connects other machines only after the owner confirms in the app dialog, and never opens a sign-in page', async () => {
-    vi.spyOn(process, 'platform', 'get').mockReturnValue('win32')
+  it.each(['darwin', 'win32'] as const)('connects other machines only after the owner confirms in the app dialog (%s)', async (platform) => {
+    vi.spyOn(process, 'platform', 'get').mockReturnValue(platform)
     const portal = 'https://remote.vibedev.studio'
     let status: Record<string, unknown> = { signedIn: true, enabled: false, hostId: 'home', portal,
       address: 'https://home.h.vibedev.studio/', tunnel: { connected: false } }
@@ -1685,6 +1687,120 @@ describe('desktop main startup', () => {
     expect(harness.views.flatMap(view => view.urls).filter(url => url.includes('/login'))).toEqual([])
   })
 
+  it.each(['linux', 'win32'] as const)('does not install Mac machine commands on %s', async (platform) => {
+    vi.spyOn(process, 'platform', 'get').mockReturnValue(platform)
+    await import('../src/main.ts')
+    await harness.preparing.promise
+    expect(harness.handlers.has(DESKTOP_IPC.machinesMenu)).toBe(false)
+    expect(harness.handlers.has(DESKTOP_IPC.machinesAction)).toBe(false)
+    if (platform === 'linux') {
+      harness.windows[0]!.emit('focus')
+      expect(harness.localRemote.status).not.toHaveBeenCalled()
+    }
+  })
+
+  it('builds a guarded native Mac menu above the remote and rechecks its choices and current frame', async () => {
+    vi.spyOn(process, 'platform', 'get').mockReturnValue('darwin')
+    const portal = 'https://remote.vibedev.studio'
+    let online = true
+    let signedIn = true
+    harness.localRemote.status.mockImplementation(async () => ({ signedIn, hostId: 'home', portal }))
+    harness.machinesSession.fetch.mockImplementation(async () => Response.json({ portal, machines: [
+      { id: 'home', name: 'Home', kind: 'computer', online: true },
+      { id: 'desk', name: 'VibeDev Desk', kind: 'computer', online: false },
+      { id: 'cloud1', name: 'My cloud', kind: 'cloud', online },
+    ] }))
+    await import('../src/main.ts')
+    await harness.preparing.promise
+    const window = harness.windows[0]!
+    const sender = window.webContents
+    const event = { sender, senderFrame: sender.mainFrame }
+    const menu = harness.handlers.get(DESKTOP_IPC.machinesMenu)!
+    const action = harness.handlers.get(DESKTOP_IPC.machinesAction)!
+    const refresh = async (): Promise<void> => { window.emit('focus'); await vi.advanceTimersByTimeAsync(0) }
+    expect(menu(event, 10)).toBeUndefined()
+    await refresh()
+    for (const channel of [menu, action]) {
+      expect(() => channel({ ...event, sender: {} }, 20)).toThrow('rejected IPC')
+      expect(() => channel({ ...event, senderFrame: { ...sender.mainFrame } }, 20)).toThrow('rejected IPC')
+    }
+    vi.spyOn(sender, 'getZoomFactor').mockReturnValue(1.25)
+    for (const bad of ['shell', {}, NaN, -1, Infinity, 722]) expect(menu(event, bad)).toBeUndefined()
+    expect(harness.popup).not.toHaveBeenCalled()
+    const answer = menu(event, 320)
+    expect(harness.popup.mock.lastCall![0]).toMatchObject({ window, x: 400, y: 45 })
+    const choices = harness.menu.mock.lastCall![0].filter(item => item.type === 'checkbox')
+    expect(choices).toHaveLength(3)
+    expect(choices[0]?.checked).toBe(true)
+    expect(choices[1]?.label).toContain('My cloud')
+    expect(choices[2]).toMatchObject({ enabled: false, checked: false })
+    expect(choices[2]?.label).toContain('VibeDev Desk')
+    const chooseCloud = choices[1]!.click as () => void
+    const chooseLocal = choices[0]!.click as () => void
+    chooseCloud()
+    harness.popup.mock.lastCall![0].callback!()
+    await answer
+    const view = harness.views.at(-1)!
+    expect(view.setBounds).toHaveBeenCalledWith({ x: 0, y: 50, width: 900, height: 600 })
+    const fromBar = applicationMenuItems().find(item => item.id === 'vibedev-machines')!
+    ;(fromBar.click as () => void)()
+    expect(harness.menu.mock.lastCall![0].some(item => item.checked && item.label?.includes('My cloud'))).toBe(true)
+    const reconnect = harness.menu.mock.lastCall![0].find(item => item.label === zh.machineReconnect || item.label === en.machineReconnect)
+    expect(reconnect?.enabled).toBe(true)
+    harness.popup.mock.lastCall![0].callback!()
+    expect(view.viewOptions?.webPreferences).toMatchObject({ sandbox: true, contextIsolation: true, nodeIntegration: false })
+    expect(view.webContents.focus).toHaveBeenCalled()
+    window.setFullScreen(true)
+    window.emit('resize')
+    expect(view.setBounds).toHaveBeenLastCalledWith({ x: 0, y: 50, width: 900, height: 600 })
+    await invoke(DESKTOP_IPC.shortcutsGet, 'app', ['sidebar.left.toggle', 'session.new', 'page.close', 'settings.open'].map((id, i) => {
+      const code = ['KeyB', 'KeyN', 'KeyW', 'Comma'][i]
+      return { id, defaults: { 'desktop:macos': { code, modifiers: ['primary'] }, 'web:macos': { code, modifiers: ['primary', 'alt'] } } }
+    }))
+    action(event, 'session.new', null)
+    action(event, 'page.close', 'cloud1')
+    action(event, 'https://example.com/', 'cloud1')
+    expect(view.webContents.sendInputEvent).not.toHaveBeenCalled()
+    expect(view.webContents.executeJavaScriptInIsolatedWorld).not.toHaveBeenCalled()
+    action(event, 'session.new', 'cloud1')
+    const scripts = view.webContents.executeJavaScriptInIsolatedWorld.mock.calls
+    expect(scripts).toHaveLength(1)
+    expect(scripts[0]?.[0]).toBe(1001)
+    expect(scripts[0]?.[1][0]?.code).toContain('"code":"KeyN"')
+    expect(sender.send).not.toHaveBeenCalledWith(DESKTOP_IPC.shortcutsInput, expect.anything())
+    chooseLocal()
+    ;(reconnect!.click as () => void)()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(view.urls).toHaveLength(1)
+    expect(view.setVisible).toHaveBeenLastCalledWith(false)
+    action(event, 'sidebar.left.toggle', 'cloud1')
+    expect(sender.send).not.toHaveBeenCalledWith(DESKTOP_IPC.shortcutsInput, expect.anything())
+    action(event, 'sidebar.left.toggle', null)
+    expect(sender.send).toHaveBeenCalledWith(DESKTOP_IPC.shortcutsInput, expect.objectContaining({ commandId: 'sidebar.left.toggle' }))
+    chooseCloud()
+    expect(view.urls).toHaveLength(1)
+    chooseLocal()
+    online = false
+    await refresh()
+    chooseCloud()
+    expect(view.setVisible).toHaveBeenLastCalledWith(false)
+    online = true
+    await refresh()
+    window.enabled = false
+    chooseCloud()
+    expect(view.setVisible).toHaveBeenLastCalledWith(false)
+    window.enabled = true
+    signedIn = false
+    await refresh()
+    chooseCloud()
+    expect(invoke(DESKTOP_IPC.machinesState, 'app')).toMatchObject({ active: null, available: false })
+    expect(applicationMenuItems().some(item => item.id === 'vibedev-machines')).toBe(false)
+    expect(view.destroyed).toBe(true)
+    expect(menu(event, 12)).toBeUndefined()
+    window.destroy()
+    expect(chooseCloud).not.toThrow()
+  })
+
   it('shows a machine below the caption and points DevTools (menu item, F12) at the page in front; the machine IPC is guarded', async () => {
     vi.spyOn(process, 'platform', 'get').mockReturnValue('win32')
     const portal = 'https://remote.vibedev.studio'
@@ -1710,6 +1826,15 @@ describe('desktop main startup', () => {
     call(DESKTOP_IPC.machinesOpen, 'cloud1')
     const view = harness.views.at(-1)!
     expect(view.urls.at(-1)).toBe(`${portal}/hosts/cloud1/open`)
+    const reconnect = harness.handlers.get(DESKTOP_IPC.machinesReconnect)!
+    expect(() => reconnect({ ...event, sender: {} }, 'cloud1')).toThrow('rejected IPC')
+    expect(() => reconnect({ ...event, senderFrame: { ...window.webContents.mainFrame } }, 'cloud1')).toThrow('rejected IPC')
+    for (const id of [null, 'unknown', 'https://example.com', 42]) call(DESKTOP_IPC.machinesReconnect, id)
+    await vi.advanceTimersByTimeAsync(0)
+    expect(view.urls).toHaveLength(1)
+    call(DESKTOP_IPC.machinesReconnect, 'cloud1')
+    await vi.advanceTimersByTimeAsync(0)
+    expect(view.urls).toEqual([`${portal}/hosts/cloud1/open`, `${portal}/hosts/cloud1/open`])
     expect(window.contentView.addChildView).toHaveBeenCalledWith(view, 0)
     expect(view.viewOptions?.webPreferences?.session).toBe(harness.machinesSession)
     // The menu item toggles the machine view's DevTools, not the product page's.

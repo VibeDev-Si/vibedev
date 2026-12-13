@@ -24,6 +24,7 @@ declare module '@deepseek-ai/dsh-client-ui-slots/client' {
  * Register the device directory as the Desktop window's settings section, in place of the Remote connection panel.
  * @param scope - Remote connection scope holding Device Hub directory access.
  * @param face - sign-out state and actions the directory shares with the result toast.
+ * @returns a generator of registrations owned by the current directory scope.
  * @yields disposers for the section title dictionaries and the section, released when directory access ends.
  */
 export function* desktopDevices(scope: Context, face: DeviceOperationsFace): Generator<() => void, void, void> {

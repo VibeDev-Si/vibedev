@@ -94,7 +94,7 @@ minimumReleaseAgeExclude:
   # entry with the pin; packages/vibedev/defaults/tests/patch.spec.ts checks it).
   - '@vibedev-si/dsh-vibedev@0.13.2'
   - '@vibedev-si/dsh-vibedev-messages@0.2.4'
-  - '@vibedev-si/dsh-vibedev-remote-access@0.3.2'
+  - '@vibedev-si/dsh-vibedev-remote-access@0.4.0'
   - '@vibedev-si/dsh-vibedev-super@0.1.10'
   # This addon release recognizes the Electron 44.11.5 Node/V8 fingerprint used by Desktop.
   - node-addon-native-custom-loader@0.1.10
