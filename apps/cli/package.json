@@ -98,7 +98,7 @@
     "@vibedev/dsh-web-defaults": "workspace:*",
     "@vibedev-si/dsh-vibedev": "0.13.2",
     "@vibedev-si/dsh-vibedev-messages": "0.2.4",
-    "@vibedev-si/dsh-vibedev-remote-access": "0.3.3",
+    "@vibedev-si/dsh-vibedev-remote-access": "0.4.0",
     "@vibedev-si/dsh-vibedev-super": "0.1.10",
     "@deepseek-ai/schemastery": "workspace:~",
     "commander": "^15.0.0",
