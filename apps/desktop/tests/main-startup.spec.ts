@@ -1745,6 +1745,8 @@ describe('desktop main startup', () => {
     const fromBar = applicationMenuItems().find(item => item.id === 'vibedev-machines')!
     ;(fromBar.click as () => void)()
     expect(harness.menu.mock.lastCall![0].some(item => item.checked && item.label?.includes('My cloud'))).toBe(true)
+    const reconnect = harness.menu.mock.lastCall![0].find(item => item.label === zh.machineReconnect || item.label === en.machineReconnect)
+    expect(reconnect?.enabled).toBe(true)
     harness.popup.mock.lastCall![0].callback!()
     expect(view.viewOptions?.webPreferences).toMatchObject({ sandbox: true, contextIsolation: true, nodeIntegration: false })
     expect(view.webContents.focus).toHaveBeenCalled()
@@ -1767,6 +1769,9 @@ describe('desktop main startup', () => {
     expect(scripts[0]?.[1][0]?.code).toContain('"code":"KeyN"')
     expect(sender.send).not.toHaveBeenCalledWith(DESKTOP_IPC.shortcutsInput, expect.anything())
     chooseLocal()
+    ;(reconnect!.click as () => void)()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(view.urls).toHaveLength(1)
     expect(view.setVisible).toHaveBeenLastCalledWith(false)
     action(event, 'sidebar.left.toggle', 'cloud1')
     expect(sender.send).not.toHaveBeenCalledWith(DESKTOP_IPC.shortcutsInput, expect.anything())
@@ -1821,6 +1826,15 @@ describe('desktop main startup', () => {
     call(DESKTOP_IPC.machinesOpen, 'cloud1')
     const view = harness.views.at(-1)!
     expect(view.urls.at(-1)).toBe(`${portal}/hosts/cloud1/open`)
+    const reconnect = harness.handlers.get(DESKTOP_IPC.machinesReconnect)!
+    expect(() => reconnect({ ...event, sender: {} }, 'cloud1')).toThrow('rejected IPC')
+    expect(() => reconnect({ ...event, senderFrame: { ...window.webContents.mainFrame } }, 'cloud1')).toThrow('rejected IPC')
+    for (const id of [null, 'unknown', 'https://example.com', 42]) call(DESKTOP_IPC.machinesReconnect, id)
+    await vi.advanceTimersByTimeAsync(0)
+    expect(view.urls).toHaveLength(1)
+    call(DESKTOP_IPC.machinesReconnect, 'cloud1')
+    await vi.advanceTimersByTimeAsync(0)
+    expect(view.urls).toEqual([`${portal}/hosts/cloud1/open`, `${portal}/hosts/cloud1/open`])
     expect(window.contentView.addChildView).toHaveBeenCalledWith(view, 0)
     expect(view.viewOptions?.webPreferences?.session).toBe(harness.machinesSession)
     // The menu item toggles the machine view's DevTools, not the product page's.

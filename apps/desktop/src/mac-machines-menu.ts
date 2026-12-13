@@ -31,6 +31,9 @@ export function showMacMachinesMenu(window: BrowserWindow, machines: DesktopMach
       label: `${label} · ${status}`, click: select(machine.id) })
   }
   if (state.machines.length > 0) items.push({ type: 'separator' })
+  const active = state.active
+  if (active !== null) items.push({ label: messages.machineReconnect, enabled: state.reconnect !== 'loading',
+    click: () => { if (allowed()) void machines.reconnect(active) } })
   items.push({ label: messages.machineRefresh, click: () => { if (allowed()) void machines.refresh() } })
   return new Promise<void>((resolve) => {
     Menu.buildFromTemplate(items).popup({ window, x, y: MAC_MACHINE_CAPTION_HEIGHT - 5, callback: resolve })

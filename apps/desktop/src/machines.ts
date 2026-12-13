@@ -225,6 +225,7 @@ interface Entry {
   readonly attached: boolean
   relogging: boolean
   reloginAt: number
+  retry?: { state: NonNullable<MachinesSnapshot['reconnect']> }
   dropped: boolean
 }
 
@@ -383,10 +384,13 @@ export class DesktopMachines {
   snapshot(): MachinesSnapshot {
     const own = this.edge?.hostId
     const others = this.listed.filter(machine => machine.id !== own)
+    const front = this.active === null ? undefined : this.views.get(this.active)
+    const reconnect = front?.relogging ? 'loading' : front?.retry?.state
     return Object.freeze({
       available: this.available,
       machines: Object.freeze([...others.filter(m => m.kind === 'cloud'), ...others.filter(m => m.kind !== 'cloud')]),
       active: this.active,
+      ...(reconnect === undefined ? {} : { reconnect }),
       session: this.session,
     })
   }
@@ -442,7 +446,9 @@ export class DesktopMachines {
   open(id: string | null, workspace?: string): void {
     const owner = this.owner
     if (this.isStopped() || owner === undefined || owner.isDestroyed()) return
+    const previous = this.active === null ? undefined : this.views.get(this.active)
     if (id === null) {
+      if (previous) delete previous.retry
       this.active = null
       this.applyVisibility()
       owner.webContents.focus()
@@ -452,6 +458,7 @@ export class DesktopMachines {
     const edge = this.edge
     const machine = this.snapshot().machines.find(candidate => candidate.id === id)
     if (edge === undefined || machine === undefined || !machine.online) return
+    if (previous && (this.active !== id || workspace !== undefined)) delete previous.retry
     const url = this.openUrl(edge, id, workspace)
     let entry = this.views.get(id)
     if (entry === undefined) {
@@ -465,6 +472,44 @@ export class DesktopMachines {
     this.applyVisibility()
     this.focusFrontView()
     this.publish()
+  }
+
+  /**
+   * Re-enter just the current remote page via the trusted portal. A normal tab switch never reloads it.
+   * @param id - machine displayed when the owner pressed the button, not a navigation URL.
+   * @returns after loading, failing or abandoning the request on a switch.
+   */
+  async reconnect(id: string): Promise<void> {
+    const entry = this.views.get(id)
+    const edge = this.edge
+    if (!this.available || this.active !== id || !entry || !edge || this.suspended || this.disposed
+      || entry.retry?.state === 'loading' || entry.relogging || entry.contents.isDestroyed()) return
+    const retry: NonNullable<Entry['retry']> = { state: 'loading' }
+    const current = (): boolean => this.active === id && this.views.get(id) === entry && entry.retry === retry
+      && !entry.dropped && !entry.contents.isDestroyed() && !this.disposed && !this.suspended
+    entry.retry = retry
+    this.publish()
+    try {
+      // A suspended laptop can have a stale offline flag or a stale portal login. Refresh never enables remote access.
+      await this.refresh()
+      if (!current()) return
+      if (this.session !== 'ready' || this.edge?.portal !== edge.portal || this.edge.hostId !== edge.hostId
+        || this.edge.hostSuffix !== edge.hostSuffix) {
+        retry.state = 'failed'
+        return
+      }
+      if (!this.snapshot().machines.some(machine => machine.id === id && machine.online)) {
+        retry.state = 'offline'
+        return
+      }
+      // Never replay a stale handoff, URL supplied by a page, or a one-shot workspace creation request.
+      await this.loadWithin(entry, this.openUrl(edge, id, undefined))
+      if (current()) delete entry.retry
+    } catch {
+      if (current()) retry.state = 'failed'
+    } finally {
+      if (this.active === id && this.views.get(id) === entry) this.publish()
+    }
   }
 
   /**
@@ -627,7 +672,10 @@ export class DesktopMachines {
     const ids = new Set(machines.filter(machine => machine.id !== own).map(machine => machine.id))
     let lostFront = false
     for (const [id, entry] of [...this.views]) {
-      if (ids.has(id)) continue
+      if (ids.has(id)) {
+        if (entry.retry?.state === 'offline' && machines.some(machine => machine.id === id && machine.online)) delete entry.retry
+        continue
+      }
       if (id === this.active) { this.active = null; lostFront = true }
       this.drop(entry)
     }
@@ -728,7 +776,10 @@ export class DesktopMachines {
    */
   private async relogin(entry: Entry): Promise<void> {
     if (entry.relogging || entry.id === null) return
+    // A guarded login redirect cancels loadURL. The login flow, not that cancelled navigation, owns the result.
+    delete entry.retry
     entry.relogging = true
+    if (entry.id === this.active) this.publish()
     try {
       if (this.now() < this.loginBlockedUntil || this.now() - entry.reloginAt < RELOGIN_LOOP_MS) {
         throw new DeviceLoginError('REMOTE_DEVICE_LOGIN_BACKOFF')
@@ -742,6 +793,7 @@ export class DesktopMachines {
       void this.refresh()
     } finally {
       entry.relogging = false
+      if (!entry.dropped && entry.id === this.active) this.publish()
     }
   }
 
@@ -849,7 +901,7 @@ export class DesktopMachines {
     entry.contents.loadURL(url).catch(() => undefined)
   }
 
-  /** Load in a hidden view and wait for it, at most LOAD_TIMEOUT_MS. */
+  /** Bound hidden login and owner-requested page loads by LOAD_TIMEOUT_MS. */
   private loadWithin(entry: Entry, url: string): Promise<void> {
     return new Promise<void>((resolve, reject) => {
       const timer = setTimeout(() => { this.timers.delete(timer); reject(new DeviceLoginError('REMOTE_LOAD_TIMEOUT')) }, LOAD_TIMEOUT_MS)

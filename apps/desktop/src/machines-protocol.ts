@@ -9,6 +9,7 @@
  * - machinesChanged  send    main -> page: MachinesSnapshot, after every change
  * - machinesOpen     invoke  (id: string | null) => void; null shows this computer (本机); an unknown or offline id
  *                    is ignored
+ * - machinesReconnect invoke (id: string) => void; retry the current remote machine only, never this computer
  * - machinesConnect  invoke  () => void; only while session is 'off': asks the owner, then switches remote access
  *                    on and logs in (the main process shows the question; no password page ever opens)
  * - machinesMenu     invoke  (anchorX) => void; macOS builds the menu from main's own list, never renderer labels
@@ -38,6 +39,8 @@ export interface MachinesSnapshot {
   readonly machines: readonly MachineTab[]
   /** The machine in front: the id of one of `machines`, or null for this computer (本机). */
   readonly active: string | null
+  /** Result of the user's reload action, separate from portal sign-in and list polling. */
+  readonly reconnect?: 'loading' | 'offline' | 'failed'
   /**
    * The machines' portal session:
    * - 'ready': signed in; `machines` is current;

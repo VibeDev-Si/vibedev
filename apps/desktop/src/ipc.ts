@@ -71,6 +71,7 @@ export const DESKTOP_IPC = {
   machinesState: 'dsh-desktop:machines-state',
   machinesChanged: 'dsh-desktop:machines-changed',
   machinesOpen: 'dsh-desktop:machines-open',
+  machinesReconnect: 'dsh-desktop:machines-reconnect',
   machinesConnect: 'dsh-desktop:machines-connect',
   machinesMenu: 'dsh-desktop:machines-menu',
   machinesAction: 'dsh-desktop:machines-action',

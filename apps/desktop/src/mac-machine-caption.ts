@@ -57,7 +57,10 @@ const macStyle = `
   .caption .hint { flex: 0 1 auto; }
   .caption:has(.hint, button:not([data-icon])) { padding-right: 32px; }
   .caption:has([data-compact] [aria-selected=true]:not([data-machine=''])) :is(.hint, button:not([data-icon])) {
-    max-width: 96px; box-sizing: border-box; }
+    max-width: 88px; box-sizing: border-box; }
+  .caption:has([data-icon=reconnect]) [data-compact] [data-machine=''] { max-width: 122px; }
+  .caption:has([data-icon=reconnect]):has(.hint, button:not([data-icon])) [data-compact] [data-machine=''] { max-width: 80px; }
+  .caption:has([data-icon=reconnect]) [data-compact] [role=tab]:not([data-machine='']) { min-width: 76px; }
 `
 
 /** Avoid shortening two machines to the same name, including a computer named after the local or cloud tab. */

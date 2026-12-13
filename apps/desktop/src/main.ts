@@ -1269,6 +1269,12 @@ async function main(): Promise<void> {
     if (id !== null && (typeof id !== 'string' || !MACHINE_ID.test(id))) throw /* plain-error: Rejects a malformed IPC argument from the product renderer; Electron's invoke carries only the message. */ new Error('dsh desktop: invalid machine id')
     if (machineInputAllowed(window)) machines?.open(id)
   })
+  ipcMain.handle(DESKTOP_IPC.machinesReconnect, (event, id: unknown) => {
+    const window = assertProductSender(event)
+    if (typeof id !== 'string' || !MACHINE_ID.test(id) || !machineInputAllowed(window)
+      || !window.isEnabled() || isMandatory() || updateOverlays.input(window).blocked) return
+    void machines?.reconnect(id)
+  })
   ipcMain.handle(DESKTOP_IPC.machinesConnect, (event) => {
     const window = assertProductSender(event)
     // Not awaited: the question, the switch-on and the login run here; the caption follows the snapshots.
