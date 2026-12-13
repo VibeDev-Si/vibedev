@@ -2,7 +2,8 @@ import { createHash } from 'node:crypto'
 import { describe, expect, it } from 'vitest'
 import { load } from 'js-yaml'
 import {
-  describeReleasePlan, feedAssetFor, feedAssetsFor, planReleasePublish, publishReleasePlan, readReleaseFeed, releaseVersionFromTag,
+  describeReleasePlan, feedAssetFor, feedAssetsFor, isPublishTarget, planReleasePublish, publishReleasePlan, readReleaseFeed,
+  releaseVersionFromTag,
 } from '../scripts/publish-release.ts'
 import type { GitHubAsset, ServerRemote } from '../scripts/upload-server.ts'
 
@@ -18,13 +19,14 @@ function asset(name: string, size = 1024, digest: string | null = `sha256:${'a'.
   return { id: name.length, name, size, digest, state: 'uploaded' }
 }
 
-function feed(version: string, payload: string, path = true): string {
+function feed(version: string, payload: string, path = true, blockMapSize?: number): string {
   return [
     `version: ${version}`,
     'files:',
     `  - url: ${payload}`,
     `    sha512: ${PAYLOAD_BASE64}`,
     '    size: 1024',
+    ...blockMapSize === undefined ? [] : [`    blockMapSize: ${blockMapSize}`],
     ...path ? [`path: ${payload}`] : [],
     'releaseDate: \'2026-10-13T09:00:00.000Z\'',
     '',
@@ -46,6 +48,14 @@ const MAC_ASSETS = [
   asset(`vibedev-${VERSION}-mac-arm64.zip.blockmap`, 300000, `sha256:${'f'.repeat(64)}`),
   asset('nightly-mac.yml'),
 ]
+/** electron-builder names the AppImage after `x86_64`, not the target, and appends its blockmap to the file itself. */
+const LINUX_APPIMAGE = `vibedev-${VERSION}-linux-x86_64.AppImage`
+const LINUX_ASSETS = [
+  asset(LINUX_APPIMAGE, 412345678, `sha256:${'9'.repeat(64)}`),
+  asset('linux-x64-stable-linux.yml'),
+  asset('linux-x64-release.json'),
+]
+const LINUX_FEED = feed(VERSION, LINUX_APPIMAGE, true, 412345)
 
 describe('releaseVersionFromTag', () => {
   it('reads the build version a release tag names', () => {
@@ -131,6 +141,53 @@ describe('planReleasePublish', () => {
         : [`dsh-desk/feeds/${target}/nightly-mac.yml`, `dsh-desk/feeds/${target}/stable-mac.yml`, `dsh-desk/feeds/${target}/develop-mac.yml`])
       expect(new Set(feeds.map(step => step.contents)).size).toBe(1)
     }
+    // Linux x64 likewise: the AppImage in bin/linux-x64/ for every channel, and the fixed name copies it.
+    const linux = planReleasePublish({
+      assets: [asset(LINUX_APPIMAGE)], tag: TAG, productVersion: PRODUCT, target: 'linux-x64', environment: 'production',
+      latest: true, feedText: feed(VERSION, LINUX_APPIMAGE),
+    })
+    expect(linux.steps.filter(step => step.kind === 'binary').map(step => step.key)).toEqual([`dsh-desk/bin/linux-x64/${LINUX_APPIMAGE}`])
+    expect(linux.latest?.source).toBe(`dsh-desk/bin/linux-x64/${LINUX_APPIMAGE}`)
+    expect(new Set(linux.steps.filter(step => step.kind === 'feed').map(step => step.contents)).size).toBe(1)
+  })
+
+  it('publishes the Linux AppImage, which carries its own blockmap, then the Linux feed for every channel', () => {
+    const plan = planReleasePublish({
+      assets: LINUX_ASSETS, tag: TAG, productVersion: PRODUCT, target: 'linux-x64',
+      environment: 'production', latest: false, feedText: LINUX_FEED, feedName: 'linux-x64-stable-linux.yml',
+    })
+    expect(plan.steps.map(step => step.key)).toEqual([
+      `dsh-desk/bin/linux-x64/${LINUX_APPIMAGE}`,
+      'dsh-desk/feeds/linux-x64/nightly-linux.yml',
+      'dsh-desk/feeds/linux-x64/stable-linux.yml',
+      'dsh-desk/feeds/linux-x64/develop-linux.yml',
+    ])
+    expect(plan.steps.map(step => step.kind)).toEqual(['binary', 'feed', 'feed', 'feed'])
+    expect(plan.steps.map(step => step.channel)).toEqual([undefined, 'nightly', 'stable', 'develop'])
+    // The AppImage is the update payload: the feed's digest checks it on the server, beside GitHub's SHA-256.
+    expect(plan.steps[0]).toMatchObject({ assetName: LINUX_APPIMAGE, sha512: PAYLOAD_HEX, sha256: '9'.repeat(64), size: 412345678 })
+    const payload = `https://download.vibedev.studio/dsh-desk/bin/linux-x64/${LINUX_APPIMAGE}`
+    expect(plan.payloadUrl).toBe(payload)
+    const rewritten = load(plan.steps[1]?.contents as string) as {
+      files: { url: string; sha512: string; blockMapSize: number }[]
+      path: string
+    }
+    expect(rewritten.files).toEqual([{ url: payload, sha512: PAYLOAD_BASE64, size: 1024, blockMapSize: 412345 }])
+    expect(rewritten.path).toBe(payload)
+    expect(plan.steps[2]?.contents).toBe(plan.steps[1]?.contents)
+    expect(plan.steps[3]?.contents).toBe(plan.steps[1]?.contents)
+    expect(plan.latest).toBeUndefined()
+  })
+
+  it('refuses a Linux feed that names the AppImage after the target instead of x86_64, or a release without it', () => {
+    expect(() => planReleasePublish({
+      assets: LINUX_ASSETS, tag: TAG, productVersion: PRODUCT, target: 'linux-x64', environment: 'production', latest: false,
+      feedText: feed(VERSION, `vibedev-${VERSION}-linux-x64.AppImage`),
+    })).toThrow(/must reference vibedev-.*-linux-x86_64\.AppImage/)
+    expect(() => planReleasePublish({
+      assets: LINUX_ASSETS.filter(entry => !entry.name.endsWith('.AppImage')), tag: TAG, productVersion: PRODUCT,
+      target: 'linux-x64', environment: 'production', latest: false, feedText: LINUX_FEED,
+    })).toThrow(/has no vibedev-.*-linux-x86_64\.AppImage; it holds/)
   })
 
   it('names the fixed download after the platform when asked for it', () => {
@@ -150,6 +207,15 @@ describe('planReleasePublish', () => {
       key: 'desktop/vibedev-latest-macos-arm64.dmg',
       source: `dsh-desk/bin/mac-arm64/vibedev-${VERSION}-mac-arm64.dmg`,
     })
+    // No x.y.z in the name, so electron-updater replaces a downloaded copy in place instead of renaming it.
+    const linux = planReleasePublish({
+      assets: LINUX_ASSETS, tag: TAG, productVersion: PRODUCT, target: 'linux-x64',
+      environment: 'production', latest: true, feedText: LINUX_FEED,
+    })
+    expect(linux.latest).toEqual({
+      key: 'desktop/vibedev-latest-linux-x64.AppImage',
+      source: `dsh-desk/bin/linux-x64/${LINUX_APPIMAGE}`,
+    })
   })
 
   it('also writes electron-updater\'s default feed name for a release that is not a prerelease', () => {
@@ -163,6 +229,17 @@ describe('planReleasePublish', () => {
       ['dsh-desk/feeds/win-x64/stable.yml', 'stable'],
       ['dsh-desk/feeds/win-x64/develop.yml', 'develop'],
       ['dsh-desk/feeds/win-x64/latest.yml', 'latest'],
+    ])
+    const linux = planReleasePublish({
+      assets: [asset('vibedev-0.3.0-linux-x86_64.AppImage'), asset('linux-x64-stable-linux.yml')],
+      tag: 'desktop-v0.3.0', productVersion: '0.3.0', target: 'linux-x64',
+      environment: 'production', latest: false, feedText: feed('0.3.0', 'vibedev-0.3.0-linux-x86_64.AppImage'),
+    })
+    expect(linux.steps.filter(step => step.kind === 'feed').map(step => step.key)).toEqual([
+      'dsh-desk/feeds/linux-x64/nightly-linux.yml',
+      'dsh-desk/feeds/linux-x64/stable-linux.yml',
+      'dsh-desk/feeds/linux-x64/develop-linux.yml',
+      'dsh-desk/feeds/linux-x64/latest-linux.yml',
     ])
   })
 
@@ -226,6 +303,13 @@ describe('feedAssetsFor', () => {
     const assets = [asset('win-x64-stable.yml'), asset('win-x64-nightly.yml')]
     expect(feedAssetsFor(assets, 'win-x64', VERSION).map(found => found.channel)).toEqual(['nightly', 'stable'])
   })
+
+  it('finds the Linux feed the linux job attaches, and no other target\'s', () => {
+    // The feeds of a four-platform release.
+    const assets = ['mac-arm64-stable-mac.yml', 'mac-x64-stable-mac.yml', 'win-x64-stable.yml', 'linux-x64-stable-linux.yml'].map(name => asset(name))
+    expect(feedAssetsFor(assets, 'linux-x64', VERSION).map(found => [found.channel, found.asset.name])).toEqual([['stable', 'linux-x64-stable-linux.yml']])
+    expect(feedAssetsFor(assets, 'win-x64', VERSION).map(found => found.asset.name)).toEqual(['win-x64-stable.yml'])
+  })
 })
 
 describe('readReleaseFeed', () => {
@@ -263,6 +347,27 @@ describe('readReleaseFeed', () => {
     await expect(readReleaseFeed({
       assets: [asset('mac-arm64-nightly-mac.yml')], tag: TAG, target: 'mac-x64', version: VERSION, read: reader({}),
     })).rejects.toThrow('has no mac-x64-nightly-mac.yml or mac-x64-stable-mac.yml or mac-x64-develop-mac.yml (nor nightly-mac.yml or stable-mac.yml or develop-mac.yml) to rewrite; it holds mac-arm64-nightly-mac.yml')
+    await expect(readReleaseFeed({
+      assets: [asset('win-x64-stable.yml')], tag: TAG, target: 'linux-x64', version: VERSION, read: reader({}),
+    })).rejects.toThrow('has no linux-x64-nightly-linux.yml or linux-x64-stable-linux.yml or linux-x64-develop-linux.yml (nor nightly-linux.yml or stable-linux.yml or develop-linux.yml) to rewrite; it holds win-x64-stable.yml')
+  })
+
+  it('reads the Linux feed under its target name', async () => {
+    const result = await readReleaseFeed({
+      assets: LINUX_ASSETS, tag: TAG, target: 'linux-x64', version: VERSION,
+      read: reader({ 'linux-x64-stable-linux.yml': LINUX_FEED }),
+    })
+    expect(result).toEqual({ text: LINUX_FEED, sources: ['linux-x64-stable-linux.yml'] })
+  })
+})
+
+describe('isPublishTarget', () => {
+  it.each(['win-x64', 'mac-arm64', 'mac-x64', 'linux-x64'])('publishes %s', (target) => {
+    expect(isPublishTarget(target)).toBe(true)
+  })
+
+  it.each(['linux-arm64', 'win-arm64', 'linux', '', undefined, 'toString'])('refuses %j', (target) => {
+    expect(isPublishTarget(target)).toBe(false)
   })
 })
 
@@ -282,6 +387,22 @@ describe('describeReleasePlan', () => {
       '  feed   dsh-desk/feeds/win-x64/develop.yml (develop channel)',
       `  feeds  3 files with the same bytes: sha512 ${sha512(plan.steps[2]?.contents as string)}, payload ${payload}`,
       `  latest desktop/vibedev-latest-windows-x64.exe (copy of dsh-desk/bin/win-x64/vibedev-${VERSION}-win-x64.exe)`,
+    ])
+  })
+
+  it('lists the AppImage, the three Linux feeds and the fixed AppImage name', () => {
+    const plan = planReleasePublish({
+      assets: LINUX_ASSETS, tag: TAG, productVersion: PRODUCT, target: 'linux-x64',
+      environment: 'production', latest: true, feedText: LINUX_FEED,
+    })
+    expect(describeReleasePlan(plan, ['linux-x64-stable-linux.yml'])).toEqual([
+      `desktop release publish: linux-x64 ${VERSION} -> https://download.vibedev.studio (feed from release asset linux-x64-stable-linux.yml)`,
+      `  binary dsh-desk/bin/linux-x64/${LINUX_APPIMAGE}`,
+      '  feed   dsh-desk/feeds/linux-x64/nightly-linux.yml (nightly channel)',
+      '  feed   dsh-desk/feeds/linux-x64/stable-linux.yml (stable channel)',
+      '  feed   dsh-desk/feeds/linux-x64/develop-linux.yml (develop channel)',
+      `  feeds  3 files with the same bytes: sha512 ${sha512(plan.steps[1]?.contents as string)}, payload https://download.vibedev.studio/dsh-desk/bin/linux-x64/${LINUX_APPIMAGE}`,
+      `  latest desktop/vibedev-latest-linux-x64.AppImage (copy of dsh-desk/bin/linux-x64/${LINUX_APPIMAGE})`,
     ])
   })
 })
@@ -428,5 +549,32 @@ describe('publishReleasePlan', () => {
       assets: WINDOWS_ASSETS, remote: fakeServer().remote, root: 'data/download',
       downloadUrl: async () => 'https://github.test/x', say: () => {},
     })).rejects.toThrow(/root must be an absolute path/)
+  })
+
+  it('fetches the one Linux binary, sends the three Linux feeds, then copies the fixed AppImage name', async () => {
+    const server = fakeServer()
+    const linux = planReleasePublish({
+      assets: LINUX_ASSETS, tag: TAG, productVersion: PRODUCT, target: 'linux-x64',
+      environment: 'production', latest: true, feedText: LINUX_FEED,
+    })
+    const result = await publishReleasePlan(linux, {
+      assets: LINUX_ASSETS, remote: server.remote, root: ROOT, downloadUrl: async assetId => `https://github.test/${assetId}`, say: () => {},
+    })
+    expect(result.uploaded).toEqual([
+      `dsh-desk/bin/linux-x64/${LINUX_APPIMAGE}`,
+      'dsh-desk/feeds/linux-x64/nightly-linux.yml',
+      'dsh-desk/feeds/linux-x64/stable-linux.yml',
+      'dsh-desk/feeds/linux-x64/develop-linux.yml',
+      'desktop/vibedev-latest-linux-x64.AppImage',
+    ])
+    expect(server.fetched).toHaveLength(1)
+    expect(server.fetched[0]?.startsWith(`https://github.test/${LINUX_APPIMAGE.length} -> ${ROOT}/dsh-desk/bin/linux-x64/${LINUX_APPIMAGE}.uploading-`)).toBe(true)
+    expect(server.copied).toHaveLength(3)
+    // The staged AppImage must match the feed's SHA-512 and GitHub's SHA-256 before it is renamed into place.
+    const verify = server.commands.find(command => command.includes(`mv -f -- '${ROOT}/dsh-desk/bin/linux-x64/${LINUX_APPIMAGE}.uploading-`))
+    expect(verify).toContain(`sha512sum < '${ROOT}/dsh-desk/bin/linux-x64/${LINUX_APPIMAGE}.uploading-`)
+    expect(verify).toContain(`= '${PAYLOAD_HEX}'`)
+    expect(verify).toContain(`= '${'9'.repeat(64)}'`)
+    expect(server.commands.some(command => command.includes(`cp -f -- '${ROOT}/dsh-desk/bin/linux-x64/${LINUX_APPIMAGE}' '${ROOT}/desktop/vibedev-latest-linux-x64.AppImage'`))).toBe(true)
   })
 })

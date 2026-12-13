@@ -4,23 +4,24 @@
 
 对应的 workflow：`.github/workflows/vibedev-release.yml`
 
-一次打 tag 会跑三个打包 job（互不影响，任一失败不阻塞另外两个）：
+一次打 tag 会跑四个打包 job（互不影响，任一失败不阻塞其他几个；macOS 的两个 job 还要等 `macos-helper` 构建 Computer Use helper）：
 
 | job | 机器 | 产物 |
 |---|---|---|
 | `windows` | `windows-latest` | 未签名的 x64 安装包 + 更新清单 |
 | `macos` | `macos-14`（Apple 芯片） | 签名 + 公证的 arm64 DMG/ZIP |
 | `macos-x64` | `macos-15-intel`（原生 Intel） | 签名 + 公证的 x64 DMG/ZIP |
+| `linux` | `ubuntu-24.04` | 未签名的 x64 AppImage + 更新清单 + 完成记录（见 [Linux x64（AppImage）](#linux-x64)） |
 
 > ⚠️ **更新清单在 Release 里的名字带目标名**：两个 mac 架构的清单同名（`nightly-mac.yml` 或 `stable-mac.yml`），
-> 同名上传会互相覆盖，发布脚本也就分不清拿到的是哪个架构。所以三个 job 都把清单上传成 `<目标名>-<清单名>`，
-> 例如 `win-x64-nightly.yml`、`mac-arm64-nightly-mac.yml`、`mac-x64-nightly-mac.yml`。
+> 同名上传会互相覆盖，发布脚本也就分不清拿到的是哪个架构。所以每个打包 job 都把清单上传成 `<目标名>-<清单名>`，
+> 例如 `win-x64-nightly.yml`、`mac-arm64-nightly-mac.yml`、`mac-x64-nightly-mac.yml`、`linux-x64-stable-linux.yml`。
 > 服务器上的目录不变（仍是 `dsh-desk/feeds/<target>/`）。`publish-release.ts` 优先找带目标名的，
 > 找不到才退回原名——20261013.4 之前发布的 Release 里只有原名，仍然可用。
 >
 > **Release 里每个目标一份清单，推下载服务器时发两个渠道**：electron-builder 只写安装包自己那个渠道的清单——
 > 0.2.3-alpha.2 及以前是 nightly；合入上游 0.2.3-alpha.3 后打包默认渠道是 stable，清单变成 `stable.yml` / `stable-mac.yml`。
-> 三个 job 两种都收，但必须正好一份。`publish-release.ts` 用这一份同时写出 nightly 和 stable 两个更新源，
+> 每个打包 job 两种都收，但必须正好一份。`publish-release.ts` 用这一份同时写出 nightly 和 stable 两个更新源，
 > 见[两个更新渠道](#two-channels)。
 
 ## 一次性配置
@@ -98,7 +99,7 @@ git push origin desktop-v0.2.1-alpha.2.20261013.3
 
 之后：
 
-1. 两个平台各自打包（约 30–60 分钟）
+1. 各平台各自打包（约 30–60 分钟；Linux 是否更快要看第一次实测）
 2. 安装包自动传进**草稿 Release**
 3. 你在 `Releases` 页面核对版本号、文件、更新内容 → 点 **Publish release**
 4. 推下载服务器（见下一节）
@@ -112,17 +113,17 @@ git push origin desktop-v0.2.1-alpha.2.20261013.3
 升版本：先把插件发到 npm，再改 pin。
 
 - 写 npm 精确版本（如 `0.3.5`），同时改 `apps/cli/package.json` 和 `packages/vibedev/defaults/package.json`。不要用 `raw.githubusercontent.com` 或 GitHub 归档地址：私有仓库匿名安装会 404，`check:bundled-plugins` 也会拒绝。
-- 把内置目录里的旧 tgz 换成 npm 上这个版本的 tarball：账号插件放 `apps/desktop/resources/bundled-account/`，文件名 `vibedev-si-dsh-vibedev-<版本>.tgz`；消息插件放 `apps/desktop/resources/bundled-messages/`，文件名 `vibedev-si-dsh-vibedev-messages-<版本>.tgz`；新手指南放 `apps/desktop/resources/bundled-guide/`，文件名 `vibedev-si-dsh-vibedev-super-<版本>.tgz`；远程访问插件放 `apps/desktop/resources/bundled-remote-access/`，文件名 `vibedev-si-dsh-vibedev-remote-access-<版本>.tgz`。每个目录只放一个包，它的 sha512 必须等于 npm 的 `dist.integrity`。三个打包 job 都会对照 pin 和 lockfile 校验它们，所以 Windows 和两个 macOS 安装包带的是同一批文件。
+- 把内置目录里的旧 tgz 换成 npm 上这个版本的 tarball：账号插件放 `apps/desktop/resources/bundled-account/`，文件名 `vibedev-si-dsh-vibedev-<版本>.tgz`；消息插件放 `apps/desktop/resources/bundled-messages/`，文件名 `vibedev-si-dsh-vibedev-messages-<版本>.tgz`；新手指南放 `apps/desktop/resources/bundled-guide/`，文件名 `vibedev-si-dsh-vibedev-super-<版本>.tgz`；远程访问插件放 `apps/desktop/resources/bundled-remote-access/`，文件名 `vibedev-si-dsh-vibedev-remote-access-<版本>.tgz`。每个目录只放一个包，它的 sha512 必须等于 npm 的 `dist.integrity`。每个打包 job 都会对照 pin 和 lockfile 校验它们，所以 Windows、两个 macOS 和 Linux 安装包带的是同一批文件。
 - 最后跑 `pnpm install --lockfile-only`，确认 `pnpm-lock.yaml` 只改了这个插件的条目，再跑 `pnpm install --frozen-lockfile`。
 - 内置插件不能在插件页关闭或卸载（可以更新到 npm 上更新的版本，或恢复内置版本）。用户不想用「消息」时，在它自己的设置里隐藏悬浮按钮；新手指南有自己的「首次使用时自动打开指南」开关。远程访问插件在桌面 profile 里运行；`@vibedev/dsh-defaults` 里它那一行在别的 profile 里是关的，除非那个 profile 自己选了这个插件的 bundle（比如在远程访问的服务器上手动安装过），云端的 `web` profile 没选，它用自己的 `vibedev-edge-auth` 行以登录模式运行这个插件；主人在「远程访问」页登录之前它什么也不请求（0.3.1），打开那里的开关之后手机或别的浏览器才能连到这台电脑。
 
 ### 内置消息（正式聊天站）
 
-发布构建内置「消息」：三个打包 job 写的 `.env.windows`、`.env.macos` 里都有 `DSH_DESKTOP_MESSAGES=production`，打包时把 `apps/desktop/config/messages/production.json`（`https://chat.vibedev.studio/`、`https://matrix.vibedev.studio`）写进安装包。带消息的 macOS 构建改用含摄像头权限的 `scripts/macos-entitlements-messages.plist` 签名，证书和公证照常，不需要新的 secrets。
+发布构建内置「消息」：打包 job 写的 `.env.windows`、`.env.macos`、`.env.linux` 里都有 `DSH_DESKTOP_MESSAGES=production`，打包时把 `apps/desktop/config/messages/production.json`（`https://chat.vibedev.studio/`、`https://matrix.vibedev.studio`）写进安装包。带消息的 macOS 构建改用含摄像头权限的 `scripts/macos-entitlements-messages.plist` 签名，证书和公证照常，不需要新的 secrets。
 
 - 打 tag 前确认正式聊天站和网关的正式聊天客户端都已上线（`design/messages-port/production.md`），否则新版本里的「消息」只能打开错误页。
 - 原生一次授权要求内置的账号插件提供 `vibedevDesktopChatConsent`，且其默认回调是正式回调 `https://matrix.vibedev.studio/_synapse/client/oidc/callback`；内置的 0.12.0 满足这两点。换成不带该服务的账号插件时，「消息」改走网页授权，其他功能不受影响。
-- 要临时发不带消息的版本，把三处 `DSH_DESKTOP_MESSAGES` 改成 `off`，并同步修改 `apps/desktop/tests/messages-deployment.spec.ts` 里对发布目标的检查。
+- 要临时发不带消息的版本，把工作流里每一处 `DSH_DESKTOP_MESSAGES`（Windows、macOS helper、两个 macOS、Linux，以及 `vibedev-linux-verify.yml`）改成 `off`，并同步修改 `apps/desktop/tests/messages-deployment.spec.ts` 里对发布目标的检查。
 
 ### Computer Use helper（macOS）
 
@@ -134,13 +135,55 @@ helper 的两次 Swift 编译和两次公证约 10–20 分钟，Mac 包要多�
 
 Windows 上由 `dsh-cua-windows.exe`（.NET 10、WPF/WinForms 的自包含发布，未签名，和主程序一样）执行。Windows job 在打包前：用锁定到 commit 的 `actions/setup-dotnet`（v5.4.0，`dotnet-version: '10.0.x'`，仓库里没有 global.json，SDK 用本步临时写入、publish 后删除的 `global.json`（`10.0.100` + `rollForward: latestFeature`）选 runner 上最新的 10.0；不写它时 dotnet 会选镜像里更新的 SDK，`.20261123.2` 用的就是 11.0.100。选中的版本不是 10.0 就失败，实际版本记在日志、job summary 和 `cua-helper.json` 的 `buildKey` 里）装 SDK，然后按上游 `cua-helper-package-windows.yml` 的参数 `dotnet restore … --locked-mode`、跑 `Protocol.Tests`、`dotnet publish … --runtime win-x64 --self-contained true`，用 `scripts/vibedev/windows-cua-helper.ts write` 写上游格式的 `cua-helper.json`（每个文件的 SHA-256），复制到 `packages/experimental/cua-windows/native/bin/win-x64`，再 `check --probe`：核对文件与记录一致，并只读启动两次（错误的和正确的 runtime key、都不带服务模式；不读桌面、不截图、不发输入）。整个目录由 `electron-builder-config.mjs` 解包到 `resources\app.asar.unpacked\dsh\node_modules\@deepseek-ai\dsh-cua-windows\native\bin\win-x64\`。打包后「核对安装包里带了 Windows Computer Use helper」对 `win-unpacked` 里的这份再做一次同样的核对，并把 helper 和安装包的大小写进 job summary；不通过就不上传。
 
+<a id="linux-x64"></a>
+
+### Linux x64（AppImage）
+
+官方 dsh 0.3.0-alpha.1 加了 Linux x64 AppImage 打包（`package:linux:x64`），但官方自己只在自建机上打 test 环境的 nightly 包，再走 DeepSeek 的 COS 发布；那条链路（`linux-package.yml`、`desktop-upload-plan.ts`、`desktop-rollout.ts` 等）对 Linux 的 test/nightly 限制保持原样，我们不用它，`linux-package.yml` 保持停用。打包本身对 Linux 没有渠道限制，我们的 `linux` job 和 Windows 一样打正式包：
+
+- **机器**：GitHub 托管的 `ubuntu-24.04`，不签名、不公证，不用任何 secrets。先删掉用不到的预装工具链腾磁盘（前后 `df -h` 记进 job summary），再 `apt-get install` Electron 需要的系统库（和官方打包 VM 一样：`libnss3`、`libatk-bridge2.0-0t64`、`libgtk-3-0t64`、`libgbm1`、`libasound2t64`、`libfuse2t64`）和 `xvfb`。
+- **设置**：现写 `apps/desktop/.env.linux`，内容和 `.env.windows` 相同（production、`https://api.vibedev.studio`、npmmirror、`DSH_DESKTOP_MESSAGES=production`），只是没有签名开关。渠道不设，默认 stable，所以产出 `stable-linux.yml`，更新源写进包里的是 `https://download.vibedev.studio/dsh-desk/feeds/linux-x64/`。
+- **打包流程自带的检查**：sharp 换成 Linux Electron 版（`@janhapke/sharp-electron` 0.35.4-electron.1，校验 SHA-512），两次运行时冒烟（Host、插件装卸、Office 技能、DOCX/XLSX/PPTX 转换与重算），都过了才写 `linux-x64-release.json`。
+- **「核对 AppImage」**（`scripts/vibedev/linux-appimage.ts check`）：正好一个 `vibedev-<版本>-linux-x86_64.AppImage`（x86-64、type 2 AppImage、可执行）、正好一份 `<渠道>-linux.yml`（版本、SHA-512、大小、`blockMapSize`）、完成记录（production、渠道、更新源、当前 commit、`dirty: false`）；用 AppImage 自己的运行时 `--appimage-extract` 解包（顺带证明静态运行时能跑），要求与做过冒烟的 `linux-unpacked` 每个文件一致；再查 `AppRun`（用户命名空间探测）、`vibedev.desktop`（`Exec=AppRun %U`、`x-scheme-handler/vibedev-app`）、`resources/app-update.yml`、Landlock 启动器、LibreOffice 引擎；最后用解出来的程序跑 `vibedev-app --version`（命令行启动器的 Linux 分支）和一次 sharp 的 PNG 往返。
+- **「在虚拟显示器里启动」**（`linux-appimage.ts launch`，`xvfb-run`）：用临时的 `HOME`、`DSH_HOME` 启动解出来的 `AppRun`，120 秒内要通过 DevTools 端点看到加载好的页面，再稳定 10 秒，然后结束进程组；输出存进日志 artifact。
+- **Release 资产**：AppImage、`linux-x64-stable-linux.yml`、`linux-x64-release.json`。草稿一共 16 个资产。
+
+**发版前先验证（不建 Release）**：`.github/workflows/vibedev-linux-verify.yml` 跑同样的步骤（`apps/desktop/tests/vibedev-release-workflow.spec.ts` 逐条比对），只有 `contents: read`，不用 secrets，不碰 Release；版本是 `<产品版本>.0.ci.<运行号>.<尝试次数>`，低于任何已发布的版本；产物（AppImage、清单、完成记录）存 7 天。合并进 main 后在 Actions 页面对任意分支 Run workflow；改动这个工作流或 `linux-appimage.ts` 的 PR 也会自动跑一次。
+
+**推下载服务器**：`pnpm --dir apps/desktop run upload:release:linux:x64 --tag … --ssh … --identity … --known-hosts … --root /data/vibedev-download/public --latest [--dry-run]`。写到服务器上的是：
+
+```text
+dsh-desk/bin/linux-x64/vibedev-<版本>-linux-x86_64.AppImage      # 先传；服务器按清单的 SHA-512 和 GitHub 的 SHA-256 校验
+dsh-desk/feeds/linux-x64/nightly-linux.yml                       # 三份字节相同，载荷改写为绝对地址
+dsh-desk/feeds/linux-x64/stable-linux.yml
+dsh-desk/feeds/linux-x64/develop-linux.yml
+desktop/vibedev-latest-linux-x64.AppImage                        # --latest：服务器上复制
+```
+
+目录由脚本 `mkdir -p`，服务器不用事先建。固定下载名里没有 `x.y.z`：electron-updater 的 AppImage 更新器对这种文件原地替换、保留文件名；带版本号的文件名更新后会换成新名字（桌面快捷方式随之失效），所以官网应该给固定名。
+
+**人工冒烟**（带桌面的 Ubuntu 24.04，默认 Wayland 会话，普通用户，最好是干净虚拟机）：
+
+1. `chmod +x` 后先在终端运行一次（看有没有缺库），再从文件管理器双击；出现欢迎页。终端里出现 `--no-sandbox` 相关提示是预期的：Ubuntu 24.04 默认限制非特权用户命名空间，`AppRun` 会关掉 Chromium 沙箱。
+2. 关于里的版本与 tag 一致；VibeDev 账号登录、账号中心、余额正常。
+3. 插件页：账号、消息、远程访问、新手指南都已启用、版本正确。
+4. 新建会话：读文件、跑命令（Landlock 沙箱不该挡住正常命令）、打开终端；让它转一个 docx 为 PDF、读一张图片。
+5. 中文输入法（ibus 或 fcitx5）能在输入框里打字。
+6. 消息：收发、通知、语音视频通话、共享屏幕（Wayland 下应弹系统的选择框；再在「Ubuntu on Xorg」会话里测一次）。
+7. 远程访问：打开开关，从别的设备连进来。
+8. Computer Use、应用投屏不可用时只是不出现或提示不可用，不报错；Dock 图标与窗口能对上。
+9. 正式 Linux 源发布后测自动更新：装验证工作流的 `.0.ci.N` 版本，「检查更新」应下载、替换并重启到正式版；分别用带版本号的文件名和固定名各测一次；放在只读目录时的报错要看得懂。
+10. 退出后没有残留进程（`pgrep -f vibedev`），重开后会话还在。
+
+**Linux 版没有的功能**：电脑操作（没有 Linux 原生 provider）、应用投屏（没有共享纹理和投屏 helper）、标题栏机器标签（只有 Windows）、「安装 `vibedev-app` 命令」（菜单只在 macOS 和 Windows 出现；AppImage 每次挂载到不同路径）、岛插件（岛程序只有 Windows）。
+
 <a id="local-update-testing"></a>
 
 ## 本地构建怎么测更新
 
 更新源只在打包时写入，运行时不能改：
 
-- 打包读 `.env.windows`（或 `.env.macos`）里的 `DSH_DESKTOP_AUTO_UPDATE_ENV`。`production` 把 `https://download.vibedev.studio/dsh-desk/feeds/<target>/`（`stable` 渠道：dsh 0.2.3-alpha.3 起 `DSH_DESKTOP_UPDATE_CHANNEL` 缺省为 `stable`，工作流不设它，所以打包产出 `stable.yml` / `stable-mac.yml`）写进安装包的 `resources/app-update.yml`；`test` 用 `DOWNLOAD_TEST_ORIGIN` 和 `DOWNLOAD_TEST_RELEASE_ID`（见[发布说明](apps/desktop/publishing/README.zh.md)）。CI 的三个打包 job 都是 `production`。
+- 打包读 `.env.windows`（或 `.env.macos`、`.env.linux`）里的 `DSH_DESKTOP_AUTO_UPDATE_ENV`。`production` 把 `https://download.vibedev.studio/dsh-desk/feeds/<target>/`（`stable` 渠道：dsh 0.2.3-alpha.3 起 `DSH_DESKTOP_UPDATE_CHANNEL` 缺省为 `stable`，工作流不设它，所以打包产出 `stable.yml` / `stable-mac.yml` / `stable-linux.yml`）写进安装包的 `resources/app-update.yml`；`test` 用 `DOWNLOAD_TEST_ORIGIN` 和 `DOWNLOAD_TEST_RELEASE_ID`（见[发布说明](apps/desktop/publishing/README.zh.md)）。CI 的打包 job 都是 `production`。
 - `--unsigned`（`DSH_DESKTOP_UNSIGNED=1`）的包和开发运行没有 `app-update.yml`，「检查更新」会说「当前安装没有配置更新源，无法检查更新」并给出官网安装包地址。`DSH_DESKTOP_WINDOWS_SIGNING=off` 不算 `--unsigned`，照样写更新源。
 - 不提供运行时改更新源的环境变量：Windows 包没有代码签名，更新器不校验发布者，谁能改源谁就能让应用下载并运行任意安装包。
 
@@ -159,6 +202,7 @@ CI 只负责打包和建 Release。你在页面上点了 **Publish release** 之
 把 Release 里的资产推到下载服务器——它读的是 Release，**不需要本地有构建产物**：
 
 Mac 资产包含安装包、ZIP、blockmap、带架构名的更新清单（`mac-arm64-nightly-mac.yml`，构建默认渠道是 stable 时为 `mac-arm64-stable-mac.yml`）和记录 commit 与版本的 `mac-arm64-release.json`。
+Linux 资产是 AppImage（blockmap 在文件末尾，没有单独的 `.blockmap`）、`linux-x64-stable-linux.yml` 和 `linux-x64-release.json`。
 
 在与这个 Release **同一产品版本**的检出里运行（先 `git checkout` 到这个 tag 或同版本的提交，并 `pnpm install`），脚本和清单格式才对得上。
 
@@ -173,6 +217,7 @@ corepack pnpm --dir apps/desktop run upload:release:win:x64 \
 ```
 
 - macOS 把 `upload:release:win:x64` 换成 `upload:release:mac:arm64`（Intel 是 `mac:x64`）。
+- Linux 是 `upload:release:linux:x64`：上传 AppImage、`nightly-linux.yml`、`stable-linux.yml`、`develop-linux.yml`，`--latest` 时再复制成固定下载名 `desktop/vibedev-latest-linux-x64.AppImage`（见 [Linux x64（AppImage）](#linux-x64)）。
 - Node 25 起不再自带 corepack；没有 corepack 时把 `corepack pnpm` 换成 `npx pnpm@11.28.5`（仓库 `packageManager` 固定的版本）。
 - `--dry-run` 只读 GitHub、不连服务器，所以它通过不代表密钥和主机密钥没问题。想先确认连接，可以用同样的私钥和 known_hosts 跑一条只读 ssh：
 
@@ -211,6 +256,9 @@ corepack pnpm --dir apps/desktop run upload:release:win:x64 \
 |---|---|
 | `win-x64` | `nightly.yml`、`stable.yml` |
 | `mac-arm64`、`mac-x64` | `nightly-mac.yml`、`stable-mac.yml` |
+| `linux-x64` | `nightly-linux.yml`、`stable-linux.yml` |
+
+dsh 0.2.3-alpha.4 起还多一个开发渠道 `develop`（`develop.yml`、`develop-mac.yml`、`develop-linux.yml`），同样是这一份清单，排在 stable 之后。
 
 为什么：0.2.3-alpha.2 及以前的客户端读安装包里写的渠道，我们发过的版本都是 nightly；上游 0.2.3-alpha.3 起，
 客户端只要没在设置里解锁渠道，就固定读 stable，不看安装包里的渠道
@@ -249,7 +297,7 @@ alpha.3 版本发出后升级上来的用户会去读 stable，读到 404 就再
 - `apps/desktop/tests/publish-release.spec.ts` 31 个单元测试：标签解析、两个平台的清单改写与路径规划（两个渠道、同一目录）、
   缺文件/清单不匹配的报错、固定下载名、按目标和渠道挑清单（只有 nightly、只有 stable、两份相同、两份不同）、
   服务器返回相同/不同字节时的行为、补 stable、清单不退回旧版本、dry-run 输出。
-- `apps/desktop/tests/vibedev-release-workflow-feeds.spec.ts`：三个 job 的上传脚本在真的 bash / PowerShell 里跑，
+- `apps/desktop/tests/vibedev-release-workflow-feeds.spec.ts`：各打包 job（含 Linux）的上传脚本在真的 bash / PowerShell 里跑，
   只有 nightly、只有 stable 时都上传 `<target>-<清单名>`，没有或两份都有时不上传。
 - 2026-11-30 对 `desktop-v0.2.3-alpha.2.20261127.1` 的三个目标跑过 `--dry-run`：都从 `<target>-nightly*.yml` 读清单，
   列出 nightly 和 stable 两个更新源；改写后的清单与下载站上现在的 nightly 清单逐字节相同（SHA-512 一致），
@@ -298,6 +346,8 @@ alpha.3 版本发出后升级上来的用户会去读 stable，读到 404 就再
 
 ## 还没验证过的地方
 
+- **Linux x64**（2026-12-12 加入）：`linux` job 和 `vibedev-linux-verify.yml` 都还没在托管 runner 上跑过（磁盘、xvfb 启动、Office 转换耗时都要看第一次）；
+  人工冒烟和自动更新（需要先有正式 Linux 源）也都还没做，见 [Linux x64（AppImage）](#linux-x64)。
 - **两个渠道的真推**（2026-11-30 加入）：只跑过 dry-run 和本机模拟（服务器命令在本机 bash 里执行），还没往下载站真推过；
   第一次是给 `0.2.3-alpha.2.20261127.1` 补 stable，之后核对 `download-verify-release.sh` 的 stable 项和公网回读。
 - 未签名的 Windows 包自动更新正常；已签名的 macOS 包自动更新**待实测**（Squirrel.Mac 会校验签名，我们的包有签名）。

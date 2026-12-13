@@ -4,7 +4,8 @@
  * dsh 0.2.3-alpha.2, stable once alpha.3 made stable the packaging default — so each packaging job of
  * `.github/workflows/vibedev-release.yml` takes whichever one it finds, requires exactly one, and attaches it as
  * `<target>-<feed name>`; the publish script writes both channels' feeds from it. These tests run each job's upload
- * script on a fake artifact directory with `gh` replaced by a recorder.
+ * script on a fake artifact directory with `gh` replaced by a recorder. The Linux job attaches its AppImage (whose
+ * blockmap is inside the file) and its completion record the same way, with a `<channel>-linux.yml` feed.
  */
 import { spawnSync } from 'node:child_process'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
@@ -25,8 +26,8 @@ const VERSION = '0.2.3-alpha.3.20261201.1'
 const TAG = `desktop-v${VERSION}`
 
 interface PackagingJob {
-  readonly job: 'windows' | 'macos' | 'macos-x64'
-  readonly target: 'win-x64' | 'mac-arm64' | 'mac-x64'
+  readonly job: 'windows' | 'macos' | 'macos-x64' | 'linux'
+  readonly target: 'win-x64' | 'mac-arm64' | 'mac-x64' | 'linux-x64'
   /** The feed electron-builder writes for the nightly, the stable, then the develop channel. */
   readonly feeds: readonly [string, string, string]
   /** Every other file the job attaches. */
@@ -42,6 +43,10 @@ const JOBS: readonly PackagingJob[] = [
     feeds: ['nightly-mac.yml', 'stable-mac.yml', 'develop-mac.yml'] as const,
     files: [`${base(target)}.dmg`, `${base(target)}.zip`, `${base(target)}.zip.blockmap`, `${target}-release.json`],
   })),
+  {
+    job: 'linux', target: 'linux-x64', feeds: ['nightly-linux.yml', 'stable-linux.yml', 'develop-linux.yml'],
+    files: [`vibedev-${VERSION}-linux-x86_64.AppImage`, 'linux-x64-release.json'],
+  },
 ]
 
 function uploadScript(job: string): string {
@@ -129,4 +134,13 @@ describe.each(JOBS)('the $job job', (job) => {
     expect(result.status).not.toBe(0)
     expect(result.gh).toBeUndefined()
   })
+})
+
+it.runIf(BASH !== undefined)('uploads nothing from the linux job when the AppImage or the completion record is missing', () => {
+  const linux = JOBS.find(entry => entry.job === 'linux') as PackagingJob
+  for (const missing of linux.files) {
+    const result = runUpload({ ...linux, files: linux.files.filter(name => name !== missing) }, ['stable-linux.yml'])
+    expect(result.status, missing).not.toBe(0)
+    expect(result.gh, missing).toBeUndefined()
+  }
 })

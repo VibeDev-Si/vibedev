@@ -13,7 +13,10 @@
  * `bin/<target>/`. Clients of 0.2.3-alpha.2 and earlier read nightly; from alpha.3 a client reads stable until its
  * owner unlocks the channel choice. So whichever feed a client reads, it receives every release.
  *
- * `publish-release.ts --tag desktop-v<version> --target <win-x64|mac-arm64|mac-x64>
+ * Linux x64 (dsh 0.3.0-alpha.1's AppImage target) publishes the same way: the AppImage is both the installer and the
+ * update payload, its blockmap is appended to the file itself, and its feeds are `<channel>-linux.yml`.
+ *
+ * `publish-release.ts --tag desktop-v<version> --target <win-x64|mac-arm64|mac-x64|linux-x64>
  *   --ssh user@host --identity <key> --known-hosts <file> --root <dir> [--latest] [--dry-run]`
  *
  * @module dsh-desktop/publish-release
@@ -28,23 +31,67 @@ import { parseArgs, promisify } from 'node:util'
 import { dump, load } from 'js-yaml'
 import { gt, prerelease, valid } from 'semver'
 import { desktopUpdateMetadataFilename, resolveDesktopAutoUpdateConfig } from '@deepseek-ai/dsh-desktop-publisher/desktop-auto-update-environment.mjs'
+import { desktopUpdatePayloadFilename } from '@deepseek-ai/dsh-desktop-publisher/desktop-publish-targets.ts'
 import { validateDesktopBuildVersion } from './desktop-build-version.mjs'
 import type { DesktopPackageTargetName } from './package-target.ts'
 import { githubAssetDownloadUrl, githubRelease, quote, sshRemote, type GitHubAsset, type ServerRemote } from './upload-server.ts'
 
 const APP_ROOT = resolve(import.meta.dirname, '..')
 
-/**
- * The targets a VibeDev release publishes. dsh 0.3.0-alpha.1 adds a linux-x64 AppImage target to packaging; VibeDev
- * publishes no Linux release yet, so this script refuses it like any unknown target.
- */
-type PublishTarget = Exclude<DesktopPackageTargetName, 'linux-x64'>
+/** The targets a VibeDev release publishes: every packaging target, Linux x64 included since its first release. */
+export type PublishTarget = DesktopPackageTargetName
 
 /** Platform and architecture of each publishable target. */
-const TARGET_PLATFORM: Readonly<Record<PublishTarget, { platform: 'darwin' | 'win32'; arch: string }>> = {
+const TARGET_PLATFORM: Readonly<Record<PublishTarget, { platform: 'darwin' | 'win32' | 'linux'; arch: string }>> = {
   'win-x64': { platform: 'win32', arch: 'x64' },
   'mac-arm64': { platform: 'darwin', arch: 'arm64' },
   'mac-x64': { platform: 'darwin', arch: 'x64' },
+  'linux-x64': { platform: 'linux', arch: 'x64' },
+}
+
+/**
+ * Whether a `--target` value names a target this script publishes.
+ * @param value - the value given on the command line.
+ * @returns whether it is one of the publishable targets.
+ */
+export function isPublishTarget(value: unknown): value is PublishTarget {
+  return typeof value === 'string' && Object.hasOwn(TARGET_PLATFORM, value)
+}
+
+/** The files one target's release consists of, as the packaging job attaches them. */
+interface ReleaseFiles {
+  /** The file the feed names, which the updater downloads. */
+  readonly updater: string
+  /** The file a person downloads, which the fixed download name copies. */
+  readonly installer: string
+  /** Every versioned file to publish, in publication order. */
+  readonly binaries: readonly string[]
+  /** The fixed download name below the server root. */
+  readonly latestKey: string
+}
+
+/**
+ * The versioned files and the fixed download name of one target.
+ * @param version - the release version.
+ * @param target - the target being published.
+ * @returns what the release holds for the target and where its fixed download goes.
+ */
+function releaseFiles(version: string, target: PublishTarget): ReleaseFiles {
+  const { platform, arch } = TARGET_PLATFORM[target]
+  if (platform === 'linux') {
+    // The AppImage is installer and update payload at once; electron-builder appends its blockmap to the file.
+    const appImage = desktopUpdatePayloadFilename(version, target)
+    // No x.y.z in the fixed name: electron-updater then replaces a downloaded copy in place instead of renaming it.
+    return { updater: appImage, installer: appImage, binaries: [appImage], latestKey: `desktop/vibedev-latest-linux-${arch}.AppImage` }
+  }
+  const base = `vibedev-${version}-${target}`
+  if (platform === 'darwin') {
+    return {
+      updater: `${base}.zip`, installer: `${base}.dmg`, binaries: [`${base}.dmg`, `${base}.zip`, `${base}.zip.blockmap`],
+      latestKey: `desktop/vibedev-latest-macos-${arch}.dmg`,
+    }
+  }
+  return { updater: `${base}.exe`, installer: `${base}.exe`, binaries: [`${base}.exe`, `${base}.exe.blockmap`], latestKey: `desktop/vibedev-latest-windows-${arch}.exe` }
 }
 
 /**
@@ -153,11 +200,11 @@ function feedPayloadSha512(
  * @param platform - the target's platform.
  * @returns each channel with the file electron-updater reads for it below the feed directory.
  */
-function releaseFeedFiles(version: string, platform: 'darwin' | 'win32'): { channel: ReleaseChannel | 'latest'; name: string }[] {
+function releaseFeedFiles(version: string, platform: 'darwin' | 'win32' | 'linux'): { channel: ReleaseChannel | 'latest'; name: string }[] {
   return [
     ...RELEASE_CHANNELS.map(channel => ({ channel, name: desktopUpdateMetadataFilename(version, platform, channel) })),
     // electron-updater's default channel, read by a client that names none; it offers release versions only.
-    ...prerelease(version) === null ? [{ channel: 'latest' as const, name: `latest${platform === 'darwin' ? '-mac' : ''}.yml` }] : [],
+    ...prerelease(version) === null ? [{ channel: 'latest' as const, name: `latest${{ darwin: '-mac', linux: '-linux', win32: '' }[platform]}.yml` }] : [],
   ]
 }
 
@@ -184,12 +231,7 @@ export function planReleasePublish(input: {
   // layout adds `bin/<target>/stable/`, and dsh 0.2.3-alpha.3 makes stable the default channel.
   const update = resolveDesktopAutoUpdateConfig(
     { DSH_DESKTOP_AUTO_UPDATE_ENV: input.environment, DSH_DESKTOP_UPDATE_CHANNEL: 'nightly' }, platform, arch)
-  const base = `vibedev-${version}-${input.target}`
-  const updaterFilename = platform === 'darwin' ? `${base}.zip` : `${base}.exe`
-  const installerFilename = platform === 'darwin' ? `${base}.dmg` : `${base}.exe`
-  const binaryNames = platform === 'darwin'
-    ? [installerFilename, updaterFilename, `${base}.zip.blockmap`]
-    : [updaterFilename, `${base}.exe.blockmap`]
+  const { updater: updaterFilename, installer: installerFilename, binaries: binaryNames, latestKey } = releaseFiles(version, input.target)
   const assetOf = (name: string): GitHubAsset => {
     const asset = input.assets.find(entry => entry.name === name)
     if (asset === undefined) {
@@ -233,7 +275,7 @@ export function planReleasePublish(input: {
     steps,
     ...input.latest ? {
       latest: {
-        key: `desktop/vibedev-latest-${platform === 'darwin' ? 'macos' : 'windows'}-${arch}.${platform === 'darwin' ? 'dmg' : 'exe'}`,
+        key: latestKey,
         source: `${update.binaryKeyPrefix}/${installerFilename}`,
       },
     } : {},
@@ -336,8 +378,9 @@ export async function publishReleasePlan(plan: ReleasePublishPlan, options: {
  * The feed asset of one target inside a release.
  *
  * Both macOS architectures build a feed of the same name (`nightly-mac.yml`, or `stable-mac.yml`), so each job
- * attaches its copy under `<target>-<feed name>`; taking the plain name would silently hand an Intel user an
- * Apple-silicon payload. Releases published before 20261013.4 hold only the plain name, so that stays accepted.
+ * attaches its copy under `<target>-<feed name>` (Linux too: `linux-x64-stable-linux.yml`); taking the plain name would
+ * silently hand an Intel user an Apple-silicon payload. Releases published before 20261013.4 hold only the plain name,
+ * so that stays accepted.
  * @param assets - the release's assets.
  * @param target - the target being published.
  * @param metadataFilename - the feed name electron-builder wrote.
@@ -438,8 +481,8 @@ export async function publishReleaseToServer(args: string[]): Promise<void> {
   for (const name of ['tag', 'target', 'ssh', 'identity', 'known-hosts', 'root'] as const) {
     if (values[name] === undefined || values[name] === '') throw new Error(`desktop release publish: --${name} is required`)
   }
-  const target = values.target as PublishTarget
-  if (!Object.hasOwn(TARGET_PLATFORM, target)) throw new Error('desktop release publish: --target must be win-x64, mac-arm64 or mac-x64')
+  const target = values.target
+  if (!isPublishTarget(target)) throw new Error('desktop release publish: --target must be win-x64, mac-arm64, mac-x64 or linux-x64')
   if (values.environment !== 'test' && values.environment !== 'production') {
     throw new Error('desktop release publish: --environment must be test or production')
   }

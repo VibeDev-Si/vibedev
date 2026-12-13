@@ -65,5 +65,7 @@ it('sends a build without an update feed to the installer the website publishes'
   expect(desktopLatestInstallerUrl('win32', 'x64')).toBe(desktopWebsiteInstallerUrl('win-x64'))
   expect(desktopLatestInstallerUrl('darwin', 'arm64')).toBe(desktopWebsiteInstallerUrl('mac-arm64'))
   expect(desktopLatestInstallerUrl('darwin', 'x64')).toBe(desktopWebsiteInstallerUrl('mac-x64'))
-  expect(desktopLatestInstallerUrl('linux', 'x64')).toBe('https://vibedev.studio/')
+  // The fixed name publish-release.ts --latest writes for linux-x64 (upstream's website installer covers no Linux).
+  expect(desktopLatestInstallerUrl('linux', 'x64')).toBe('https://download.vibedev.studio/desktop/vibedev-latest-linux-x64.AppImage')
+  expect(desktopLatestInstallerUrl('linux', 'arm64')).toBe('https://vibedev.studio/')
 })
