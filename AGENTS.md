@@ -185,8 +185,10 @@ Docs accompany every code change: update affected README and JSDoc contracts tog
 
 ## Editing these instructions
 
-`CLAUDE.md` symlinks `AGENTS.md` at root and `packages/`; edit the real file. Keep each rule self-contained while linking high-level docs. Condense when clarity survives; raise a `verify-doc-budgets` ceiling when the required content needs more space.
+At root and `packages/`, edit `AGENTS.md`, not its `CLAUDE.md` symlink. Link high-level docs; keep rules self-contained. Condense without losing clarity; raise `verify-doc-budgets` ceilings only when needed.
 
 ## Vendoring policy
+
+VibeDev: [review SSH overrides](FORK-DELTA.md#ssh-upstream-review) every upstream sync.
 
 `vendor/` packages are pinned source copies (manifest with upstream SHAs in [vendor/README.md](vendor/README.md)). Update via the sync procedure there; re-apply or retire the logged local modifications; rerun `pnpm run test && pnpm run build`.
