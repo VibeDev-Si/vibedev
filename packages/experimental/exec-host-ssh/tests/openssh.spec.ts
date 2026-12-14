@@ -1,9 +1,10 @@
 import { createHash } from 'node:crypto'
 import { tmpdir } from 'node:os'
-import { describe, expect, it } from 'vitest'
+import { join } from 'node:path'
+import { describe, expect, it, vi } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
 import LocalSubprocessRuntime from '@deepseek-ai/dsh-subprocess-local'
-import { commandRunner, describeEnd, remoteCommand, shellQuote, sshOptionQuote } from '../src/openssh.ts'
+import { commandRunner, describeEnd, remoteCommand, resolveDestination, shellQuote, sshOptionQuote } from '../src/openssh.ts'
 
 describe('OpenSSH quoting', () => {
   it('single-quotes shell words, including embedded single quotes', () => {
@@ -28,6 +29,38 @@ describe('OpenSSH quoting', () => {
 })
 
 describe('OpenSSH helper commands', () => {
+  it('preserves home-directory spaces and quoted paths, including the Windows global defaults', async () => {
+    const home = join(tmpdir(), 'Test Account')
+    const common = join(tmpdir(), 'Program Data')
+    const custom = join(tmpdir(), 'SSH custom', 'known hosts')
+    const stdout = [
+      `userknownhostsfile ${home}/.ssh/known_hosts ~/.ssh/known_hosts2 "${custom}"`,
+      'globalknownhostsfile __PROGRAMDATA__\\ssh/ssh_known_hosts __PROGRAMDATA__\\ssh/ssh_known_hosts2',
+    ].join('\n')
+    vi.stubEnv('HOME', home)
+    vi.stubEnv('USERPROFILE', home)
+    vi.stubEnv('ProgramData', common)
+    try {
+      const run = async () => ({ exitCode: 0, stdout, stderr: '' })
+      await expect(resolveDestination(run, ['ssh'], 'box', new AbortController().signal)).resolves.toMatchObject({
+        userKnownHostsFiles: [`${home}/.ssh/known_hosts`, join(home, '.ssh', 'known_hosts2'), custom],
+        globalKnownHostsFiles: [join(common, 'ssh', 'ssh_known_hosts'), join(common, 'ssh', 'ssh_known_hosts2')],
+      })
+    } finally { vi.unstubAllEnvs() }
+  })
+
+  it.each(['/custom folder/hosts', 'relative another', '"/missing quote', '/tmp/%h/hosts', '/tmp/${HOME}/hosts'])(
+    'refuses ambiguous or unexpanded known-hosts paths: %s', async (path) => {
+      const run = async () => ({ exitCode: 0, stdout: `userknownhostsfile ${path}\n`, stderr: '' })
+      await expect(resolveDestination(run, ['ssh'], 'box', new AbortController().signal)).rejects.toMatchObject({ code: 'EXEC_HOST_SSH_CONNECTION_FAILED' })
+    },
+  )
+
+  it.each(['hostkeyalias *.example', 'hostkeyalias a,b', 'hostname name with spaces', 'port 0', 'port 65536'])('rejects an unsafe destination: %s', async (value) => {
+    const run = async () => ({ exitCode: 0, stdout: `${value}\n`, stderr: '' })
+    await expect(resolveDestination(run, ['ssh'], 'box', new AbortController().signal)).rejects.toMatchObject({ code: 'EXEC_HOST_SSH_CONNECTION_FAILED' })
+  })
+
   it('passes text and binary standard input through unchanged', async () => {
     const ctx = new Context()
     await ctx.plugin(LocalSubprocessRuntime)
@@ -49,18 +82,30 @@ describe('OpenSSH helper commands', () => {
 })
 
 describe('ssh process end', () => {
-  it('names the exit code or signal and the retained stderr', async () => {
-    await expect(describeEnd('box', Promise.resolve({ exitCode: 255, signal: null }), () => 'Host key verification failed.\n')).resolves
-      .toEqual(new Error('ssh to box exited with code 255: Host key verification failed.'))
-    await expect(describeEnd('box', Promise.resolve({ exitCode: null, signal: 'SIGTERM' }), () => '')).resolves
-      .toEqual(new Error('ssh to box exited with SIGTERM'))
+  it.each([
+    ['Host key verification failed.', 'EXEC_HOST_SSH_HOST_KEY_CHANGED'],
+    ['WARNING: REMOTE HOST IDENTIFICATION HAS CHANGED!\nPermission denied (publickey)', 'EXEC_HOST_SSH_HOST_KEY_CHANGED'],
+    ['Timeout, server box not responding.', 'EXEC_HOST_SSH_NETWORK_TIMEOUT'],
+    ['Connection timed out during banner exchange', 'EXEC_HOST_SSH_NETWORK_TIMEOUT'],
+    ['Connection refused', 'EXEC_HOST_SSH_CONNECTION_REFUSED'],
+    ['Permission denied (publickey).', 'EXEC_HOST_SSH_AUTH_FAILED'],
+    ['Connection reset by peer', 'EXEC_HOST_SSH_CONNECTION_FAILED'],
+  ])('classifies an SSH failure: %s', async (diagnostic, code) => {
+    const error = await describeEnd('box', Promise.resolve({ exitCode: 255, signal: null }), () => `${diagnostic}\nSECRET=password`)
+    expect(error).toMatchObject({ code })
+    expect(error.message).not.toContain('SECRET')
   })
 
-  it('reports a process the provider could not run', async () => {
-    await expect(describeEnd('box', Promise.reject(new Error('spawn ENOENT')), () => '')).resolves.toEqual(new Error('ssh to box failed: spawn ENOENT'))
-    // A provider may reject with a non-Error value; the message still names it.
-    // oxlint-disable-next-line typescript/prefer-promise-reject-errors -- the case under test is a non-Error rejection.
-    const rejected: Promise<never> = Promise.reject('gone')
-    await expect(describeEnd('box', rejected, () => 'x')).resolves.toEqual(new Error('ssh to box failed: gone: x'))
+  it('distinguishes daemon termination from the SSH client failing to authenticate', async () => {
+    const error = await describeEnd('box', Promise.resolve({ exitCode: null, signal: 'SIGTERM' }), () => 'Permission denied')
+    expect(error).toMatchObject({ code: 'EXEC_HOST_SSH_DAEMON_START_FAILED' })
+    expect(error.message).toContain('SIGTERM')
+  })
+
+  it('preserves spawn errors only as the local cause', async () => {
+    const cause = new Error('spawn ENOENT SECRET')
+    const error = await describeEnd('box', Promise.reject(cause), () => '')
+    expect(error).toMatchObject({ code: 'EXEC_HOST_SSH_DAEMON_START_FAILED', cause })
+    expect(error.message).not.toContain('SECRET')
   })
 })

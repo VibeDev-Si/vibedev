@@ -55,6 +55,9 @@ flowchart LR
   pkg_client_ui_connectors["client-ui-connectors"]
   svc_connectors["ctx.connectors<br/>Custom MCP servers on the Connectors tab"]
   pkg_client_ui_exec_host["client-ui-exec-host"]
+  svc_sshManager["ctx.sshManager<br/>Desktop SSH host settings"]
+  pkg_exec_host_ssh_config["exec-host-ssh-config"]
+  svc_sshHostProviders["ctx.sshHostProviders<br/>SSH execution host registration"]
   svc_execHostOption["ctx.execHostOption<br/>Execution host a Session's tool calls run on"]
   pkg_tool_exec_host["tool-exec-host"]
   pkg_plugin_market["plugin-market"]
@@ -65,9 +68,10 @@ flowchart LR
   svc_connection["ctx.connection<br/>Authenticated browser transport"]
   pkg_api_gateway["api-gateway"]
   pkg_host_frontend_static["host-frontend-static"]
+  pkg_host_authentication_desktop["host-authentication-desktop"]
+  svc_desktopAuthority["ctx.desktopAuthority<br/>Local Desktop caller identity"]
   svc_connection_authentication["ctx.connection.authentication<br/>Connection authentication provider registry"]
   pkg_host_authentication_token["host-authentication-token"]
-  pkg_host_authentication_desktop["host-authentication-desktop"]
   pkg_experimental_forge["experimental-forge"]
   svc_forge["ctx.forge<br/>Code host change requests"]
   pkg_experimental_forge_github["experimental-forge-github"]
@@ -82,7 +86,6 @@ flowchart LR
   pkg_exec_host["exec-host"]
   svc_execHosts["ctx.execHosts<br/>Execution hosts"]
   pkg_exec_host_ssh["exec-host-ssh"]
-  pkg_exec_host_ssh_config["exec-host-ssh-config"]
   pkg_exec_host_local["exec-host-local"]
   svc_toolExecHosts["ctx.toolExecHosts<br/>Tool call host selection"]
   pkg_tool_fs["tool-fs"]
@@ -427,6 +430,7 @@ flowchart LR
   pkg_client_ui_connector_account --> svc_connectorAccounts
   pkg_client_ui_connectors --> svc_connectors
   pkg_client_ui_exec_host --> svc_execHostOption
+  pkg_client_ui_exec_host --> svc_sshManager
   pkg_client_ui_im_connector --> svc_imConnectorController
   pkg_client_ui_plugin_manager --> svc_pluginRegistryProbe
   pkg_client_ui_session_status --> svc_sessionStatus
@@ -455,6 +459,7 @@ flowchart LR
   pkg_exec_host_local --> svc_execHosts
   pkg_exec_host_ssh --> svc_execHosts
   pkg_exec_host_ssh_config --> svc_execHosts
+  pkg_exec_host_ssh_config --> svc_sshHostProviders
   pkg_experimental_api_speech_to_text --> svc_speechController
   pkg_experimental_browser_use_chrome_devtools_mcp --> svc_browserUse
   pkg_experimental_browser_use_playwright_mcp --> svc_browserUse
@@ -483,6 +488,7 @@ flowchart LR
   pkg_headless --> svc_headlessStartup
   pkg_hmr --> svc_hmr
   pkg_host_authentication_desktop --> svc_connection_authentication
+  pkg_host_authentication_desktop --> svc_desktopAuthority
   pkg_host_authentication_token --> svc_connection_authentication
   pkg_host_directory_picker --> svc_directoryPicker
   pkg_host_directory_picker_browse --> svc_directoryPicker
@@ -638,6 +644,7 @@ flowchart LR
   svc_deepseekAuth --> pkg_web_deepseek_api
   svc_deepseekAuth --> pkg_web_search_deepseek
   svc_deepseekLlmApiExtensions --> pkg_llm_deepseek
+  svc_desktopAuthority --> pkg_client_ui_exec_host
   svc_directoryPicker --> pkg_api_workspace_controller
   svc_dynamicCordisRunner --> pkg_tool_cordis
   svc_execHostOption --> pkg_tool_exec_host
@@ -728,6 +735,7 @@ flowchart LR
   svc_ssh --> pkg_fs_ssh
   svc_ssh --> pkg_sandbox_ssh
   svc_ssh --> pkg_subprocess_ssh
+  svc_sshHostProviders --> pkg_client_ui_exec_host
   svc_storage --> pkg_storage_domain
   svc_storageDomain --> pkg_workspace
   svc_subagentModelSelection --> pkg_tool_subagent
@@ -825,10 +833,13 @@ flowchart LR
 | `ctx.connectorAccounts` | `service` | [`client-ui-connector-account`](../packages/client/ui-connector-account) | - | - | - | 保存 CLI 应用插件和 MCP 连接器注册的账号，并通过一个 Remote 把 Host 算好的展示内容提供给插件页；授权页和提示只出现在发起操作的浏览器中。 |
 | `ctx.cliAccounts` | `service` | [`cli-account`](../packages/connector/cli-account) | - | - | - | 保存每个 CLI 应用插件注册的内容：把 CLI 的绝对路径加入必需的运行时上下文，通过有时限的命令让插件的账号操作一次只执行一个，并在 `ctx.connectorAccounts` 这个注册表已加载时把账号注册进去。 |
 | `ctx.connectors` | `service` | [`client-ui-connectors`](../packages/experimental/client-ui-connectors) | - | - | - | 把 profile 组合中的 MCP 服务器行以流的形式提供给“连接器”标签，并把每次保存、删除和开关作为一次 Host 操作，依次经过配置编辑器、插件管理器、凭据服务和 MCP 管理器；在 `ctx.mcpAccounts` 这个服务已加载时，把每个已开启的 OAuth 服务器行的账号注册进去。 |
+| `ctx.sshManager` | `service` | [`client-ui-exec-host`](../packages/experimental/client-ui-exec-host) | - | - | - | 仅为原始桌面端连接列出、检测和管理本机 SSH 配置。草稿只在独立注册表内检测。 |
+| `ctx.sshHostProviders` | `service` | [`exec-host-ssh-config`](../packages/experimental/exec-host-ssh-config) | - | [`client-ui-exec-host`](../packages/experimental/client-ui-exec-host) | - | 列出发现的 OpenSSH 别名，创建已保存或临时的 SSH 提供方，不将私有连接配置传给会话。 |
 | `ctx.execHostOption` | `service` | [`client-ui-exec-host`](../packages/experimental/client-ui-exec-host) | - | [`tool-exec-host`](../packages/experimental/tool-exec-host) | - | 向新建会话选项提供已注册的执行主机列表、某个执行主机的目录浏览，并通过 `ctx.toolExecHosts` 记录会话的执行主机与目录；该服务负责 `workspace-root/change` 记录和在该主机上校验目录。 |
 | `ctx.pluginMarket` | `core` | [`plugin-market`](../packages/boot/plugin-market) | - | [`client-ui-plugin-market`](../packages/client/ui-plugin-market), [`plugin-market`](../packages/boot/plugin-market) | - | 获取并校验用户配置的索引源；安装通过插件管理器完成。 |
 | `ctx.profileContext` | `core` | [`app-boot`](../packages/boot/app-boot) | - | [`plugin-manager`](../packages/boot/plugin-manager) | - | dsh launcher 提供纯数据形式的 profile 位置与组合输入；重载调度由 dsh-hmr 负责。 |
 | `ctx.connection` | `core` | [`client-connection`](../packages/client/connection) | - | [`api-gateway`](../packages/api/gateway), [`host-frontend-static`](../packages/host/frontend-static) | - | 执行来源策略与共享 HTTP 请求分发；凭据验证归 ConnectionAuthentication，API 适配器注册端点和流。 |
+| `ctx.desktopAuthority` | `service` | [`host-authentication-desktop`](../packages/host/authentication-desktop) | - | [`client-ui-exec-host`](../packages/experimental/client-ui-exec-host) | - | 核实调用方是否是由桌面启动凭据认证且仍然有效的原始连接，不能仅凭 owner 角色获得权限。 |
 | `ctx.connection.authentication` | `seam` | [`client-connection`](../packages/client/connection) | [`host-authentication-token`](../packages/host/authentication-token), [`host-authentication-desktop`](../packages/host/authentication-desktop) | [`client-connection`](../packages/client/connection) | - | 按注册顺序尝试作用域拥有的凭据验证器，返回首个存活 Peer；传输来源策略和业务授权仍归各自消费者。 |
 | `ctx.forge` | `seam` | [`experimental-forge`](../packages/experimental/forge) | [`experimental-forge-github`](../packages/experimental/forge-github), [`forge-gitlab`](../packages/experimental/forge-gitlab) | [`experimental-forge-session`](../packages/experimental/forge-session), [`experimental-client-ui-forge`](../packages/experimental/client-ui-forge) | - | 提供方映射远端与变更请求 URL、按 head 分支查找变更请求并批量读取状态；同一变更请求的监听方共享一个轮询循环。 |
 | `ctx.forgeSession` | `service` | [`experimental-forge-session`](../packages/experimental/forge-session) | - | [`experimental-client-ui-forge`](../packages/experimental/client-ui-forge) | - | Session 投影从 shell 结果与绑定记录派生绑定，并把不含状态的 URL 发布给客户端；推送结果触发按 head 分支的发现，Session 监听方通过 forge 注册表轮询已绑定的变更请求。 |

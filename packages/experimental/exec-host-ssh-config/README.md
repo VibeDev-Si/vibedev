@@ -9,7 +9,7 @@ English | [中文](README.zh.md)
 
 ## Summary
 
-Make concrete aliases from a local OpenSSH configuration available as execution hosts. This provider contributes each selected alias through the single-destination SSH provider, sharing its trust and execution behavior. Discovery reads configuration files without evaluating `Match exec` or contacting destinations, and runs again when those files change. SSH connections start when a caller selects a handle for execution. This package is experimental and requires explicit composition.
+Use concrete `Host` aliases from your local OpenSSH configuration as execution hosts. Discovery reads the files without editing them, evaluating `Match exec` or contacting destinations, and runs again when the files change. Testing a connection, browsing a remote directory or running a tool can open SSH. In VibeDev, the optional SSH execution host plugin lists these aliases separately from hosts you save in the desktop app.
 
 ## Table of Contents
 
@@ -25,7 +25,11 @@ Make concrete aliases from a local OpenSSH configuration available as execution 
 <a id="use-this-package"></a>
 ## Use this package
 
-Mount the registry and discovery provider. The [Execution host bundle](../client-ui-exec-host/README.md) mounts both, reading `~/.ssh/config` with default settings; a profile patch on its `exec-host-ssh-config` row changes them. Each selected destination needs an SSH server and a supported login shell. The [single SSH provider](../exec-host-ssh/README.md#node-runtime) installs Node for recognized targets by default. Set `ssh.node: node` to use a Node executable already on the destination's `PATH`. Each remote user's default daemon path is `~/.cache/dsh/daemon/daemon-<protocol major>.js`, which is `daemon-1.js` for protocol major 1. Set `ssh.daemonPath` to override this with a common absolute path; the single-SSH provider owns verification and replacement rules.
+Enable **Plugins → More → SSH execution host** in VibeDev. The [bundle](../client-ui-exec-host/README.md#use-this-package) mounts the registry and this experimental provider, which reads `~/.ssh/config` by default. For example, `Host build` appears as **build** under **Settings → SSH hosts → Local OpenSSH** on the local desktop. You can test and use it there. To change or remove the alias, edit the original OpenSSH configuration. You can also add a separate host in VibeDev without creating that file.
+
+Each destination needs an SSH server and a supported login shell. The [SSH provider](../exec-host-ssh/README.md#node-runtime) can install Node.js, the execution service and supported ripgrep builds in the remote user’s cache on demand. Set `ssh.node: node` to use an executable on the destination’s `PATH`. The default daemon path is `~/.cache/dsh/daemon/daemon-<protocol major>.js`; `ssh.daemonPath` overrides it with a common absolute path.
+
+To compose discovery directly, mount these two rows. In the bundle, patch the `exec-host-ssh-config` row instead. Its `hosts` allowlist and `ssh` settings apply only to discovered aliases, not to desktop-managed hosts.
 
 ```yaml
 - name: '@deepseek-ai/dsh-exec-host'
@@ -67,6 +71,10 @@ Removing discovery stops watching, removes its SSH child providers and closes th
 
 `ssh-config` parses the local files. The discovery walk reads concrete aliases and supported Includes without computing Match expressions, and collects the directories to watch, including those reached before a failure. For each selected alias whose handle the registry does not list, the provider creates and awaits a single-SSH child plugin with resolved common configuration. Each child transport starts a fresh stdio daemon when opening a connection; the registry reuses live connections. Child fibers, their registrations and the watchers belong to the discovery provider's lifecycle. Execution uses the registry's common protocol.
 
+The Host-only `ctx.sshHostProviders` service (`SshHostProviders`) can share a registry across configuration files with distinct handle prefixes. `include(source)` adds a source until its disposer runs. `aliases()` returns active handles from discovery only, not desktop-managed hosts.
+
+`create(input)` resolves a single-host `SshProviderProfile`. `mount(profile)` registers a saved host in the shared registry. `preview(profile)` gives a draft a separate registry so sessions cannot select it. Callers must dispose both kinds of registration. The [desktop manager](../client-ui-exec-host/README.md#understand-the-implementation) owns profile storage and access checks.
+
 Non-recursive `fs.watch` watchers are keyed by directory path and file identity, so a retargeted symbolic link or a directory recreated with a new identity is watched again. A watcher that reports an event naming its own directory or no entry, as Linux does when the watched directory is removed and its watch ends, or that fails is replaced at the next rediscovery even when the identity is unchanged. Any event restarts the `debounceMs` timer, and rediscoveries run one at a time; a rediscovery that fails unexpectedly is logged, and the next event starts another. The timer also starts when watching starts and when a rediscovery changes the watched directories, so a change that a new watcher has not reported is still read. Disposal waits for a running rediscovery and then closes the watchers, also when that rediscovery failed.
 
 | File | Owns |
@@ -104,7 +112,7 @@ None; this package neither assembles nor sends model requests.
 - Watching relies on Node `fs.watch`. File systems that do not report changes, such as some network mounts, need a provider reload after a configuration change. On macOS a new watcher reports changes only once it has started; a change made before then is read by the rediscovery `debounceMs` later, unless starting takes longer. A directory that cannot be watched, for example after the system watcher limit is reached, is logged; discovery tries to watch it again at the next rediscovery, which only a change in another watched directory or a provider reload starts.
 - Watching follows a symbolic link to its final target's directory. Retargeting an intermediate link in a chain of links takes effect at the next change in a watched directory.
 - Conditional Includes other than exactly `Host *` are not enumerated. Explicit single-SSH providers can still target those aliases.
-- All selected aliases share the configured SSH settings, including any explicit `daemonPath`. Without an override, each destination resolves its own remote user's cache path. Use explicit providers for destinations requiring different settings.
+- Aliases from the same discovery row share its SSH settings, including any explicit `daemonPath`. Without an override, each destination resolves its own remote user's cache path. Use separate providers for destinations requiring different settings.
 - The provider does not discover destinations from `known_hosts`. Node and daemon setup, compatibility checks, and failures follow the single SSH provider.
 
 <a id="dev-note"></a>

@@ -53,6 +53,9 @@ flowchart LR
   pkg_client_ui_connectors["client-ui-connectors"]
   svc_connectors["ctx.connectors<br/>Custom MCP servers on the Connectors tab"]
   pkg_client_ui_exec_host["client-ui-exec-host"]
+  svc_sshManager["ctx.sshManager<br/>Desktop SSH host settings"]
+  pkg_exec_host_ssh_config["exec-host-ssh-config"]
+  svc_sshHostProviders["ctx.sshHostProviders<br/>SSH execution host registration"]
   svc_execHostOption["ctx.execHostOption<br/>Execution host a Session's tool calls run on"]
   pkg_tool_exec_host["tool-exec-host"]
   pkg_plugin_market["plugin-market"]
@@ -63,9 +66,10 @@ flowchart LR
   svc_connection["ctx.connection<br/>Authenticated browser transport"]
   pkg_api_gateway["api-gateway"]
   pkg_host_frontend_static["host-frontend-static"]
+  pkg_host_authentication_desktop["host-authentication-desktop"]
+  svc_desktopAuthority["ctx.desktopAuthority<br/>Local Desktop caller identity"]
   svc_connection_authentication["ctx.connection.authentication<br/>Connection authentication provider registry"]
   pkg_host_authentication_token["host-authentication-token"]
-  pkg_host_authentication_desktop["host-authentication-desktop"]
   pkg_experimental_forge["experimental-forge"]
   svc_forge["ctx.forge<br/>Code host change requests"]
   pkg_experimental_forge_github["experimental-forge-github"]
@@ -80,7 +84,6 @@ flowchart LR
   pkg_exec_host["exec-host"]
   svc_execHosts["ctx.execHosts<br/>Execution hosts"]
   pkg_exec_host_ssh["exec-host-ssh"]
-  pkg_exec_host_ssh_config["exec-host-ssh-config"]
   pkg_exec_host_local["exec-host-local"]
   svc_toolExecHosts["ctx.toolExecHosts<br/>Tool call host selection"]
   pkg_tool_fs["tool-fs"]
@@ -425,6 +428,7 @@ flowchart LR
   pkg_client_ui_connector_account --> svc_connectorAccounts
   pkg_client_ui_connectors --> svc_connectors
   pkg_client_ui_exec_host --> svc_execHostOption
+  pkg_client_ui_exec_host --> svc_sshManager
   pkg_client_ui_im_connector --> svc_imConnectorController
   pkg_client_ui_plugin_manager --> svc_pluginRegistryProbe
   pkg_client_ui_session_status --> svc_sessionStatus
@@ -453,6 +457,7 @@ flowchart LR
   pkg_exec_host_local --> svc_execHosts
   pkg_exec_host_ssh --> svc_execHosts
   pkg_exec_host_ssh_config --> svc_execHosts
+  pkg_exec_host_ssh_config --> svc_sshHostProviders
   pkg_experimental_api_speech_to_text --> svc_speechController
   pkg_experimental_browser_use_chrome_devtools_mcp --> svc_browserUse
   pkg_experimental_browser_use_playwright_mcp --> svc_browserUse
@@ -481,6 +486,7 @@ flowchart LR
   pkg_headless --> svc_headlessStartup
   pkg_hmr --> svc_hmr
   pkg_host_authentication_desktop --> svc_connection_authentication
+  pkg_host_authentication_desktop --> svc_desktopAuthority
   pkg_host_authentication_token --> svc_connection_authentication
   pkg_host_directory_picker --> svc_directoryPicker
   pkg_host_directory_picker_browse --> svc_directoryPicker
@@ -636,6 +642,7 @@ flowchart LR
   svc_deepseekAuth --> pkg_web_deepseek_api
   svc_deepseekAuth --> pkg_web_search_deepseek
   svc_deepseekLlmApiExtensions --> pkg_llm_deepseek
+  svc_desktopAuthority --> pkg_client_ui_exec_host
   svc_directoryPicker --> pkg_api_workspace_controller
   svc_dynamicCordisRunner --> pkg_tool_cordis
   svc_execHostOption --> pkg_tool_exec_host
@@ -726,6 +733,7 @@ flowchart LR
   svc_ssh --> pkg_fs_ssh
   svc_ssh --> pkg_sandbox_ssh
   svc_ssh --> pkg_subprocess_ssh
+  svc_sshHostProviders --> pkg_client_ui_exec_host
   svc_storage --> pkg_storage_domain
   svc_storageDomain --> pkg_workspace
   svc_subagentModelSelection --> pkg_tool_subagent
@@ -823,10 +831,13 @@ flowchart LR
 | `ctx.connectorAccounts` | `service` | [`client-ui-connector-account`](../packages/client/ui-connector-account) | - | - | - | Holds the accounts CLI app plugins and MCP connectors register and serves their Host-computed displays to the Plugins page through one Remote; authorization pages and notices stay in the browser that started the operation. |
 | `ctx.cliAccounts` | `service` | [`cli-account`](../packages/connector/cli-account) | - | - | - | Holds what each CLI app plugin registers: adds the CLI's absolute path to required runtime context, runs the plugin's account operations one at a time through bounded commands, and registers the account with `ctx.connectorAccounts` while that registry is loaded. |
 | `ctx.connectors` | `service` | [`client-ui-connectors`](../packages/experimental/client-ui-connectors) | - | - | - | Streams the MCP server rows of the profile's composition to the Connectors tab and runs each save, removal, and switch as one Host operation over the configuration editor, the plugin manager, credentials, and the MCP manager; registers the account of each OAuth server row that is on with `ctx.mcpAccounts` while that service is loaded. |
+| `ctx.sshManager` | `service` | [`client-ui-exec-host`](../packages/experimental/client-ui-exec-host) | - | - | - | Lists, checks and maintains local SSH profiles for the original Desktop peer. Draft connections run in a private registry. |
+| `ctx.sshHostProviders` | `service` | [`exec-host-ssh-config`](../packages/experimental/exec-host-ssh-config) | - | [`client-ui-exec-host`](../packages/experimental/client-ui-exec-host) | - | Reports discovered OpenSSH aliases and creates saved or temporary SSH providers without sharing private configuration with Sessions. |
 | `ctx.execHostOption` | `service` | [`client-ui-exec-host`](../packages/experimental/client-ui-exec-host) | - | [`tool-exec-host`](../packages/experimental/tool-exec-host) | - | Serves the New Session option that lists the registered execution hosts, browses one host's directories, and records the Session's execution host and directory through `ctx.toolExecHosts`, which owns the `workspace-root/change` record and the directory check on that host. |
 | `ctx.pluginMarket` | `core` | [`plugin-market`](../packages/boot/plugin-market) | - | [`client-ui-plugin-market`](../packages/client/ui-plugin-market), [`plugin-market`](../packages/boot/plugin-market) | - | Fetches and validates the index sources the user configures; installation goes through the plugin manager. |
 | `ctx.profileContext` | `core` | [`app-boot`](../packages/boot/app-boot) | - | [`plugin-manager`](../packages/boot/plugin-manager) | - | The dsh launcher supplies data-only profile locations and composition inputs; reload scheduling belongs to dsh-hmr. |
 | `ctx.connection` | `core` | [`client-connection`](../packages/client/connection) | - | [`api-gateway`](../packages/api/gateway), [`host-frontend-static`](../packages/host/frontend-static) | - | Applies source policy and shared HTTP request dispatch; credential verification belongs to ConnectionAuthentication, and API adapters register endpoints and streams. |
+| `ctx.desktopAuthority` | `service` | [`host-authentication-desktop`](../packages/host/authentication-desktop) | - | [`client-ui-exec-host`](../packages/experimental/client-ui-exec-host) | - | Checks identity against the live Desktop peer created by the private startup credential provider, independently of the owner role. |
 | `ctx.connection.authentication` | `seam` | [`client-connection`](../packages/client/connection) | [`host-authentication-token`](../packages/host/authentication-token), [`host-authentication-desktop`](../packages/host/authentication-desktop) | [`client-connection`](../packages/client/connection) | - | Tries scope-owned credential verifiers in registration order and returns the first live Peer; transport source policy and business authorization stay with their consumers. |
 | `ctx.forge` | `seam` | [`experimental-forge`](../packages/experimental/forge) | [`experimental-forge-github`](../packages/experimental/forge-github), [`forge-gitlab`](../packages/experimental/forge-gitlab) | [`experimental-forge-session`](../packages/experimental/forge-session), [`experimental-client-ui-forge`](../packages/experimental/client-ui-forge) | - | Providers map remote and change request URLs, look up change requests by head branch, and read status in batches; watchers of one change request share one polling loop. |
 | `ctx.forgeSession` | `service` | [`experimental-forge-session`](../packages/experimental/forge-session) | - | [`experimental-client-ui-forge`](../packages/experimental/client-ui-forge) | - | A Session projection derives bindings from shell results and binding records and publishes their URLs without status to clients; push results trigger head-branch discovery, and Session watchers poll bound change requests through the forge registry. |

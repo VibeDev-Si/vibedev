@@ -16,7 +16,6 @@ import LocalSandbox from '@deepseek-ai/dsh-sandbox-local'
 import SandboxPolicy from '@deepseek-ai/dsh-sandbox-policy'
 import * as SshExecHost from '@deepseek-ai/dsh-exec-host-ssh'
 import * as Bootstrap from '@deepseek-ai/dsh-exec-host-ssh/src/bootstrap/daemon.ts'
-import {  } from '@deepseek-ai/dsh-exec-host'
 import { daemonSourceHook } from '@deepseek-ai/dsh-exec-host-local/src/launch.ts'
 import * as SshConfigExecHost from '../src/index.ts'
 import { DirectoryWatch } from '../src/watch.ts'
@@ -178,6 +177,39 @@ const daemonPid = (ctx: Context, handle: string): Promise<string> => ctx.execHos
 )(ctx.execHosts.handle(handle), process.execPath, { signal: new AbortController().signal })
 
 describe('SSH configuration provider through Loader', () => {
+  it('isolates drafts and only reports the aliases discovered from OpenSSH', async () => {
+    const { ctx, file } = await boot()
+    const id = await contribute(ctx, { file, ssh: shared })
+    const service = ctx.get('sshHostProviders')!
+    const config = service.create({ ...shared, host: 'test-draft', handle: 'private-draft' })
+    const preview = await service.preview(config)
+    expect(preview.registry.list().map(row => row.handle)).toEqual(['private-draft'])
+    expect(handles(ctx)).toEqual(['ssh-build', 'ssh-test'])
+    await preview.dispose()
+    const added = await service.mount(config)
+    expect(handles(ctx)).toContain('private-draft')
+    expect(service.aliases()).toEqual(['ssh-build', 'ssh-test'])
+    await added.dispose()
+    expect(handles(ctx)).toEqual(['ssh-build', 'ssh-test'])
+    await remove(ctx, id)
+    expect(ctx.get('sshHostProviders')).toBeUndefined()
+  })
+
+  it('keeps the management provider available when one of two discovery sources leaves', async () => {
+    const { ctx, file } = await boot()
+    const first = await contribute(ctx, { file, hosts: ['build'], ssh: shared })
+    const second = await contribute(ctx, { file, hosts: ['test'], ssh: shared, handlePrefix: 'other-' })
+    expect(ctx.sshHostProviders.aliases()).toEqual(['ssh-build', 'other-test'])
+    await remove(ctx, first)
+    expect(ctx.sshHostProviders.aliases()).toEqual(['other-test'])
+    const third = await contribute(ctx, { file, hosts: ['build'], ssh: shared })
+    expect(ctx.sshHostProviders.aliases()).toEqual(['other-test', 'ssh-build'])
+    await remove(ctx, third)
+    expect(ctx.sshHostProviders.aliases()).toEqual(['other-test'])
+    await remove(ctx, second)
+    expect(ctx.get('sshHostProviders')).toBeUndefined()
+  })
+
   it('contributes multiple lazy SSH execution hosts and removes them with their provider', async () => {
     const { ctx, file } = await boot()
     const id = await contribute(ctx, { file, ssh: shared })

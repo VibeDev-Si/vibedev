@@ -8,10 +8,11 @@
 import { createHash } from 'node:crypto'
 import type { Readable, Writable } from 'node:stream'
 import { types } from 'node:util'
-import { deserialize, serialize } from 'node:v8'
+import { deserialize } from 'node:v8'
 import { z } from 'zod'
 import { STREAM_CHUNK_BYTES, STREAM_WINDOW, StreamInbox, StreamSender, streamFault } from './byte-stream.ts'
 import type { ExecHostRemoteFailure } from './types.ts'
+import { WireFormatError, wireEncoder } from './wire.ts'
 
 /**
  * Identity of the execution protocol, which changes independently of the package version. `major` changes when an
@@ -192,7 +193,7 @@ let streamOverhead: number | undefined
  * @returns the byte count.
  */
 function partOverheadBytes(): number {
-  partOverhead ??= serialize({ type: 'part', id: Number.MAX_SAFE_INTEGER, reply: false, size: Number.MAX_SAFE_INTEGER, data: new Uint8Array(0) }).length + 4
+  partOverhead ??= wireEncoder()({ type: 'part', id: Number.MAX_SAFE_INTEGER, reply: false, size: Number.MAX_SAFE_INTEGER, data: new Uint8Array(0) }).length + 4
   return partOverhead
 }
 
@@ -201,7 +202,7 @@ function partOverheadBytes(): number {
  * @returns the byte count.
  */
 function streamOverheadBytes(): number {
-  streamOverhead ??= serialize({ type: 'stream', id: Number.MAX_SAFE_INTEGER, reply: false, data: new Uint8Array(0) }).length + 4
+  streamOverhead ??= wireEncoder()({ type: 'stream', id: Number.MAX_SAFE_INTEGER, reply: false, data: new Uint8Array(0) }).length + 4
   return streamOverhead
 }
 
@@ -348,7 +349,7 @@ function decode(bytes: Buffer): unknown {
   try {
     return deserialize(bytes)
   } catch (error) {
-    throw new Error(`Execution host peer sent an undecodable frame: ${asError(error).message}`, { cause: error })
+    throw new WireFormatError(`Execution host peer sent an undecodable frame: ${asError(error).message}`, { cause: error })
   }
 }
 
@@ -382,6 +383,8 @@ interface Queued {
  * aborts every served request; it never reconnects or replays a request.
  */
 export class RpcPeer {
+  /** Set before reading or accepting requests. A failed probe closes the peer without a writer. */
+  private readonly serialize!: ReturnType<typeof wireEncoder>
   private readonly input: Readable
   private readonly output: Writable
   private limits: RpcLimits
@@ -432,6 +435,12 @@ export class RpcPeer {
     this.handshake = options.handshake
     input.on('error', (error) => { this.close(error) })
     output.on('error', (error) => { this.close(error) })
+    try {
+      this.serialize = wireEncoder()
+    } catch (error) {
+      this.close(asError(error))
+      return
+    }
     void this.read().then(
       () => { this.close(new RpcDisconnectedError()) },
       (error: unknown) => { this.close(asError(error)) },
@@ -463,7 +472,7 @@ export class RpcPeer {
     const reply = direction === 'download'
     // The requester of a download and the serving peer of an upload receive the file.
     if (requester === reply) return { inbox: new StreamInbox((slots) => { this.post({ type: 'credit', id, reply, slots }) }) }
-    return { sender: new StreamSender(data => this.writeFrame(serialize({ type: 'stream', id, reply, data })), this.chunkBytes()) }
+    return { sender: new StreamSender(data => this.writeFrame(this.serialize({ type: 'stream', id, reply, data })), this.chunkBytes()) }
   }
 
   /** Largest `data` of a `stream` frame, so that the whole encoded frame fits `maxFrameBytes`. */
@@ -628,13 +637,13 @@ export class RpcPeer {
    * @returns its encoding; throws when structured clone cannot copy a value or the encoding exceeds `maxMessageBytes`.
    */
   private encode(message: Message): Buffer {
+    const { maxMessageBytes } = this.limits
     let payload: Buffer
     try {
-      payload = serialize(message)
+      payload = this.serialize(message, maxMessageBytes)
     } catch (error) {
       throw new Error(`Execution host cannot send a value that structured clone does not support: ${asError(error).message}`, { cause: error })
     }
-    const { maxMessageBytes } = this.limits
     if (payload.length > maxMessageBytes) throw new Error(`Execution host message of ${payload.length} bytes exceeds maxMessageBytes (${maxMessageBytes})`)
     return payload
   }
@@ -666,7 +675,7 @@ export class RpcPeer {
         signal.throwIfAborted()
         if (this.failure !== undefined) throw this.failure
         if (offset === 0) started?.()
-        const written = this.write(serialize({ ...part, data: payload.subarray(offset, offset + room) }))
+        const written = this.write(this.serialize({ ...part, data: payload.subarray(offset, offset + room) }))
         // Waiting for each part lets frames of other messages in between and follows the stream's backpressure.
         if (offset + room < payload.length) await written
       }
@@ -719,7 +728,7 @@ export class RpcPeer {
    * peer and carry no code; one whose name or message would not fit keeps its start and ends with an ellipsis.
    */
   private post(frame: Frame): void {
-    const payload = serialize(frame)
+    const payload = this.serialize(frame)
     if (frame.type !== 'error' || payload.length <= this.limits.maxFrameBytes) {
       void this.write(payload)
       return
@@ -728,7 +737,7 @@ export class RpcPeer {
     const room = Math.floor((this.limits.maxFrameBytes - ERROR_FRAME_FIELDS) / 4)
     const cut = (text: string): string => text.length <= room ? text : `${text.slice(0, room - 1)}…`
     const error = { ...frame.error, name: cut(frame.error.name), message: cut(frame.error.message) }
-    void this.write(serialize({ ...frame, error }))
+    void this.write(this.serialize({ ...frame, error }))
   }
 
   /**

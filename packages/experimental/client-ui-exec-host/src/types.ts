@@ -11,7 +11,43 @@ export interface ExecHostOptionHost {
   readonly handle: string
   /** User-facing execution host name. */
   readonly displayName: string
+  /** Starting directory of an application-managed host; omitted for the remote home. */
+  readonly directory?: string
 }
+
+/** Local SSH profile. Only a path to the key is stored; never key material or a password. */
+export interface SshHostDraft {
+  readonly name: string
+  readonly hostname: string
+  readonly port: number
+  readonly user: string
+  readonly auth: 'key' | 'agent'
+  readonly identityFile: string
+  readonly directory: string
+}
+
+/** Settings can edit only application-owned profiles. OpenSSH aliases stay read-only. */
+export interface SshHostRow {
+  readonly handle: string
+  readonly displayName: string
+  readonly source: 'managed' | 'openssh'
+  readonly draft: SshHostDraft | null
+  readonly revision: string
+}
+
+/** User-actionable SSH failure categories. Raw subprocess diagnostics stay on the Host. */
+export type SshHostIssue = 'denied' | 'invalid' | 'conflict' | 'storage' | 'missing' | 'key' | 'changed' | 'auth'
+  | 'network' | 'timeout' | 'protocol' | 'dependency' | 'node' | 'daemon' | 'directory' | 'cancelled' | 'unknown'
+
+/** Select an existing registration or verify an unsaved profile in an isolated registry. */
+export type SshHostCheckTarget = { readonly kind: 'saved'; readonly handle: string; readonly revision?: string }
+  | { readonly kind: 'draft'; readonly draft: SshHostDraft }
+
+/** A successful probe includes a real daemon request and reports permissions without writing a canary. */
+export type SshHostCheck =
+  | { readonly kind: 'verified'; readonly directory: string; readonly platform: string; readonly writable: boolean; readonly sandbox: boolean; readonly search: boolean }
+  | { readonly kind: 'trust'; readonly hostname: string; readonly port: number; readonly keys: readonly { readonly type: string; readonly fingerprint: string }[] }
+  | { readonly kind: 'failed'; readonly issue: SshHostIssue }
 
 /** The execution host and directory one Session's tool calls run on. */
 export interface ExecHostOptionSelection {
@@ -51,19 +87,24 @@ export interface ExecHostOptionListing {
 export interface ExecHostOptionState {
   /** Execution hosts the Session's tool calls can run on, in registration order. */
   readonly hosts: readonly ExecHostOptionHost[]
-  /** The Session's selection, or null while its tool calls run on the local machine. */
+  /** True when this Session runs remotely but this caller may not inspect or change its managed destination. */
+  readonly restricted?: boolean
+  /** The visible selection. A null selection means local only if restricted is not true. */
   readonly selection: ExecHostOptionSelection | null
 }
 
 /** Setup and connection failures for which the option can offer specific recovery instructions. */
 export type ExecHostOptionUnavailableReason = 'unreachable' | 'nodeNotFound' | 'nodeUnsupported' | 'nodeBootstrapFailed' | 'sshDependencyMissing'
   | 'sshHostKeyUntrusted' | 'daemonIncompatible' | 'bootstrapFailed'
+  | 'sshHostKeyChanged' | 'sshAuthFailed' | 'sshTimeout' | 'sshNetwork' | 'wireIncompatible'
 
 /** Reasons the tool-exec-host service refuses a selection, each with its own recovery instructions. */
 export type ExecHostOptionRefusedReason = 'sessionLocked' | 'invalidSelection' | 'aliasConflict'
 
 declare module '@deepseek-ai/dsh-typert-protocol' {
   interface RemoteErrorDetailsMap {
+    /** A settings operation rejected without disclosing commands or key paths in diagnostics. */
+    'sshManager/failed': { readonly issue: SshHostIssue }
     /** The handle names no execution host the Host has registered. */
     'execHostOption/unknown-host': { readonly handle: string }
     /**

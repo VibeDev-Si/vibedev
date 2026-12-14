@@ -1317,6 +1317,18 @@ async function main(): Promise<void> {
     return owner
   }
   installFileActions(assertMainApplication, () => hostUrl)
+  // SSH settings receive only the path chosen in the local window, never the private key's bytes.
+  ipcMain.handle(DESKTOP_IPC.sshIdentityPick, async (event) => {
+    const owner = assertMainApplication(event)
+    const unavailable = (): boolean => shuttingDown || quitting || isMandatory() || owner.isDestroyed()
+    if (unavailable()) return null
+    const result = await dialog.showOpenDialog(owner, {
+      defaultPath: join(homedir(), '.ssh'), properties: ['openFile', 'showHiddenFiles', 'dontAddToRecent'],
+    })
+    if (result.canceled || result.filePaths.length !== 1 || unavailable()) return null
+    assertMainApplication(event)
+    return result.filePaths[0] ?? null
+  })
   ipcMain.on(PLATFORM_IPC.bootstrap, (event) => {
     try { event.returnValue = platformView.bootstrap(event) }
     catch { event.returnValue = null }

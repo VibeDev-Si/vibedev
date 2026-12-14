@@ -3,6 +3,7 @@
 import { HarnessError } from '@deepseek-ai/dsh-llm'
 import { EXEC_HOST_DAEMON_UPGRADE_REQUIRED, EXEC_HOST_PROTOCOL_UNSUPPORTED } from './protocol.ts'
 import { SANDBOX_DENIED, SANDBOX_UNAVAILABLE } from './sandbox.ts'
+import { EXEC_HOST_WIRE_INCOMPATIBLE } from './wire.ts'
 import type { ExecHostRemoteFailure } from './types.ts'
 
 export { SANDBOX_DENIED, SANDBOX_UNAVAILABLE }
@@ -10,6 +11,7 @@ export { SANDBOX_DENIED, SANDBOX_UNAVAILABLE }
 /**
  * Failure classes of a run:
  * - `EXEC_HOST_UNREACHABLE`: the daemon could not be reached, refused the handshake or did not connect in time; nothing ran remotely.
+ * - `EXEC_HOST_WIRE_INCOMPATIBLE`: the handshake could not be encoded or decoded. Nothing ran remotely.
  * - `EXEC_HOST_OUTCOME_UNKNOWN`: the connection closed after the run was sent; its remote effects are unknown.
  * - `EXEC_HOST_RUN_STOPPED`: a call with `awaitStop` was cancelled, and either it was never sent or the daemon
  *   reported the run ended once every process it started had ended; effects it completed before stopping remain.
@@ -36,10 +38,11 @@ export type ExecHostErrorCode =
   | 'EXEC_HOST_DISPOSED'
   | 'EXEC_HOST_COPY_FAILED'
   | typeof EXEC_HOST_PROTOCOL_UNSUPPORTED
+  | typeof EXEC_HOST_WIRE_INCOMPATIBLE
   | typeof EXEC_HOST_DAEMON_UPGRADE_REQUIRED
   | typeof SANDBOX_UNAVAILABLE
 
-/** A run failed for the reason its `code` names; transports' own `HarnessError` failures pass through unwrapped. */
+/** A run failed for the reason its `code` names. A failed reconnect keeps both attempts in its `cause`. */
 export class ExecHostError extends HarnessError {
   declare readonly code: ExecHostErrorCode
   /**

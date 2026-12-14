@@ -6,11 +6,12 @@ import { afterEach, expect, it, vi } from 'vitest'
 import { createSnapshotStore } from '@deepseek-ai/dsh-client-store'
 import { bindSnapshotSelector } from '@deepseek-ai/dsh-client-test-runtime'
 import type { RenderFactorySlot } from '@deepseek-ai/dsh-client-ui-slots/client'
+import type { WorkingDirectoryHost } from '@deepseek-ai/dsh-working-directory/types'
 import type { DirectoryBrowserDialogProps } from '@deepseek-ai/dsh-client-ui-directory-picker-browse/src/client/flow.ts'
 import { DirectoryBrowserDialog } from '@deepseek-ai/dsh-client-ui-directory-picker-browse/src/client/flow.ts'
 import { en as browserEn } from '@deepseek-ai/dsh-client-ui-directory-picker-browse/src/client/locales.ts'
 import type { ExecHostFace, ExecHostSnapshot } from '../src/client/controller.ts'
-import { en, zh, type ExecHostLocaleKey } from '../src/client/locales.ts'
+import { de, en, es, fr, ja, pt, ru, zh, type ExecHostLocaleKey } from '../src/client/locales.ts'
 import { ExecHostOption, type ExecHostOptionProps } from '../src/client/ExecHostOption.tsx'
 import type { ExecHostOptionListing, ExecHostOptionState, ExecHostOptionUnavailableReason } from '../src/types.ts'
 
@@ -81,6 +82,8 @@ const unclassified = (): RemoteFailure =>
 /** Render the option over a scripted face; a listing the script does not name fails with `missing`. */
 function renderOption(state: ExecHostSnapshot = { status: 'ready', state: STATE }, script: {
   readonly dictionary?: Record<ExecHostLocaleKey, string>
+  readonly projection?: WorkingDirectoryHost | null
+  readonly management?: NonNullable<ExecHostFace['management']>
   readonly listings?: Readonly<Record<string, ExecHostOptionListing>>
   readonly listDirectories?: ExecHostFace['listDirectories']
   readonly select?: ExecHostFace['select']
@@ -99,12 +102,20 @@ function renderOption(state: ExecHostSnapshot = { status: 'ready', state: STATE 
   const select = vi.fn(script.select ?? defaultSelect)
   const clear = vi.fn(script.clear ?? defaultClear)
   const ensure = vi.fn()
+  const refresh = vi.fn()
+  let projection = script.projection
   const props: ExecHostOptionProps = {
     t: translator(script.dictionary ?? en), useExecHost: bindSnapshotSelector(store),
+    useProjection: (key: string) => key === 'workingDirectoryHost' ? projection : undefined,
+    ...(script.management ? { management: script.management, refresh } : {}),
     ensure, listDirectories, select, clear, renderFactorySlot,
   }
-  render(<ExecHostOption {...props} />)
-  return { store, ensure, listDirectories, select, clear }
+  const view = render(<ExecHostOption {...props} />)
+  function project(next: WorkingDirectoryHost | null) {
+    projection = next
+    view.rerender(<ExecHostOption {...props} />)
+  }
+  return { store, ensure, listDirectories, select, clear, refresh, project }
 }
 
 /** The option's button. */
@@ -143,6 +154,77 @@ it('shows nothing while the Host has not described the Session, and nothing once
 it('offers no control when the Host lists no host and nothing is selected', () => {
   renderOption({ status: 'ready', state: { ...STATE, hosts: [] } })
   expect(document.querySelector('[data-exec-host]')).toBeNull()
+})
+
+const privateTarget = { id: 'vd-ssh-private', cwd: '/private/remote/project' }
+
+it.each([zh, en, ja, es, fr, de, ru, pt])('shows $restricted without a switch or identifying details before and after the projection arrives', (dictionary) => {
+  const { project, select, clear, listDirectories } = renderOption({ status: 'ready', state: {
+    hosts: [], selection: null, restricted: true,
+  } }, { dictionary })
+  const readOnly = () => screen.getByRole('status', { name: dictionary.tipRestricted })
+  expect(readOnly().textContent).toBe(dictionary.restricted)
+  project(privateTarget)
+  fireEvent.click(readOnly())
+  expect(screen.queryByRole('button')).toBeNull()
+  expect(screen.queryByRole('menuitem')).toBeNull()
+  expect(document.body.innerHTML).not.toContain(privateTarget.id)
+  expect(document.body.innerHTML).not.toContain(privateTarget.cwd)
+  for (const operation of [select, clear, listDirectories]) expect(operation).not.toHaveBeenCalled()
+})
+
+it('closes an open picker when another client selects a private host and follows a later local or alias selection', async () => {
+  const { project, select, clear, store } = renderOption(undefined, { projection: null })
+  await browse('Build host')
+  project(privateTarget)
+  expect(screen.queryByRole('dialog')).toBeNull()
+  expect(screen.queryByRole('button')).toBeNull()
+  expect(screen.getByRole('status').textContent).toBe(en.restricted)
+  expect(screen.queryByText(en.label)).toBeNull()
+  expect(select).not.toHaveBeenCalled()
+  expect(clear).not.toHaveBeenCalled()
+  act(() => { store.set({ status: 'ready', state: { ...STATE, restricted: true } }) })
+  project(null)
+  expect(trigger().getAttribute('aria-label')).toBe(en.tipLocal)
+  project({ id: 'build', cwd: '/srv/public' })
+  expect(trigger().textContent).toContain('Build host')
+  expect(trigger().textContent).toContain('/srv/public')
+  fireEvent.click(trigger())
+  expect(item('CI host')).toBeDefined()
+})
+
+it('keeps the Desktop picker available for managed hosts the Host exposes to it', () => {
+  const management = { open: vi.fn(), addLabel: 'Add SSH host', manageLabel: 'Manage SSH hosts' }
+  const hosts = [{ handle: privateTarget.id, displayName: 'Personal desktop host' }]
+  renderOption({ status: 'ready', state: { hosts, selection: null } }, { management, projection: privateTarget })
+  expect(trigger().textContent).toContain('Personal desktop host')
+  expect(trigger().textContent).toContain(privateTarget.cwd)
+  fireEvent.click(trigger())
+  expect(item(en.label)).toBeDefined()
+  expect(item(management.manageLabel)).toBeDefined()
+})
+
+it('keeps Add and Manage in the desktop picker without connecting when there are no profiles', () => {
+  const open = vi.fn()
+  const management = { open, addLabel: 'Add SSH host', manageLabel: 'Manage SSH hosts' }
+  const { refresh, listDirectories, select, clear } = renderOption({ status: 'ready', state: { ...STATE, hosts: [] } }, { management })
+  for (const label of [management.addLabel, management.manageLabel]) {
+    fireEvent.click(trigger())
+    fireEvent.click(item(label))
+    expect(screen.queryByRole('menuitem')).toBeNull()
+  }
+  expect(open.mock.calls).toEqual([[true], [false]])
+  expect(refresh).toHaveBeenCalledTimes(2)
+  for (const operation of [listDirectories, select, clear]) expect(operation).not.toHaveBeenCalled()
+})
+
+it('starts at the managed default but keeps the separate Home crumb', async () => {
+  const hosts = [{ handle: 'build', displayName: 'Build host', directory: ALPHA.path }]
+  const { listDirectories } = renderOption({ status: 'ready', state: { selection: null, hosts } })
+  await browse('Build host')
+  expect(listDirectories).toHaveBeenCalledWith('build', ALPHA.path, expect.anything())
+  fireEvent.click(await screen.findByRole('button', { name: copy('browser.home') }))
+  await waitFor(() => { expect(listDirectories).toHaveBeenLastCalledWith('build', APP.home, expect.anything()) })
 })
 
 it('names the local machine and lists the hosts, without a directory stage of its own', () => {
@@ -256,6 +338,7 @@ it('pins each reason a return to the local machine did not happen', async () => 
 it.each([
   'unreachable', 'nodeNotFound', 'nodeUnsupported', 'nodeBootstrapFailed',
   'sshDependencyMissing', 'sshHostKeyUntrusted', 'daemonIncompatible', 'bootstrapFailed',
+  'sshHostKeyChanged', 'sshAuthFailed', 'sshTimeout', 'sshNetwork', 'wireIncompatible',
 ] as const satisfies readonly ExecHostOptionUnavailableReason[])('shows the %s recovery notice', async (reason) => {
   const failure = new RemoteError('execHostOption/unavailable', 'Host diagnostic', { host: 'build', reason })
   renderOption(undefined, { listDirectories: async () => ({ ok: false, error: failure }) })

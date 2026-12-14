@@ -4,9 +4,9 @@
  * free for executable bytes.
  */
 import { deflateRawSync } from 'node:zlib'
-import { SshExecHostError } from '../errors.ts'
+import { connectionFailure, SshExecHostError } from '../errors.ts'
 import { powershellCommand, powershellLiteral, shellQuote, type SshCommandResult } from '../openssh.ts'
-import { POSIX_NODE_INSTALLER } from './node-installer-posix.ts'
+import { POSIX_NODE_CACHE, POSIX_NODE_INSTALLER } from './node-installer-posix.ts'
 import { WINDOWS_NODE_INSTALLER } from './node-installer-windows.ts'
 
 /** Runs one command over a trusted SSH connection with optional binary input. */
@@ -19,56 +19,116 @@ export interface RuntimeTarget {
   readonly platform: 'darwin' | 'linux' | 'win32' | 'posix'
   readonly arch: string
   readonly distribution: string
+  /** Present only when this probe checked the named cache. An empty path means a miss. */
+  readonly cache?: { readonly key: string; readonly path: string; readonly daemon?: SshCommandResult }
 }
 
 const posixWithoutUname = 'DSH_POSIX_UNAME_UNAVAILABLE'
 const posixProbe = `system=$(uname -s) && machine=$(uname -m) || { printf '%s\\n' '${posixWithoutUname}'; exit 1; }
 printf '%s\\n' "$system" "$machine"
+libc=''
 if [ "$system" = Linux ]; then
   if command -v ldd >/dev/null 2>&1; then
-    case "$(LC_ALL=C ldd --version 2>&1)" in *musl*) printf '%s\\n' musl ;; esac
+    case "$(LC_ALL=C ldd --version 2>&1)" in *musl*) libc=-musl ;; esac
   else
-    for libc in /lib/ld-musl-*.so.1; do
-      if [ -f "$libc" ]; then printf '%s\\n' musl; break; fi
+    for loader in /lib/ld-musl-*.so.1; do
+      if [ -f "$loader" ]; then libc=-musl; break; fi
     done
   fi
+  if [ -n "$libc" ]; then printf '%s\\n' musl; fi
 fi`
 
+const cacheMarker = 'DSH_NODE_CACHE '
+const daemonMarker = 'DSH_DAEMON_PROBE'
+
+// The selected key is a local constant. Only a verified regular executable can read the daemon probe from stdin.
+// No daemon code or user request runs until the separate launch has rechecked the approved daemon digest.
+function probeWithCache(keys: ReadonlyMap<string, string>, probeDaemon: boolean): string {
+  const cases = Array.from(keys, ([target, key]) => `${shellQuote(target)}) key=${shellQuote(key)} ;;`)
+  const check = ['sh', '-c', POSIX_NODE_CACHE, 'dsh-node-cache'].map(shellQuote).join(' ')
+  let launch = ''
+  if (probeDaemon) launch = `
+printf '%s\\n' '${daemonMarker}'
+command -v "$node" >/dev/null 2>&1 || { printf '%s\\n' 'DSH_NODE_NOT_FOUND' >&2; exit 127; }
+exec "$node" --input-type=commonjs -`
+  return `${posixProbe}
+case "$system" in Linux) os=linux ;; Darwin) os=darwin ;; *) exit 0 ;; esac
+case "$machine" in x86_64) machine=x64 ;; aarch64) machine=arm64 ;; esac
+case "$os-$machine$libc" in
+${cases.join('\n')}
+*) exit 0 ;;
+esac
+printf '${cacheMarker}%s\\n' "$key"
+node=$(${check} "$key" '') || exit 1
+[ -n "$node" ] || exit 0
+case "$node" in *'\n'*|*"$(printf '\\r')"*) exit 1 ;; esac
+printf '%s\\n' "$node"${launch}`
+}
+
 /**
- * Detect the SSH destination target without running Node.
+ * Detect the SSH destination target without requiring a preinstalled Node. On a managed POSIX cache hit,
+ * the verified executable can also inspect the daemon in this same session.
  * @param run - runner using the verified connection's SSH options.
  * @param signal - bounds both probes and propagates cancellation.
  * @param allowUnmanaged - admit other Unix or Windows targets when the caller only needs the shell family.
+ * @param keys - optional pinned POSIX archive cache keys by distribution; omitted for a separate runtime lookup.
+ * @param daemonInput - read-only daemon probe source for a compatible managed runtime; omitted to probe separately.
  * @returns the destination platform, reported CPU architecture if known, and distribution suffix (empty for an unmanaged target).
  * @throws SshExecHostError when SSH fails or the target cannot be determined.
  */
-export async function probeRuntimeTarget(run: RuntimeCommandRunner, signal: AbortSignal, allowUnmanaged = false): Promise<RuntimeTarget> {
-  const probe = async (command: string): Promise<SshCommandResult> => {
+export async function probeRuntimeTarget(
+  run: RuntimeCommandRunner, signal: AbortSignal, allowUnmanaged = false, keys?: ReadonlyMap<string, string>,
+  daemonInput?: string,
+): Promise<RuntimeTarget> {
+  const probe = async (command: string, input?: string): Promise<SshCommandResult> => {
     signal.throwIfAborted()
-    const result = await run(command, undefined, signal)
+    const result = await run(command, input, signal)
     signal.throwIfAborted()
     if (result.exitCode === 255 || result.exitCode === null) {
-      throw new SshExecHostError('EXEC_HOST_SSH_BOOTSTRAP_FAILED', `SSH failed while detecting the Node runtime target: ${result.stderr}`)
+      const stage = result.stdout.includes(daemonMarker) ? 'daemon probe' : 'runtime detection'
+      throw connectionFailure(stage, result.stderr)
     }
     return result
   }
-  const posix = await probe(posixProbe)
+  let posix: SshCommandResult
+  if (keys === undefined) posix = await probe(posixProbe)
+  else posix = await probe(probeWithCache(keys, daemonInput !== undefined), daemonInput)
   if (posix.exitCode === 1 && posix.stdout.trim() === posixWithoutUname) {
     if (allowUnmanaged) return { platform: 'posix', arch: '', distribution: '' }
     throw new SshExecHostError('EXEC_HOST_SSH_NODE_UNSUPPORTED', 'Cannot detect a managed Node target without uname. Install uname or configure a supported Node executable.')
   }
-  if (posix.exitCode === 0 && !/^(?:MINGW|MSYS|CYGWIN)/.test(posix.stdout)) {
-    const [system, machine, libc] = posix.stdout.trimEnd().split(/\r?\n/)
+  const lines = posix.stdout.trimEnd().split(/\r?\n/)
+  const marker = lines[2] === 'musl' ? 3 : 2
+  const checked = keys !== undefined && lines[marker]?.startsWith(cacheMarker) === true
+  const probed = checked && daemonInput !== undefined && lines[marker + 2] === daemonMarker
+  const cacheFailure = () => new SshExecHostError('EXEC_HOST_SSH_NODE_BOOTSTRAP_FAILED', 'Cannot verify the cached Node runtime. Check its permissions and SHA-256 tools.')
+  if (checked && !probed && posix.exitCode !== 0) throw cacheFailure()
+  if ((posix.exitCode === 0 || probed) && !/^(?:MINGW|MSYS|CYGWIN)/.test(posix.stdout)) {
+    const [system, machine, libc] = lines
+    const managed = (platform: 'linux' | 'darwin', arch: string, distribution: string): RuntimeTarget => {
+      if (!checked) return { platform, arch, distribution }
+      const key = keys.get(distribution)
+      const path = lines[marker + 1] ?? ''
+      if (key === undefined || lines[marker] !== cacheMarker + key || (!probed && lines.length > marker + 2)
+        || (!probed && daemonInput !== undefined && path !== '')
+        || (path !== '' && !path.endsWith(`/.cache/dsh/daemon/node/${key}/node`))) throw cacheFailure()
+      if (probed) {
+        if (path === '') throw cacheFailure()
+        const daemon = { ...posix, stdout: lines.slice(marker + 3).join('\n') }
+        return { platform, arch, distribution, cache: { key, path, daemon } }
+      }
+      return { platform, arch, distribution, cache: { key, path } }
+    }
     let arch = machine
     if (arch === 'x86_64') arch = 'x64'
     if (arch === 'aarch64') arch = 'arm64'
-    if (system === 'Darwin' && (arch === 'x64' || arch === 'arm64')) return { platform: 'darwin', arch, distribution: `darwin-${arch}` }
+    if (system === 'Darwin' && (arch === 'x64' || arch === 'arm64')) return managed('darwin', arch, `darwin-${arch}`)
     if (system === 'Linux') {
       const suffix = libc === 'musl' ? '-musl' : ''
       switch (arch) {
-        case 'x64': case 'arm64': case 'riscv64': case 's390x': return { platform: 'linux', arch, distribution: `linux-${arch}${suffix}` }
-        case 'ppc64le': return { platform: 'linux', arch: 'ppc64', distribution: `linux-ppc64le${suffix}` }
-        case 'armv7l': return { platform: 'linux', arch: 'arm', distribution: `linux-armv7l${suffix}` }
+        case 'x64': case 'arm64': case 'riscv64': case 's390x': return managed('linux', arch, `linux-${arch}${suffix}`)
+        case 'ppc64le': return managed('linux', 'ppc64', `linux-ppc64le${suffix}`)
+        case 'armv7l': return managed('linux', 'arm', `linux-armv7l${suffix}`)
         default: break
       }
     }

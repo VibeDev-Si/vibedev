@@ -292,11 +292,19 @@ describe('change_host', () => {
     await boot()
     const env = { fs, path, cwd: directory! }
     await writeFile(join(directory!, 'file.txt'), '')
+    await expect(resolveDirectory({ base: null, path: '..', absolute: true }, env)).resolves.toEqual({ kind: 'missing', path: '..' })
     await expect(resolveDirectory({ base: null, path: null }, env)).resolves.toEqual({ kind: 'directory', path: directory })
     await expect(resolveDirectory({ base: directory!, path: '..' }, env)).resolves.toEqual({ kind: 'directory', path: await realpath(tmpdir()) })
     await expect(resolveDirectory({ base: null, path: 'missing' }, env)).resolves.toEqual({ kind: 'missing', path: join(directory!, 'missing') })
     await expect(resolveDirectory({ base: null, path: 'file.txt' }, env)).resolves.toEqual({ kind: 'not-directory', path: join(directory!, 'file.txt') })
-    await expect(resolveDirectory({ base: null, path: 'file.txt/below' }, env)).rejects.toMatchObject({ code: 'ENOTDIR' })
+    // Windows reports ENOENT below a file, POSIX reports ENOTDIR. Both platforms must propagate other failures.
+    const below = resolveDirectory({ base: null, path: 'file.txt/below' }, env)
+    if (process.platform === 'win32') await expect(below).resolves.toEqual({ kind: 'missing', path: join(directory!, 'file.txt', 'below') })
+    else await expect(below).rejects.toMatchObject({ code: 'ENOTDIR' })
+    const denied = Object.assign(new Error('denied'), { code: 'EACCES' })
+    await expect(resolveDirectory({ base: null, path: directory!, absolute: true }, {
+      ...env, fs: { ...fs, stat: async () => { throw denied } },
+    })).rejects.toBe(denied)
   })
 
   it('fails change_host when an execution host has the name of the local host, and leaves that host out of list_host', async () => {

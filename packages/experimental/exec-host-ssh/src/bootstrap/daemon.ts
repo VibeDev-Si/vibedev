@@ -5,10 +5,10 @@ import { readFile } from 'node:fs/promises'
 import { posix } from 'node:path'
 import { EXEC_HOST_DAEMON_UPGRADE_REQUIRED } from '@deepseek-ai/dsh-exec-host'
 import type { BootstrapRelease } from '@deepseek-ai/dsh-exec-host/bootstrap-releases'
-import { gt, satisfies, valid } from 'semver'
+import { gt, satisfies, valid, validRange } from 'semver'
 import { z } from 'zod'
 import { installBinaryWithFallback, readBootstrapFile, tryBinarySources } from './binary-install.ts'
-import { SshExecHostError } from '../errors.ts'
+import { connectionFailure, SshConnectionError, SshExecHostError } from '../errors.ts'
 import { shellQuote, windowsNodeCommand, type SshCommandResult } from '../openssh.ts'
 import { downloadRipgrep, RIPGREP_TARBALL_MAX_BYTES, type RipgrepDownload } from './ripgrep.ts'
 
@@ -67,6 +67,7 @@ export async function loadDaemon(): Promise<DaemonBundle> {
 interface DaemonFile {
   readonly daemonPath: string
   readonly nodeVersion: string
+  readonly node: string
   readonly version: string
   readonly protocol: DaemonProtocol
   readonly capabilities: readonly string[]
@@ -90,7 +91,7 @@ const responseSchema = z.discriminatedUnion('status', [
   z.object({ status: z.literal('missing'), daemonPath: z.string().min(1), ...machine, ripgrep: ripgrepFile }).strict(),
   z.object({
     status: z.literal('existing'), daemonPath: z.string().min(1), ...machine, ripgrep: ripgrepFile,
-    version: z.string().min(1), protocol: protocolSchema, capabilities: capabilitiesSchema, digest: z.string(),
+    version: z.string().min(1), node: z.string(), protocol: protocolSchema, capabilities: capabilitiesSchema, digest: z.string(),
   }).strict(),
   z.object({ status: z.literal('error'), code: z.enum(errorCodes), message: z.string(), daemonPath: z.string().optional(), ...machine }).strict(),
 ])
@@ -166,7 +167,7 @@ const downloadRipgrep = ${downloadRipgrep.toString()};
     if (!Array.isArray(metadata.capabilities)
       || metadata.capabilities.some((name) => typeof name !== 'string' || name === '')
       || new Set(metadata.capabilities).size !== metadata.capabilities.length) incompatible('invalid daemon metadata capabilities');
-    return { version: metadata.version, protocol: { major: protocol.major, minor: protocol.minor }, capabilities: metadata.capabilities };
+    return { version: metadata.version, node: metadata.node, protocol: { major: protocol.major, minor: protocol.minor }, capabilities: metadata.capabilities };
   };
   const inspect = () => {
     let stat;
@@ -257,6 +258,18 @@ const downloadRipgrep = ${downloadRipgrep.toString()};
 
 const posixScript = `${remoteScript}(JSON.parse(process.argv[1]), () => require('node:fs').readFileSync(0));`
 
+/**
+ * Inspect the default daemon path with a verified cached Node, before a separate SSH command is needed.
+ * The probe reads metadata, checks regular files and hashes their contents. It has no upload payload.
+ * @param bundle - the local daemon whose protocol major determines the destination path.
+ * @param release - pinned ripgrep release, or undefined to skip ripgrep setup.
+ * @returns CommonJS source for the combined probe's stdin, never for the daemon channel.
+ */
+export function cachedDaemonProbe(bundle: DaemonBundle, release: BootstrapRelease<'ripgrep'> | undefined): string {
+  const request = { mode: 'probe', protocol: bundle.protocol, ripgrep: release?.version }
+  return `${remoteScript}(${JSON.stringify(request)});`
+}
+
 // Windows OpenSSH can start commands through cmd.exe, where the full bootstrap script does not fit.
 // Node reads one JSON header followed by the unchanged payload bytes, without a PowerShell text reader.
 const windowsScript = `
@@ -298,7 +311,7 @@ function upgradeRequired(host: string, file: DaemonFile, bundle: DaemonBundle, d
 /**
  * Decide how the daemon a probe found relates to the local bundle.
  *
- * An equal protocol major with every capability the bundle requires is reused as it stands, including a newer same-major
+ * A daemon compatible with the selected Node, protocol major and required capabilities is reused, including a newer
  * minor and different patch releases, so one destination serves several Harness versions. A same-release file with
  * different bytes, or one that predates a required capability, is replaced. A different major, and a file that a
  * capability gap would force this older Harness to overwrite with a lower protocol, fail instead: neither is silently
@@ -308,7 +321,7 @@ function upgradeRequired(host: string, file: DaemonFile, bundle: DaemonBundle, d
  * @param host - destination named in refusals.
  * @returns whether the found file is reused or replaced by the bundle.
  * @throws SshExecHostError with `EXEC_HOST_DAEMON_UPGRADE_REQUIRED` for a protocol a person must upgrade, and
- * `EXEC_HOST_SSH_DAEMON_INCOMPATIBLE` for a file this provider cannot identify or order.
+ * `EXEC_HOST_SSH_DAEMON_INCOMPATIBLE` for an invalid banner or `EXEC_HOST_SSH_NODE_UNSUPPORTED` for an engine mismatch.
  */
 function decide(host: string, file: DaemonFile, bundle: DaemonBundle): 'reuse' | 'replace' {
   if (file.protocol.major !== bundle.protocol.major) {
@@ -319,7 +332,14 @@ function decide(host: string, file: DaemonFile, bundle: DaemonBundle): 'reuse' |
   }
   const missing = bundle.capabilities.filter(name => !file.capabilities.includes(name))
   if (missing.length === 0) {
-    return file.version === bundle.version && file.digest !== bundle.digest ? 'replace' : 'reuse'
+    if (file.version === bundle.version && file.digest !== bundle.digest) return 'replace'
+    if (file.node.trim() === '' || validRange(file.node) === null) {
+      throw new SshExecHostError('EXEC_HOST_SSH_DAEMON_INCOMPATIBLE', `The installed daemon on ${host} has an invalid Node engine range. Inspect the daemon or choose a distinct daemonPath.`)
+    }
+    if (!satisfies(file.nodeVersion, file.node)) {
+      throw new SshExecHostError('EXEC_HOST_SSH_NODE_UNSUPPORTED', `Node ${file.nodeVersion} on ${host} cannot run the installed daemon ${file.version}. Select Node matching both ${file.node} and ${bundle.node}, or choose a distinct daemonPath.`)
+    }
+    return 'reuse'
   }
   if (valid(file.version) === null) {
     throw new SshExecHostError('EXEC_HOST_SSH_DAEMON_INCOMPATIBLE', `Daemon on ${host} at ${file.daemonPath} speaks protocol ${file.protocol.major}.${file.protocol.minor} of version ${file.version}, which is not a semantic version, and lacks ${missing.join(', ')}. Its release cannot be ordered against ${bundle.version}; remove the file after inspection or configure an absent daemon path.`)
@@ -353,6 +373,8 @@ export interface BootstrapConfig {
   readonly shell: 'posix' | 'windows'
   /** Absolute daemon path; omission uses the protocol major's default path in the remote home directory. */
   readonly daemonPath?: string | undefined
+  /** Result of this opening's read-only default-path probe, if the verified Node already ran it. */
+  readonly cachedProbe?: SshCommandResult | undefined
   /** npm registry base URLs of the pinned ripgrep tarball, in retry order. */
   readonly ripgrepSources: readonly [string, ...string[]]
   /** Predownloaded ripgrep executable on this host. */
@@ -370,7 +392,7 @@ type Response = z.infer<typeof responseSchema>
 /** A mirror change cannot repair a failed SSH command runner or connection. */
 class RipgrepSshUnavailable extends SshExecHostError {}
 
-const sshUnavailable = (error: unknown): boolean => error instanceof RipgrepSshUnavailable
+const sshUnavailable = (error: unknown): boolean => error instanceof RipgrepSshUnavailable || error instanceof SshConnectionError
 
 /**
  * Resolve the remote daemon path and reconcile the daemon there with the local bundle: install a missing one, reuse one
@@ -401,11 +423,9 @@ export async function bootstrapDaemon(
   signal: AbortSignal,
 ): Promise<Installation> {
   let daemonPath = config.daemonPath
-  const phase = async <S extends Response['status']>(
-    fields: { readonly mode: 'probe' | 'upload' | 'ripgrep' } & Record<string, unknown>, statuses: readonly S[],
-    input?: string | Uint8Array, stop = signal,
-  ): Promise<Extract<Response, { status: S }>> => {
-    stop.throwIfAborted()
+  type RequestFields = { readonly mode: 'probe' | 'upload' | 'ripgrep' } & Record<string, unknown>
+  const invoke = async (fields: RequestFields, input: string | Uint8Array | undefined, stop: AbortSignal): Promise<SshCommandResult> => {
+    if (fields.mode === 'probe' && config.cachedProbe !== undefined) return config.cachedProbe
     const request = {
       daemonPath, version: bundle.version, protocol: bundle.protocol, capabilities: bundle.capabilities, digest: bundle.digest,
       ripgrep: release?.version, ...fields,
@@ -423,34 +443,44 @@ export async function bootstrapDaemon(
       const executable = shellQuote(config.node)
       command = `command -v ${executable} >/dev/null 2>&1 || { printf '%s\\n' 'DSH_NODE_NOT_FOUND' >&2; exit 127; }; exec ${executable} -e ${shellQuote(posixScript)} ${shellQuote(JSON.stringify(request))}`
     }
-    let result: SshCommandResult
     try {
-      result = await run(command, stdin, stop)
+      return await run(command, stdin, stop)
     } catch (cause) {
       stop.throwIfAborted()
+      if (cause instanceof SshConnectionError) throw cause
       const Failure = fields.mode === 'ripgrep' ? RipgrepSshUnavailable : SshExecHostError
       throw new Failure('EXEC_HOST_SSH_BOOTSTRAP_FAILED', `SSH daemon bootstrap on ${config.host} failed. Check the SSH connection and destination permissions.`, { cause })
     }
+  }
+  const phase = async <S extends Response['status']>(
+    fields: RequestFields, statuses: readonly S[], input?: string | Uint8Array, stop = signal,
+  ): Promise<Extract<Response, { status: S }>> => {
     stop.throwIfAborted()
-    if (fields.mode === 'ripgrep' && (result.exitCode === 255 || result.exitCode === null)) {
-      throw new RipgrepSshUnavailable('EXEC_HOST_SSH_BOOTSTRAP_FAILED', `SSH connection failed on ${config.host}: ${result.stderr}`)
+    const result = await invoke(fields, input, stop)
+    stop.throwIfAborted()
+    if (result.exitCode === 255 || result.exitCode === null) {
+      throw connectionFailure(`daemon ${fields.mode}`, result.stderr)
     }
     if (result.exitCode === 127 && result.stderr.trim() === 'DSH_NODE_NOT_FOUND') {
       throw new SshExecHostError('EXEC_HOST_SSH_NODE_NOT_FOUND', `Node executable ${config.node} was not found on ${config.host}. Install Node ${bundle.node} or configure its executable path.`)
     }
     try {
-      if (result.exitCode !== 0) throw new Error(`SSH exited with code ${result.exitCode}: ${result.stderr}`)
+      if (result.exitCode !== 0) {
+        throw new SshExecHostError('EXEC_HOST_SSH_BOOTSTRAP_FAILED', `SSH daemon ${fields.mode} failed with exit code ${result.exitCode}. Check the remote Node executable and permissions.`)
+      }
       const response = responseSchema.parse(JSON.parse(result.stdout))
       if (!satisfies(response.nodeVersion, bundle.node)) {
         throw new SshExecHostError('EXEC_HOST_SSH_NODE_UNSUPPORTED', `Node ${response.nodeVersion} on ${config.host} is unsupported; expected ${bundle.node}. Configure a supported Node executable.`)
       }
       if (response.status === 'error') throw new SshExecHostError(response.code, `SSH daemon bootstrap on ${config.host}: ${response.message}`)
-      if (!(statuses as readonly string[]).includes(response.status)) throw new Error(`a ${fields.mode} phase answered ${response.status}`)
+      if (!(statuses as readonly string[]).includes(response.status)) {
+        throw new SshExecHostError('EXEC_HOST_SSH_BOOTSTRAP_FAILED', `Invalid daemon bootstrap response: a ${fields.mode} phase answered ${response.status}.`)
+      }
       daemonPath = response.daemonPath
       return response as Extract<Response, { status: S }>
     } catch (cause) {
       if (cause instanceof SshExecHostError) throw cause
-      throw new SshExecHostError('EXEC_HOST_SSH_BOOTSTRAP_FAILED', `Invalid daemon bootstrap response from ${config.host}: ${String(cause)}. Check the SSH connection and remote Node executable.`, { cause })
+      throw new SshExecHostError('EXEC_HOST_SSH_BOOTSTRAP_FAILED', `Invalid daemon bootstrap response from ${config.host}. Check the SSH connection and remote Node executable.`, { cause })
     }
   }
 
@@ -491,6 +521,7 @@ export async function bootstrapDaemon(
           return { path: ripgrep.path }
         } catch (error) {
           signal.throwIfAborted()
+          if (error instanceof SshConnectionError) throw error
           return { failure: `ripgrep could not be installed on ${config.host} from bootstrap.ripgrep.file: ${describeError(error)}` }
         }
       }
@@ -502,12 +533,15 @@ export async function bootstrapDaemon(
         cannotFallback: sshUnavailable,
       }, signal)
       if (acquired.ok) return { path: ripgrep.path }
+      if (acquired.hostError instanceof SshConnectionError) throw acquired.hostError
       return {
         failure: `ripgrep could not be installed on ${config.host}; downloading on the destination failed: ${describeError(acquired.remoteError)}; `
           + `downloading on this host and uploading failed: ${describeError(acquired.hostError)}`,
       }
     } catch (error) {
       signal.throwIfAborted()
+      // A missing optional binary is recoverable. A rejected host key or authentication attempt is not.
+      if (error instanceof SshConnectionError && error.code !== 'EXEC_HOST_SSH_CONNECTION_FAILED') throw error
       return { failure: `ripgrep could not be installed on ${config.host}; ${describeError(error)}` }
     } finally {
       clearTimeout(timer)

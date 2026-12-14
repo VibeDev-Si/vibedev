@@ -746,7 +746,7 @@ Serves the New Session execution-host option. The execution hosts and the Sessio
  * @param signal - request cancellation.
  * @returns the execution hosts and the selection.
  */
-@Remote // oxlint-disable-next-line typescript/require-await -- async keeps a refused or cancelled request a rejection, as Remote callers expect async state(session: Session, signal: AbortSignal): Promise<ExecHostOptionState>
+@Remote async state(session: Session, signal: AbortSignal): Promise<ExecHostOptionState>
 
 /**
  * List one directory of an execution host, as the browser dialog lists it. Omitting `path` lists the execution host's
@@ -818,6 +818,7 @@ selectionOf(session: Session): ToolExecHostSelection | undefined
  * afterwards, so a Host plugin can select a host for a new Session; the Session's local working directory is kept.
  * @param session - Session whose selection changes.
  * @param target - host and absolute directory in it, or undefined to select the local host.
+ * @param options - optional caller cancellation and a synchronous authorization check just before recording a remote directory.
  * @returns the committed selection, or undefined for the local host.
  * @throws WorktreeSessionError when the Session has used the worktree plugin, whose checkouts are local directories.
  * @throws ToolExecHostSelectionError when the host is the local one, the directory is not absolute, or the
@@ -825,7 +826,7 @@ selectionOf(session: Session): ToolExecHostSelection | undefined
  * @throws ExecHostAliasConflictError when a registered execution host handle equals the local alias.
  * @throws the caller's abort reason.
  */
-async set(session: Session, target: ToolExecHostSelection | undefined): Promise<ToolExecHostSelection | undefined>
+async set(session: Session, target: ToolExecHostSelection | undefined, options?: { readonly signal: AbortSignal; readonly beforeCommit?: (directory: string) => void }, ): Promise<ToolExecHostSelection | undefined>
 ```
 
 Types: [Session](session.zh.md)

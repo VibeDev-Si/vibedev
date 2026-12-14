@@ -235,6 +235,7 @@ declare module '@deepseek-ai/cordis' {
  */
 export class ConfigForms extends Service {
   private readonly forms = new Map<string, ConfigFormController<unknown>>()
+  private navigation: { open: (id: string, action?: string) => void } | undefined
   /** Shared developer-tool preference owned by this settings provider. */
   readonly developerTools: DeveloperToolsPreference
   private readonly mirror: SettingsDescribeMirror
@@ -276,6 +277,24 @@ export class ConfigForms extends Service {
   describe(): SettingsDescribeFace {
     return this.mirror
   }
+
+  /**
+   * Bind navigation for the lifetime of the authorized settings shell.
+   * @param navigate - open an existing section without persisting its optional initial action.
+   * @returns release of this binding, leaving a later replacement undisturbed.
+   */
+  bindNavigation(navigate: (id: string, action?: string) => void): () => void {
+    const navigation = { open: navigate }
+    this.navigation = navigation
+    return () => { if (this.navigation === navigation) this.navigation = undefined }
+  }
+
+  /**
+   * Ask the current settings shell to open a registered section.
+   * @param id - the section id.
+   * @param action - an optional initial presentation, scoped to this visit.
+   */
+  openSection(id: string, action?: string): void { this.navigation?.open(id, action) }
 
   /** Get the shared form values and write queue for one Host plugin entry.
    * @param entryId Unique Host plugin entry id.

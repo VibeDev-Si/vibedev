@@ -498,6 +498,25 @@ describe('ConfigFormController', () => {
 })
 
 describe('ConfigForms.get', () => {
+  it('routes section requests only to the live settings shell, even during replacement', async () => {
+    const ctx = new Context()
+    try {
+      const mirror = new SettingsDescribeMirror(ctxWith({ describe: vi.fn() }))
+      await ctx.plugin(ConfigForms, { mirror, schema: settingsSchema })
+      const first = vi.fn()
+      const second = vi.fn()
+      const dispose = ctx.configForms.bindNavigation(first)
+      ctx.configForms.openSection('general')
+      const end = ctx.configForms.bindNavigation(second)
+      dispose()
+      ctx.configForms.openSection('hosts', 'add')
+      end()
+      ctx.configForms.openSection('stale')
+      expect(first.mock.calls).toEqual([['general', undefined]])
+      expect(second.mock.calls).toEqual([['hosts', 'add']])
+    } finally { await ctx.fiber.dispose() }
+  })
+
   it('shares accepted values and one write queue across consumers of the same entry', async () => {
     const describeCall = vi.fn().mockResolvedValue(described({ preference: 'dark' }, 1))
     const mirror = new SettingsDescribeMirror(ctxWith({ describe: describeCall }))

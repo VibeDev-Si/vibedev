@@ -1,7 +1,7 @@
 {
   "meta": {
     "title": "SSH 执行主机",
-    "description": "新增一个新建会话选项，让会话的工具调用在选定目录里、一台已注册的执行主机上运行。",
+    "description": "在桌面端管理 SSH 主机、测试连接，在新会话中选择远程目录运行支持的工具。",
     "detail": "docs/DETAIL.zh.md"
   }
 }

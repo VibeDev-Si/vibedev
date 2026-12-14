@@ -1,8 +1,8 @@
 /** Contribute SSH-config aliases through the single-destination SSH provider and follow changes to the configuration. */
 import { homedir } from 'node:os'
 import { join, resolve } from 'node:path'
-import type { Context, Fiber } from '@deepseek-ai/cordis'
-import type {} from '@deepseek-ai/dsh-exec-host'
+import { FiberState, type Context, type Fiber } from '@deepseek-ai/cordis'
+import ExecHostRegistry from '@deepseek-ai/dsh-exec-host'
 import schema from '@deepseek-ai/schemastery'
 import { z } from 'zod'
 import { expandHomePath } from '@deepseek-ai/dsh-home-paths'
@@ -14,6 +14,51 @@ import { DirectoryWatch } from './watch.ts'
 export const name = 'exec-host-ssh-config'
 /** Registry populated by the SSH child providers. */
 export const inject = ['execHosts']
+
+declare module '@deepseek-ai/cordis' {
+  interface Context {
+    /** Host-only SSH provider factory. Draft probes never enter the Session registry. */
+    sshHostProviders: SshHostProviders
+  }
+}
+
+/** Single-host SSH settings after schema validation. */
+export type SshProviderProfile = SshExecHost.Config
+
+/** Factory shared by SSH discovery sources attached to this execution registry. */
+export interface SshHostProviders {
+  /**
+   * List aliases across loaded OpenSSH configuration files.
+   * @returns handles contributed by discovery, not by other transports.
+   */
+  aliases(): readonly string[]
+  /**
+   * Track a separate configuration source for its lifetime.
+   * @param source - reads only handles from this source's active child providers.
+   * @returns a disposer that stops including these aliases.
+   */
+  include(source: () => readonly string[]): () => void
+  /**
+   * Validate a profile before registering it.
+   * @param input - local SSH profile.
+   * @returns the validated provider configuration.
+   */
+  create(input: Partial<SshProviderProfile>): SshProviderProfile
+  /**
+   * Register one saved profile for selection in Sessions.
+   * @param profile - a validated local profile.
+   * @param verify - recheck the private configuration and identity before invoking OpenSSH.
+   * @returns a lease on the live registration.
+   */
+  mount(profile: SshProviderProfile, verify?: () => Promise<void>): Promise<{ dispose(): Promise<void> }>
+  /**
+   * Test a draft without publishing it to Sessions.
+   * @param profile - one temporary profile.
+   * @param verify - recheck the draft configuration and identity before invoking OpenSSH.
+   * @returns a private registry and its teardown.
+   */
+  preview(profile: SshProviderProfile, verify?: () => Promise<void>): Promise<{ registry: ExecHostRegistry; dispose(): Promise<void> }>
+}
 
 /** Discovery source and common SSH-provider configuration. */
 export interface Config {
@@ -124,6 +169,72 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
     if (!aliases.includes(requested)) throw new Error(`SSH Host alias "${requested}" is not declared in ${file}`)
   }
   await reconcile(select(aliases), true)
+
+  // The provider, not a settings client, owns the SSH plugin and its constructor identity.
+  const source = (): string[] => Array.from(children).flatMap(([alias, child]) =>
+    child.state === FiberState.ACTIVE ? [`${parsed.handlePrefix}${alias}`] : [])
+  const sources = new Set<() => readonly string[]>([source])
+  const managed = (verify?: () => Promise<void>) => ({
+    name: 'managed-ssh-provider', inject: SshExecHost.inject, Config: SshExecHost.Config,
+    apply: (scope: Context, config: SshProviderProfile) => { SshExecHost.apply(scope, config, verify) },
+  })
+  const providers: SshHostProviders = {
+    aliases: () => Array.from(sources).flatMap(read => read()),
+    include(read) {
+      sources.add(read)
+      return () => { sources.delete(read) }
+    },
+    create: input => SshExecHost.Config(input),
+    async mount(profile, verify) {
+      const child = ctx.plugin(managed(verify), profile)
+      try {
+        await child
+        if (child.state !== FiberState.ACTIVE) {
+          throw new SshExecHost.SshExecHostError('EXEC_HOST_SSH_DEPENDENCY_MISSING', 'SSH registration requires a local subprocess provider')
+        }
+        return { dispose: child.dispose }
+      } catch (error) {
+        await child.dispose()
+        throw error
+      }
+    },
+    async preview(profile, verify) {
+      const isolated = ctx.isolate('execHosts')
+      const owner = isolated.plugin(ExecHostRegistry)
+      try {
+        await owner
+        const child = await owner.ctx.plugin(managed(verify), profile)
+        const registry = isolated.get('execHosts')
+        if (!registry || child.state !== FiberState.ACTIVE) {
+          throw new SshExecHost.SshExecHostError('EXEC_HOST_SSH_DEPENDENCY_MISSING', 'The SSH preview registry did not start')
+        }
+        return { registry, dispose: owner.dispose }
+      } catch (error) {
+        await owner.dispose()
+        throw error
+      }
+    },
+  }
+  // Multiple source files with distinct prefixes can share a registry. Elect one live owner even during hot reload.
+  let subscribed: SshHostProviders | undefined
+  let leave: (() => void) | undefined
+  const share = (): void => {
+    if (disposed) return
+    const current = ctx.get('sshHostProviders', false)
+    if (current && current === subscribed) return
+    leave?.()
+    leave = undefined
+    if (!current) {
+      subscribed = providers
+      ctx.provide('sshHostProviders', providers)
+    } else {
+      subscribed = current
+      if (current !== providers) leave = current.include(source)
+    }
+  }
+  share()
+  ctx.on('internal/service', (key) => { if (key === 'sshHostProviders' && ctx.fiber.state === FiberState.ACTIVE) share() })
+  ctx.effect(() => () => { disposed = true; leave?.() }, 'exec-host-ssh-config.alias-source')
 
   /** Discover again; a failure keeps the current aliases and adds the directories it reached to the watched set. */
   async function reload(): Promise<void> {

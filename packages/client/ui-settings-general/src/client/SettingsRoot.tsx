@@ -45,6 +45,7 @@ type PanelProps = {
   renderSlot: SettingsRootComponentProps['renderSlot']
   renderFactorySlot: SettingsRootComponentProps['renderFactorySlot']
   activeId: string | undefined
+  initialAction: string | undefined
   onSelect: (id: string) => void
   onClose: () => void
 }
@@ -55,7 +56,7 @@ type PanelProps = {
  * document-level Escape (mounted only while open, so the listener lifetime is
  * the panel's).
  */
-function SettingsPanel({ rows, renderSlot, renderFactorySlot, activeId, onSelect, onClose }: PanelProps) {
+function SettingsPanel({ rows, renderSlot, renderFactorySlot, activeId, initialAction, onSelect, onClose }: PanelProps) {
   // Opened without a requested section, the panel shows the first row and keeps showing that section when another
   // row registers ahead of it, as the account section does once a sign-in completes.
   const [openedOn] = useState(() => rows[0]?.id)
@@ -110,7 +111,8 @@ function SettingsPanel({ rows, renderSlot, renderFactorySlot, activeId, onSelect
           </button>
         </div>
         <div className={css.options}>
-          {active !== undefined && renderFactorySlot('settings.section.view', { id: active, close: onClose })}
+          {active !== undefined && renderFactorySlot('settings.section.view', { id: active, close: onClose,
+            ...(active === activeId && initialAction !== undefined ? { initialAction } : {}) })}
         </div>
       </div>
     </div>
@@ -128,7 +130,7 @@ export function SettingsRoot(props: SettingsRootComponentProps) {
     useDesktopUpdate, openDesktopUpdate, useStore, actions, useShortcuts, useDocumentPortal,
   } = props
   const Portal = useDocumentPortal()
-  const { open, activeId } = useStore(state => state)
+  const { open, activeId, initialAction } = useStore(state => state)
   const shortcut = useShortcuts(rows => rows.find(row => row.id === 'settings.open'))
   const { close, openSection } = actions
   const [requestedOnboarding, setRequestedOnboarding] = useState<string | undefined>()
@@ -270,6 +272,7 @@ export function SettingsRoot(props: SettingsRootComponentProps) {
             renderSlot={renderSlot}
             renderFactorySlot={renderFactorySlot}
             activeId={activeId}
+            initialAction={initialAction}
             onSelect={actions.select}
             onClose={close}
           />

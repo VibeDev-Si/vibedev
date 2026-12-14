@@ -10,6 +10,7 @@ import type { TypertRemoteContribution } from '@deepseek-ai/dsh-typert-protocol'
 import { ExecHostController } from './controller.ts'
 import { ExecHostOption } from './ExecHostOption.tsx'
 import { ExecHostRow } from './ExecHostRow.tsx'
+import { registerDesktopManager } from './desktop.tsx'
 import { de, en, es, fr, ja, pt, ru, NS, zh } from './locales.ts'
 
 /** Services the option needs before it registers. */
@@ -28,6 +29,9 @@ const ROW_ID = 'exec-host.execution'
 function registerUi(ctx: Context): void {
   ctx.effect(() => ctx.locale.register(NS, { zh, en, ja, es, fr, de, ru, pt }), 'execHost: dictionaries')
   const controllers = new Map<SessionId, ExecHostController>()
+  const management = registerDesktopManager(ctx, () => {
+    for (const controller of controllers.values()) controller.refresh()
+  })
   ctx.effect(() => () => {
     for (const controller of controllers.values()) controller.dispose()
     controllers.clear()
@@ -44,7 +48,10 @@ function registerUi(ctx: Context): void {
     name: 'conversation.hero.options',
     id: ID,
     locale: NS,
-    inject: (sessionId: SessionId) => controllerOf(sessionId).face(),
+    inject: (sessionId: SessionId) => {
+      const controller = controllerOf(sessionId)
+      return { ...controller.face(), ...(management ? { management, refresh: () => { controller.refresh() } } : {}) }
+    },
   }, ExecHostOption))
   // After the working folder row (0) and before the checkout rows (20): where the folder's tool calls run.
   ctx.slots.inject('conversation.session.panel.environment.row', () => ctx.slots.register({
@@ -67,7 +74,9 @@ function registerUi(ctx: Context): void {
  */
 export async function mountExecHost(ctx: Context, contribution: TypertRemoteContribution): Promise<() => Promise<void>> {
   const unmountRemote = await ctx.remote.$mount(contribution)
-  const ui = ctx.inject(['remote.execHostOption', 'slots', 'locale'], registerUi)
+  const desktop = (globalThis as typeof globalThis & { dshDesktop?: { pickSshIdentity?: unknown } }).dshDesktop
+  const additional = typeof desktop?.pickSshIdentity === 'function' ? ['remote.sshManager'] : []
+  const ui = ctx.inject(['remote.execHostOption', 'slots', 'locale', ...additional], registerUi)
   try {
     await ui
   } catch (error) {

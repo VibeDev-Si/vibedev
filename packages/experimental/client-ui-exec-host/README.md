@@ -1,5 +1,5 @@
 ---
-description: "Run a Session's tool calls on one registered execution host, in a directory chosen while starting the Session."
+description: "Manage and test SSH hosts in VibeDev and choose a remote working directory for a session’s tools."
 kind: "package-bundle"
 ---
 
@@ -9,7 +9,7 @@ English | [中文](README.zh.md)
 
 ## Summary
 
-Enable **Host** to add an option to the New Session row that runs the Session's tool calls on one registered execution host, in a directory chosen on that host. The bundle registers one execution host for each concrete `Host` alias in the user's SSH configuration, so `Host dev` there is enough to run a Session's tools on `dev`. The rest of the window keeps showing the project on the local machine: the file tree, terminals, and diffs do not move. Shipped profiles leave the bundle disabled.
+Enable **Plugins → More → SSH execution host** in VibeDev to run supported tools on a remote machine. In the local desktop app, save and test SSH connections or use existing OpenSSH aliases. Choose a host and directory for a new session without moving the local project, file tree, terminals or diffs. This experimental plugin is off by default.
 
 ## Table of Contents
 
@@ -25,7 +25,38 @@ Enable **Host** to add an option to the New Session row that runs the Session's 
 <a id="use-this-package"></a>
 ## Use this package
 
-Add `@deepseek-ai/dsh-client-ui-exec-host` to `dsh.profile.bundles` in the target [profile](../../boot/app-boot/README.md#profiles)'s `package.json`. **Plugins** has no card for it, also while it is enabled, so the configuration is the only switch.
+After enabling the plugin, open **Settings → SSH hosts** on the local desktop. You can also open **New Session → Local machine** and choose **Add SSH host** or **Manage SSH hosts**, even before you have any hosts. You need `ssh` and `ssh-keygen` locally, an SSH server and a [supported login shell](../exec-host-ssh/README.md#node-runtime) on the destination.
+
+### Add and test a host
+
+- **Saved hosts**: enter a display name, host name or IP address, port (default `22`) and user. Use a key loaded in the local **SSH agent**, or browse to a **Private key** file. Enter only its local path (absolute or starting with `~/`), never key contents or a password. For a passphrase-protected key, unlock it in the agent first and choose **SSH agent**. Set the default working directory to an absolute remote path, or leave it blank for the remote home directory.
+- **Local OpenSSH**: concrete aliases such as `Host dev` from `~/.ssh/config` are read-only here. You can test and use them directly. Change or remove them in the original configuration, then refresh the list. Use an alias if you need OpenSSH settings such as a jump host.
+
+**Save** stores a connection locally without contacting the host. **Test connection** also works on an unsaved draft. Testing, browsing directories or using a host can automatically install Node.js, the execution service and, where supported, ripgrep in the remote user’s cache. The remote user needs write access to that cache.
+
+For an unknown host key, use **Test connection** in the desktop app. Check the host, port, key type and single SHA256 fingerprint with the administrator over a separate trusted channel. If they match, check **I’ve verified that the fingerprint matches** and choose **Trust and continue**. Otherwise cancel. A changed or revoked key blocks the connection. Have the administrator verify the change and review the relevant trust record; the dialog cannot replace a key.
+
+A successful test reaches the execution service and lists the directory. It reports the remote platform, resolved directory, write permission, command sandbox and file search availability. The permission check is read-only: it does not create a test file in the working directory. A pass does not guarantee that writes, searches or commands will succeed.
+
+### Choose where tools run
+
+Choose **Save and use** in the editor or **Use in new session** on a listed host. Both check the connection before opening a new session in the verified directory. Neither changes your current conversation. **Save and use** saves first, so you can edit the entry even if the check fails. If you have no local workspace, VibeDev asks you to choose one for the file tree, terminals and diffs.
+
+To pick another directory, choose a host under **New Session → Local machine**. The directory picker starts at the saved default or the remote home directory. Browse or type an existing path. **Open** records the displayed directory; **Cancel** keeps the previous selection. The picker cannot approve an unknown key. Test the host in Settings first if the key is not yet trusted.
+
+The session panel’s **Environment** section shows the host and directory. Supported file operations, searches and Bash commands run there under the remote user’s permissions and the tool policy. Tools that require a machine but don’t support remote execution fail instead of running locally. The local Host still handles the session log and model requests. To switch back, choose **Local machine** in the same menu. If the menu is no longer available, start a new local session.
+
+### Edit or remove a saved host
+
+Switch affected sessions back to **Local machine** before renaming a host, changing its connection settings or deleting it. The manager refuses changes that would disconnect a host selected by an open session. Changing only the default directory does not move an existing session. A change of address, port, user, authentication method or key path gives the host a new handle, so an old session cannot silently follow the new connection. Refresh the list if another edit has changed the entry.
+
+VibeDev stores connection settings, including the private key path but not key contents, in `$DSH_HOME/state/ssh-profiles/hosts.json` on the desktop. It records approved public host keys in the adjacent `known_hosts`, even for a draft you never save. For OpenSSH aliases, the [SSH provider](../exec-host-ssh/README.md#use-this-package) defaults to `$DSH_HOME/state/exec-host-ssh/known_hosts`. Existing user and system trust records are checked, not edited.
+
+**Delete** removes only the saved connection. It keeps your private key, trust records, session history and remote files. To revoke access, ask the server administrator to remove the relevant authorization.
+
+### Configure the bundle
+
+For a custom [profile](../../boot/app-boot/README.md#profiles), include `@deepseek-ai/dsh-client-ui-exec-host` in `dsh.profile.bundles`. In VibeDev you can turn the bundle off again in **Plugins**. Without it, tools run locally even when a session has a recorded host selection.
 
 The bundle inserts four plugin rows, each without configuration:
 
@@ -34,9 +65,9 @@ The bundle inserts four plugin rows, each without configuration:
 | `exec-host` | [`@deepseek-ai/dsh-exec-host`](../exec-host/README.md) | Execution-host registry and remote execution |
 | `exec-host-ssh-config` | [`@deepseek-ai/dsh-exec-host-ssh-config`](../exec-host-ssh-config/README.md) | One execution host for each concrete `Host` alias in `~/.ssh/config`, named after the alias |
 | `tool-exec-host` | [`@deepseek-ai/dsh-tool-exec-host`](../tool-exec-host/README.md) | The Session's recorded selection, and routing of the tool calls that support execution hosts, in the default switch style |
-| `client-ui-exec-host` | This package | The New Session option and the Session panel row |
+| `client-ui-exec-host` | This package | Local desktop SSH settings, the New Session option and the session panel row |
 
-With `Host dev` in `~/.ssh/config`, adding the bundle is the whole setup: start a **New Session**, choose `dev`, choose a directory, and the Session's tool calls run there. The SSH connection starts at the first directory read. Each destination needs an SSH server and a login shell supported by the [SSH provider](../exec-host-ssh/README.md#node-runtime), which installs Node for recognized targets by default. The host key must already be in `known_hosts` or pinned in `ssh.hostKeys`; see the [SSH configuration provider](../exec-host-ssh-config/README.md#use-this-package). A profile patch changes discovery on the `exec-host-ssh-config` row, for example to name a Node executable outside the remote `PATH` or to list only some aliases:
+A profile patch on `exec-host-ssh-config` can restrict [alias discovery](../exec-host-ssh-config/README.md#use-this-package) and specify a remote Node executable. These settings do not apply to desktop-managed hosts.
 
 ```yaml
 - id: exec-host-ssh-config
@@ -46,35 +77,45 @@ With `Host dev` in `~/.ssh/config`, adding the bundle is the whole setup: start 
       node: /opt/node/bin/node
 ```
 
-With an execution host registered, start a **New Session** and open the option at the right of the composer row, which shows **Local machine** until a host is chosen. The menu first states where tool calls run now, then lists the local machine and the registered execution hosts. Choosing a host closes the menu and opens this app's directory browser on that host, starting at that host's home directory; **Open** records the directory the browser shows, and **Cancel** leaves the previous selection alone.
+By default, `tool-exec-host` uses `allowHostSwitch: false`: only a person chooses the execution host. Setting `allowHostSwitch: true` on that row also gives the model `list_host` and `change_host`.
 
-The browser is the one that picks a local workspace directory, so the selection navigates the same way: breadcrumbs, the parent level, typing a path, a hidden-file toggle, and a child list that scrolls. A directory this execution host does not have opens nothing, and the browser reports it in its own error surface, where editing the path is the way to a directory the host does have. The browser's **New folder** action is absent here, because an execution host has no way to create one.
-
-To return, open the option and choose **Local machine**. The Session's local directory and its worktree are never touched by this option, and a profile that registers no execution host shows the option only while a selection remains to be undone.
-
-Tool calls then execute on the chosen execution host. Files, shell commands, and searches run there through the host's own filesystem and permissions; the Session log, the Web UI, and the model stay on the Host.
-
-The **Environment** section of the Session panel names where the open Session's tool calls run now: the execution host and its directory, or **Local machine**, in a row under the working folder. It follows the Session's log, so a selection made by the option or by the model's `change_host` shows there as it commits, and a host the Host no longer lists keeps its handle. Like the option, the row shows nothing while no execution host is registered and nothing is selected.
-
-The bundle leaves `allowHostSwitch` of the `tool-exec-host` row at its default, `false`, so the model has no `change_host` tool and a person chooses the execution host in this option. A deployment that also lets the model switch hosts sets `allowHostSwitch: true` on that row in its profile patch; `change_host` then commits the same recorded selection.
+-----
 
 <a id="understand-the-implementation"></a>
 ## Understand the implementation
 
-The Host half registers a Typert Remote service named `execHostOption` with four methods:
+<details>
+<summary>Implementation internals — click to expand</summary>
+
+The Host exposes two Typert Remote services. [`sshManager`](src/ssh-manager.ts) accepts only the authenticated local desktop peer, not other callers with an owner role. Its [types](src/types.ts) distinguish a connection draft from a registered host and a check result.
 
 | Method | Behavior |
 |---|---|
-| `state(session, signal)` | Lists the registered execution hosts and the Session's current selection. A Host without the tool-exec-host service lists no hosts, which leaves the option hidden. |
-| `listDirectories(handle, path, signal)` | Lists one directory of an execution host through `ExecHostFiles` over `ctx.execHosts` (or that host's home directory when `path` is omitted): the canonical path, the host's home anchor, its breadcrumb ancestry from the host's own root, and the direct subdirectories in name order. A failed directory read reports the directory above the requested path, read in the syntax that path shows; a failure before a path is resolved reports `execHostOption/unavailable`. |
-| `setSelection(session, handle, cwd, signal)` | Records the execution host and directory through `ctx.toolExecHosts.set()`, which validates the host, checks the directory on it, and appends the Session's `workspace-root/change` with the Session's unchanged local `cwd`. |
-| `clearSelection(session, signal)` | Records the local machine the same way, which appends a `workspace-root/change` without a `host`. |
+| `sshManager.list(signal)` | Returns `SshHostRow` entries with a handle, display name, source and revision. A `managed` row includes its `SshHostDraft`; an `openssh` row has a null draft and an empty revision. |
+| `sshManager.save(draft, handle, revision, signal)` | Creates a profile with `null` and `''` as the handle and revision, or replaces the displayed revision of a managed profile. Returns the committed row. |
+| `sshManager.removeHost(handle, revision, signal)` | Removes only the matching managed revision and releases its registration. |
+| `sshManager.test(target, fingerprint, signal)` | Checks a `SshHostCheckTarget`: a `saved` handle, including an alias, or a `draft` in an isolated registry. Pass `null` first. After `trust`, retry once for the same target with the exact fingerprint the user verified, before the prompt expires. |
 
-This package never writes `workspace-root/change` itself: the tool-exec-host service owns that event, so the model's `change_host` and this option commit the same record, and the Session's `workingDirectory.host(session)` projection answers both.
+`SshHostDraft` carries `name`, `hostname`, `port`, `user`, `auth` (`agent` or `key`), `identityFile` (empty for `agent`) and `directory`. `SshHostCheck` is `verified` with `directory`, `platform`, `writable`, `sandbox` and `search`, `trust` with `hostname`, `port` and one entry in `keys` (`type` and `fingerprint`), or `failed` with an `issue` of type `SshHostIssue`. Rejected management requests use `sshManager/failed` with an issue, not raw SSH diagnostics.
 
-Failures use the Remote error codes `execHostOption/unknown-host`, `execHostOption/not-a-directory` for a missing directory, `execHostOption/unavailable` for an unavailable execution host or required Host service, and `execHostOption/refused` for a selection the tool-exec-host service refuses. Every `refused` error carries the refusal type, such as a Session that has used the worktree plugin, and a recognized setup failure on `unavailable`, such as a missing remote Node, also carries its reason. The option and its directory browser turn each reason into localized recovery instructions; the original Host diagnostic stays on the Remote error and is not rendered in this UI.
+[`execHostOption`](src/index.ts) owns the picker and session selection:
 
-The browser half contributes one entry to `conversation.hero.options` with the id `remote-exec-host` and one row to `conversation.session.panel.environment.row` with the id `exec-host.execution` at order 10, between the working folder row and the checkout rows. It keeps one controller for each Session they show, shared by the option and the row, and hides the option until the Host describes that Session and while no execution host is registered and nothing is selected. Its copy lives in `locale/*.json` for the plugin card and in a typed dictionary for the option itself. The directory dialog is not bundled here: the option renders the reusable `directory.browser.dialog` Factory of [`ui-directory-picker-browse`](../../client/ui-directory-picker-browse/README.md) through the slot renderer and supplies its own host listing call, so the dialog's labels come from that package's locale namespace and the option loads whichever directory picker the Host mounts.
+| Method | Behavior |
+|---|---|
+| `state(session, signal)` | Lists available hosts and the current selection. Only the local desktop receives managed hosts and their default directories. For other callers, `restricted: true` and `selection: null` indicate a remote target they cannot change, not local execution. |
+| `listDirectories(handle, path, signal)` | Lists `path` or the remote home directory through `ExecHostFiles`. Returns the canonical path, home, breadcrumbs and direct subdirectories in name order. |
+| `setSelection(session, handle, cwd, signal)` | Validates the host and canonical directory through `ctx.toolExecHosts.set()`. A cancelled, superseded or redirected selection is not recorded. |
+| `clearSelection(session, signal)` | Returns tools to the local machine. If already local, records nothing. |
+
+`tool-exec-host` records both picker and `change_host` selections as `workspace-root/change` with the unchanged local `cwd`. Returning to local omits `host`. The picker and panel show a read-only remote indicator for a restricted selection. This display rule does not change access to session history. For saved checks the client supplies the row's `revision` to reject an intervening edit.
+
+`execHostOption/unknown-host` covers missing or inaccessible hosts. `execHostOption/not-a-directory` reports the requested path and its parent for missing or non-directory paths. `execHostOption/unavailable` identifies host or service failures and includes a reason when recognized. `execHostOption/refused` reports why the selection was denied. The picker displays localized guidance instead of raw diagnostics.
+
+The client registers `remote-exec-host` in `conversation.hero.options` and `exec-host.execution` in `conversation.session.panel.environment.row`. They share a controller per session. The option supplies remote directory listings to the [`directory.browser.dialog` factory](../../client/ui-directory-picker-browse/README.md). The local desktop also registers `ssh-hosts` in `settings.section` and refreshes the picker after a save or deletion.
+
+</details>
+
+-----
 
 <a id="further-exploration"></a>
 ## Further Exploration
@@ -99,11 +140,12 @@ The option itself sends no model request.
 
 - **One execution host per Session** — a Session runs on one execution host at a time. Selecting another host, or the local machine, replaces the recorded selection; running each tool call on its own host is the `parameter` style of the tool-exec-host plugin, which this option does not present.
 - **No selection after a worktree** — the tool-exec-host service refuses a host change for a Session that has used the worktree plugin. The option keeps that reason pinned under the rows, and starting a new Session is the way to choose an execution host.
-- **No folder creation on an execution host** — the browser's **New folder** action needs an execution host that can create a directory, which this release does not provide, so the action is absent.
-- **A failed read hides the option** — when the Host cannot describe the Session, the option shows nothing. An operation the person starts reports its failure inside the menu; the initial read has no surface to report in.
-- **No host-key confirmation** — nothing in this composition asks a person to trust an unknown host key, so reading the directories of a host whose key is in neither `known_hosts` nor `ssh.hostKeys` fails with a localized notice that the key is untrusted. Connecting once with `ssh` records the key.
-- **Shell commands need a sandbox runner on the host** — under **Workspace Write** or **Read Only**, a `bash` command on an execution host without a usable sandbox runner, such as `bwrap` on Linux, fails instead of running unconfined; **Full access** runs it. File tools run under the host's own file guard. The [tool-exec-host limitations](../tool-exec-host/README.md#known-limitations-and-deferred-work) state the rule.
-- **Every concrete alias is listed** — discovery registers each concrete `Host` alias of `~/.ssh/config`, including hosts that cannot run the daemon; such a host fails when the option reads its directories. The `hosts` allowlist of the `exec-host-ssh-config` row narrows the list.
+- **Existing directories only** — the remote picker has no **New folder** action.
+- **Initial load** — the option stays hidden if the initial session state cannot be read. A failed refresh keeps the previous list.
+- **Desktop-only management** — browsers and remote views cannot manage, browse, select or switch away from desktop-saved hosts. The picker can still list other registered hosts, including OpenSSH aliases. Connecting to an alias requires a trusted key or a verified `ssh.hostKeys` pin. With no visible hosts or selection, the browser hides the option.
+- **Unavailable keys** — a missing or linked private key leaves the saved entry editable but unavailable for selection. Choose a regular local key file or use the SSH agent.
+- **Command sandbox** — under **Workspace Write** or **Read Only**, remote `bash` fails without a usable sandbox runner such as `bwrap` on Linux. File tools use the execution host’s own file guard. See [tool-exec-host limitations](../tool-exec-host/README.md#known-limitations-and-deferred-work).
+- **Platform limits** — `glob` and `grep` need remote ripgrep. Native Windows destinations do not support remote Bash, ripgrep or confined commands. A listed alias is not evidence that the remote service can start.
 
 -----
 

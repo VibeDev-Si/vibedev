@@ -69,6 +69,8 @@ kind: "package-reference"
 
 `ctx.toolExecHosts` 是 Host 插件使用的 Host 服务：`hosts()` 列出可选主机，`selectionOf(session)` 读取选择，`set(session, { host, cwd } | undefined)` 在校验目录（一次远程函数运行）后记录选择。`allowHostSwitch` 和 `localAlias` 报告决定模型上下文如何描述主机的配置。两条路径都追加 `workspace-root/change` `{ cwd, host: { id, cwd } }`，其中 `cwd` 是 Session 当前的本地目录，`host` 给出执行主机及其目录；选择本地主机时只追加 `{ cwd }`。工作目录服务没有记录该事件的操作，因此插件直接追加，并在同一个同步步骤中读取本地目录。目录读取方只读取 `cwd`，因此不会把其他主机上的路径当作本地目录。仅宿主可见的 `toolExecHost` projection 把这些事件折叠为每个执行主机上次的目录以及 Session 是否使用过 worktree 插件。
 
+`set` 还接受可选的第三个参数，包含 `signal` 和可选的同步 `beforeCommit` 检查。等待目录时已取消或被后续选择取代的请求不能覆盖新选择。守护进程按目标平台的路径语法检查绝对路径。
+
 支持执行主机的工具从 `exec.host` 读取目标，并自行通过执行主机注册表运行。
 
 | 文件 | 作用 |

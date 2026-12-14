@@ -3,6 +3,7 @@ import type { Context as ClientContext } from '@deepseek-ai/cordis'
 import { createSnapshotStore, type SnapshotStore } from '@deepseek-ai/dsh-client-store'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import type { RemoteResult } from '@deepseek-ai/dsh-typert-protocol'
+import type { WorkingDirectoryHost } from '@deepseek-ai/dsh-working-directory/types'
 import type { ExecHostOptionListing, ExecHostOptionSelection, ExecHostOptionState } from '../types.ts'
 
 /** What the option shows for one Session. */
@@ -13,8 +14,29 @@ export type ExecHostSnapshot =
   /** The Host cannot describe the Session's tool execution; the option shows nothing. */
   | { readonly status: 'unavailable' }
 
+/**
+ * Prefer the live Session projection, including an explicit return to the local machine. A managed handle from
+ * that stream is not permission to display it: the Host must have exposed it to this picker as well.
+ * @param state - Last picker response for this Session and caller.
+ * @param current - Recorded target, null for local, or undefined before the projection arrives.
+ * @returns The visible target, or a read-only remote indicator without the handle or path.
+ */
+export function visibleSelection(
+  state: ExecHostOptionState, current: WorkingDirectoryHost | null | undefined,
+): ExecHostOptionSelection | null | 'restricted' {
+  if (current === undefined) return state.restricted ? 'restricted' : state.selection
+  if (current === null) return null
+  if ((state.restricted || current.id.startsWith('vd-ssh-')) && state.selection?.host !== current.id
+    && !state.hosts.some(host => host.handle === current.id)) return 'restricted'
+  return { host: current.id, cwd: current.cwd }
+}
+
 /** The face the option's slot entry injects. */
 export interface ExecHostFace {
+  /** Local Desktop only. Non-Desktop clients have no SSH management controls. */
+  readonly management?: { readonly open: (add: boolean) => void; readonly addLabel: string; readonly manageLabel: string }
+  /** Recheck local aliases on opening the picker without disrupting an in-progress selection. */
+  readonly refresh?: () => void
   /** Option state, bound by the renderer as `useExecHost`. */
   readonly hooks: { readonly execHost: SnapshotStore<ExecHostSnapshot> }
   /** Read the state unless a read already started. */
@@ -51,6 +73,7 @@ export class ExecHostController {
   readonly store: SnapshotStore<ExecHostSnapshot> = createSnapshotStore<ExecHostSnapshot>({ status: 'reading' })
   private started = false
   private disposed = false
+  private read = 0
 
   /**
    * @param ctx - the plugin context whose `remote.execHostOption` namespace answers.
@@ -61,6 +84,11 @@ export class ExecHostController {
   /** Stop publishing a late settlement. */
   dispose(): void {
     this.disposed = true
+  }
+
+  /** Update the picker after a settings mutation or external configuration change. */
+  refresh(): void {
+    if (this.started && !this.disposed) void this.load()
   }
 
   /**
@@ -90,8 +118,10 @@ export class ExecHostController {
   }
 
   private async load(): Promise<void> {
+    const read = ++this.read
     const answer = await this.ctx.remote.execHostOption.state(this.sessionId)
-    if (this.disposed) return
+    if (this.disposed || read !== this.read) return
+    if (!answer.ok && this.store.getSnapshot().status === 'ready') return
     this.store.set(answer.ok ? { status: 'ready', state: answer.value } : { status: 'unavailable' })
   }
 
@@ -99,6 +129,7 @@ export class ExecHostController {
   private publish(selection: ExecHostOptionSelection | null): void {
     const snapshot = this.store.getSnapshot()
     if (this.disposed || snapshot.status !== 'ready') return
-    this.store.set({ status: 'ready', state: { ...snapshot.state, selection } })
+    this.read++
+    this.store.set({ status: 'ready', state: { hosts: snapshot.state.hosts, selection } })
   }
 }

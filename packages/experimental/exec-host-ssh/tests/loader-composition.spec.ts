@@ -1,6 +1,6 @@
 import { createHash, randomBytes } from 'node:crypto'
 import { existsSync } from 'node:fs'
-import { chmod, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises'
+import { chmod, link, mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises'
 import type { Server } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -8,7 +8,6 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 import { format } from 'node:util'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { z } from 'zod'
-import {  } from '@deepseek-ai/dsh-exec-host'
 import { daemonSourceHook } from '@deepseek-ai/dsh-exec-host-local/src/launch.ts'
 import { Context } from '@deepseek-ai/cordis'
 import Include from '@deepseek-ai/cordis-plugin-include'
@@ -21,7 +20,7 @@ import * as SshTransport from '../src/index.ts'
 import { SshHostKeyUntrustedError } from '../src/index.ts'
 import { shellQuote } from '../src/openssh.ts'
 import * as Bootstrap from '../src/bootstrap/daemon.ts'
-import type { BootstrapRelease } from '@deepseek-ai/dsh-exec-host/bootstrap-releases'
+import { BOOTSTRAP_RELEASES, type BootstrapRelease } from '@deepseek-ai/dsh-exec-host/bootstrap-releases'
 import { gzipTar, integrityOf, ripgrepRelease, serve } from './fixtures/tarball.ts'
 
 /** The pinned release these tests install from; it has no build until a test adds one for this host. */
@@ -71,6 +70,7 @@ interface Setup {
   readonly config?: Record<string, unknown>
   readonly userKnownHosts?: string
   readonly nativeCopy?: boolean
+  readonly verify?: () => Promise<void>
 }
 
 async function boot(setup: Setup = {}): Promise<{ ctx: Context; knownHosts: string; statePath: string }> {
@@ -85,7 +85,9 @@ async function boot(setup: Setup = {}): Promise<{ ctx: Context; knownHosts: stri
     ['@deepseek-ai/dsh-sandbox-local', LocalSandbox],
     ['@deepseek-ai/dsh-sandbox-policy', SandboxPolicyService],
     ['@deepseek-ai/dsh-exec-host', ExecHostRegistry],
-    ['@deepseek-ai/dsh-exec-host-ssh', SshTransport],
+    ['@deepseek-ai/dsh-exec-host-ssh', setup.verify === undefined ? SshTransport : {
+      ...SshTransport, apply(ctx: Context, config: SshTransport.Config) { SshTransport.apply(ctx, config, setup.verify) },
+    }],
   ])
   let ssh = [node, fake, 'ssh', statePath]
   if (setup.nativeCopy === true) {
@@ -120,6 +122,301 @@ const daemonPid = (ctx: Context, confirm?: () => Promise<boolean>) => ctx.execHo
   async (nodePath: string, env) => (await env.exec([nodePath, '-e', 'process.stdout.write(String(process.ppid))'])).stdout,
   { result: z.string() },
 )(ctx.execHosts.handle('box'), node, { signal: new AbortController().signal, ...confirm === undefined ? {} : { confirm } })
+
+describe('SSH connection and trust through the registry', () => {
+  const signal = new AbortController().signal
+  const existing = `box.example ssh-ed25519 ${keyBase64}\n`
+  const cachedHost = async (launchFailure?: string, setup: Pick<Setup, 'userKnownHosts' | 'state' | 'verify'> = {}) => {
+    root ??= await realpath(await mkdtemp(join(tmpdir(), 'dsh-cached-ssh-')))
+    vi.spyOn(globalThis, 'fetch').mockRejectedValue(new Error('No network in cached SSH tests'))
+    const [release] = BOOTSTRAP_RELEASES
+    const archive = release.builds.find(build => build.target === 'linux-x64')!.artifact
+    const digest = createHash('sha256').update(JSON.stringify(['release', archive.sha256])).digest('hex')
+    const key = `${release.version}-linux-x64-${digest}`
+    const directory = join(root, '.cache', 'dsh', 'daemon')
+    const daemon = join(directory, 'daemon-1.js')
+    const binary = Buffer.from('fixture executable')
+    await mkdir(directory, { recursive: true })
+    await writeFile(daemon, source)
+    await writeFile(join(directory, `rg-${ripgrep.version}-${process.platform}-${process.arch}`), binary)
+    pinRipgrep({ sha256: createHash('sha256').update(binary).digest('hex'), integrity: 'unused' })
+    const ready = await boot({
+      ...setup,
+      userKnownHosts: setup.userKnownHosts ?? existing,
+      state: { cached: { key, home: root, launchFailure }, ...setup.state },
+      config: { node: undefined, daemonPath: undefined },
+    })
+    return { ...ready, daemon }
+  }
+
+  it('uses keys the user already trusts without fetching, under the alias OpenSSH records and a home-relative file', async () => {
+    root = await realpath(await mkdtemp(join(tmpdir(), 'dsh-rx-ssh-')))
+    vi.stubEnv('HOME', root)
+    vi.stubEnv('USERPROFILE', root)
+    try {
+      const { ctx, knownHosts } = await cachedHost(undefined, {
+        state: { port: '2222', alias: 'box-alias', unreachable: true, userKnownHosts: '~/user_known_hosts' },
+        userKnownHosts: `box-alias ssh-ed25519 ${keyBase64}\n`,
+      })
+      await expect(daemonPid(ctx)).resolves.toMatch(/^\d+$/)
+      expect(existsSync(knownHosts)).toBe(false)
+    } finally {
+      vi.unstubAllEnvs()
+    }
+  }, 30_000)
+
+  it('checks the managed runtime, probes the daemon and starts it in two SSH sessions, then reuses it', async () => {
+    const verify = vi.fn(async () => {})
+    const { ctx, statePath } = await cachedHost(undefined, { verify })
+    const handle = ctx.execHosts.handle('box')
+    const capabilities = await ctx.execHosts.capabilities(handle, { signal })
+    await expect(ctx.execHosts.capabilities(handle, { signal })).resolves.toEqual(capabilities)
+    const echo = ctx.execHosts.define((text: string) => text, { result: z.string() })
+    await expect(echo(handle, 'once', { signal })).resolves.toBe('once')
+    expect(await readFile(`${statePath}.calls`, 'utf8')).toBe('runtime+probe\nstart\n')
+    expect(verify).toHaveBeenCalledTimes(3)
+    expect(globalThis.fetch).not.toHaveBeenCalled()
+  }, 30_000)
+
+  it.each(['missing', 'different bytes from the same release'])('installs the bundled daemon with a cached Node: %s', async (state) => {
+    const { ctx, statePath, daemon } = await cachedHost()
+    if (state === 'missing') await rm(daemon)
+    else await writeFile(daemon, source.replace(metadata.node, '>=99.0.0'))
+    await ctx.execHosts.capabilities(ctx.execHosts.handle('box'), { signal })
+    expect(await readFile(daemon, 'utf8')).toBe(source)
+    expect(await readFile(`${statePath}.calls`, 'utf8')).toBe('runtime+probe\nupload\nstart\n')
+    expect(globalThis.fetch).not.toHaveBeenCalled()
+  }, 30_000)
+
+  it.each([1, 2, 3])('checks managed files before cached connection process %i without retrying a rejection', async (step) => {
+    const refused = new SshTransport.SshExecHostError('EXEC_HOST_SSH_CONNECTION_FAILED', 'profile changed')
+    let checks = 0
+    const { ctx, statePath } = await cachedHost(undefined, { verify: async () => { if (++checks === step) throw refused } })
+    await expect(ctx.execHosts.capabilities(ctx.execHosts.handle('box'), { signal })).rejects.toBe(refused)
+    expect(checks).toBe(step)
+    if (step === 3) expect(await readFile(`${statePath}.calls`, 'utf8')).toBe('runtime+probe\n')
+    else expect(existsSync(`${statePath}.calls`)).toBe(false)
+    expect(globalThis.fetch).not.toHaveBeenCalled()
+  })
+
+  it('stops before the locked destination recheck if managed files changed during confirmation', async () => {
+    const refused = new SshTransport.SshExecHostError('EXEC_HOST_SSH_CONNECTION_FAILED', 'profile changed')
+    let changed = false
+    const verify = vi.fn(async () => { if (changed) throw refused })
+    const { ctx, knownHosts } = await boot({ verify })
+    const confirm = async () => { changed = true; return true }
+    await expect(ctx.execHosts.capabilities(ctx.execHosts.handle('box'), { signal, confirm })).rejects.toBe(refused)
+    expect(verify).toHaveBeenCalledTimes(3)
+    expect(existsSync(knownHosts)).toBe(false)
+    expect(existsSync(`${knownHosts}.lock`)).toBe(false)
+  })
+
+  it.each(['>=99.0.0', 'invalid', ''])('does not launch or overwrite a different release requiring Node %j', async (nodeRange) => {
+    const { ctx, statePath, daemon } = await cachedHost()
+    const installed = source.replace(metadata.version, '0.9.0-test-source').replace(metadata.node, nodeRange)
+    await writeFile(daemon, installed)
+    const code = nodeRange === '>=99.0.0' ? 'EXEC_HOST_SSH_NODE_UNSUPPORTED' : 'EXEC_HOST_SSH_DAEMON_INCOMPATIBLE'
+    await expect(ctx.execHosts.capabilities(ctx.execHosts.handle('box'), { signal })).rejects.toMatchObject({ code })
+    expect(await readFile(daemon, 'utf8')).toBe(installed)
+    expect(await readFile(`${statePath}.calls`, 'utf8')).toBe('runtime+probe\n')
+    expect(globalThis.fetch).not.toHaveBeenCalled()
+  })
+
+  it('rejects an incompatible daemon from the combined probe without changing or launching it', async () => {
+    const { ctx, statePath, daemon } = await cachedHost()
+    const old = source.replace('"major":1', '"major":0')
+    await writeFile(daemon, old)
+    for (let i = 0; i < 2; i++) {
+      await expect(ctx.execHosts.capabilities(ctx.execHosts.handle('box'), { signal }))
+        .rejects.toMatchObject({ code: 'EXEC_HOST_DAEMON_UPGRADE_REQUIRED' })
+    }
+    expect(await readFile(daemon, 'utf8')).toBe(old)
+    expect(await readFile(`${statePath}.calls`, 'utf8')).toBe('runtime+probe\n')
+    expect(globalThis.fetch).not.toHaveBeenCalled()
+  })
+
+  it('reuses the verified bytes of a different compatible daemon release in two sessions', async () => {
+    const { ctx, statePath, daemon } = await cachedHost()
+    const compatible = source.replace(metadata.version, '0.9.0-test-source').replace(metadata.node, '>=24.22.3')
+    await writeFile(daemon, compatible)
+    const handle = ctx.execHosts.handle('box')
+    const installed = ctx.execHosts.define((_arg: null, env) => env.ripgrep !== undefined, { result: z.boolean() })
+    await expect(installed(handle, null, { signal })).resolves.toBe(true)
+    expect(await readFile(daemon, 'utf8')).toBe(compatible)
+    expect(await readFile(`${statePath}.calls`, 'utf8')).toBe('runtime+probe\nstart\n')
+    expect(globalThis.fetch).not.toHaveBeenCalled()
+  }, 30_000)
+
+  it.each([
+    ['Unable to deserialize cloned data due to invalid or unsupported version', 'EXEC_HOST_WIRE_INCOMPATIBLE'],
+    ['Execution host peer sent an undecodable frame', 'EXEC_HOST_WIRE_INCOMPATIBLE'],
+    ['Execution host cannot write V8 format 15 with this runtime', 'EXEC_HOST_WIRE_INCOMPATIBLE'],
+    ['bad daemon', 'EXEC_HOST_SSH_DAEMON_START_FAILED'],
+  ])('reports %s without retrying or returning private diagnostics', async (stderr, code) => {
+    const { ctx, statePath } = await cachedHost(`${stderr}\nPRIVATE_TOKEN=secret`)
+    const request = ctx.execHosts.capabilities(ctx.execHosts.handle('box'), { signal })
+    await expect(request).rejects.toMatchObject({ code })
+    await expect(request).rejects.not.toThrow('secret')
+    expect(await readFile(`${statePath}.calls`, 'utf8')).toBe('runtime+probe\nstart\n')
+  })
+
+  it.each([
+    ['ssh: connect to host box port 22: Connection timed out', 'EXEC_HOST_SSH_NETWORK_TIMEOUT'],
+    ['ssh: connect to host box port 22: Connection refused', 'EXEC_HOST_SSH_CONNECTION_REFUSED'],
+    ['user@box: Permission denied (publickey).', 'EXEC_HOST_SSH_AUTH_FAILED'],
+    ['Could not resolve hostname box', 'EXEC_HOST_SSH_CONNECTION_FAILED'],
+  ])('keeps a specific code for %s and no raw stderr', async (diagnostic, code) => {
+    const { ctx } = await boot({ userKnownHosts: existing, state: { sshFailure: `${diagnostic}\nPRIVATE_TOKEN=secret` } })
+    const request = ctx.execHosts.capabilities(ctx.execHosts.handle('box'), { signal })
+    await expect(request).rejects.toMatchObject({ code })
+    await expect(request).rejects.not.toThrow('secret')
+  })
+
+  it('does not confirm or record an ambiguous key set, even with one pinned key', async () => {
+    const { ctx, knownHosts } = await boot({ state: { extraKey: randomBytes(32).toString('base64') }, config: { hostKeys: [fingerprint] } })
+    const confirm = vi.fn(async () => true)
+    await expect(ctx.execHosts.capabilities(ctx.execHosts.handle('box'), { signal, confirm })).rejects.toMatchObject({ code: 'EXEC_HOST_SSH_HOST_KEY_CHANGED' })
+    expect(confirm).not.toHaveBeenCalled()
+    expect(existsSync(knownHosts)).toBe(false)
+  })
+
+  it('cannot reuse an approval when a subsequent attempt offers a different key', async () => {
+    const { ctx, statePath, knownHosts } = await boot()
+    const handle = ctx.execHosts.handle('box')
+    const config = JSON.parse(await readFile(statePath, 'utf8')) as Record<string, unknown>
+    let original: string | undefined
+    await expect(ctx.execHosts.capabilities(handle, { signal, confirm: async (question) => {
+      original = question.keys[0]?.fingerprint
+      return false
+    } })).rejects.toMatchObject({ code: 'EXEC_HOST_SSH_HOST_KEY_UNTRUSTED' })
+    expect(original).toBe(fingerprint)
+    await writeFile(statePath, JSON.stringify({ ...config, keyBase64: randomBytes(32).toString('base64') }))
+    await expect(ctx.execHosts.capabilities(handle, { signal, confirm: async question => question.keys[0]?.fingerprint === original }))
+      .rejects.toMatchObject({ code: 'EXEC_HOST_SSH_HOST_KEY_UNTRUSTED' })
+    expect(existsSync(knownHosts)).toBe(false)
+  })
+
+  it('exposes only the fingerprint, and appends just that key on a fresh matching confirmation', async () => {
+    const { ctx, knownHosts } = await boot({ state: { sshFailure: 'Permission denied (publickey)' } })
+    const handle = ctx.execHosts.handle('box')
+    let approved: string | undefined
+    await expect(ctx.execHosts.capabilities(handle, { signal, confirm: async (question) => {
+      expect(question).toMatchObject({ hostname: 'box.example', port: 22, keys: [{ type: 'ED25519', fingerprint }] })
+      expect(JSON.stringify(question)).not.toContain(keyBase64)
+      approved = question.keys[0]!.fingerprint
+      return false
+    } })).rejects.toMatchObject({ code: 'EXEC_HOST_SSH_HOST_KEY_UNTRUSTED' })
+    expect(existsSync(knownHosts)).toBe(false)
+    await writeFile(knownHosts, '# previous record')
+    await expect(ctx.execHosts.capabilities(handle, { signal, confirm: async question => question.keys[0]?.fingerprint === approved }))
+      .rejects.toMatchObject({ code: 'EXEC_HOST_SSH_AUTH_FAILED' })
+    expect(await readFile(knownHosts, 'utf8')).toBe(`# previous record\n${existing}`)
+    expect(existsSync(`${knownHosts}.lock`)).toBe(false)
+  })
+
+  it.each(['destination', 'record'] as const)('rejects a conflicting %s arriving during confirmation', async (change) => {
+    const { ctx, knownHosts, statePath } = await boot()
+    const other = `box.example ssh-ed25519 ${randomBytes(32).toString('base64')}\n`
+    await expect(ctx.execHosts.capabilities(ctx.execHosts.handle('box'), { signal, confirm: async () => {
+      if (change === 'record') await writeFile(knownHosts, other)
+      else await writeFile(statePath, JSON.stringify({ ...JSON.parse(await readFile(statePath, 'utf8')), hostname: 'another.example' }))
+      return true
+    } })).rejects.toMatchObject({ code: 'EXEC_HOST_SSH_HOST_KEY_CHANGED' })
+    if (change === 'record') expect(await readFile(knownHosts, 'utf8')).toBe(other)
+    else expect(existsSync(knownHosts)).toBe(false)
+    expect(existsSync(`${knownHosts}.lock`)).toBe(false)
+  })
+
+  it('rejects a linked trust file without touching the other file', async () => {
+    const { ctx, knownHosts } = await boot({ userKnownHosts: '# unchanged' })
+    await mkdir(join(root!, 'dsh'), { recursive: true })
+    const original = join(root!, 'user_known_hosts')
+    await link(original, knownHosts)
+    await expect(ctx.execHosts.capabilities(ctx.execHosts.handle('box'), { signal, confirm: async () => true }))
+      .rejects.toMatchObject({ code: 'EXEC_HOST_SSH_CONNECTION_FAILED' })
+    expect(await readFile(original, 'utf8')).toBe('# unchanged')
+  })
+
+  it('does not append when a trust update is already in progress', async () => {
+    const { ctx, knownHosts } = await boot({ config: { hostKeys: [fingerprint] } })
+    await mkdir(`${knownHosts}.lock`, { recursive: true })
+    await expect(ctx.execHosts.capabilities(ctx.execHosts.handle('box'), { signal }))
+      .rejects.toMatchObject({ code: 'EXEC_HOST_SSH_CONNECTION_FAILED' })
+    expect(existsSync(knownHosts)).toBe(false)
+    expect(existsSync(`${knownHosts}.lock`)).toBe(true)
+  })
+
+  it('never appends a newly approved key to the user file, even if the configured path is identical', async () => {
+    root = await realpath(await mkdtemp(join(tmpdir(), 'dsh-rx-ssh-')))
+    const original = join(root, 'user_known_hosts')
+    const { ctx } = await boot({ userKnownHosts: '# unchanged', config: { knownHostsFile: original } })
+    const confirm = vi.fn(async () => true)
+    await expect(ctx.execHosts.capabilities(ctx.execHosts.handle('box'), { signal, confirm }))
+      .rejects.toMatchObject({ code: 'EXEC_HOST_SSH_CONNECTION_FAILED' })
+    expect(confirm).not.toHaveBeenCalled()
+    expect(await readFile(original, 'utf8')).toBe('# unchanged')
+  })
+
+  it.each(['existing', 'missing', 'during confirmation'])('does not write through a user directory alias: %s', async (when) => {
+    root = await realpath(await mkdtemp(join(tmpdir(), 'dsh-ssh-alias-')))
+    const directory = join(root, 'dsh')
+    const alias = join(root, 'user')
+    await mkdir(directory)
+    const linkDirectory = () => symlink(directory, alias, process.platform === 'win32' ? 'junction' : 'dir')
+    if (when !== 'during confirmation') await linkDirectory()
+    const { ctx, knownHosts } = await boot({ state: { userKnownHosts: join(alias, 'known_hosts') } })
+    if (when === 'existing') await writeFile(knownHosts, '# unchanged')
+    const confirm = vi.fn(async () => { await linkDirectory(); return true })
+    await expect(ctx.execHosts.capabilities(ctx.execHosts.handle('box'), { signal, confirm }))
+      .rejects.toMatchObject({ code: 'EXEC_HOST_SSH_CONNECTION_FAILED' })
+    expect(confirm).toHaveBeenCalledTimes(when === 'during confirmation' ? 1 : 0)
+    if (when === 'existing') expect(await readFile(knownHosts, 'utf8')).toBe('# unchanged')
+    else expect(existsSync(knownHosts)).toBe(false)
+    expect(existsSync(`${knownHosts}.lock`)).toBe(false)
+  })
+
+  it('does not write a global file named through a ProgramData placeholder and a path with spaces', async () => {
+    root = await realpath(await mkdtemp(join(tmpdir(), 'dsh-ssh-global-')))
+    const common = join(root, 'Program Data')
+    const original = join(common, 'ssh', 'ssh_known_hosts')
+    await mkdir(join(common, 'ssh'), { recursive: true })
+    await writeFile(original, '# unchanged')
+    vi.stubEnv('ProgramData', common)
+    try {
+      const globalKnownHosts = '__PROGRAMDATA__\\ssh/ssh_known_hosts __PROGRAMDATA__\\ssh/ssh_known_hosts2'
+      const { ctx } = await boot({ state: { globalKnownHosts }, config: { knownHostsFile: original } })
+      const confirm = vi.fn(async () => true)
+      await expect(ctx.execHosts.capabilities(ctx.execHosts.handle('box'), { signal, confirm }))
+        .rejects.toMatchObject({ code: 'EXEC_HOST_SSH_CONNECTION_FAILED' })
+      expect(confirm).not.toHaveBeenCalled()
+      expect(await readFile(original, 'utf8')).toBe('# unchanged')
+    } finally { vi.unstubAllEnvs() }
+  })
+
+  it('does not publish a delayed approval after cancellation', async () => {
+    const { ctx, knownHosts } = await boot()
+    const stop = new AbortController()
+    const reason = new DOMException('Cancelled during verification', 'AbortError')
+    const prompt = Promise.withResolvers<boolean>()
+    const answer = Promise.withResolvers<boolean>()
+    const pending = ctx.execHosts.capabilities(ctx.execHosts.handle('box'), { signal: stop.signal, confirm: () => {
+      prompt.resolve(true)
+      return answer.promise
+    } })
+    try {
+      await prompt.promise
+      stop.abort(reason)
+      await expect(pending).rejects.toBe(reason)
+    } finally {
+      stop.abort(reason)
+      answer.resolve(true)
+      await ctx.fiber.dispose()
+      context = undefined
+    }
+    expect(existsSync(knownHosts)).toBe(false)
+    expect(existsSync(`${knownHosts}.lock`)).toBe(false)
+  })
+})
 
 it('rejects a POSIX daemonPath after detecting a native Windows target', async () => {
   const { ctx } = await boot({ state: { windows: true }, config: { hostKeys: [fingerprint] } })
@@ -195,7 +492,8 @@ describe.skipIf(process.platform === 'win32')('native SSH file copies through Lo
     expect(await readFile(knownHosts, 'utf8')).toBe(`box-key ssh-ed25519 ${keyBase64}\n`)
     expect(JSON.parse(await readFile(`${statePath}.scp`, 'utf8'))).toEqual([
       '-s', '-S', join(directory, 'fake ssh'), '-F', configFile, '-o', 'BatchMode=yes', '-o', 'StrictHostKeyChecking=yes',
-      '-o', `UserKnownHostsFile="${knownHosts}" "${join(directory, 'user_known_hosts')}"`, '-o', 'ControlPath=none',
+      '-o', 'UpdateHostKeys=no', '-o', 'VerifyHostKeyDNS=no',
+      '-o', `UserKnownHostsFile="${knownHosts}" "${join(directory, 'user_known_hosts')}"`, '-o', 'ControlPath=none', '-o', 'CheckHostIP=no',
       '-o', 'Compression=yes', '-l', '8', '--', localPath, `login@box:${remotePath}`,
     ])
     const received = join(directory, 'received')
@@ -291,11 +589,11 @@ describe.skipIf(process.platform === 'win32')('native SSH file copies through Lo
     const request = { direction: 'upload', localPath: join(root!, 'source'), remotePath: join(root!, 'destination') } as const
     await writeFile(request.localPath, 'exact')
     const copying = ctx.execHosts.copy(ctx.execHosts.handle('box'), request, { signal: new AbortController().signal, onProgress: () => {} })
-    await expect(copying).rejects.toThrow(/\(exit code 17\)\. The destination may be incomplete\. secure copy failed after writing$/)
+    await expect(copying).rejects.toThrow(/\(exit code 17\)\. The destination may be incomplete\.$/)
   })
 
   it.each([
-    { ending: 'a nonzero exit', scpOutcome: 'partial', detail: '(exit code 17). The destination may be incomplete. secure copy failed after writing' },
+    { ending: 'a nonzero exit', scpOutcome: 'partial', detail: '(exit code 17). The destination may be incomplete.' },
     { ending: 'a signal', scpOutcome: 'signal', detail: '(terminated). The destination may be incomplete.' },
   ])('leaves partial data without using the protocol when SCP stops with $ending', async ({ scpOutcome, detail }) => {
     const { ctx } = await boot({ nativeCopy: true, config: { hostKeys: [fingerprint] }, state: { scpOutcome } })
@@ -380,20 +678,6 @@ describe('SSH transport through real Loader composition', () => {
     expect(await readFile(knownHosts, 'utf8')).toBe(`box.example ssh-ed25519 ${keyBase64}\n`)
   })
 
-  it('uses keys the user already trusts without fetching, under the alias OpenSSH records and a home-relative file', async () => {
-    root = await realpath(await mkdtemp(join(tmpdir(), 'dsh-rx-ssh-')))
-    vi.stubEnv('HOME', root)
-    try {
-      const { ctx } = await boot({
-        state: { port: '2222', alias: 'box-alias', unreachable: true, userKnownHosts: '~/user_known_hosts' },
-        userKnownHosts: `box-alias ssh-ed25519 ${keyBase64}\n`,
-      })
-      await expect(daemonPid(ctx)).resolves.toMatch(/^\d+$/)
-    } finally {
-      vi.unstubAllEnvs()
-    }
-  })
-
   it('records scanned keys under the bracketed host and port name', async () => {
     const { ctx, knownHosts } = await boot({ state: { port: '2222' }, config: { hostKeys: [fingerprint] } })
     await expect(daemonPid(ctx)).resolves.toMatch(/^\d+$/)
@@ -416,17 +700,20 @@ describe('SSH transport through real Loader composition', () => {
   })
 
   it('leaves a changed host key to the strict check, which refuses the connection before any run', async () => {
-    const { ctx } = await boot({ userKnownHosts: `box.example ssh-ed25519 ${randomBytes(32).toString('base64')}\n` })
-    const refused = daemonPid(ctx, async () => true)
-    await expect(refused).rejects.toThrow('REMOTE HOST IDENTIFICATION HAS CHANGED')
-    await expect(refused).rejects.toEqual(expect.objectContaining({ code: 'EXEC_HOST_SSH_BOOTSTRAP_FAILED' }))
+    const existing = `box.example ssh-ed25519 ${randomBytes(32).toString('base64')}\n`
+    const { ctx, knownHosts } = await boot({ userKnownHosts: existing })
+    const confirm = vi.fn(async () => true)
+    await expect(daemonPid(ctx, confirm)).rejects.toMatchObject({ code: 'EXEC_HOST_SSH_HOST_KEY_CHANGED' })
+    expect(confirm).not.toHaveBeenCalled()
+    expect(existsSync(knownHosts)).toBe(false)
+    expect(await readFile(join(root!, 'user_known_hosts'), 'utf8')).toBe(existing)
   })
 
   it('reports OpenSSH configuration, scanning, fingerprint and output-size failures', async () => {
     for (const [state, config, message] of [
-      [{ failConfig: true }, {}, 'ssh -G box failed: ssh: Could not resolve hostname box'],
-      [{ unreachable: true }, {}, 'ssh could not fetch the host key of box: ssh: connect to host box.example port 22: Connection refused'],
-      [{ keygenFails: true }, {}, 'ssh-keygen could not fingerprint a key of box.example: (stdin) is not a public key file.'],
+      [{ failConfig: true }, {}, 'SSH configuration lookup (ssh -G) failed.'],
+      [{ unreachable: true }, {}, 'SSH host key retrieval failed. Connection refused.'],
+      [{ keygenFails: true }, {}, 'ssh-keygen could not verify the offered SSH key fingerprint.'],
       [{ configPadding: 100 }, { maxOutputBytes: 1024 }, 'printed more than 1024 bytes'],
     ] as const) {
       if (context !== undefined) await context.fiber.dispose()

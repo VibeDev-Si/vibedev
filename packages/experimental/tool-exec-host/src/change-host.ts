@@ -15,6 +15,8 @@ export interface DirectoryRequest {
   readonly base: string | null
   /** Path to check, absolute or relative to `base`; null checks `base` itself. */
   readonly path: string | null
+  /** Require an absolute path in the target daemon's native syntax, not the caller's. */
+  readonly absolute?: boolean
 }
 
 /** Result of resolving a directory on an execution host: its canonical path, and whether it is a directory. */
@@ -38,10 +40,11 @@ export type DirectoryRunner = ExecHostRunner<DirectoryRequest, DirectoryResoluti
  * @internal
  */
 export async function resolveDirectory(
-  args: { base: string | null; path: string | null },
+  args: { base: string | null; path: string | null; absolute?: boolean },
   env: Pick<ExecHostContext, 'fs' | 'path' | 'cwd'>,
 ): Promise<DirectoryResolution> {
   const { base, path } = args
+  if (args.absolute && path !== null && !env.path.isAbsolute(path)) return { kind: 'missing', path }
   const from = base ?? env.cwd
   const target = path === null ? from : env.path.resolve(from, path)
   let stats

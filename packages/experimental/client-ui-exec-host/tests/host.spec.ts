@@ -302,7 +302,7 @@ describe('listDirectories', () => {
     const remote = await boot({ toolExecHosts: service })
     await expect(remote.setSelection(await newSession(), 'build', '/srv/app', AbortSignal.timeout(5_000))).rejects.toMatchObject({
       code: 'execHostOption/unavailable',
-      message: 'connection failed',
+      message: 'Execution host unavailable: nodeNotFound',
       details: { host: 'build', reason: 'nodeNotFound' },
     })
   })

@@ -137,7 +137,7 @@ describe('Execution Host bundle', () => {
     })
     // The option reaches the alias through the registry and the SSH provider, which starts the configured ssh.
     const listing = ctx.execHostOption.listDirectories('ssh-dev', undefined, AbortSignal.timeout(20_000))
-    await expect(listing).rejects.toThrow('/nonexistent/configured-ssh')
+    await expect(listing).rejects.not.toThrow('/nonexistent/configured-ssh')
     await expect(listing).rejects.toMatchObject({
       code: 'execHostOption/unavailable', details: { host: 'ssh-dev', reason: 'sshDependencyMissing' },
     })

@@ -17,6 +17,11 @@
     {
       "path": "../../api/remotes/tsconfig.client.json"
     },
+    { "path": "../../api/session-controller/tsconfig.client.json" },
+    { "path": "../../api/workspace-controller/tsconfig.client.json" },
+    { "path": "../../client/ui-settings/tsconfig.client.json" },
+    { "path": "../../client/ui-workspace/tsconfig.client.json" },
+    { "path": "../../util/text-search" },
     {
       "path": "../../client/locale/tsconfig.client.json"
     },

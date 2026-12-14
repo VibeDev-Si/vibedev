@@ -1,12 +1,12 @@
 /** Shared settings viewing state for its mouse and command entry points. */
 import { defineStore, type EngineStoreHandle } from '@deepseek-ai/dsh-client-store'
 
-type State = { open: boolean; activeId: string | undefined }
+type State = { open: boolean; activeId: string | undefined; initialAction?: string }
 type Actions = {
   open(draft: State): void
   close(draft: State): void
   select(draft: State, id: string): void
-  openSection(draft: State, id: string): void
+  openSection(draft: State, id: string, initialAction?: string): void
 }
 
 /**
@@ -18,9 +18,14 @@ export function createSettingsShellStore(): EngineStoreHandle<State, Actions> {
     init: (): State => ({ open: false, activeId: undefined as string | undefined }),
     actions: {
       open: (d) => { d.open = true },
-      close: (d) => { d.open = false; d.activeId = undefined },
-      select: (d, id: string) => { d.activeId = id },
-      openSection: (d, id: string) => { d.activeId = id; d.open = true },
+      close: (d) => { d.open = false; d.activeId = undefined; delete d.initialAction },
+      select: (d, id: string) => { d.activeId = id; delete d.initialAction },
+      openSection: (d, id: string, initialAction?: string) => {
+        d.activeId = id
+        d.open = true
+        if (initialAction === undefined) delete d.initialAction
+        else d.initialAction = initialAction
+      },
     },
   })
 }

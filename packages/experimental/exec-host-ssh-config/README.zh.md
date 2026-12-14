@@ -9,7 +9,7 @@ kind: "package-reference"
 
 ## 概述
 
-将本地 OpenSSH 配置中的具体别名作为可用的执行主机。此提供方通过单目标 SSH 提供方贡献每个选中的别名，并复用其信任与执行行为。发现过程只读取配置文件，不执行 `Match exec`，也不连接目标；这些文件变化时，发现过程会再次运行。调用方选择某个 handle 执行时，才会建立 SSH 连接。本包为实验性软件包，需要显式加入组合。
+可以将本机 OpenSSH 配置中的具体 `Host` 别名用作执行主机。发现过程只读取配置文件，不修改文件、不执行 `Match exec`，也不连接远程主机；文件变化时会重新发现。测试连接、浏览远程目录或运行工具时才可能建立 SSH 连接。VibeDev 的可选插件「SSH 执行主机」将这些别名与在桌面端保存的主机分开列出。
 
 ## 目录
 
@@ -25,7 +25,11 @@ kind: "package-reference"
 <a id="use-this-package"></a>
 ## 使用本包
 
-挂载注册表和发现提供方。[执行主机 bundle](../client-ui-exec-host/README.zh.md) 会挂载这两者，并以默认设置读取 `~/.ssh/config`；profile patch 可在其 `exec-host-ssh-config` 行上修改这些设置。每个选中的目标都需要 SSH 服务端和受支持的登录 shell。[单 SSH 提供方](../exec-host-ssh/README.zh.md#node-runtime)默认会为可识别的目标平台安装 Node。要使用目标机器 `PATH` 上已有的 Node，请将 `ssh.node` 设为 `node`。各远程用户的默认守护进程路径是 `~/.cache/dsh/daemon/daemon-<协议 major>.js`，协议 major 为 1 时对应 `daemon-1.js`。可通过 `ssh.daemonPath` 将其覆盖为共用绝对路径；校验和替换规则由单 SSH 提供方负责。
+在 VibeDev 的**插件 → 更多 → SSH 执行主机**中启用插件。[组合包](../client-ui-exec-host/README.zh.md#use-this-package)会挂载注册表和这个实验性提供方，默认读取 `~/.ssh/config`。例如，`Host build` 在本机桌面端的**设置 → SSH 主机 → 本机 OpenSSH** 分组中显示为 **build**。可以在这里测试和使用该别名。修改或移除别名请编辑原始 OpenSSH 配置。也可以直接在 VibeDev 中另加主机，无需创建这个配置文件。
+
+每台目标主机都需要 SSH 服务端和受支持的登录 shell。[SSH 提供方](../exec-host-ssh/README.zh.md#node-runtime)可按需在远程用户缓存中安装 Node.js、执行服务和当前平台支持的 ripgrep。要使用远程 `PATH` 上已有的 Node，请将 `ssh.node` 设为 `node`。守护进程的默认路径是 `~/.cache/dsh/daemon/daemon-<protocol major>.js`，可通过 `ssh.daemonPath` 将其覆盖为共用绝对路径。
+
+单独配置发现功能时，请挂载以下两行。使用组合包时，请改用 profile patch 修改 `exec-host-ssh-config` 行。其 `hosts` 允许列表和 `ssh` 设置仅适用于发现的别名，不影响桌面端管理的主机。
 
 ```yaml
 - name: '@deepseek-ai/dsh-exec-host'
@@ -67,6 +71,10 @@ kind: "package-reference"
 
 `ssh-config` 解析本地文件。发现遍历过程读取具体别名和支持的 Include，不计算 Match 表达式，并收集需要监视的目录，包括失败之前已到达的目录。对于每个 handle 未被注册表列出的选中别名，提供方使用已解析的共用配置创建单 SSH 子插件，并等待其加载。每个子传输在打开连接时启动全新的 stdio 守护进程；注册表复用活跃连接。子 fiber、其注册项和 watcher 归发现提供方的生命周期管理。执行使用注册表的共用协议。
 
+仅 Host 侧可用的 `ctx.sshHostProviders` 服务（`SshHostProviders`）允许多个配置文件使用不同的句柄前缀，共用同一注册表。`include(source)` 添加配置来源，调用其返回的函数即可移除该来源。`aliases()` 只返回当前生效的已发现别名句柄，不包括桌面端管理的主机。
+
+`create(input)` 解析单台主机的 `SshProviderProfile` 配置。`mount(profile)` 将已保存的主机注册到共享注册表。`preview(profile)` 为草稿提供独立注册表，避免会话选中草稿。两类注册项都由调用方负责释放。[桌面端主机管理器](../client-ui-exec-host/README.zh.md#understand-the-implementation)负责保存连接配置和检查访问权限。
+
 非递归的 `fs.watch` watcher 以目录路径和文件标识为键，因此链接目标已更改的符号链接或重新创建后具有新标识的目录会被重新监视。如果 watcher 报告的事件指明其所监视的目录本身或未指明任何目录项（被监视的目录被删除、对它的监视随之结束时，Linux 会报告这样的事件），或者 watcher 失败，那么即使标识未变，该 watcher 也会在下一次重新发现时被替换。任何事件都会重新开始 `debounceMs` 计时，各次重新发现依次运行；意外失败的重新发现会被记录日志，下一个事件会启动新的一次重新发现。监视开始时，以及某次重新发现改变了被监视的目录时，也会开始计时，因此新 watcher 尚未报告的变化仍会被读取。dispose 时会先等待正在运行的重新发现结束，再关闭 watcher；该次重新发现失败时也是如此。
 
 | 文件 | 职责 |
@@ -104,7 +112,7 @@ kind: "package-reference"
 - 监视依赖 Node `fs.watch`。不报告变化的文件系统（例如某些网络挂载）需要在配置变化后重新加载提供方。在 macOS 上，新的 watcher 只有在启动完成后才报告变化；在此之前发生的变化会由 `debounceMs` 之后的那次重新发现读取，除非启动耗时更长。无法监视的目录（例如达到系统 watcher 数量上限之后）会被记录日志；发现过程会在下一次重新发现时再次尝试监视它，而只有其他被监视目录中的变化或提供方重新加载才会启动下一次重新发现。
 - 监视会沿符号链接一直跟随到最终目标所在的目录。修改多级链接中某个中间链接的指向，要等到被监视目录中下一次发生变化时才会生效。
 - 除恰为 `Host *` 的情况外，不枚举其他有条件的 Include。显式配置的单 SSH 提供方仍可连接这些别名。
-- 所有选中的别名共用配置的 SSH 设置，包括显式设置的 `daemonPath`。未覆盖路径时，各目标自行解析其远程用户的缓存路径。需要不同设置的目标应使用显式配置的提供方。
+- 同一发现配置行下的别名共用该行的 SSH 设置，包括显式设置的 `daemonPath`。未覆盖路径时，各目标自行解析其远程用户的缓存路径。需要不同设置的目标应使用不同的提供方。
 - 此提供方不从 `known_hosts` 发现目标。Node 和守护进程的准备、兼容性检查及失败处理沿用单 SSH 提供方的行为。
 
 <a id="dev-note"></a>

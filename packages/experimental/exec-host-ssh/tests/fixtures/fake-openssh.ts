@@ -6,13 +6,14 @@
  */
 import { spawn } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { appendFileSync, existsSync, readFileSync } from 'node:fs'
+import { appendFileSync, existsSync, readFileSync, writeSync } from 'node:fs'
 
 interface State {
   readonly hostname: string
   readonly port: string
   readonly alias?: string
   readonly userKnownHosts: string
+  readonly globalKnownHosts?: string
   readonly keyType: string
   readonly keyBase64: string
   readonly failConfig?: boolean
@@ -23,6 +24,10 @@ interface State {
   /** Extra `ssh -G` lines, to exceed output bounds. */
   readonly configPadding?: number
   readonly keygenFails?: boolean
+  readonly extraKey?: string
+  readonly sshFailure?: string
+  /** A cached Linux host whose daemon launch runs on the test OS, without a POSIX login shell. */
+  readonly cached?: { readonly key: string; readonly home: string; readonly launchFailure?: string }
   readonly home?: string
   readonly windows?: boolean
 }
@@ -42,12 +47,13 @@ const recorded = (file: string): string[][] => existsSync(file)
 switch (tool) {
   case 'ssh': {
     if (args[0] === '-G') {
-      if (state.failConfig) fail(`ssh: Could not resolve hostname ${args[2]}`, 255)
+      if (!args.includes('ControlPath=none')) fail('unexpected multiplexing during configuration lookup', 2)
+      if (state.failConfig) fail(`ssh: Could not resolve hostname ${args.at(-1)}`, 255)
       if (state.minimalConfig) {
         process.stdout.write('user me\n')
         break
       }
-      const lines = [`hostname ${state.hostname}`, `port ${state.port}`, `userknownhostsfile ${state.userKnownHosts}`, 'globalknownhostsfile none']
+      const lines = [`hostname ${state.hostname}`, `port ${state.port}`, `userknownhostsfile ${state.userKnownHosts}`, `globalknownhostsfile ${state.globalKnownHosts ?? 'none'}`]
       if (state.alias !== undefined) lines.push(`hostkeyalias ${state.alias}`)
       for (let index = 0; index < (state.configPadding ?? 0); index++) lines.push(`setenv PADDING_${index}=x`)
       process.stdout.write(`${lines.join('\n')}\n`)
@@ -63,9 +69,12 @@ switch (tool) {
     }
     const files = [...options.get('UserKnownHostsFile')!.matchAll(/"([^"]*)"/g)].map(match => match[1]!)
     if (options.get('BatchMode') !== 'yes') fail('fake ssh requires batch mode', 2)
+    if (options.get('ControlPath') !== 'none' || options.get('CheckHostIP') !== 'no') fail('unexpected control sharing or automatic IP record', 2)
+    if (options.get('UpdateHostKeys') !== 'no' || options.get('VerifyHostKeyDNS') !== 'no') fail('unexpected automatic trust', 2)
     if (options.get('StrictHostKeyChecking') === 'accept-new' && options.get('PreferredAuthentications') === 'none') {
       if (state.unreachable) fail(`ssh: connect to host ${state.hostname} port ${state.port}: Connection refused`, 255)
       appendFileSync(files[0]!, `${name} ${state.keyType} ${state.keyBase64}\n`)
+      if (state.extraKey !== undefined) appendFileSync(files[0]!, `${name} ${state.keyType} ${state.extraKey}\n`)
       fail(`Warning: Permanently added '${name}' (${state.keyType}) to the list of known hosts.\nme@${state.hostname}: Permission denied (none).`, 255)
     }
     if (options.get('StrictHostKeyChecking') !== 'yes') fail('fake ssh requires strict host key checking', 2)
@@ -74,7 +83,36 @@ switch (tool) {
     if (!entries.some(fields => fields[1] === state.keyType && fields[2] === state.keyBase64)) {
       fail('@@@ WARNING: REMOTE HOST IDENTIFICATION HAS CHANGED! @@@', 255)
     }
+    if (state.sshFailure !== undefined) fail(state.sshFailure, 255)
     const command = args[index + 2]!
+    if (state.cached !== undefined) {
+      const { key, home, launchFailure } = state.cached
+      const node = `/home/test/.cache/dsh/daemon/node/${key}/node`
+      const log = (phase: string) => { appendFileSync(`${statePath}.calls`, `${phase}\n`) }
+      const env = { ...process.env, HOME: home, USERPROFILE: home }
+      if (command.startsWith('system=$(uname')) {
+        if (!command.includes(key) || !command.includes('DSH_NODE_CACHE ') || !command.includes('DSH_DAEMON_PROBE')) {
+          fail('expected a combined cached runtime and daemon probe', 2)
+        }
+        log('runtime+probe')
+        writeSync(1, `Linux\nx86_64\nDSH_NODE_CACHE ${key}\n${node}\nDSH_DAEMON_PROBE\n`)
+        // The host supplies the real read-only probe on stdin. Keep the destination home private to this test.
+        const child = spawn(process.execPath, ['--input-type=commonjs', '-'], { stdio: 'inherit', env })
+        child.on('exit', code => process.exit(code ?? 1))
+        break
+      }
+      const install = `; exec '${node}' -e `
+      const upload = command.includes(install) && command.includes('"mode":"upload"')
+      if (!upload && !command.startsWith(`exec '${node}'`)) fail('unexpected cached-host command', 2)
+      log(upload ? 'upload' : 'start')
+      if (!upload && launchFailure !== undefined) fail(launchFailure, 1)
+      // Preserve the real launcher's source and arguments. Only the Node executable belongs to this test OS.
+      const script = upload ? command.slice(command.indexOf(install) + install.length - 1) : command
+      const argv = [...script.matchAll(/ ((?:'[^']*'|\\')+)/g)].map(([, word]) => word!.replaceAll("'\\''", "'").slice(1, -1))
+      const child = spawn(process.execPath, upload ? ['-e', ...argv] : argv.slice(1), { stdio: 'inherit', env })
+      child.on('exit', code => process.exit(code ?? 1))
+      break
+    }
     if (state.windows) {
       if (command.startsWith('powershell.exe ')) {
         process.stdout.write('x64\n')
