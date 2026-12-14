@@ -114,6 +114,7 @@ describe('host file copy', () => {
     await writeFile(request.localPath, 'fallback bytes')
     const confirm = vi.fn().mockResolvedValue(true)
     await registry.copy(handle, { ...request, direction: 'upload' }, { signal: new AbortController().signal, confirm })
+    expect(registry.peekCapabilities(handle)).toBeUndefined()
     expect(copy).toHaveBeenCalledTimes(1)
     expect(open).toHaveBeenCalledTimes(1)
     expect(confirm).toHaveBeenCalledExactlyOnceWith(question)
@@ -282,6 +283,28 @@ describe('host file copy', () => {
     await expect(registry.copy(handle, request, { signal: new AbortController().signal }))
       .rejects.toMatchObject({ code: 'EXEC_HOST_DISPOSED' })
     expect(open).not.toHaveBeenCalled()
+  })
+
+  it.each(['unregister', 'dispose'])('hides the run connection during synchronous provider cancellation on %s', async (action) => {
+    const { registry, handle, request, dispose } = await fixture()
+    const observe = vi.fn(() => registry.peekCapabilities(handle))
+    const unregister = registry.register({ handle, displayName: 'Active' }, {
+      open: async () => daemonChannel(),
+      copy: (_request, { signal }) => new Promise((_, reject) => {
+        signal.addEventListener('abort', () => {
+          observe()
+          reject(asError(signal.reason))
+        }, { once: true })
+      }),
+    })
+    const options = { signal: new AbortController().signal }
+    const facts = await registry.capabilities(handle, options)
+    expect(registry.peekCapabilities(handle)).toBe(facts)
+    const rejected = expect(registry.copy(handle, request, options)).rejects.toThrow()
+    if (action === 'unregister') unregister()
+    else await dispose()
+    await rejected
+    expect(observe).toHaveReturnedWith(undefined)
   })
 
   it('refuses a daemon of another protocol major before opening the destination', async () => {

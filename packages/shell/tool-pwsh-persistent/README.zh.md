@@ -27,7 +27,9 @@ kind: "package-reference"
 
 新 shell 从 Session 的当前工作目录启动。创建后，shell 的目录与环境独立保留，不受后续 Session 目录切换影响。
 
-在 agent 需要在命令之间保持 PowerShell 状态的任何组合中加载本插件——它是 `dsh-tool-pwsh` 的持久对应物，用于依赖跨调用状态的工作。它注册 `pwsh` 工具，需要 `ctx.tools` 与 `ctx.terminals` 服务，并在执行时需要拥有者 agent 会话。
+持久 `pwsh` 只在本机运行。选中远程主机后，该工具会隐藏；排队的调用若在执行时发现已选中远端，就会失败，不会发送命令。切回本机后，该工具重新可用。对于符合条件的远程主机，Minimal 预设使用独立的[一次性 Bash 工具](../tool-bash/README.zh.md#running-on-a-remote-execution-host)，不提供后台任务，也不继承本机 PowerShell 状态。
+
+本插件需要 `ctx.tools`、`ctx.terminals`、`ctx.workingDirectory`，执行时还需要调用方 agent 的会话。
 
 ### 何时选择
 

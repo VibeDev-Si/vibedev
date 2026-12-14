@@ -24,6 +24,7 @@ import { ToolExecHostService } from './service.ts'
 import { ParameterStyle } from './parameter-style.ts'
 import { PrefixStyle } from './prefix-style.ts'
 import { SwitchStyle } from './switch-style.ts'
+import { installTargetContext } from './target-context.ts'
 
 export { ExecHostAliasConflictError } from './aliases.ts'
 export type { ExecHostAlias } from './aliases.ts'
@@ -53,10 +54,9 @@ export interface Config {
   /** Name the model uses for the local host. */
   localAlias: string
   /**
-   * Whether the switch style offers `list_host` and `change_host`, shows the selected host in the model's runtime context,
-   * and lets workspace instructions and skills name the host of their paths. Without it, model context treats a selected
-   * execution host as the agent's only machine. False by default; a Host plugin can still select the host through
-   * `ctx.toolExecHosts`.
+   * Whether the switch style offers `list_host` and `change_host` and labels paths on both machines. False by default:
+   * a Host plugin selects the target through `ctx.toolExecHosts`, and the model sees only the selected workspace.
+   * The runtime context describes a selected remote target in either case.
    */
   allowHostSwitch: boolean
 }
@@ -97,6 +97,7 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
       // The model switches hosts only when configured; a Host plugin records a selection through the service.
       const resolve = ctx.execHosts.define(resolveDirectory, { result: directorySchema })
       new ToolExecHostService(ctx, ctx.execHosts, aliases, selection, ctx.workingDirectory, resolve, config.allowHostSwitch)
+      installTargetContext(ctx, config.allowHostSwitch)
       if (!config.allowHostSwitch) break
       ctx.tools.register(changeHostTool(ctx.execHosts, aliases, selection, ctx.workingDirectory))
       ctx.systemPrompt.context({

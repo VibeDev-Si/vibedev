@@ -87,9 +87,10 @@ class ToolLayer implements ScopeLayer {
     return findToolCandidate(this.tools.get(name), this.includes.values(), name, scope)
   }
 
-  /** Every name this layer can offer: registrations plus each inclusion's unscoped entries. */
+  /** A conditional name may be allowed before its first per-Agent definition is available. */
   names(): string[] {
-    return [...this.tools.keys(), ...[...this.includes.values()].flatMap(source => source.getAll().map(tool => tool.name))]
+    const included = [...this.includes.values()].flatMap(source => source.conditionalNames ?? source.getAll().map(tool => tool.name))
+    return [...this.tools.keys(), ...included]
   }
 }
 

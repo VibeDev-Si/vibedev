@@ -76,8 +76,8 @@ const configSchema = z.object({
 
 const versionSchema = z.object({ major: z.number().int().nonnegative(), minor: z.number().int().nonnegative() })
 const capabilitySchema = z.object({
-  runners: z.array(z.enum(['bwrap', 'landlock'])), enforcement: z.enum(['full', 'none']),
-})
+  runners: z.array(z.enum(['bwrap', 'landlock'])).readonly(), enforcement: z.enum(['full', 'none']),
+}).readonly()
 const daemonSchema = z.object({
   version: z.string().min(1), node: z.string().min(1), platform: z.string().min(1), path: z.string().min(1),
 })
@@ -89,6 +89,7 @@ const daemonSchema = z.object({
 const authResponseSchema = z.object({
   mechanism: z.literal('transport'), protocol: versionSchema, capabilities: z.array(z.string().min(1)),
   platform: z.string(), cwd: z.string(), home: z.string().min(1), sandbox: capabilitySchema, daemon: daemonSchema,
+  bash: z.boolean().optional(), search: z.boolean().optional(),
 })
 type AuthResponse = z.infer<typeof authResponseSchema>
 const callSchema = z.object({ run: z.number().int().positive(), method: z.string(), params: z.unknown().optional() }).strict()
@@ -126,6 +127,8 @@ export type ExecHostRunner<A extends ExecHostValue, T> = (handle: ExecHostHandle
    * with `EXEC_HOST_RUN_STOPPED`, because nothing ran.
    */
   readonly awaitStop?: boolean
+  /** Require the same authenticated connection that supplied these facts. A replacement must not inherit the call. */
+  readonly expectedCapabilities?: ExecHostCapabilities
   /**
    * Ask a person to agree to a trust decision the transport needs, such as an unknown SSH host key, while the run
    * waits for the connection. Any waiting run that supplies it may be asked; without one such decisions fail with instructions.
@@ -155,9 +158,10 @@ interface Definition<T> extends RunDefinition {
 }
 
 interface Connection {
+  readonly registration: Registration
   readonly peer: RpcPeer
   readonly channel: ExecHostChannel
-  /** What the daemon reported in its `auth` reply: its platform, working directory, canonical home directory, and sandbox capability. */
+  /** Immutable facts from the authenticated daemon. */
   readonly capabilities: ExecHostCapabilities
   /** Hashes of the definitions the daemon holds: it has answered a run that carried each of them. */
   readonly definitions: Set<string>
@@ -176,8 +180,8 @@ interface Entry {
   /** Aborts the open: on unregistration, disposal, timeout, or when every waiting run has left. */
   readonly controller: AbortController
   readonly waiters: Set<Waiter>
-  /** Whether the open has settled; only an unsettled open is aborted when its last waiter leaves. */
-  settled: boolean
+  /** Only an opening connection is aborted when its last waiter leaves. */
+  state: 'opening' | 'failed' | Connection
   /** Remove this entry from the service if it is still the execution host's current one. */
   readonly release: () => void
 }
@@ -385,13 +389,12 @@ export class ExecHostRegistry extends Service {
   }
 
   /**
-   * Read what one execution host's daemon reports about itself: its platform, its working directory, its canonical home
-   * directory, and its sandbox capability. Opens or reuses the execution host's connection, so the facts are those of
-   * the daemon serving this registration; a daemon that goes idle and restarts reports the facts of its replacement.
+   * Read the daemon's handshake facts. Opens or reuses the execution host's connection; a restarted daemon reports
+   * its own facts when the replacement connection authenticates.
    * @param handle - provider-owned execution host identifier.
    * @param options - cancellation while opening, and an optional transport trust decision. Without a waiting caller
    * that can confirm, the transport must refuse untrusted hosts.
-   * @returns the daemon's platform, working directory, canonical home directory, and sandbox capability.
+   * @returns the daemon's platform, directories, sandbox capability and any reported executable availability.
    * @throws {ExecHostError} `EXEC_HOST_UNREACHABLE` when the daemon cannot be reached, `EXEC_HOST_WIRE_INCOMPATIBLE`
    * for an unreadable handshake, `EXEC_HOST_DISPOSED` after disposal, and a transport's own `HarnessError`.
    */
@@ -407,6 +410,19 @@ export class ExecHostRegistry extends Service {
       if (!(connection instanceof ConnectionLostError)) return connection.capabilities
       first = connection
     }
+  }
+
+  /**
+   * Read the current run connection's handshake facts without opening a channel or consulting the copy connection.
+   * @param handle - provider-owned execution host identifier.
+   * @returns the immutable facts, or undefined unless this registration has a live, authenticated run connection.
+   */
+  peekCapabilities(handle: ExecHostHandle): ExecHostCapabilities | undefined {
+    const state = this.connections.get(handle)?.state
+    if (state === undefined || state === 'opening' || state === 'failed') return undefined
+    if (this.disposal !== undefined || this.registrations.get(handle) !== state.registration) return undefined
+    if (state.peer.failed || !state.channel.input.readable || !state.channel.output.writable) return undefined
+    return state.capabilities
   }
 
   private registration(handle: ExecHostHandle): Registration {
@@ -447,6 +463,14 @@ export class ExecHostRegistry extends Service {
     options.signal.throwIfAborted()
     if (this.disposal !== undefined) throw this.disposal
     const registration = this.registration(handle)
+    if (options.expectedCapabilities !== undefined) {
+      const connection = this.connections.get(handle)?.state
+      if (connection === undefined || typeof connection === 'string' || this.peekCapabilities(handle) !== options.expectedCapabilities) {
+        throw unreachable(new Error('The execution host connection changed before dispatch. Check the target again.'))
+      }
+      // Do not open a new channel after approval or replay a request on a replacement connection.
+      return this.send(connection, handle, definition, args, options)
+    }
     // One reconnect covers a connection that closed before this run was sent, such as a daemon that just went idle.
     let first: ConnectionLostError | undefined
     for (;;) {
@@ -570,10 +594,11 @@ export class ExecHostRegistry extends Service {
     const pending = Promise.withResolvers<Connection>()
     const connection = pending.promise
     const release = (): void => { if (connections.get(id) === entry) connections.delete(id) }
-    const entry: Entry = { connection, controller, waiters, settled: false, release }
-    const settle = (): void => { entry.settled = true }
-    void connection.then(settle, settle)
-    connection.then(({ peer }) => peer.closed).then(release, release)
+    const entry: Entry = { connection, controller, waiters, state: 'opening', release }
+    connection.then((opened) => {
+      entry.state = opened
+      return opened.peer.closed
+    }, () => { entry.state = 'failed' }).then(release, release)
     connections.set(id, entry)
     void this.open(id, controller.signal, waiters).then(pending.resolve, pending.reject)
     return entry
@@ -582,13 +607,13 @@ export class ExecHostRegistry extends Service {
   /** Remove a run that stopped waiting; an open nobody waits for any more is aborted. */
   private leave(entry: Entry, waiter: Waiter): void {
     entry.waiters.delete(waiter)
-    if (entry.waiters.size > 0 || entry.settled) return
+    if (entry.waiters.size > 0 || entry.state !== 'opening') return
     entry.release()
     entry.controller.abort(new Error('Every run waiting for the execution host connection was cancelled'))
   }
 
   private async open(id: ExecHostHandle, signal: AbortSignal, waiters: ReadonlySet<Waiter>): Promise<Connection> {
-    const { transport } = this.registration(id)
+    const registration = this.registration(id)
     const { maxFrameBytes, maxMessageBytes, maxPending, cancelGraceMs, killGraceMs, connectTimeoutMs } = this.config
     // The deadline pauses while a person is asked to confirm trust.
     const deadline = new Deadline(connectTimeoutMs, () => new Error(`Execution host "${id}" did not connect within ${connectTimeoutMs} ms`))
@@ -614,7 +639,7 @@ export class ExecHostRegistry extends Service {
       }
     }
     try {
-      const opening = transport.open({ signal: aborted, killGraceMs, confirm })
+      const opening = registration.transport.open({ signal: aborted, killGraceMs, confirm })
       const channel = await abortable(opening, aborted).catch((error: unknown) => {
         // A transport that finishes opening after the abort still hands over a channel, which is closed here.
         void opening.then((late) => { late.close() }, () => {
@@ -641,13 +666,15 @@ export class ExecHostRegistry extends Service {
         // enforce the verdict cannot serve this host.
         const refusal = handshakeRefusal(reply)
         if (refusal !== undefined) throw refusal
-        const capabilities: ExecHostCapabilities = {
+        const capabilities: ExecHostCapabilities = Object.freeze({
           platform: reply.platform,
           cwd: reply.cwd,
           home: reply.home,
           sandbox: reply.sandbox,
-        }
-        connection = { peer, channel, capabilities, definitions: new Set() }
+          ...reply.bash === undefined ? {} : { bash: reply.bash },
+          ...reply.search === undefined ? {} : { search: reply.search },
+        })
+        connection = { registration, peer, channel, capabilities, definitions: new Set() }
       } catch (error) {
         const refusal = unsupportedHandshake(error)
         if (refusal !== undefined) {

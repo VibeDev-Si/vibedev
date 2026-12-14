@@ -9,7 +9,7 @@ kind: "package-reference"
 
 ## 概述
 
-`dsh-tool-bash` 运行 Bash 命令并返回 stdout、stderr 与退出标记。每次调用使用全新 shell；cwd、变量和函数不会保留。组合中有 job 注册表时，每条命令从启动起就是一个 job：`run_in_background` 立即返回 id，超过超时仍在运行的前台命令返回同一个 id，`job_output`/`job_kill` 收集并停止它。命令获得受管 `DSH_*` 环境；沙箱拒绝可携带更宽的 `sandbox_permissions`、一句 `justification` 与用户批准重试一次。非零退出是供 agent（智能体）解读的结果。请将 `dsh-bash-local` 或 `dsh-bash-sandbox` 等执行器与 `dsh-shell-env` 一起挂载。
+在本机或选中的 POSIX 主机上，每条命令都在新的 Bash 进程中运行。agent（智能体）收到 stdout、stderr 和退出标记，shell 状态不跨调用保留。Windows 客户端不必在本机安装 Bash 就能使用远程 Bash。只有本机命令才会收到受管的 `DSH_*` 环境变量，或在超时后转入后台。启用后台任务时，长时间运行的远程命令需显式指定 `run_in_background` 才会在后台运行。
 
 ## 目录
 
@@ -25,9 +25,9 @@ kind: "package-reference"
 <a id="use-this-package"></a>
 ## 使用本包
 
-新命令从 Session 的当前工作目录启动。相对 `workdir` 从该目录解析；单次调用的覆盖值与后台任务不会改变该目录。
+相对 `workdir` 以会话在目标机器上的工作目录为基准解析。单次调用的覆盖值与后台任务不会改变该目录。
 
-在 agent 需要运行 bash 命令的任何组合中加载本插件：一旦挂载执行器提供方与 `dsh-shell-env` 注册表，它就注册 `bash` 工具，并在 `tools`、`shell`、`systemPrompt` 与 `shellEnv` 服务就绪之前保持等待。
+使用 `pwsh` 执行器时，本插件只为[选中的远程主机](#running-on-a-remote-execution-host)提供 `bash`，不在本机执行 Bash。Web、VibeDev 和 `sdk-preset` 中的 Standard、PTC 和 Cordis 预设使用一次性 shell。Minimal 在本机保留持久 shell，远端仅提供前台运行的一次性 Bash。选择主机不会为 Chat 增加 shell。
 
 ### 最小配置
 
@@ -43,16 +43,19 @@ kind: "package-reference"
 - name: '@deepseek-ai/dsh-tool-jobs'
 ```
 
-配置字段决定后台能力面。
+即使只在远端使用，本插件也需要 `tools`、`shell`、`systemPrompt`、`shellEnv` 和 `workingDirectory`。
 
 | 字段 | 默认值 | 含义 |
 |---|---|---|
+| `remoteOnly` | `false` | 仅为选中的远程主机提供一次性 Bash，将本机的工具名留给持久 shell |
 | `enableRunInBackground` | `true` | 组合中有 job 注册表时暴露 `run_in_background`；为 `false` 时拒绝强制后台调用 |
-| `promoteOnTimeout` | `true` | 到达超时的前台命令继续作为它的后台任务运行，而不是杀掉它 |
+| `promoteOnTimeout` | `true` | 已登记为任务的本机前台命令超时后继续运行；不适用于远程命令 |
 
 生成的[配置目录](../../../docs/config-catalog.zh.md#deepseek-aidsh-tool-bash)是每个受支持字段及其 JSDoc 的穷尽式真源；生成的[工具目录](../../../docs/tool-catalog.zh.md#deepseek-aidsh-tool-bash)携带完整参数 schema。
 
 ### 运行命令
+
+以下命令和任务行为适用于本机。[远程调用](#running-on-a-remote-execution-host)的输出和超时规则不同。
 
 工具执行 `bash -c <command>` 并返回合并后的输出。命令每次调用都运行在全新 shell 中，因此状态从不保留——请传 `workdir` 而不是 `cd`。非零退出以 `[exit code: N]` 报告给 agent 解读，而不是作为工具错误抛出。主动语态的 `description`（5–10 个词）在 UI 中标注该调用；schema 将它列在 `command` 前并要求模型先输出它，但不强制 JSON 成员顺序。`timeoutMs` 覆盖执行器的默认值与上限。超出执行器流上限的输出会被截断为尾部，完整输出保存到 spill 文件并报告其路径。工具描述要求 agent 在任何删除或移动前校验解析后的绝对目标路径，并用 `${VAR:?}` 保护此类路径中的变量。
 
@@ -72,16 +75,20 @@ kind: "package-reference"
 <a id="running-on-a-remote-execution-host"></a>
 ### 在远程执行主机上运行
 
-`bash` 声明 `host: 'bound'`，因此当调用的 `exec.host` 指向非本地执行主机（例如用 `change_host` 选中的执行主机）时，调用经 `@deepseek-ai/dsh-exec-host`（仅以类型导入的开发依赖，由提供远程执行主机的组合加载）在该执行主机上运行。一次远程函数运行以空设备作为 stdin 执行 `/usr/bin/env bash -c <command>`。工作目录是相对目标 `cwd` 解析的 `workdir`；目标没有 `cwd` 时使用 daemon 的工作目录；目录不存在时以 `invalid arguments: workdir "<path>" is not a directory on host "<id>"` 失败。命令继承 daemon 的环境变量；受管 `DSH_*` 变量描述本地 harness，不会设置。执行器解析出的 `timeoutMs` 与 `maxOutputBytes` 仍然生效：无论命令输出多少，它都会运行到退出；每条流保留最后 `maxOutputBytes` 字节，并进一步受限以使结果放进执行主机的 `maxMessageBytes`；由于没有 spill 文件，截断通知报告 `(unavailable)`。前台调用的结果值与文本和本地运行相同，都是 `foreground` 结果；挂载了沙箱策略的组合还会带上同样的 `sandbox` 事实。远程调用有以下限制：
+在 [switch 风格](../../experimental/tool-exec-host/README.zh.md#use-this-package)下，选中远程主机会隐藏所有本机 shell。只有所选 POSIX 主机的执行连接已通过认证、仍然有效且报告 `bash: true` 时，会话才会提供 `bash`。在 `read-only` 或 `workspace-write` 模式下，主机还须报告可完整约束命令且有可用的沙箱运行器。随附的守护进程在 Linux 上需要可用的 `bwrap`，不带 macOS 运行器。目标为 Windows、Bash 缺失或未报告、连接未验证时，会话都不提供 shell。受支持的文件工具另有检查。
 
-- **没有流式或部分输出。** 输出只在命令退出后到达。到达超时的前台命令会被杀掉，结果为 `[output truncated; full output: (unavailable)]`、`[timed out after <timeoutMs>ms]` 与 `[exit code: null]`；超时从不把命令转为任务。
+工具随所选主机、目录、连接和会话沙箱模式而变。如果分发前其中任一项改变，旧调用即使已获批也会失败。切回本机后，预设的本机 shell 重新可用。切换目标不会迁移运行中的任务。
+
+`bash` 声明 `host: 'bound'`。远程调用以空设备作为 stdin，使用守护进程的环境执行 `/usr/bin/env bash -c <command>`。工具不转发任何本机环境变量，包括 `DSH_*`。相对 `workdir` 以 `exec.host.cwd` 为基准解析；未指定时以守护进程的工作目录为准。目录不存在时以 `invalid arguments: workdir "<path>" is not a directory on host "<id>"` 失败。执行器的超时与各流字节上限仍然生效，输出还受主机的 `maxMessageBytes` 限制。目标提供沙箱信息时，前台结果会包含这些信息。远程调用有以下限制：
+
+- **没有流式或部分输出。** 输出只在命令退出后到达。前台超时会请求取消，不等待远端确认停止。结果为 `[output truncated; full output: (unavailable)]`、`[timed out after <timeoutMs>ms]` 与 `[exit code: null]`；命令不会转为后台任务。
 - **只返回输出的尾部。** 超出所保留尾部的输出会被丢弃，不会保存；需要完整输出时，请把输出重定向到文件并分段读取。
-- **没有 PTY，仅支持 POSIX。** 命令在没有终端的情况下运行；Windows daemon 以 `REMOTE_SHELL_UNSUPPORTED` 失败。
+- **没有 PTY，仅支持 POSIX。** 命令在没有终端的情况下运行。显式发往 Windows 守护进程的调用以 `REMOTE_SHELL_UNSUPPORTED` 失败。
 
 <a id="remote-background-commands"></a>
 ### 远程后台命令
 
-组合了任务注册表时，远程调用传入 `run_in_background: true` 会注册一个任务并立即返回 `started background job <jobId>`；结果值的 `cwd` 是拼接到目标目录上的 `workdir`。没有注册表时，调用与本地调用一样以 `background jobs unavailable: load @deepseek-ai/dsh-jobs and @deepseek-ai/dsh-tool-jobs` 失败。任务在发起调用所指向的执行主机与目录中运行，因此之后切换主机（例如用 `change_host`）不会移动它。与本地后台任务一样，它没有超时。
+启用 `enableRunInBackground` 并挂载任务注册表后，`run_in_background: true` 会登记远程任务并立即返回 `started background job <jobId>`。结果中的 `cwd` 是相对目标目录解析的 `workdir`。任务始终在原主机上运行，不设执行超时。Minimal 禁用此选项。
 
 命令退出前任务没有输出：在此之前 `job_output` 报告 `[status: running]`，之后报告 stdout 与 stderr 的尾部以及 `exit code: <N>`；某条流超过 `maxOutputBytes` 或执行主机保留的尾部时还带有输出被丢弃的通知。命令在那边被信号结束时，任务以 `killed` 结束，详情为 `signal: <signal>`。前台调用会作为错误报告的失败——`workdir` 不存在、Windows 执行主机、执行主机不可达、目标无法约束该命令——会让任务以 `failed` 结束，消息相同。
 
@@ -92,11 +99,11 @@ kind: "package-reference"
 
 `ctx.sandboxPolicy` 为这次调用解析出的沙箱策略随调用一起送到目标机器，作为该次运行的 `sandbox` 选项，因此目标机器执行的文件效果与本地同策略运行交给本机执行的一致——本版本在 Linux 上由 `bwrap` 施加。发送的只有模式与工作区根。根是调用在那台机器上的目录（`exec.host.cwd`，否则是执行主机的默认目录），绝不是本机 Session 目录，因为受限模式是拿根与施加约束那台机器上的路径比较的。显式的 `additionalWritableRoots` 不会发送：它们是本机授予的目录，另一台机器上的同名路径是另一个目录。`danger-full-access` 同样作为策略送到目标机器；没有挂载沙箱策略的组合则不发送任何策略，此时“没有策略”本来就等于 `danger-full-access` 所授予的访问。
 
-目标机器无法在受限策略下约束命令时，调用在命令于那边运行之前以 `SANDBOX_UNAVAILABLE` 失败；本工具绝不会改为不加约束地重试该命令。组合声明升权时，该失败保留其类与 code，并以 `[sandbox: no confined mode can run commands on this host — retry this exact command once with sandbox_permissions: danger-full-access + justification; the approval prompt asks the user]` 结尾，因为每种受限模式都需要那边缺失或出错的 runner。结果报告的是目标机器观察到的事实——`mode`、`enforcement` 与 `denied`——而不是在本机重算的结果，并标有 `remote: true`。拒绝意味着命令确实运行并被拦下，渲染出与本地运行相同的 `[sandbox: file access denied under <mode> mode]` 标记与升权提示。目标机器在应答前超时的调用报告它发送的模式，并报告没有拒绝。
+若所选主机的沙箱运行器在握手后失效，`SANDBOX_UNAVAILABLE` 表示命令未启动。工具提示 `The remote command sandbox is unavailable. Ask the user to check the remote runner and test the connection again. Do not bypass confinement.` 请[测试 SSH 连接](../../experimental/client-ui-exec-host/README.zh.md#use-this-package)，并请管理员按诊断结果处理。工具绝不会自动取消约束后重试。若调用显式指定目标而不使用会话选择，启用升权的组合仍可能显示单次审批提示。
 
-远程调用的升权方式与本地调用相同：`sandbox_permissions` 与 `justification` 在该调用于那边运行之前经本机的 `ctx.approval` 请求审批，并且只有发起请求的那次调用在那边以获批的模式运行。审批提示指明执行主机以及调用运行所在的目录——`Allow this operation on <host> in <directory> with <mode> permissions: <justification>`——写入日志的审批原因为 `escalate sandbox to <mode> on <host> in <directory>: <justification>`。要在没有可用沙箱 runner 的目标机器上运行命令，需授予 `danger-full-access`。
+与此不同，`[sandbox: file access denied under <mode> mode]` 表示命令已运行，但目标拦截了文件操作。支持升权时，`sandbox_permissions` 和 `justification` 仅为本次调用在本机请求审批。审批提示指明目标和目录：`Allow this operation on <host> in <directory> with <mode> permissions: <justification>`。审批只改变本次调用的工具沙箱模式，不会改变 SSH 用户的操作系统权限。
 
-`dsh-tool-bash-persistent`、`dsh-tool-pwsh` 与 `dsh-tool-pwsh-persistent` 只在本地运行：它们在非本地执行主机上的调用会在策略之前以 `HOST_UNSUPPORTED` 失败。持久 shell 在调用之间保留本地进程，PowerShell 执行器运行本地程序。
+PowerShell 和持久 shell 仅限本机。远程命令不会复用本机 shell 进程。
 
 ### 可能出什么问题
 
@@ -117,9 +124,9 @@ kind: "package-reference"
 ### 设计理念
 
 - **shell seam 的模型侧消费方。** 本工具是 bash 能力的消费方角色：它注册 `bash` schema、渲染结果并解析每次调用的策略，进程机制归执行器 seam 所有。
-- **请求只来自命名参数。** 工具从不暴露 `stdin`、`env` 或 `stdoutMaxBytes`；它只用命令／workdir／超时／信号字段加上注册表收集的 `dshEnv` 构建每个请求，因此模型提供的键无法替换受管值。
+- **请求只来自命名参数。** 工具从不暴露 `stdin`、`env` 或 `stdoutMaxBytes`。仅本机请求包含注册表收集的 `dshEnv`，模型提供的键无法替换受管值。
 - **非零退出只报告、不失败。** 只有基础设施故障（spawn 错误、中止）才会作为工具错误暴露；模型解读退出码与标记。
-- **组合了任务运行时，每条本地命令都归它。** 调用一启动就把进程句柄注册到 `ctx.jobs`，无论是模型要求后台还是工具在等待它；job id、所有权、完成通知与释放都是运行时的职责，本工具只把 bash 退出与沙箱事实映射为任务输出。远程调用只有带 `run_in_background` 时才加入运行时。没有注册表时工具只做前台，并随注册表的出现与消失在两种注册之间切换。
+- **任务归属取决于执行目标。** `ctx.jobs` 管理显式请求的后台任务与已获准超时转后台的本机前台命令，负责 job id、完成通知与资源释放。远程前台命令从不登记为任务。没有注册表时，工具只能在前台运行。
 
 ### 源码地图
 
@@ -132,7 +139,7 @@ kind: "package-reference"
 
 ### 请求解析
 
-工具在 `ctx.shell.resolve()` 运行前解析 workdir：显式的相对 `workdir` 相对 Session 当前目录解析，与沙箱权限根目录独立。沙箱策略通过 `ctx.sandboxPolicy` 按调用解析；升权请求在任何执行前经由 `ctx.approval`，若执行器会约束命令却没有挂载策略服务，工具在加载时失败。远程调用复用同一套解析，而不自行推导模式：解析出的模式就是目标机器执行的模式。
+工具在调用 `ctx.shell.resolve()` 前解析本机 `workdir`；远程路径由守护进程解析。工具从 `ctx.sandboxPolicy` 读取会话模式，并通过 `ctx.approval` 请求必要的审批。若执行器约束命令却未挂载策略服务，工具在加载时失败。选中远程主机时，`expectedCapabilities` 将本次运行限定在为工具提供能力信息的已认证连接上。
 
 ### 渲染故事
 
@@ -149,7 +156,7 @@ kind: "package-reference"
 
 - [shell 包映射](../README.zh.md)——bash 能力家族及其角色。
 - [Bash 执行器子系统](../../../docs/subsystems/shell.zh.md)——请求／spec 词汇、结果与后台进程。
-- [shell-env](../shell-env/README.zh.md)——每次调用都会收到的受管 `DSH_*` 环境。
+- [shell-env](../shell-env/README.zh.md)——本机调用使用的受管 `DSH_*` 环境。
 - [tool-jobs](../../jobs/tool-jobs/README.zh.md)——后台运行的 `job_output`、`job_list` 与 `job_kill` 控制。
 - [历史沙箱 Agent Note](../../../.agents/notes/archived/feature/2026-07-06-sandbox.md)——升权与模式切换的理由。
 - [生成的工具目录](../../../docs/tool-catalog.zh.md#deepseek-aidsh-tool-bash)——`bash` 参数 schema 的确切内容。
@@ -164,7 +171,7 @@ kind: "package-reference"
 
 #### 模型看到什么
 
-以下 bash 指引会以第一方顺序值 1000 出现在该插件注册作用域内的每次请求中。策略归属方通过其缓存安全的运行时上下文贡献当前沙箱状态，而不修改本区段。按作用域实施的工具限制可以隐藏 schema，却不会移除这个独立注册的区段。
+只有插件为当前目标提供本机或远程 shell 时，才会按第一方顺序值 1000 提供以下 Bash 指引。按作用域实施的工具限制可以隐藏 schema，却不会移除这个独立注册的区段。
 
 ##### Bash 指引
 
@@ -174,17 +181,17 @@ Check the [exit code: N] marker on every bash result; investigate failures befor
 
 #### Token 影响
 
-插件激活期间，每次请求都会产生少量固定的输入 token 开销，不随沙箱模式或模式切换而变。
+指引出现时会产生少量固定的输入 token 开销。
 
 #### KV Cache 影响
 
-只要注册作用域与提示词文本不变，前缀就保持稳定。插件激活或释放可能使从该提示词区段起的复用失效；沙箱模式切换不会。
+指引不变时，前缀保持稳定。目标、连接或沙箱模式的变化可能使该区段出现或退役。
 
 ### 工具 schema
 
 #### 模型看到什么
 
-模型会看到生成的 [`bash` schema](../../../docs/tool-catalog.zh.md#deepseek-aidsh-tool-bash)。仅当本生产方启用 `run_in_background` 且组合中有 job 注册表时，该字段才会出现；仅当已挂载执行器声明支持沙箱时，`sandbox_permissions` 和 `justification` 才会出现；理由字段提示模型使用用户当前提问的语言。按 agent 作用域限制工具可以移除该 agent 的定义。
+[工具目录](../../../docs/tool-catalog.zh.md#deepseek-aidsh-tool-bash)描述本机 `bash`。选中远程主机时，工具描述会说明每次都使用新的 POSIX shell、不转发本机环境变量、只在退出后返回输出尾部。`timeoutMs` 不提示超时后转入后台。`run_in_background` 需要配置启用且有任务注册表；`sandbox_permissions` 和 `justification` 需要执行器声明支持沙箱。按 agent 作用域实施的限制可隐藏任一工具定义。
 
 #### Token 影响
 
@@ -192,7 +199,7 @@ Check the [exit code: N] marker on every bash result; investigate failures befor
 
 #### KV Cache 影响
 
-只要可见性、后台支持与执行器沙箱能力不变，前缀就保持稳定。限制、配置或执行器发生变化时，可能从首个变化的工具定义开始使复用失效。
+在本机与远程定义之间切换或工具可用性发生变化时，缓存复用可能从首个变化的工具定义起失效。
 
 ### 前台结果
 
@@ -251,7 +258,7 @@ renderer 输出依数据而定的 stdout 尾部，再输出可选的 `[stderr]` 
 - **超时的远程调用不报告拒绝**——目标机器只在命令退出后返回输出，因此被杀掉的调用报告它发送的模式与 `denied: false`，而不报告命令可能尝试过的文件效果。
 - **远程命令只在退出后返回输出**——执行主机的 `exec` 没有输出流，因此远程后台任务在命令退出前没有输出，远程前台调用也不报告超时命令的输出，且从不把它转为任务；见[在远程执行主机上运行](#running-on-a-remote-execution-host)。
 - **远程任务的停止依赖它的连接**——只有执行主机确认命令的进程都已结束后才报告 `killed`；连接先断开时，任务以 `failed` 结束且其状态未知，本机不会重试停止，也不会再去检查那台主机。
-- **任务列表会显示每条运行中的前台命令**——完成的命令随结果离开，但 Web 任务列表尚未标出哪些运行中的行仍有工具调用在等待。
+- **前台命令只有在本机登记为任务后才会出现在任务列表中**——完成的命令随结果离开，但 Web 任务列表尚未标出哪些运行中的行仍有工具调用在等待。
 
 <a id="dev-note"></a>
 ### 开发备注

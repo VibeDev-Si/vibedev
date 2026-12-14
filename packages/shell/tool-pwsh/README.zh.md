@@ -27,7 +27,7 @@ kind: "package-reference"
 
 新命令从 Session 的当前工作目录启动。相对 `workdir` 从该目录解析；单次调用的覆盖值与后台任务不会改变该目录。
 
-在 agent 需要运行 PowerShell 命令的任何组合中加载本插件——通常是 `ctx.shell` 由 PowerShell 执行器支撑的 Windows 组合。一旦挂载执行器提供方与 `dsh-shell-env` 注册表，它就注册 `pwsh` 工具。
+`pwsh` 只在本机运行。选中远程主机后，该会话会隐藏 `pwsh` 及其 Windows 指引。符合条件的目标可以改用[一次性 Bash](../tool-bash/README.zh.md#running-on-a-remote-execution-host)，否则会话不提供 shell。切回本机后，PowerShell 重新可用。待执行的调用若在启动前发现目标已切换到远端，就会失败，不会运行命令。
 
 ### 何时选择
 
@@ -126,7 +126,7 @@ kind: "package-reference"
 
 #### 模型看到什么
 
-该插件注册作用域内的每次请求都在 first-party 顺序 1010 处包含以下 pwsh 指引。按作用域实施的工具限制可以隐藏 schema，却不会移除这个独立注册的区段。
+目标为本机时，插件按第一方顺序值 1010 提供以下 pwsh 指引。按作用域实施的工具限制可以隐藏 schema，却不会移除这个独立注册的区段。
 
 ##### Pwsh 指引
 
@@ -136,17 +136,17 @@ Non-zero exits are reported as `[exit code: N]` markers; investigate failures be
 
 #### Token 影响
 
-插件激活期间，每次请求都会产生少量固定的输入 token 开销。
+指引出现时会产生少量固定的输入 token 开销。
 
 #### KV Cache 影响
 
-只要注册作用域与提示词文本不变，前缀就保持稳定。插件激活或释放可能使从该提示词区段起的复用失效。
+只要注册作用域与提示词文本不变，前缀就保持稳定。在本机与远程主机之间切换会改变此区段。
 
 ### 工具 schema
 
 #### 模型看到什么
 
-模型会看到生成的 [`pwsh` schema](../../../docs/tool-catalog.zh.md#deepseek-aidsh-tool-pwsh)。其理由字段提示模型使用用户当前提问的语言。按 agent 作用域实施的工具限制可以移除该 agent 的定义。
+仅当目标为本机时，模型才会看到生成的 [`pwsh` schema](../../../docs/tool-catalog.zh.md#deepseek-aidsh-tool-pwsh)。其理由字段提示模型使用用户当前提问的语言。按 agent 作用域实施的工具限制可以移除该 agent 的定义。
 
 #### Token 影响
 

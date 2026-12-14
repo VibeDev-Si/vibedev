@@ -246,11 +246,18 @@ export class WorkingDirectoryService extends Service {
     return this.ctx.fs.processPath(target)
   }
 
+  /** Recovery repairs only the local directory. A Host move also selects the local host. */
   private commit(agent: Agent, directory: string, recovered: boolean, signal: AbortSignal): void {
     signal.throwIfAborted()
     agent.ctx.fiber.assertActive()
     const previous = this.get(agent.session)
     if (previous === directory) return
+    // Host selection can change during filesystem I/O. Preserve it at commit without announcing a local path.
+    const host = this.host(agent.session)
+    if (recovered && host !== undefined) {
+      agent.session.append('workspace-root/change', { cwd: directory, host })
+      return
+    }
     agent.session.append('workspace-root/change', { cwd: directory })
     const notice = createUserMessage({
       content: [{

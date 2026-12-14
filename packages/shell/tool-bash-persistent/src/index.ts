@@ -13,6 +13,7 @@ import { TerminalError } from '@deepseek-ai/dsh-terminal'
 import type { TerminalReadResult, TerminalSessionId } from '@deepseek-ai/dsh-terminal'
 import { deadline, timeoutOf } from '@deepseek-ai/dsh-timeout'
 import { defineTool, ToolArgsError, ToolContextUnavailableError } from '@deepseek-ai/dsh-tools'
+import { agentToolView } from '@deepseek-ai/dsh-tools/pipeline'
 
 // TODO: Replace the file-search advice; arbitrary command output need not come from a searchable file.
 const TRUNCATED_MESSAGE = '<response clipped><NOTE>To save on context only part of this file has been shown to you. You should retry this tool after you have searched inside the file with `grep -n` in order to find the line numbers of what you are looking for.</NOTE>'
@@ -256,6 +257,7 @@ function persistentShells(ctx: Context, config: ResolvedConfig): PersistentShell
     const creation = (async () => {
       try {
         const cwd = await ctx.workingDirectory.ensure(owner, combinedSignal)
+        requireLocal(ctx, owner)
         const spawned = await ctx.terminals.spawn(owner, {
           type: config.backendType,
           cwd,
@@ -272,6 +274,7 @@ function persistentShells(ctx: Context, config: ResolvedConfig): PersistentShell
         // rewrite `!` sequences or discard the whole wrapper line before bash
         // parses it. The prompt stays the backend's own, so the backend's
         // prompt-based readiness detection keeps working.
+        requireLocal(ctx, owner)
         const setup = ctx.terminals.startSend(owner, spawned.sessionId, {
           text: 'stty -echo; set +H',
           submit: true,
@@ -296,6 +299,10 @@ function persistentShells(ctx: Context, config: ResolvedConfig): PersistentShell
   }
 
   return { get, reset }
+}
+
+function requireLocal(ctx: Context, owner: Agent): void {
+  if (ctx.workingDirectory.host(owner.session)) throw new ToolContextUnavailableError('A persistent shell requires a local target.')
 }
 
 async function executeCommand(
@@ -334,6 +341,7 @@ async function executeCommand(
     let operation
     let result
     try {
+      if (first) requireLocal(ctx, owner)
       operation = ctx.terminals.startSend(owner, id, {
         text: first ? wrapped : '',
         submit: first,
@@ -414,7 +422,7 @@ function registerPersistentBash(ctx: Context, config: ResolvedConfig): void {
     }
   }
 
-  ctx.tools.register(defineTool({
+  const definition = defineTool({
     name: 'bash',
     description: config.description,
     parameters: {
@@ -434,11 +442,13 @@ function registerPersistentBash(ctx: Context, config: ResolvedConfig): void {
       if (owner === undefined) throw new ToolContextUnavailableError('bash requires an owning agent session')
       return serialized(owner, async () => {
         if (exec.signal.aborted) return '' // ToolRuntime publishes ABORTED after settlement.
+        requireLocal(ctx, owner)
         return executeCommand(ctx, shells, owner, args.command, config, exec.signal)
       })
     },
     presentCall: args => ({ card: 'terminal', title: args.command }),
-  }))
+  })
+  ctx.tools.include(agentToolView('bash', agent => agent && ctx.workingDirectory.host(agent.session) ? undefined : definition))
 }
 
 export const name = 'tool-bash-persistent'

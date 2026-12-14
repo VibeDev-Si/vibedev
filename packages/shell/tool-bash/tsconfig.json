@@ -55,6 +55,9 @@
     },
     {
       "path": "../../experimental/exec-host"
+    },
+    {
+      "path": "../../experimental/tool-exec-host"
     }
   ]
 }

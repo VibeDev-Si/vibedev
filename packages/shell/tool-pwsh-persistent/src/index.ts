@@ -14,6 +14,7 @@ import { truncateWithoutSplittingSurrogatePair } from '@deepseek-ai/dsh-output-r
 import type { TerminalReadResult, TerminalSessionId } from '@deepseek-ai/dsh-terminal'
 import { deadline, timeoutOf } from '@deepseek-ai/dsh-timeout'
 import { defineTool, ToolArgsError, ToolContextUnavailableError } from '@deepseek-ai/dsh-tools'
+import { agentToolView } from '@deepseek-ai/dsh-tools/pipeline'
 
 // TODO: Replace the file-search advice; arbitrary command output need not come from a searchable file.
 const TRUNCATED_MESSAGE = '<response clipped><NOTE>To save on context only part of this file has been shown to you. You should retry this tool after you have searched inside the file with Select-String in order to find the line numbers of what you are looking for.</NOTE>'
@@ -278,6 +279,7 @@ function persistentShells(ctx: Context, config: ResolvedConfig): PersistentShell
     const creation = (async () => {
       try {
         const cwd = await ctx.workingDirectory.ensure(owner, combinedSignal)
+        requireLocal(ctx, owner)
         const spawned = await ctx.terminals.spawn(owner, {
           type: config.backendType,
           cwd,
@@ -305,6 +307,10 @@ function persistentShells(ctx: Context, config: ResolvedConfig): PersistentShell
   }
 
   return { get, reset }
+}
+
+function requireLocal(ctx: Context, owner: Agent): void {
+  if (ctx.workingDirectory.host(owner.session)) throw new ToolContextUnavailableError('A persistent shell requires a local target.')
 }
 
 async function executeCommand(
@@ -344,6 +350,7 @@ async function executeCommand(
     let operation
     let result
     try {
+      if (first) requireLocal(ctx, owner)
       operation = ctx.terminals.startSend(owner, id, {
         text: first ? wrapped : '',
         submit: first,
@@ -424,7 +431,7 @@ function registerPersistentPwsh(ctx: Context, config: ResolvedConfig): void {
     }
   }
 
-  ctx.tools.register(defineTool({
+  const definition = defineTool({
     name: 'pwsh',
     description: config.description,
     parameters: {
@@ -444,11 +451,13 @@ function registerPersistentPwsh(ctx: Context, config: ResolvedConfig): void {
       if (owner === undefined) throw new ToolContextUnavailableError('pwsh requires an owning agent session')
       return serialized(owner, async () => {
         if (exec.signal.aborted) return '' // ToolRuntime publishes ABORTED after settlement.
+        requireLocal(ctx, owner)
         return executeCommand(ctx, shells, owner, args.command, config, exec.signal)
       })
     },
     presentCall: args => ({ card: 'terminal', title: args.command }),
-  }))
+  })
+  ctx.tools.include(agentToolView('pwsh', agent => agent && ctx.workingDirectory.host(agent.session) ? undefined : definition))
 }
 
 export const name = 'tool-pwsh-persistent'

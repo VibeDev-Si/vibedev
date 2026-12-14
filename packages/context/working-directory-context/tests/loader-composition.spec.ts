@@ -1,12 +1,11 @@
 /**
- * Real Loader composition: the plugin's row beside the directory service. Every model request names the Session's
- * directory, including after a Host move between two turns.
+ * Real Loader composition: model-visible directory changes and a stored remote selection without routing.
  */
 import { mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
 import Include from '@deepseek-ai/cordis-plugin-include'
 import Loader from '@deepseek-ai/cordis-plugin-loader'
@@ -24,7 +23,7 @@ import * as NativeRoot from '@deepseek-ai/dsh-tool-registry-native'
 import ToolRuntime from '@deepseek-ai/dsh-tools'
 import WorkingDirectory from '@deepseek-ai/dsh-working-directory'
 import * as WorkingDirectoryContext from '../src/index.ts'
-import { MockAdapter, textResponse } from '../../../core/agent-loop/tests/mock-adapter.ts'
+import { MockAdapter, textResponse, toolCallResponse } from '../../../core/agent-loop/tests/mock-adapter.ts'
 
 let context: Context | undefined
 let root: string | undefined
@@ -109,5 +108,56 @@ describe('working-directory context through real Loader composition', () => {
     const [first, after] = adapter.requests
     expect(runtimeContext(first)).toContain(`Current working directory: ${JSON.stringify(local)}.`)
     expect(runtimeContext(after)).toContain(`Current working directory: ${JSON.stringify(moved)}.`)
+  }, 60_000)
+
+  it('recovers the local directory without sending it in this or the next remote-only request', async () => {
+    const { ctx, local } = await boot()
+    ctx.provide('toolExecHosts', { allowHostSwitch: false })
+    const adapter = new MockAdapter([textResponse('Here.'), textResponse('Still here.')])
+    ctx.llm.registerAdapter(['mock'], adapter)
+    const agent = await ctx.agentLoop.create(brandString<SessionId>('remote-only'), { provider: 'mock', model: 'mock' }, { cwd: local })
+    const host = { id: 'build', cwd: '/srv/app' }
+    agent.session.append('workspace-root/change', { cwd: join(local, 'removed'), host })
+    await turn(ctx, agent, 'Where are you working?')
+    await turn(ctx, agent, 'And now?')
+    expect(ctx.workingDirectory.get(agent.session)).toBe(local)
+    expect(ctx.workingDirectory.host(agent.session)).toEqual(host)
+    expect(adapter.requests).toHaveLength(2)
+    for (const request of adapter.requests) {
+      expect(runtimeContext(request)).toContain('Current working directory: "/srv/app".')
+      expect(request.messages.some(message => message.source?.kind === 'working-directory')).toBe(false)
+      expect(JSON.stringify(request.messages)).not.toContain('dsh-working-directory-context-loader-')
+    }
+  }, 60_000)
+
+  it('reports a missing route and refuses local execution even when the original directory is gone', async () => {
+    const { ctx, local } = await boot()
+    const adapter = new MockAdapter([toolCallResponse('probe-1', 'probe', {}), textResponse('Stopped.')])
+    ctx.llm.registerAdapter(['mock'], adapter)
+    const execute = vi.fn(() => Promise.resolve(null))
+    ctx.tools.register({
+      name: 'probe', description: 'Probe.', parameters: { type: 'object', properties: {} }, host: 'bound',
+      output: { schema: { type: 'null' }, render: () => [] }, execute,
+    })
+    const cwd = join(local, 'removed')
+    const host = { id: 'build', cwd: '/srv/app' }
+    const agent = await ctx.agentLoop.create(brandString<SessionId>('missing-route'), { provider: 'mock', model: 'mock' }, { cwd })
+    agent.session.append('workspace-root/change', { cwd, host })
+    agent.session.append('working-directory/change', { cwd: local })
+    await turn(ctx, agent, 'Check the project.')
+
+    expect(adapter.requests).toHaveLength(2)
+    expect(runtimeContext(adapter.requests[0])).toContain('Routing to the selected remote host is unavailable.')
+    for (const { messages } of adapter.requests) {
+      const text = messages.flatMap(message => message.content.flatMap(block => block.type === 'text' ? [block.text] : [])).join('\n')
+      expect(text).not.toContain('Current working directory:')
+      expect(text).not.toContain('dsh-working-directory-context-loader-')
+      expect(text).not.toContain('The working directory')
+    }
+    expect(execute).not.toHaveBeenCalled()
+    expect(ctx.workingDirectory.host(agent.session)).toEqual(host)
+    expect(agent.session.snapshotEvents().find(event => event.type === 'tool/result')?.data).toMatchObject({
+      error: { name: 'HostUnavailableError', code: 'HOST_UNAVAILABLE' }, message: { isError: true },
+    })
   }, 60_000)
 })

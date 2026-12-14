@@ -9,7 +9,7 @@ English | [中文](README.zh.md)
 
 ## Summary
 
-`dsh-tool-bash` runs Bash commands and returns stdout, stderr, and exit markers. Each call uses a fresh shell; cwd, variables, and functions do not persist. With a job registry composed, every command is a job from its start: `run_in_background` returns the id at once, a foreground command that outlives its timeout returns the same id, and `job_output`/`job_kill` collect and stop it. Commands receive the managed `DSH_*` environment; sandbox denials can be retried once with wider `sandbox_permissions`, a `justification`, and user approval. Nonzero exits are results for the agent to interpret. Mount an executor such as `dsh-bash-local` or `dsh-bash-sandbox` with `dsh-shell-env`.
+Run a command in a fresh Bash process on the local machine or a selected POSIX host. The agent receives stdout, stderr and exit markers, not persistent shell state. A Windows client can use remote Bash without installing Bash locally. Only local commands receive the managed `DSH_*` environment or move to the background on timeout. Where background jobs are enabled, request `run_in_background` explicitly for a long remote command.
 
 ## Table of Contents
 
@@ -25,9 +25,9 @@ English | [中文](README.zh.md)
 <a id="use-this-package"></a>
 ## Use this package
 
-New commands start in the Session's current working directory. Relative `workdir` values resolve from that directory; per-call overrides and background jobs do not change it.
+Relative `workdir` values resolve from the Session's directory on the target machine. Per-call overrides and background jobs do not change that directory.
 
-Load this plugin in any composition where the agent should run bash commands: it registers the `bash` tool once an executor provider and the `dsh-shell-env` registry are mounted, and stays pending until the `tools`, `shell`, `systemPrompt`, and `shellEnv` services exist.
+With a `pwsh` executor, this plugin offers `bash` only for a [selected remote host](#running-on-a-remote-execution-host), never for local execution. The Standard, PTC and Cordis presets in Web, VibeDev and `sdk-preset` use one-shot shells. Minimal keeps a persistent local shell and offers only foreground, one-shot Bash remotely. Selecting a host does not add a shell to Chat.
 
 ### Minimal configuration
 
@@ -43,16 +43,19 @@ The common path is an executor provider, the environment registry, and this tool
 - name: '@deepseek-ai/dsh-tool-jobs'
 ```
 
-The config fields govern the background surface.
+The plugin requires `tools`, `shell`, `systemPrompt`, `shellEnv` and `workingDirectory`, even for remote-only use.
 
 | Field | Default | Meaning |
 |---|---|---|
+| `remoteOnly` | `false` | Offer one-shot Bash only for a selected remote host, leaving the local name free for a persistent shell |
 | `enableRunInBackground` | `true` | Expose `run_in_background` while a job registry is composed; when `false`, forced background calls are rejected |
-| `promoteOnTimeout` | `true` | Keep a foreground command that reaches its timeout running as its background job instead of killing it |
+| `promoteOnTimeout` | `true` | Keep a timed-out local foreground command running if admitted as a job; never applies remotely |
 
 The generated [configuration catalog](../../../docs/config-catalog.md#deepseek-aidsh-tool-bash) is the exhaustive source for every accepted field and its JSDoc; the generated [tool catalog](../../../docs/tool-catalog.md#deepseek-aidsh-tool-bash) carries the full argument schema.
 
 ### Running a command
+
+The following command and job behavior applies locally. [Remote calls](#running-on-a-remote-execution-host) have different output and timeout rules.
 
 The tool executes `bash -c <command>` and returns the combined output. Commands run in a fresh shell every call, so state never persists — pass `workdir` instead of `cd`. A non-zero exit is reported as `[exit code: N]` for the agent to interpret, not surfaced as a tool error. A `description` in active voice (5–10 words) labels the call in the UI; the schema lists it before `command` and asks the model to emit it first, without enforcing JSON member order. `timeoutMs` overrides the executor's default and cap. Output beyond the executor's stream caps is truncated to its tail, with the full output saved to a spill file whose path is reported. The description tells the agent to verify the resolved absolute target path before any delete or move and to guard variables in such paths with `${VAR:?}`.
 
@@ -72,16 +75,20 @@ When the mounted executor confines commands (for example `dsh-bash-sandbox`), a 
 <a id="running-on-a-remote-execution-host"></a>
 ### Running on a remote execution host
 
-`bash` declares `host: 'bound'`, so a call whose `exec.host` names a non-local exec host, such as one selected with `change_host`, runs there through `@deepseek-ai/dsh-exec-host` (a development dependency imported only for types; compositions that offer remote exec hosts load it). One remote function run executes `/usr/bin/env bash -c <command>` with the null device as stdin. The working directory is `workdir` resolved against the target's `cwd`, or the daemon's working directory when the target has none; a missing directory fails as `invalid arguments: workdir "<path>" is not a directory on host "<id>"`. The command inherits the daemon's environment variables; managed `DSH_*` variables describe the local harness and are not set. The executor's resolved `timeoutMs` and `maxOutputBytes` still apply: the command runs until it exits however much it prints, each stream keeps its last `maxOutputBytes` bytes, further bounded so the result fits the exec host's `maxMessageBytes`, and the truncation notice reports `(unavailable)` because no spill file exists. A foreground call's result value and text are the same `foreground` result as a local run, including the `sandbox` facts a sandboxing composition reports. Remote calls have these limits:
+In [switch style](../../experimental/tool-exec-host/README.md#use-this-package), a remote selection hides all local shells. The Session offers `bash` only while the selected POSIX host has a live authenticated connection reporting `bash: true`. Under `read-only` or `workspace-write`, it must also report full command confinement and a usable runner. The shipped daemon needs working `bwrap` on Linux and has no macOS runner. A Windows target, a missing or unreported Bash, or an unverified connection leaves the Session without a shell. Supported file tools have their own checks.
 
-- **No streaming or partial output.** Output arrives only after the command exits. A foreground command that reaches its timeout is killed, and the result is `[output truncated; full output: (unavailable)]`, `[timed out after <timeoutMs>ms]`, and `[exit code: null]`; a timeout never moves the command to a job.
+The tool follows the selected host, directory, connection and Session sandbox mode. If any of them changes before dispatch, the old call fails even if it was approved. Switching back to the local machine restores the preset's local shell. A change of target does not move running jobs.
+
+`bash` declares `host: 'bound'`. A remote call runs `/usr/bin/env bash -c <command>` with null stdin and the daemon's environment. The tool forwards no local variables, including `DSH_*`. A relative `workdir` resolves against `exec.host.cwd`, or the daemon's working directory if none was specified. A missing directory fails as `invalid arguments: workdir "<path>" is not a directory on host "<id>"`. The executor's timeout and per-stream byte limits still apply, further bounded by the host's `maxMessageBytes`. A foreground result includes the target's sandbox observations when available. Remote calls have these limits:
+
+- **No streaming or partial output.** Output arrives only after exit. A foreground timeout requests cancellation without waiting for stop confirmation. The result is `[output truncated; full output: (unavailable)]`, `[timed out after <timeoutMs>ms]`, and `[exit code: null]`; the command never becomes a job.
 - **Only the output tails return.** Output beyond the retained tails is discarded, not saved; redirect output you need in full to a file and read parts of it.
-- **No PTY, POSIX only.** Commands run without a terminal; a Windows daemon fails as `REMOTE_SHELL_UNSUPPORTED`.
+- **No PTY, POSIX only.** Commands run without a terminal. A call explicitly routed to a Windows daemon fails with `REMOTE_SHELL_UNSUPPORTED`.
 
 <a id="remote-background-commands"></a>
 ### Remote background commands
 
-With a job registry composed, `run_in_background: true` on a remote call registers a job and returns `started background job <jobId>` at once; the result value's `cwd` is `workdir` joined to the target's directory. Without a registry the call fails with `background jobs unavailable: load @deepseek-ai/dsh-jobs and @deepseek-ai/dsh-tool-jobs`, as a local call does. The job runs on the exec host and directory the starting call targeted, so a later host switch, such as one made with `change_host`, does not move it. As for a local background job, no timeout applies.
+With `enableRunInBackground` and a job registry, `run_in_background: true` registers a remote job and returns `started background job <jobId>` at once. Its `cwd` is `workdir` resolved against the target directory. The job stays on its original host and has no execution timeout. Minimal disables this option.
 
 The job has no output until the command exits: `job_output` reports `[status: running]` until then, and afterwards the stdout and stderr tails and `exit code: <N>`, with the dropped-output notice when a stream exceeded `maxOutputBytes` or the exec host's retained tail. A signal that ends the command there settles the job `killed` with `signal: <signal>`. A failure that a foreground call reports as an error — a missing `workdir`, a Windows exec host, an unreachable exec host, a target that cannot confine the command — settles the job `failed` with the same message.
 
@@ -92,11 +99,11 @@ The job has no output until the command exits: `job_output` reports `[status: ru
 
 The sandbox policy `ctx.sandboxPolicy` resolves for this call travels with it as the run's `sandbox` option, so the target machine enforces the same file effects a local run under that policy would leave to this host — with `bwrap` on Linux in this version. Only the mode and a workspace root are sent. The root is the call's directory on that machine (`exec.host.cwd`, else the exec host's default directory), never this host's Session directory, because a confined mode compares the root against paths on the machine that enforces it. Explicit `additionalWritableRoots` are not sent: they are directories this host granted, and a path of the same name on the other machine is a different directory. `danger-full-access` reaches the target as a policy too, and a composition that mounts no sandbox policy sends none, which already means the access `danger-full-access` grants.
 
-A target that cannot confine a command under a confined policy fails the call with `SANDBOX_UNAVAILABLE` before the command runs there; this tool never retries the command unconfined. When the composition advertises escalation, the failure keeps its class and code and ends with `[sandbox: no confined mode can run commands on this host — retry this exact command once with sandbox_permissions: danger-full-access + justification; the approval prompt asks the user]`, because every confined mode needs the runner that is missing or failing there. The result reports the sandbox facts the target observed — `mode`, `enforcement`, and `denied` — rather than facts recomputed here, and marks them `remote: true`. A denial means the command ran and was blocked, and renders the same `[sandbox: file access denied under <mode> mode]` marker and escalation hint a local run produces. A call that times out before the target answers reports the mode it sent and no denial.
+If the selected host loses its runner after the handshake, `SANDBOX_UNAVAILABLE` means the command did not start. The tool reports `The remote command sandbox is unavailable. Ask the user to check the remote runner and test the connection again. Do not bypass confinement.` Use the [SSH connection test](../../experimental/client-ui-exec-host/README.md#use-this-package) and ask the administrator to resolve the reported issue. The tool never retries unconfined. An explicit per-call route outside a Session selection can still report the one-call approval hint where escalation is enabled.
 
-A remote call escalates as a local one does: `sandbox_permissions` and `justification` ask through `ctx.approval` on this host before the call runs there, and only the call that asked runs under the granted mode there. The prompt names the exec host and the directory the call runs in — `Allow this operation on <host> in <directory> with <mode> permissions: <justification>` — and the logged approval reason reads `escalate sandbox to <mode> on <host> in <directory>: <justification>`. Granting `danger-full-access` is the way to run a command on a target with no usable sandbox runner.
+By contrast, `[sandbox: file access denied under <mode> mode]` means the command ran and the target blocked a file operation. Where escalation is available, `sandbox_permissions` and `justification` request approval on this machine for that call alone. The prompt names the target and directory: `Allow this operation on <host> in <directory> with <mode> permissions: <justification>`. Approval changes the tool's sandbox mode for that call, not the SSH user's operating-system permissions.
 
-`dsh-tool-bash-persistent`, `dsh-tool-pwsh`, and `dsh-tool-pwsh-persistent` stay local-only: their calls on a non-local exec host fail as `HOST_UNSUPPORTED` before policy. Persistent shells keep a local process between calls, and PowerShell executors run local programs.
+PowerShell and persistent shells are local-only. A remote command never reuses a local shell process.
 
 ### What can go wrong
 
@@ -117,9 +124,9 @@ This section explains the design decisions behind the tool and points at the cod
 ### Design philosophy
 
 - **Model-facing consumer of the shell seam.** The tool is the Consumer role of the bash capability: it registers the `bash` schema, renders results, and resolves per-call policy, while the executor seam owns process mechanics.
-- **Request from named args only.** The tool never exposes `stdin`, `env`, or `stdoutMaxBytes`; it builds each request from command/workdir/timeout/signal fields plus the registry-collected `dshEnv`, so model-supplied keys cannot replace managed values.
+- **Request from named args only.** The tool never exposes `stdin`, `env`, or `stdoutMaxBytes`. Only local requests include the registry-collected `dshEnv`; model-supplied keys cannot replace managed values.
 - **Non-zero exits are reported, not errored.** Only infrastructure failures (spawn errors, aborts) surface as tool errors; the model interprets exit codes and markers.
-- **Every local command belongs to the job runtime when one is composed.** A call registers its process handle with `ctx.jobs` as it starts, whether the model asked for the background or the tool waits on it; ids, ownership, completion notices, and disposal are the runtime's, and this tool only maps bash exit and sandbox facts into job output. A remote call joins the runtime only with `run_in_background`. Without a registry the tool is foreground-only, and it swaps between the two registrations as the registry comes and goes.
+- **Job ownership depends on the target.** `ctx.jobs` owns explicitly requested background jobs and local foreground commands admitted for timeout promotion. It manages job ids, completion notices and disposal. A remote foreground command never registers as a job. Without a registry the tool is foreground-only.
 
 ### Source map
 
@@ -132,7 +139,7 @@ This section explains the design decisions behind the tool and points at the cod
 
 ### Request resolution
 
-The tool resolves the workdir before `ctx.shell.resolve()` runs: an explicit relative `workdir` is resolved against the Session's current directory, independently of the sandbox permission root. Sandbox policy resolves per call through `ctx.sandboxPolicy`; an escalation request goes through `ctx.approval` before anything executes, and the tool fails at load if the executor confines but no policy service is mounted. A remote call reuses that same resolution rather than deriving a mode of its own: the mode it resolves is the mode its target host enforces.
+The tool resolves a local `workdir` before calling `ctx.shell.resolve()`; the daemon resolves remote paths. The tool reads the Session's mode from `ctx.sandboxPolicy` and requests any required approval through `ctx.approval`. A confining executor without a policy service fails at load. For a selected remote host, `expectedCapabilities` binds the run to the authenticated connection that supplied the tool's capability information.
 
 ### Rendering story
 
@@ -149,7 +156,7 @@ Read these pages when the package-level contract is not enough. They move from t
 
 - [shell package map](../README.md) — the bash capability family and its roles.
 - [Bash executor subsystem](../../../docs/subsystems/shell.md) — request/spec vocabulary, results, and background processes.
-- [shell-env](../shell-env/README.md) — the managed `DSH_*` environment every call receives.
+- [shell-env](../shell-env/README.md) — the managed `DSH_*` environment for local calls.
 - [tool-jobs](../../jobs/tool-jobs/README.md) — `job_output`, `job_list`, and `job_kill` controls for background runs.
 - [historical sandbox Agent Note](../../../.agents/notes/archived/feature/2026-07-06-sandbox.md) — escalation and mode-switching rationale.
 - [Generated tool catalog](../../../docs/tool-catalog.md#deepseek-aidsh-tool-bash) — the exact `bash` argument schema.
@@ -164,7 +171,7 @@ Read these pages when the package-level contract is not enough. They move from t
 
 #### What the model sees
 
-Every request in this plugin's registration scope contains the bash guidance below at first-party order 1000. The policy owner contributes current sandbox state through its cache-safe runtime context rather than changing this section. Scoped tool restrictions can hide the schema without removing this independently registered section.
+The plugin contributes the Bash guidance below at first-party order 1000 only when it offers a local or remote shell for the target. Scoped tool restrictions can hide the schema without removing this independently registered section.
 
 ##### Bash guidance
 
@@ -174,17 +181,17 @@ Check the [exit code: N] marker on every bash result; investigate failures befor
 
 #### Token effect
 
-Small fixed input cost per request while the plugin is active, unchanged by sandbox mode or mode switches.
+Small fixed input cost while the guidance is present.
 
 #### KV Cache effect
 
-Prefix-stable while the registration scope and prompt text are unchanged. Plugin activation or disposal may invalidate reuse from this prompt section; sandbox mode switches do not.
+Prefix-stable while the guidance is unchanged. A target, connection or sandbox mode change can add or retire the section.
 
 ### Tool schemas
 
 #### What the model sees
 
-The model sees the generated [`bash` schema](../../../docs/tool-catalog.md#deepseek-aidsh-tool-bash). `run_in_background` appears only when this producer enables it and a job registry is composed; `sandbox_permissions` and `justification` appear only when the mounted executor advertises sandboxing; the justification asks the model to use the language of the current user request. Agent-scoped tool restrictions can remove the definition for that agent.
+The [catalog](../../../docs/tool-catalog.md#deepseek-aidsh-tool-bash) describes local `bash`. For a selected remote host the description specifies a fresh POSIX shell, no forwarded environment and output tails only after exit. `timeoutMs` does not advertise job promotion. `run_in_background` requires both configuration and a job registry; `sandbox_permissions` and `justification` require an executor that advertises sandboxing. Agent-scoped restrictions can hide either definition.
 
 #### Token effect
 
@@ -192,7 +199,7 @@ Fixed schema cost on every request where the tools are visible; sandbox support 
 
 #### KV Cache effect
 
-Prefix-stable while visibility, background support, and executor sandbox capabilities are unchanged. A restriction, config change, or executor change may invalidate reuse from the first changed tool definition.
+Switching between local and remote definitions or changing availability can invalidate reuse from the first changed tool definition.
 
 ### Foreground result
 
@@ -251,7 +258,7 @@ These limits define when the tool is a poor fit or needs special care. They are 
 - **Remote confinement is the target machine's job** — this tool sends the policy and reports what the target observed; the mechanisms that enforce it there are the exec-host daemon's (bubblewrap on Linux in this version). A target that cannot enforce a confined mode fails the call with `SANDBOX_UNAVAILABLE`, so no mode is ever applied as a weaker one.
 - **Remote confinement grants the remote workspace only** — explicit `additionalWritableRoots` are not sent with a remote call: they are directories this host granted, and the machine that enforces the policy has no such directory. A remote `workspace-write` call writes under its target directory and the target's own temp areas only.
 - **A timed-out remote call reports no denial** — the target returns output only when the command exits, so a killed call reports the mode it sent with `denied: false` rather than the effects the command may have attempted.
-- **The job list shows every foreground command while it runs** — a settled one leaves with its result, but the Web task list does not yet mark which running rows a tool call is still waiting on.
+- **Only local foreground commands admitted as jobs appear in the task list** — a settled one leaves with its result, but the Web task list does not yet mark which running rows a tool call is still waiting on.
 
 <a id="dev-note"></a>
 ### Dev Note

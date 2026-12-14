@@ -27,7 +27,7 @@ English | [中文](README.zh.md)
 
 New commands start in the Session's current working directory. Relative `workdir` values resolve from that directory; per-call overrides and background jobs do not change it.
 
-Load this plugin in any composition where the agent should run PowerShell commands — typically a Windows composition whose `ctx.shell` is backed by a PowerShell executor. It registers the `pwsh` tool once the executor provider and the `dsh-shell-env` registry are mounted.
+`pwsh` runs only on the local machine. Selecting a remote host hides `pwsh` and its Windows guidance for that Session. A compatible target can offer [one-shot Bash](../tool-bash/README.md#running-on-a-remote-execution-host) instead; otherwise the Session has no shell. Switching back restores local PowerShell. A pending call that detects a remote target before launch fails without running the command.
 
 ### When to choose it
 
@@ -126,7 +126,7 @@ Read these pages when the package-level contract is not enough. They move from t
 
 #### What the model sees
 
-Every request in this plugin's registration scope contains the pwsh guidance below at first-party order 1010. Scoped tool restrictions can hide the schema without removing this independently registered section.
+For a local target, the plugin contributes the pwsh guidance below at first-party order 1010. Scoped tool restrictions can hide the schema without removing this independently registered section.
 
 ##### Pwsh guidance
 
@@ -136,17 +136,17 @@ Non-zero exits are reported as `[exit code: N]` markers; investigate failures be
 
 #### Token effect
 
-Small fixed input cost per request while the plugin is active.
+Small fixed input cost while the guidance is present.
 
 #### KV Cache effect
 
-Prefix-stable while the registration scope and prompt text are unchanged. Plugin activation or disposal may invalidate reuse from this prompt section.
+Prefix-stable while the registration scope and prompt text are unchanged. Switching between local and remote targets changes this section.
 
 ### Tool schemas
 
 #### What the model sees
 
-The model sees the generated [`pwsh` schema](../../../docs/tool-catalog.md#deepseek-aidsh-tool-pwsh). Its justification asks the model to use the language of the current user request. Agent-scoped tool restrictions can remove the definition for that agent.
+The model sees the generated [`pwsh` schema](../../../docs/tool-catalog.md#deepseek-aidsh-tool-pwsh) only for a local target. Its justification asks the model to use the language of the current user request. Agent-scoped tool restrictions can remove the definition for that agent.
 
 #### Token effect
 

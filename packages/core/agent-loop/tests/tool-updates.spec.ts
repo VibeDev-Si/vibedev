@@ -73,6 +73,30 @@ const headerEvents = (agent: Agent) => agent.session.snapshotEvents().filter(eve
 const developerContent = (request: GenerateOptions) => request.messages.filter(message => message.role === 'developer').map(message => message.content)
 
 describe('tool update emission', () => {
+  it('awaits preparation before capturing the first declaration, not on inspection or retry', async () => {
+    const adapter = new MockAdapter([
+      [{ type: 'finish', reason: { kind: 'error', failure: { code: 'SERVER', message: 'retry', status: 503 } } }],
+      textResponse('done'),
+    ])
+    const { ctx, agent } = await harness(adapter)
+    const offers = new AgentToolRegistry()
+    ctx.tools.include(offers)
+    offers.register(conditional('Ready after the asynchronous check.'))
+    let preparations = 0
+    ctx.on('agent/prepare-tools', async ({ agent: subject, signal }) => {
+      await Promise.resolve()
+      signal.throwIfAborted()
+      offers.set(subject, ['conditional'])
+      preparations++
+    })
+    ctx.on('agent/request-error', async (_input, next) => { await next(); return { kind: 'retry' } })
+    expect(ToolStep.capture(ctx.tools, agent).declarations).toEqual([])
+    expect(preparations).toBe(0)
+    await send(agent, 'start')
+    expect(adapter.requests.map(request => request.tools?.map(t => t.name))).toEqual([['conditional'], ['conditional']])
+    expect(preparations).toBe(1)
+  })
+
   it('logs additions bound to the new header and removals without one, after the first header', async () => {
     const adapter = new MockAdapter(Array.from({ length: 4 }, () => textResponse('ok')))
     const { ctx, agent } = await harness(adapter)

@@ -7,7 +7,7 @@
  */
 
 import { spawn, type ChildProcess } from 'node:child_process'
-import { closeSync, existsSync, openSync, readSync, realpathSync } from 'node:fs'
+import { accessSync, closeSync, constants, existsSync, openSync, readSync, realpathSync, statSync } from 'node:fs'
 import { homedir } from 'node:os'
 import path from 'node:path'
 import type { Readable, Writable } from 'node:stream'
@@ -137,6 +137,34 @@ export function daemonHome(
     // A missing or unreadable home directory keeps its raw spelling so callers still know which path failed.
     return raw
   }
+}
+
+/** A directory can pass X_OK, but cannot serve as a command. An inaccessible candidate is not usable. */
+function executableFile(file: string): boolean {
+  try {
+    if (!statSync(file, { throwIfNoEntry: false })?.isFile()) return false
+    accessSync(file, constants.X_OK)
+    return true
+  } catch {
+    return false
+  }
+}
+
+/**
+ * Check `/usr/bin/env bash` without launching either program.
+ * @param platform - daemon platform; Windows does not use this launcher.
+ * @param searchPath - daemon PATH, or undefined when unset.
+ * @param executable - checks a candidate synchronously; defaults to this process's regular-file and execute checks.
+ * @returns whether both programs are executable independently of a run's working directory.
+ */
+export function daemonBash(platform: string, searchPath: string | undefined, executable = executableFile): boolean {
+  if (platform === 'win32' || searchPath === undefined || !executable('/usr/bin/env')) return false
+  for (const directory of searchPath.split(':')) {
+    // An earlier empty or relative entry lets the run's working directory change which program env selects.
+    if (!path.posix.isAbsolute(directory)) return false
+    if (executable(`${directory}/bash`)) return true
+  }
+  return false
 }
 
 /** Read the package version out of one artifact's first line. */
@@ -381,6 +409,8 @@ export function serveConnection(options: ConnectionOptions): Promise<Error> {
         cwd: process.cwd(),
         home: daemonHome(),
         sandbox: capability,
+        bash: daemonBash(identity.platform, process.env.PATH),
+        search: options.ripgrep !== undefined && path.isAbsolute(options.ripgrep) && executableFile(options.ripgrep),
         daemon: identity,
       }
       // Nothing below throws, so the handshake ends only when `auth` succeeds.

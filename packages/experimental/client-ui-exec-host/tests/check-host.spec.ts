@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Context } from '@deepseek-ai/cordis'
 import { HarnessError } from '@deepseek-ai/dsh-error'
-import type { ExecHostConfirmation, ExecHostRegistry } from '@deepseek-ai/dsh-exec-host'
+import type { ExecHostConfirmation, ExecHostContext, ExecHostExecResult, ExecHostRegistry } from '@deepseek-ai/dsh-exec-host'
 import { SshHostKeyUntrustedError } from '@deepseek-ai/dsh-exec-host-ssh'
 import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { checkSshHost, issueFor, SshTrustDecision } from '../src/check-host.ts'
@@ -18,11 +18,20 @@ const question: ExecHostConfirmation = {
 }
 const scope = 'saved:build:revision-1'
 const untrusted = new SshHostKeyUntrustedError('private transport transcript')
+const confined = { runners: ['bwrap'], enforcement: 'full' } as const
+const success: ExecHostExecResult = {
+  exitCode: 0, signal: null, stdout: 'private stdout', stderr: 'private stderr', stdoutTruncated: false, stderrTruncated: false,
+  sandbox: { mode: 'read-only', enforcement: 'full', denied: false },
+}
 
 afterEach(() => { vi.restoreAllMocks() })
 
 /** Observe the actual file operations and permission probe. Refuse even a transient write, including a deleted canary. */
-async function probe(platform: string = process.platform) {
+async function probe(platform: string = process.platform, run: {
+  platform?: string
+  mode?: ExecHostContext['sandbox']['mode']
+  enforcement?: ExecHostContext['sandbox']['enforcement']
+} = {}) {
   const home = await realpath(await mkdtemp(join(tmpdir(), 'vd-host-check-')))
   const ctx = new Context()
   onTestFinished(async () => {
@@ -32,15 +41,17 @@ async function probe(platform: string = process.platform) {
       await rm(home, { recursive: true, force: true })
     }
   })
-  const folder = join(home, 'project data')
+  const folder = join(home, 'project data $(not-a-command)')
   await mkdir(folder)
   await writeFile(join(folder, 'notes'), 'untouched')
   const local = inProcessRegistry([], { cwd: folder, home })
   const capabilities = vi.fn<ExecHostRegistry['capabilities']>(async (handle, options) => ({
-    ...await local.capabilities(handle, options), platform,
+    ...await local.capabilities(handle, options), platform, bash: platform !== 'win32', search: platform === 'linux',
+    sandbox: platform === 'linux' ? confined : { runners: [], enforcement: 'none' },
   }))
   const permission = vi.fn(access)
   const list = vi.fn(readdir)
+  const execute = vi.fn<ExecHostContext['exec']>(async () => success)
   const refused = vi.fn((name: PropertyKey): never => { throw new Error(`Unexpected filesystem operation: ${String(name)}`) })
   const requests: unknown[] = []
   const define: InProcessRegistry['define'] = (fn, options) => {
@@ -53,13 +64,13 @@ async function probe(platform: string = process.platform) {
           return refused(name)
         },
       })
-      const binaries = platform === 'linux' ? { ripgrep: '/fixture/rg' } : {}
-      return fn(args, { ...env, fs, platform, ...binaries })
+      const sandbox = { ...env.sandbox, mode: run.mode ?? 'read-only', enforcement: run.enforcement ?? 'full' }
+      return fn(args, { ...env, fs, platform: run.platform ?? platform, sandbox, exec: execute, ripgrep: '/fixture/rg' })
     }
-    const run = local.define(observed, options)
+    const invoke = local.define(observed, options)
     return (handle, args, call) => {
-      requests.push({ handle, args, sandbox: call.sandbox })
-      return run(handle, args, call)
+      requests.push({ handle, args, sandbox: call.sandbox, awaitStop: call.awaitStop })
+      return invoke(handle, args, call)
     }
   }
   ctx.provide('execHosts', { ...local, capabilities, define })
@@ -68,25 +79,31 @@ async function probe(platform: string = process.platform) {
     registry: ctx.execHosts, handle: 'ssh-build', directory: folder, scope,
     decision: new SshTrustDecision(), fingerprint: null, signal: stop.signal,
   }
-  return { input, folder, home, capabilities, requests, permission, list, refused, stop }
+  return { input, folder, home, capabilities, requests, permission, list, refused, stop, execute }
 }
 
 describe('SSH directory check', () => {
   it.each([
-    { platform: 'linux', mask: 3, writable: true, search: true, sandbox: true },
-    { platform: 'win32', mask: 2, writable: false, search: false, sandbox: false },
-  ])('lists the folder and checks access without writing on $platform', async ({ platform, mask, writable, search, sandbox }) => {
-    const { input, folder, home, capabilities, requests, permission, list, refused } = await probe(platform)
-    if (sandbox) capabilities.mockResolvedValueOnce({ platform, cwd: home, home, sandbox: { runners: ['bwrap'], enforcement: 'full' } })
-    if (!writable) permission.mockRejectedValueOnce(new Error('read only'))
-    await expect(checkSshHost(input)).resolves.toEqual({ kind: 'verified', platform, directory: folder, writable, search, sandbox })
+    { platform: 'linux', read: 5, write: 3, writable: true, search: true, sandbox: true, bash: 'verified' },
+    { platform: 'darwin', read: 5, write: 3, writable: true, search: false, sandbox: false, bash: 'restricted' },
+    { platform: 'win32', read: 4, write: 2, writable: false, search: false, sandbox: false, bash: 'unavailable' },
+  ])('lists the folder and checks access without writing on $platform', async ({ platform, read, write, writable, search, sandbox, bash }) => {
+    const { input, folder, requests, permission, list, refused, execute } = await probe(platform)
+    if (!writable) permission.mockResolvedValueOnce(undefined).mockRejectedValueOnce(new Error('read only'))
+    await expect(checkSshHost(input)).resolves.toEqual({ kind: 'verified', platform, directory: folder, writable, search, sandbox, bash })
     expect(requests).toMatchObject([
       { handle: input.handle, args: { op: 'resolve', path: folder } },
       { handle: input.handle, args: { op: 'list', path: folder } },
-      { handle: input.handle, args: folder, sandbox: { mode: 'read-only', workspaceRoot: folder } },
+      { handle: input.handle, args: { folder }, awaitStop: true, sandbox: { mode: 'read-only', workspaceRoot: folder } },
     ])
     expect(list).toHaveBeenCalledOnce()
-    expect(permission).toHaveBeenCalledExactlyOnceWith(folder, mask)
+    expect(permission.mock.calls).toEqual([[folder, read], [folder, write]])
+    if (sandbox) {
+      expect(execute).toHaveBeenCalledExactlyOnceWith([
+        '/usr/bin/env', '-u', 'BASH_ENV', '-u', 'ENV', '-u', 'SHELLOPTS', '-u', 'BASHOPTS', '-u', 'BASH_FUNC_:%%',
+        'bash', '--noprofile', '--norc', '-c', ':',
+      ], { cwd: '/' })
+    } else expect(execute).not.toHaveBeenCalled()
     expect(refused).not.toHaveBeenCalled()
     expect(await readdir(folder)).toEqual(['notes'])
     expect(await readFile(join(folder, 'notes'), 'utf8')).toBe('untouched')
@@ -99,7 +116,7 @@ describe('SSH directory check', () => {
   })
 
   it('rejects missing, non-directory and unreadable paths before checking writability', async () => {
-    const { input, folder, list, permission } = await probe()
+    const { input, folder, list, permission, execute } = await probe('linux')
     const failure = { kind: 'failed', issue: 'directory' }
     for (const path of ['missing', 'notes']) {
       await expect(checkSshHost({ ...input, directory: join(folder, path) })).resolves.toEqual(failure)
@@ -109,6 +126,89 @@ describe('SSH directory check', () => {
     await expect(checkSshHost(input)).resolves.toEqual(failure)
     expect(list).toHaveBeenCalledOnce()
     expect(permission).not.toHaveBeenCalled()
+    permission.mockRejectedValueOnce(new Error('no traversal'))
+    await expect(checkSshHost(input)).resolves.toEqual(failure)
+    expect(permission).toHaveBeenCalledExactlyOnceWith(folder, 5)
+    expect(execute).not.toHaveBeenCalled()
+  })
+})
+
+describe('confined Bash check', () => {
+  it('keeps old capabilities unknown even if the daemon supplies a ripgrep path and a sandbox', async () => {
+    const { input, folder, home, capabilities, execute } = await probe('linux')
+    capabilities.mockResolvedValueOnce({ platform: 'linux', cwd: folder, home, sandbox: confined })
+    await expect(checkSshHost(input)).resolves.toEqual({
+      kind: 'verified', directory: folder, platform: 'linux', writable: true, search: null, sandbox: true, bash: 'unknown',
+    })
+    expect(execute).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    { sandbox: { runners: [], enforcement: 'none' }, bash: true, expected: 'restricted' },
+    { sandbox: { runners: [], enforcement: 'full' }, bash: true, expected: 'restricted' },
+    { sandbox: { runners: ['landlock'], enforcement: 'full' }, bash: true, expected: 'restricted' },
+    { sandbox: confined, bash: false, expected: 'unavailable' },
+  ] as const)('does not launch when the handshake cannot confirm Bash or confinement: %j', async ({ sandbox, bash, expected }) => {
+    const { input, folder, home, capabilities, execute } = await probe('linux')
+    capabilities.mockResolvedValueOnce({ platform: 'linux', cwd: folder, home, sandbox, bash, search: false })
+    await expect(checkSshHost(input)).resolves.toMatchObject({ kind: 'verified', directory: folder, bash: expected, search: false })
+    expect(execute).not.toHaveBeenCalled()
+  })
+
+  it.each([{ mode: 'danger-full-access' }, { mode: 'workspace-write' }, { enforcement: 'none' }, { platform: 'darwin' }] as const)(
+    'rechecks the actual run before executing when the handshake promised confinement: %j', async (run) => {
+      const { input, execute } = await probe('linux', run)
+      await expect(checkSshHost(input)).resolves.toMatchObject({ kind: 'verified', sandbox: false, bash: 'restricted' })
+      expect(execute).not.toHaveBeenCalled()
+    },
+  )
+
+  it.each([
+    { exitCode: 127, bash: 'unavailable' },
+    { signal: 'SIGKILL', bash: 'unknown' },
+    { sandbox: { mode: 'read-only', enforcement: 'full', denied: true }, bash: 'restricted' },
+    { sandbox: { mode: 'read-only', enforcement: 'none', denied: false }, bash: 'restricted' },
+    { sandbox: { mode: 'danger-full-access', denied: false }, bash: 'restricted' },
+  ] as const)('never treats an unsuccessful or unconfined check as proof of capability: %j', async ({ bash, ...details }) => {
+    const { input, execute } = await probe('linux')
+    execute.mockResolvedValueOnce({ ...success, ...details })
+    await expect(checkSshHost(input)).resolves.toMatchObject({ kind: 'verified', writable: true, bash })
+    expect(execute).toHaveBeenCalledOnce()
+  })
+
+  it.each([
+    ['SANDBOX_UNAVAILABLE', 'restricted', false], ['SANDBOX_DENIED', 'restricted', true], ['OTHER', 'unknown', true],
+  ] as const)('keeps directory results but not private diagnostics on %s', async (code, bash, sandbox) => {
+    const { input, folder, execute } = await probe('linux')
+    execute.mockRejectedValueOnce(Object.assign(new Error('private stderr'), { code }))
+    await expect(checkSshHost(input)).resolves.toEqual({
+      kind: 'verified', directory: folder, platform: 'linux', writable: true, search: true, sandbox, bash,
+    })
+    expect(execute).toHaveBeenCalledOnce()
+  })
+
+  it('returns directory results when the command exceeds its budget, without waiting for the connection timeout', async () => {
+    const { input, execute } = await probe('linux')
+    const entered = Promise.withResolvers<undefined>()
+    const stalled = Promise.withResolvers<ExecHostExecResult>()
+    execute.mockImplementationOnce(() => { entered.resolve(undefined); return stalled.promise })
+    vi.useFakeTimers()
+    try {
+      const checking = checkSshHost(input)
+      await entered.promise
+      await vi.advanceTimersByTimeAsync(5_000)
+      await expect(checking).resolves.toMatchObject({ kind: 'verified', writable: true, bash: 'unknown' })
+    } finally {
+      stalled.resolve(success)
+      vi.useRealTimers()
+    }
+  })
+
+  it('honors cancellation even when the daemon finishes successfully before its stop request arrives', async () => {
+    const { input, stop, execute } = await probe('linux')
+    execute.mockImplementationOnce(async () => { stop.abort(); return success })
+    await expect(checkSshHost(input)).rejects.toBeInstanceOf(DOMException)
+    expect(execute).toHaveBeenCalledOnce()
   })
 })
 

@@ -43,9 +43,21 @@ export type SshHostIssue = 'denied' | 'invalid' | 'conflict' | 'storage' | 'miss
 export type SshHostCheckTarget = { readonly kind: 'saved'; readonly handle: string; readonly revision?: string }
   | { readonly kind: 'draft'; readonly draft: SshHostDraft }
 
-/** A successful probe includes a real daemon request and reports permissions without writing a canary. */
+/** `verified` confirms directory listing and access, not the availability of every tool. */
 export type SshHostCheck =
-  | { readonly kind: 'verified'; readonly directory: string; readonly platform: string; readonly writable: boolean; readonly sandbox: boolean; readonly search: boolean }
+  | {
+    readonly kind: 'verified'
+    readonly directory: string
+    readonly platform: string
+    /** OS permission check only. The test never writes a file or changes session policy. */
+    readonly writable: boolean
+    /** Whether the daemon can enforce a read-only command sandbox. */
+    readonly sandbox: boolean
+    /** The daemon's executable check for its search program, or null if it didn't report one. */
+    readonly search: boolean | null
+    /** Only a successful no-op in the read-only sandbox counts as verified. */
+    readonly bash: 'verified' | 'restricted' | 'unavailable' | 'unknown'
+  }
   | { readonly kind: 'trust'; readonly hostname: string; readonly port: number; readonly keys: readonly { readonly type: string; readonly fingerprint: string }[] }
   | { readonly kind: 'failed'; readonly issue: SshHostIssue }
 

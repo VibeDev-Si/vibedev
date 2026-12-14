@@ -337,6 +337,15 @@ declare module '@deepseek-ai/cordis' {
     'agent/inbox/discarded'(this: Scoped<Agent>, payload: { agent: Agent; message: UserMessage }): void
     // ---- the machine's extension points ----
     /**
+     * Refresh capabilities needed to declare tools for a model step. Runs in order before tool capture,
+     * never for catalog inspection, an idle Session restore or a retry of an already prepared request.
+     * A listener must honor cancellation; throwing fails step preparation.
+     * @param payload.agent - the Agent about to capture its tools.
+     * @param payload.signal - the current turn's cancellation signal.
+     * @mode serial
+     */
+    'agent/prepare-tools'(this: Scoped<Agent>, payload: { agent: Agent; signal: AbortSignal }): undefined | Promise<undefined>
+    /**
      * Reject a proposed step or replace the messages that enter it. Calling
      * `next()` preserves the current messages.
      * @param payload.agent - the agent proposing the step.

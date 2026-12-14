@@ -1,5 +1,5 @@
 ---
-description: "在每次模型请求中给出 Session 工作目录的必需运行时上下文，供组合目录服务的用户与维护者阅读。"
+description: "告知模型当前工作目录，并在所选远程主机的路由服务缺失时防止工具回退到本机执行。"
 kind: "package-reference"
 ---
 
@@ -9,7 +9,7 @@ kind: "package-reference"
 
 ## 概述
 
-`dsh-working-directory-context` 告诉模型它在哪个目录中工作。Agent（智能体）的每次请求都携带必需的运行时上下文行 `Current working directory: "<path>".`；关闭可选运行时上下文时该行仍然保留，且它从不进入系统提示词。每次请求之前，插件通过 [`dsh-working-directory`](../../session/working-directory/README.zh.md) 验证 Session 的目录，因此已消失的目录会先被替换为原始项目。`dsh-base` 与 `dsh-sdk-minimal` 两个 bundle 把它挂载在目录服务旁边。
+`dsh-working-directory-context` 告诉模型它在哪个目录中工作。若 Session 已选择远程主机，但缺少路由服务，模型会收到恢复指引而不是本地路径。插件会拦截原本会静默回退到本机执行的工具调用。`dsh-base` 与 `dsh-sdk-minimal` 两个组合包将它与 [`dsh-working-directory`](../../session/working-directory/README.zh.md) 一同挂载。
 
 ## 目录
 
@@ -31,7 +31,9 @@ kind: "package-reference"
 - name: '@deepseek-ai/dsh-working-directory-context'
 ```
 
-该行给出经验证后由 `ctx.workingDirectory.get(session)` 报告的目录。使用实验性的 [`dsh-tool-exec-host`](../../experimental/tool-exec-host/README.zh.md) 插件且 `allowHostSwitch: false` 时，Session 选定的执行主机就是 Agent 唯一的机器，该行改为给出该主机上的目录。
+未选择远程主机时，该行给出 Session 经验证的本地目录。使用实验性的 [`dsh-tool-exec-host`](../../experimental/tool-exec-host/README.zh.md) 插件且 `allowHostSwitch: false` 时，选定的执行主机就是 Agent（智能体）唯一的机器，该行改为给出该主机上的远程目录。`allowHostSwitch: true` 时，该行给出本地目录，路由插件另行说明所选主机。恢复本地目录不会切换主机。
+
+若移除路由服务后仍保留远程主机选择，请恢复远程执行扩展或新建本地 Session。原有选择会保留在日志中。恢复服务或显式切回本机后，下次组装时警告就会消失。
 
 -----
 
@@ -45,15 +47,17 @@ kind: "package-reference"
 
 ### 设计理念
 
-插件在 `WORKING_DIRECTORY` 上下文顺序 100 处注册必需的 `working-directory:current` 条目，不做变量插值；它还以 `prepend: true` 注册一个 `system-prompt/assemble` 监听器，因此该监听器位于最外层。对于带 Agent 的组装，该监听器先等待 `ctx.workingDirectory.ensure(agent, signal)`（它可能提交一次恢复并排入恢复通知），再运行内层监听器，然后以当前文本写入该条目：内层监听器删除了该条目时重新添加，文本被替换时予以覆盖。不带 Agent 的组装不含该条目。每次组装都通过 `ctx.get` 读取可选的 `ctx.toolExecHosts` 服务，因此插件在运行时不依赖 tool-exec-host。
+外层 `system-prompt/assemble` 监听器在内层变换后恢复必需的 `working-directory:current` 条目。不带 Agent 的组装不含该条目。监听器通过 `ctx.workingDirectory.ensure` 验证本地目录，唯一的例外是 Session 已选择远程主机但 `ctx.get('toolExecHosts')` 返回空值。此时，即使原始项目已从本机消失，也不会盖过路由警告。
 
-对插件执行 dispose（资源释放）会移除该条目与监听器。插件 dispose 时仍在进行的组装会以 `WorkingDirectoryError` `WORKING_DIRECTORY_UNAVAILABLE` 拒绝。
+`tools` 可用时，工具调用守卫在执行时检查同一条件。它会以 `HOST_UNAVAILABLE` 拒绝仅限本机的调用和未绑定目标的 `bound` 调用。`independent`、`explicit` 工具，已绑定远程主机的调用（包括程序内调用及通过 `prefix` 或 `parameter` 显式指定目标的调用），以及不带 Agent 的调用都不受影响。
+
+对插件执行 dispose（资源释放）会移除该条目、监听器与守卫。插件 dispose 时仍在进行的组装会以 `WorkingDirectoryError` `WORKING_DIRECTORY_UNAVAILABLE` 拒绝。
 
 ### 源码地图
 
 | 文件 | 职责 |
 |---|---|
-| [`src/index.ts`](src/index.ts) | 插件入口：上下文条目与组装监听器 |
+| [`src/index.ts`](src/index.ts) | 目录上下文、组装监听器与工具调用守卫 |
 
 </details>
 
@@ -78,7 +82,7 @@ kind: "package-reference"
 
 #### 模型看到的内容
 
-Agent 的每次请求都有一行必需的运行时上下文，关闭可选运行时上下文时也不例外。`<path>` 是 Session 的目录；当 `ctx.toolExecHosts` 报告模型无法切换主机时，则是所选执行主机上的目录。路径使用 JSON 引号且从不插值，因此目录名中的 `{{name}}` 保持字面值，提示词组装中的变换也无法删除或替换这一行。
+Agent 的每次请求都有一行必需的运行时上下文，关闭可选运行时上下文时也不例外。路径使用 JSON 引号且从不插值，因此 `{{name}}` 保持字面值。提示词组装中的变换无法删除或替换这一行。
 
 ##### 运行时上下文行
 
@@ -86,9 +90,15 @@ Agent 的每次请求都有一行必需的运行时上下文，关闭可选运�
 Current working directory: "<path>".
 ```
 
+##### 所选执行主机的路由不可用
+
+```markdown
+Routing to the selected remote host is unavailable. Do not run tools locally. Ask the user to restore the remote execution extension or start a new local session.
+```
+
 #### Token 影响
 
-每份运行时上下文快照中占一行简短内容。目录变化、恢复，或改变所给出目录的主机选择会追加一份快照；目录未变化时不添加任何内容。
+显示的目录变化、出现警告或解除警告时，会追加一份运行时上下文快照。该行不变时不添加任何内容。每次拒绝工具调用都会增加一条错误结果。
 
 #### KV Cache 影响
 
@@ -98,8 +108,7 @@ Current working directory: "<path>".
 
 <a id="known-limitations-and-deferred-work"></a>
 
-- **原始项目缺失**：Session 的目录与原始项目均不可用时，`ensure` 会拒绝，在[恢复或选定](../../session/working-directory/README.zh.md#known-limitations-and-deferred-work)某个目录之前，每个模型轮次都会失败。
-- **给出执行主机时也验证本地目录**：即使该行给出的是执行主机上的目录，插件也会对 Session 的本地目录调用 `ensure`。恢复会记录一条不带 `host` 的 `workspace-root/change`，这会选择本地主机，因此该行和之后的工具调用都回到本机。
+- **原始项目缺失**：除报告路由缺失外，即使给出的是远程目录，插件也会验证本地目录。若本地目录与原始项目均不可用，`ensure` 会拒绝，在[恢复或选定](../../session/working-directory/README.zh.md#known-limitations-and-deferred-work)某个目录之前，模型轮次都会失败。
 - **主机目录不会重新验证**：该行按选择记录给出执行主机上的目录；请求之前不会检查该目录是否仍存在于该主机上。
 
 <a id="dev-note"></a>

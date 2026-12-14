@@ -1626,7 +1626,7 @@ glob and grep are unconditional discovery tools that spawn the packaged ripgrep 
 
 ### `change_host`
 
-Select the host that your following tool calls run on; tool names and parameters stay the same. Tools that do not support the selected host fail; select the local host to use them again. Called from a run_code program, the selection applies from the next run_code call, and the program keeps running on its current host.
+Select the host that your following tool calls run on. After switching, use the tools offered for the new target. Tools that do not support the selected host fail; select the local host to use them again. Called from a run_code program, the selection applies from the next run_code call, and the program keeps running on its current host.
 
 ```json
 {

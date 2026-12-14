@@ -139,6 +139,18 @@
       "fork": "26af81483609",
       "upstream": "ae1e2c3a7c34"
     },
+    "packages/core/agent/src/runtime-types.ts#declare module '@deepseek-ai/cordis' Events": {
+      "kind": "compatible",
+      "reason": "Adds the serial agent/prepare-tools hook before declaration capture. Existing event signatures are unchanged and plugins need not subscribe. FORK-DELTA: VD-SSH-05.",
+      "fork": "355c32e6cb03",
+      "upstream": "41fde2edda07"
+    },
+    "packages/core/tools/src/entries.ts#ToolSource": {
+      "kind": "compatible",
+      "reason": "Optional conditionalNames lets restrictions name a per-agent tool before it is visible. Sources providing only get and getAll remain valid. FORK-DELTA: VD-SSH-05.",
+      "fork": "ba4d7112ccc4",
+      "upstream": "3355ed1ddf39"
+    },
     "packages/experimental/client-ui-exec-host/src/client/ExecHostOption.tsx#ExecHostOption": {
       "kind": "internal",
       "reason": "Bundle-owned New Session renderer receives optional management controls and reads the selection through the standard Session projection. FORK-DELTA: SSH execution hosts.",
@@ -261,9 +273,15 @@
     },
     "packages/experimental/exec-host/src/index.ts#ExecHostRegistry": {
       "kind": "compatible",
-      "reason": "Capabilities accepts an optional confirmation callback in addition to the existing required abort signal. Signal-only calls never imply consent. FORK-DELTA: SSH execution hosts.",
-      "fork": "6a19ab1ac611",
+      "reason": "The optional capabilities confirmation preserves signal-only calls without granting trust. The added peekCapabilities reads an authenticated connection without opening one. Review independently. FORK-DELTA: VD-SSH-03, VD-SSH-04.",
+      "fork": "73e90cf3101b",
       "upstream": "a0ddad38c7bf"
+    },
+    "packages/experimental/exec-host/src/index.ts#ExecHostRunner": {
+      "kind": "compatible",
+      "reason": "Optional expectedCapabilities rejects a changed connection before sending. Omitting it preserves existing call options and reconnect behavior. FORK-DELTA: VD-SSH-04.",
+      "fork": "e715b5fc8529",
+      "upstream": "7fae578a4858"
     },
     "packages/experimental/tool-exec-host/src/change-host.ts#resolveDirectory": {
       "kind": "internal",
@@ -348,6 +366,18 @@
       "reason": "Adds the trailing parameter `accessMask` with a default of FILE_ALL_ACCESS; existing calls are unchanged. FORK-DELTA: Windows sandbox grants.",
       "fork": "14f99fe22580",
       "upstream": "428a9ff24659"
+    },
+    "packages/shell/tool-bash/src/exec-host.ts#withEscalationHint": {
+      "kind": "internal",
+      "reason": "The Bash tool's internal error formatter adds a default-false third argument. Only pinned calls replace the escalation hint with a runner check. FORK-DELTA: VD-SSH-06.",
+      "fork": "25f81f260b2d",
+      "upstream": "9860729faaf1"
+    },
+    "packages/shell/tool-bash/src/index.ts#Config": {
+      "kind": "compatible",
+      "reason": "remoteOnly is optional and defaults to false. Minimal opts in to reserve the local name for the persistent shell. Existing configuration objects remain valid. FORK-DELTA: VD-SSH-06.",
+      "fork": "2d28f8f86e18",
+      "upstream": "c35fb625e941"
     },
     "packages/subagent/subagent-fork-in-process/src/index.ts#Config": {
       "kind": "compatible",

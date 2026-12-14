@@ -36,11 +36,15 @@ kind: "package-bundle"
 
 遇到未知主机密钥时，请在桌面端选择**测试连接**。通过另一条可信渠道向管理员核对主机、端口、密钥类型和界面显示的唯一一条 SHA256 指纹。确认一致后，勾选**我已核对，指纹一致**，再点**信任并继续**。否则请取消。主机密钥变更或已撤销时会阻止连接。请联系管理员核实变更并检查对应的信任记录，确认窗口不能替换已有密钥。
 
-测试通过表示执行服务可用且能列出目录内容。结果会显示远程系统、解析后的目录、写权限、命令沙箱和文件搜索的可用性。目录权限检查是只读的，不会在工作目录中创建测试文件。测试通过不保证后续的写入、搜索或命令都能成功。
+**已连接**表示远程执行服务能列出并访问解析后的目录。报告会显示远程系统、目录和写权限检查结果，不会创建测试文件。文件搜索一项表示执行服务是否找到了可执行的 ripgrep，并非实际搜索结果。
+
+仅当 Linux 主机报告 Bash 可执行且只读沙箱可用时，测试才会禁用启动脚本并运行一条固定的 Bash 空操作。通过只代表这条命令执行成功。沙箱不可用时，请让管理员确认已安装 bubblewrap（`bwrap`）并允许 SSH 用户使用。macOS 上的远程服务暂不支持命令沙箱。测试不会扩大权限重试。旧版执行服务可能不报告 Bash 或搜索能力，此时对应结果显示**未确认**。
 
 ### 选择工具运行位置
 
 在编辑窗口中点**保存并使用**，或在主机列表中点**在新会话中使用**。这两种操作都会先检查连接，通过后才在已验证的目录中打开新会话，不改变当前对话的运行位置。**保存并使用**会先保存配置，即使检查失败也能继续编辑记录。如果还没有本地工作区，VibeDev 会请你选择一个本机目录供文件树、终端和差异视图使用。
+
+如果 Bash 受限、不可用或未确认，可查看结果后选择**仍要新建会话**，继续使用远程文件工具。VibeDev 会在会话启动前重新检查主机。只点**重新测试**不会启动会话。
 
 要另选目录，请从**新会话 → 本机**选择主机。目录选择器从已保存的默认目录或远程主目录开始。可以浏览或输入已有目录的路径。点**打开**会记录当前显示的目录，点**取消**则保留原来的选择。目录选择器不能确认未知密钥。密钥尚未受信任时，请先在设置中测试连接。
 
@@ -56,7 +60,7 @@ VibeDev 在本机的 `$DSH_HOME/state/ssh-profiles/hosts.json` 中保存连接�
 
 ### 配置组合包
 
-自定义 [profile](../../boot/app-boot/README.zh.md#profiles) 时，可将 `@deepseek-ai/dsh-client-ui-exec-host` 加入 `dsh.profile.bundles`。在 VibeDev 中也可以从**插件**页关闭组合包。未加载组合包时，即使会话曾记录远程主机，工具也会在本机运行。
+自定义 [profile](../../boot/app-boot/README.zh.md#profiles) 时，可将 `@deepseek-ai/dsh-client-ui-exec-host` 加入 `dsh.profile.bundles`。在**插件**页关闭组合包不会清除会话已记录的远程选择。[工作目录守卫](../../context/working-directory-context/README.zh.md#use-this-package)会阻止工具自动回退到本机。请重新启用组合包以使用所选主机，或新建本机会话。
 
 这个 bundle 插入四个插件行，每行都不带配置：
 
@@ -96,7 +100,7 @@ Host 侧提供两个 Typert Remote 服务。[`sshManager`](src/ssh-manager.ts) �
 | `sshManager.removeHost(handle, revision, signal)` | 只删除修订号匹配的受管连接，并注销对应的主机。 |
 | `sshManager.test(target, fingerprint, signal)` | 检查 `SshHostCheckTarget`：`saved` 指定已注册的句柄（包括别名），`draft` 在独立注册表中测试草稿。首次指纹传 `null`。收到 `trust` 后，须在确认请求过期前对同一目标传入用户核对过的原指纹，仅可继续一次。 |
 
-`SshHostDraft` 包含 `name`、`hostname`、`port`、`user`、`auth`（`agent` 或 `key`）、`identityFile`（`agent` 模式下为空）和 `directory`。`SshHostCheck` 有三种结果：`verified` 返回 `directory`、`platform`、`writable`、`sandbox` 和 `search`；`trust` 返回 `hostname`、`port` 和仅含一项的 `keys`（`type` 和 `fingerprint`）；`failed` 返回类型为 `SshHostIssue` 的 `issue`。管理请求被拒绝时，`sshManager/failed` 携带问题类别，不返回原始 SSH 诊断信息。
+`SshHostDraft` 包含 `name`、`hostname`、`port`、`user`、`auth`（`agent` 或 `key`）、`identityFile`（`agent` 模式下为空）和 `directory`。`SshHostCheck` 有三种结果：`verified` 返回 `directory`、`platform`、`writable`、`sandbox`、`search`（未报告时为 `null`）和 `bash`（`verified`、`restricted`、`unavailable` 或 `unknown`）；`trust` 返回 `hostname`、`port` 和仅含一项的 `keys`（`type` 和 `fingerprint`）；`failed` 返回类型为 `SshHostIssue` 的 `issue`。[只读探测](src/check-host.ts)为 Bash 设置五秒时限，不返回进程输出，取消时等待执行结束。管理请求被拒绝时，`sshManager/failed` 携带问题类别，不返回原始 SSH 诊断信息。
 
 [`execHostOption`](src/index.ts) 负责目录选择器和会话的主机选择：
 
@@ -128,7 +132,7 @@ Host 侧提供两个 Typert Remote 服务。[`sshManager`](src/ssh-manager.ts) �
 <a id="model-experience"></a>
 ## 模型体验
 
-间接通过 [`tool-exec-host` 插件](../tool-exec-host/README.zh.md#model-experience)影响模型。该插件在所选主机上运行支持执行主机的工具调用；按本 bundle 的默认设置，它使该主机成为模型唯一的机器：模型的工作目录就是所选目录，其上下文不标明主机，资源位于本机上的 skill（技能）由该主机自己的 skill 取代。
+间接通过 [`tool-exec-host` 插件](../tool-exec-host/README.zh.md#model-experience)影响模型。该插件将受支持的工具调用发往所选主机。默认情况下，模型的工作目录就是所选目录，资源位于本机的 skill（技能）由远程主机自己的 skill 取代。模型收到的是执行连接报告的能力信息，而非 SSH 设置中的检测报告。
 
 #### KV Cache 影响
 
@@ -144,7 +148,7 @@ Host 侧提供两个 Typert Remote 服务。[`sshManager`](src/ssh-manager.ts) �
 - **首次加载** —— 首次读取会话状态失败时，主机选项保持隐藏。刷新失败时保留原有列表。
 - **仅本机桌面端可管理** —— 浏览器和远程视图不能管理、浏览或选择桌面端保存的主机，也不能将已选中这类主机的会话切换到其他主机或本机。选择器仍可列出 OpenSSH 别名等其他已注册的主机。通过别名连接时，需要已受信任的密钥或 `ssh.hostKeys` 中已核实的指纹。既无可见主机也无已选主机时，浏览器会隐藏选项。
 - **私钥不可用** —— 私钥文件缺失或是链接时，已保存的记录仍可编辑，但无法选用。请选择本机上的普通私钥文件或使用 SSH agent。
-- **命令沙箱** —— 在**工作区内修改**或**仅可查看**模式下，远程主机缺少可用的沙箱运行器（如 Linux 上的 `bwrap`）时，远程 `bash` 会失败。文件工具使用执行主机自身的文件防护。参见 [tool-exec-host 的限制](../tool-exec-host/README.zh.md#known-limitations-and-deferred-work)。
+- **命令沙箱** —— 在**工作区内修改**或**仅可查看**模式下，仅当远程服务同时报告 Bash 和沙箱运行器（Linux 上的 `bwrap`）可用时，会话才会提供 shell。文件工具使用执行主机自身的文件防护。参见 [tool-exec-host 的限制](../tool-exec-host/README.zh.md#known-limitations-and-deferred-work)。
 - **平台限制** —— `glob` 和 `grep` 需要远程 ripgrep。原生 Windows 目标不支持远程 Bash、ripgrep 或受沙箱约束的命令。别名出现在列表中不代表能启动远程执行服务。
 
 -----

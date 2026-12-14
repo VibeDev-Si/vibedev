@@ -18,32 +18,32 @@
   en: 84d60c2ed6f5066c
   zh: 42f11b3c5ce23046
 /deepseek-ai-dsh-client-ui-exec-host/use-this-package/add-and-test-a-host:
-  en: 4a9805e76be3d2c0
-  zh: 40733240cf7a8e64
+  en: db082325c8f4e71b
+  zh: 5c8ff793d51122d0
 /deepseek-ai-dsh-client-ui-exec-host/use-this-package/choose-where-tools-run:
-  en: 451f63e638c42556
-  zh: 9d247c87121e6ba4
+  en: 3d0c5e26b3d74949
+  zh: f866cc3d8520e5fd
 /deepseek-ai-dsh-client-ui-exec-host/use-this-package/edit-or-remove-a-saved-host:
   en: b2fc1c7f0179db3e
   zh: 8f726bfc04d43732
 /deepseek-ai-dsh-client-ui-exec-host/use-this-package/configure-the-bundle:
-  en: 346979dbe3dd867e
-  zh: ff17f8ab2b15e116
+  en: 84c8f9ad615b6824
+  zh: 7d86c1312ed60314
 /deepseek-ai-dsh-client-ui-exec-host/understand-the-implementation:
-  en: 2ad1ef20701b2485
-  zh: 14cffd98e1e46b68
+  en: fb894e7c408334e1
+  zh: dd711d40e7aa7bad
 /deepseek-ai-dsh-client-ui-exec-host/further-exploration:
   en: d53427939a53c454
   zh: 1b3344a7dc19f58b
 /deepseek-ai-dsh-client-ui-exec-host/model-experience:
-  en: ac7a8efe910f6650
-  zh: 1a053d3db0c4fa43
+  en: ddc07799b6379a37
+  zh: 841fbc7479dc097a
 /deepseek-ai-dsh-client-ui-exec-host/model-experience/kv-cache-effect:
   en: 4b12c5971e2f2f5d
   zh: 9e8f95dda703e93d
 /deepseek-ai-dsh-client-ui-exec-host/known-limitations-and-deferred-work:
-  en: b2ae8f0d9e5bf281
-  zh: 7415d2cab956fb18
+  en: 76214cf3d0420c26
+  zh: 6f38ce0b678e9a30
 /deepseek-ai-dsh-client-ui-exec-host/known-limitations-and-deferred-work/dev-note:
   en: e67f633dc6fe7773
   zh: e88aeb617ffb74ea

@@ -9,7 +9,7 @@ English | [中文](README.zh.md)
 
 ## Summary
 
-Run tools that support execution hosts, such as `read`, `write`, and `edit`, on another machine registered in the [execution-host registry](../exec-host/README.md). In the default `switch` style, the selected host and directory apply to later calls and survive resume and fork. By default a Host plugin selects the host through `ctx.toolExecHosts`; setting `allowHostSwitch` lets the model list and switch hosts. The `parameter` style adds an optional host argument to these tools instead; the `prefix` style adds per-host copies, such as `build_read`. Other tools fail on another host, except tools that touch no machine. This experimental package requires explicit composition.
+Run supported tools such as `read`, `write`, `edit` and one-shot `bash` on another machine in the [execution-host registry](../exec-host/README.md). In the default `switch` style, a Host plugin selects a host and directory for the Session. That choice survives resume and fork. Enabling `allowHostSwitch` lets the model list and switch hosts. Alternatively, `parameter` adds a host argument and `prefix` creates per-host tools such as `build_read`. This experimental package requires explicit composition.
 
 ## Table of Contents
 
@@ -25,7 +25,7 @@ Run tools that support execution hosts, such as `read`, `write`, and `edit`, on 
 <a id="use-this-package"></a>
 ## Use this package
 
-Insert the execution-host registry, at least one execution-host provider, and this plugin. The [Execution Host bundle](../client-ui-exec-host/README.md) inserts all three, with one execution host for each concrete `Host` alias of the user's SSH configuration and a New Session option that selects the host, and keeps `allowHostSwitch` off. The plugin selects the execution-host registry of its scope with `ctx.tools.setHosts()`, which offers the entries of whichever root that scope or a descendant scope, such as a preset, selects; its row can sit anywhere in the scope. The root plugin may load later or reload independently: while no root is loaded, the scope's tool calls fail with `TOOL_REGISTRY_UNAVAILABLE`, and once it loads, its tools run on the selected host. This overlay, passed with `--patch`, adds an SSH host to the base bundle:
+Insert the execution-host registry, at least one execution-host provider, and this plugin. The [Execution Host bundle](../client-ui-exec-host/README.md) includes all three, supports saved hosts and concrete SSH `Host` aliases, and offers a New Session picker with `allowHostSwitch` off. The plugin uses `ctx.tools.setHosts()` to route supported tools from the root selected by its scope or a descendant preset. The root can load later or reload independently; while it is unavailable, calls fail with `TOOL_REGISTRY_UNAVAILABLE`. This overlay, passed with `--patch`, adds an SSH host to the base bundle:
 
 ```yaml
 - insert:
@@ -41,7 +41,9 @@ Insert the execution-host registry, at least one execution-host provider, and th
       name: '@deepseek-ai/dsh-tool-exec-host'
 ```
 
-Over a PTC root, the plugin offers `run_code` on the selected host, and the calls of each program inherit the host and directory of their `run_code` call. With `allowHostSwitch`, a program can call `list_host` and `change_host`. A selection applies from the next `run_code` call. The `prefix` style over a PTC root fails at load, since a prefixed `run_code` would lose its program-entry role. Unloading the plugin removes the execution-host registry, and the root's entries run locally again.
+With a PTC root, supported tools called by a program inherit the host and directory of its `run_code` call. With `allowHostSwitch`, a program can call `list_host` and `change_host`. A selection applies from the next `run_code` call. The `prefix` style over a PTC root fails at load, since a prefixed `run_code` would lose its program-entry role.
+
+In `switch` style, the Session's remote selection hides local shells even if the host is unreachable. Only an eligible target can offer [one-shot Bash](../../shell/tool-bash/README.md#running-on-a-remote-execution-host). Selecting the local machine restores the preset's local tools. The desktop file tree and terminals stay local throughout.
 
 | Field | Default | Meaning |
 |---|---|---|
@@ -49,7 +51,7 @@ Over a PTC root, the plugin offers `run_code` on the selected host, and the call
 | `parameter` | `host` | Parameter name of the `parameter` style |
 | `separator` | `_` | Separator between host and tool name in the `prefix` style |
 | `localAlias` | `local` | Host name of the machine dsh runs on |
-| `allowHostSwitch` | `false` | In the `switch` style, offer `list_host` and `change_host`, show the selected host to the model, and name the host of instruction and skill paths |
+| `allowHostSwitch` | `false` | In `switch` style, offer `list_host` and `change_host` and label instruction and skill paths with their host |
 
 Other plugins read `allowHostSwitch` and the local alias from `ctx.toolExecHosts`. Without `allowHostSwitch`, a host that a Host plugin selects is the model's only machine: the working-directory line and the `workspace-write` root in the model's context give that host's directory; workspace instructions keep this machine's user-global instructions and add the host's `~/.dsh/AGENTS.md` and `~/.agents/AGENTS.md`, named by absolute path, before that host's checkout; the skill catalog holds the host's project and home skills, and other skills whose resources are at a URL or that have no resource base, and none installed on this machine; connector CLI paths and the DeepSeek Harness checkout and Web GUI URL of this machine are left out. With `allowHostSwitch`, this machine's user-global instructions and skills stay available while another host is selected, and instruction and skill paths name their host.
 
@@ -71,6 +73,8 @@ The generated [configuration catalog](../../../docs/config-catalog.md#deepseek-a
 
 `set` also accepts an optional third argument with `signal` and an optional synchronous `beforeCommit` check. A cancelled or superseded request cannot overwrite a later selection while waiting for a directory. The daemon checks absolute paths in its own platform syntax.
 
+In `switch` style, `agent/prepare-tools` checks the selected host before the loop captures the tools for a model step. It reuses a live handshake or tries to connect if the host is still registered. This check neither prompts for nor grants trust, and it runs no Bash command. Restoring an idle Session, inspecting the tool catalog, and retrying a prepared request do not trigger the check. An ordinary connection failure leaves the selection intact and the connection unverified; cancellation stops preparation.
+
 Tools that support execution hosts read the target from `exec.host` and run through the execution-host registry themselves.
 
 | File | Role |
@@ -78,6 +82,7 @@ Tools that support execution hosts read the target from `exec.host` and run thro
 | [`src/index.ts`](src/index.ts) | Plugin entry, configuration, prompt context, and style selection |
 | [`src/style.ts`](src/style.ts) | `ExecHostToolRegistry`, `ExecHostStyle`, the shared style base, and definition copying |
 | [`src/switch-style.ts`](src/switch-style.ts) | Switch style |
+| [`src/target-context.ts`](src/target-context.ts) | Connection checks and remote environment context for `switch` |
 | [`src/parameter-style.ts`](src/parameter-style.ts), [`src/prefix-style.ts`](src/prefix-style.ts) | Parameter and prefix styles |
 | [`src/aliases.ts`](src/aliases.ts) | Host names of the local and registered execution hosts |
 | [`src/selection.ts`](src/selection.ts) | Selection projection over `workspace-root/change` |
@@ -109,7 +114,7 @@ In the switch style with `allowHostSwitch`, the plugin registers the [`list_host
 ##### Verbatim text for the `change_host` description
 
 ```markdown
-Select the host that your following tool calls run on; tool names and parameters stay the same. Tools that do not support the selected host fail; select the local host to use them again. Called from a run_code program, the selection applies from the next run_code call, and the program keeps running on its current host.
+Select the host that your following tool calls run on. After switching, use the tools offered for the new target. Tools that do not support the selected host fail; select the local host to use them again. Called from a run_code program, the selection applies from the next run_code call, and the program keeps running on its current host.
 ```
 
 #### Token effect
@@ -118,13 +123,13 @@ The two schemas have a fixed token cost. The host list adds result tokens only w
 
 #### KV Cache effect
 
-Registering or removing a host does not change the tool schemas. `list_host` adds its result to the conversation like any tool result.
+Host registration changes do not change these two schemas. The selected target can change which shell tools are declared. `list_host` adds its result to the conversation like any tool result.
 
 ### Selected host context
 
 #### What the model sees
 
-In the switch style with `allowHostSwitch` enabled, the runtime context directly after the working directory names the selected host. It names the local host when selected, so the model can see when execution returns to it, such as after a change to the local working directory. With `allowHostSwitch` disabled, this entry is absent even if a Host plugin selects a remote host; the separate working-directory entry then shows the selected host's directory. With `allowHostSwitch` enabled, the working-directory entry still shows the Session's local directory, and [workspace instruction](../../context/agent-instructions/README.md#model-experience) paths and the [base directory of a loaded skill](../../skill/tool-skill/README.md#model-experience) end with `on host "<host>"`, which names the local alias or the execution host that holds the file, as in `Instructions from: AGENTS.md on host "build"`.
+In `switch` style, a remote selection adds a `Remote execution` entry with the target OS, Bash, command sandbox and ripgrep status from the authenticated connection. Without a live handshake it says `No verified connection. Do not assume the remote system or command availability. Ask the user to test the connection.` It omits transport errors and warns against substituting local commands or agents. By default it names the remote handle and the working-directory line shows the remote directory. With `allowHostSwitch`, the working directory stays local, a separate line below it identifies the selected host as shown below, and [workspace instruction](../../context/agent-instructions/README.md#model-experience) paths and the [base directory of a loaded skill](../../skill/tool-skill/README.md#model-experience) end with `on host "<host>"`.
 
 ##### Verbatim text while the local host is selected
 
@@ -140,11 +145,11 @@ Tool calls run on host "<host>" (<display name>) in directory "<cwd>"; relative 
 
 #### Token effect
 
-About 12 tokens per request while the local host is selected, and about 60 while another host is selected. Each instruction or skill path that names its host adds about 5 tokens. A host switch sends the workspace instructions whose files differ in the selected checkout, and the complete chain only when the working directory lies at another depth under its project root.
+Only a remote selection adds the environment entry; its length varies with the reported capabilities. With `allowHostSwitch`, the separate host line adds about 12 tokens locally or 60 remotely. Each labeled instruction or skill path adds about 5 tokens. A host switch sends the workspace instructions whose files differ in the selected checkout, and the complete chain only when the working directory lies at another depth under its project root.
 
 #### KV Cache effect
 
-The runtime context follows the cached system prompt; selecting another host or directory replaces this entry and invalidates reuse from the runtime context onward.
+Changes to the host, directory or reported capabilities can change the runtime context. If the shell schema changes too, reuse can end at the first changed tool definition.
 
 ### Host parameter in the `parameter` style
 
@@ -178,7 +183,7 @@ Prefix-stable while the set of registered execution hosts stays the same; regist
 
 #### What the model sees
 
-Calls of tools that do not support the selected host fail with `HOST_UNSUPPORTED`.
+Local shells disappear from the tool list for a remote selection. A call routed to a host its tool does not support fails with `HOST_UNSUPPORTED`.
 
 #### Token effect
 
@@ -192,18 +197,18 @@ Append-only: results join the transcript like any tool result.
 
 <a id="known-limitations-and-deferred-work"></a>
 
-- **Only tools that support execution hosts run on another host** — every other tool fails with `HOST_UNSUPPORTED` while another host is selected, except tools whose calls take no target machine, which declare `host: 'independent'`. The error names the selected host and suggests switching back to the local host, also when the model cannot switch hosts.
+- **Only `bound` tools run on the selected host** — `independent` and `explicit` tools do not inherit the selection. Other local-only tools may be hidden; calls routed to an unsupported target fail with `HOST_UNSUPPORTED`.
 - **The model switches hosts only where a deployment allows it** — no profile or bundle sets `allowHostSwitch`; the Execution Host bundle's New Session option selects the host through `ctx.toolExecHosts.set()`, and a composition that wants model-driven switching sets the flag.
 - **A Session that used the worktree plugin stays on this machine** — checkout records describe local directories, so `change_host` refuses to switch hosts in such a Session; start a new Session to use another host. The `parameter` and `prefix` styles do not check this, since their calls record no selection.
-- **A local directory move returns tool calls to this machine** — the working-directory service records Host moves, such as entering a worktree, as `workspace-root/change` without `host`, which selects the local host; call `change_host` again afterwards.
-- **Unloading the plugin or resuming without it returns tool calls to this machine** — without the plugin, no style binds calls, so they run locally even when the Session's last `workspace-root/change` names another host; an older dsh or a composition without the plugin reads only its `cwd`. The selected-host context disappears with the plugin.
+- **An explicit local directory change selects this machine** — automatic recovery of a missing local directory preserves the remote selection.
+- **Removing the routing plugin does not clear the selection** — if the Session still names a remote host, the [working-directory guard](../../context/working-directory-context/README.md#understand-the-implementation) blocks local fallback with `HOST_UNAVAILABLE`, including on resume. Restore routing or start a new local Session.
 - **Child Agents start on this machine** — subagent and workflow children have Sessions of their own, whose selection starts at the local host.
 - **Selecting a host notifies directory observers** — readers of `workspace-root/change`, such as the change-request panel, receive each selection as an event with an unchanged `cwd` and may re-inspect the local checkout.
 - **Result paths carry no host** — `path` values in results are paths on the selected host, with no marker naming it.
-- **Remote confinement needs a runner for commands only** — a call on another host runs under the mode it resolved, or the wider mode a person approved on this host. The daemon's file guard fences the writes of `write`, `edit`, and `apply_patch` there on any platform, while a `bash` command under `read-only` or `workspace-write` needs a usable sandbox runner on that host (`bwrap` on Linux) and otherwise fails with `SANDBOX_UNAVAILABLE` instead of running unconfined. No additional writable roots are sent.
-- **This plugin requests no approval** — a call on another host runs without an approval prompt; policy is the only gate.
+- **File access does not imply command access** — the daemon guards writes separately. In `read-only` or `workspace-write`, a selected host without a working command sandbox offers no shell. The shipped daemon supports `bwrap` on Linux, not a macOS runner. Local writable roots do not transfer.
+- **Selecting a host grants no additional permissions** — each tool enforces its policy and any required approvals. For SSH trust or sandbox issues, [test the connection](../client-ui-exec-host/README.md#use-this-package) and follow the diagnosis.
 - **The skill menu lists this machine's skills** — the Web UI's `/` menu reads the Session's local directory on this machine, so while another host is selected it can offer a skill that the agent's catalog lacks, and choosing one sends its name as plain text.
-- **Windows is not covered** — the composition test starts POSIX-tested execution-host daemons.
+- **Windows targets have no remote shell** — a Windows client can still use Bash on an eligible POSIX target.
 
 <a id="dev-note"></a>
 ### Dev Note
@@ -211,6 +216,6 @@ Append-only: results join the transcript like any tool result.
 <details>
 <summary>Working context for maintainers — click to expand</summary>
 
-The prompt context uses the working-directory order plus one, since the system-prompt order table has no tool-exec-host entry.
+The selected-host line and remote environment entry follow the working directory at offsets one and two, respectively.
 
 </details>

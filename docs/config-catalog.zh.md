@@ -5637,11 +5637,13 @@ export interface Config {
 ## `@deepseek-ai/dsh-tool-bash`
 
 - `inject`: `tools` · `shell` · `systemPrompt` · `shellEnv` · `workingDirectory`
-- `source`: [`packages/shell/tool-bash/src/index.ts:45`](../packages/shell/tool-bash/src/index.ts)
+- `source`: [`packages/shell/tool-bash/src/index.ts:49`](../packages/shell/tool-bash/src/index.ts)
 
 ```ts config-catalog
 /** Configuration for the bash tool. */
 export interface Config {
+  /** Offer only the one-shot Bash of a selected execution host, leaving the local name to a persistent shell. */
+  remoteOnly?: boolean
   /**
    * Expose `run_in_background` while a job registry is composed (default
    * true); disabled calls are also rejected. Without a registry the tool is
@@ -5667,7 +5669,7 @@ export interface Config {
 ## `@deepseek-ai/dsh-tool-bash-persistent`
 
 - `inject`: `tools` · `terminals` · `workingDirectory`
-- `source`: [`packages/shell/tool-bash-persistent/src/index.ts:448`](../packages/shell/tool-bash-persistent/src/index.ts)
+- `source`: [`packages/shell/tool-bash-persistent/src/index.ts:451`](../packages/shell/tool-bash-persistent/src/index.ts)
 
 ```ts config-catalog
 /** Configuration for the persistent Bash tool. */
@@ -5715,7 +5717,7 @@ export interface Config {
 ## `@deepseek-ai/dsh-tool-exec-host`
 
 - `inject`: `tools` · `execHosts` · `sessionProjections` · `systemPrompt` · `workingDirectory`
-- `source`: [`packages/experimental/tool-exec-host/src/index.ts:42`](../packages/experimental/tool-exec-host/src/index.ts)
+- `source`: [`packages/experimental/tool-exec-host/src/index.ts:43`](../packages/experimental/tool-exec-host/src/index.ts)
 
 ```ts config-catalog
 /** Execution-host style, host names, and whether the model may switch hosts. */
@@ -5733,10 +5735,9 @@ export interface Config {
   /** Name the model uses for the local host. */
   localAlias: string
   /**
-   * Whether the switch style offers `list_host` and `change_host`, shows the selected host in the model's runtime context,
-   * and lets workspace instructions and skills name the host of their paths. Without it, model context treats a selected
-   * execution host as the agent's only machine. False by default; a Host plugin can still select the host through
-   * `ctx.toolExecHosts`.
+   * Whether the switch style offers `list_host` and `change_host` and labels paths on both machines. False by default:
+   * a Host plugin selects the target through `ctx.toolExecHosts`, and the model sees only the selected workspace.
+   * The runtime context describes a selected remote target in either case.
    */
   allowHostSwitch: boolean
 }
@@ -5935,7 +5936,7 @@ export interface Config {
 ## `@deepseek-ai/dsh-tool-pwsh`
 
 - `inject`: `tools` · `shell` · `systemPrompt` · `shellEnv` · `workingDirectory`
-- `source`: [`packages/shell/tool-pwsh/src/index.ts:56`](../packages/shell/tool-pwsh/src/index.ts)
+- `source`: [`packages/shell/tool-pwsh/src/index.ts:57`](../packages/shell/tool-pwsh/src/index.ts)
 
 ```ts config-catalog
 /** Configuration for the pwsh tool. */
@@ -5965,7 +5966,7 @@ export interface Config {
 ## `@deepseek-ai/dsh-tool-pwsh-persistent`
 
 - `inject`: `tools` · `terminals` · `workingDirectory`
-- `source`: [`packages/shell/tool-pwsh-persistent/src/index.ts:458`](../packages/shell/tool-pwsh-persistent/src/index.ts)
+- `source`: [`packages/shell/tool-pwsh-persistent/src/index.ts:461`](../packages/shell/tool-pwsh-persistent/src/index.ts)
 
 ```ts config-catalog
 /** Configuration for the persistent pwsh tool. */

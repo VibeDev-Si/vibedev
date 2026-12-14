@@ -37,7 +37,7 @@ describe.skipIf(!existsSync(daemon))('built daemon bundle (plain node, outside t
     ctx.execHosts.register({ handle: built, displayName: 'Built daemon' }, {
       async open() {
         const handle = ctx.subprocess.spawn({
-          // Any absolute executable stands for ripgrep: the daemon only hands its path to runs.
+          // The daemon checks an executable file and hands its path to runs without launching it.
           argv: [process.execPath, copy, 'serve', '--stdio', '--ripgrep', process.execPath], cwd: directory, graceMs: 2000,
           stdio: { stdin: 'pipe', stdout: 'pipe', stderr: { maxBytes: 4096 } },
         })
@@ -50,6 +50,7 @@ describe.skipIf(!existsSync(daemon))('built daemon bundle (plain node, outside t
       { result: z.string() })
     const value = await print(built, process.execPath, { signal: new AbortController().signal })
     expect(value).toBe('built')
+    expect(ctx.execHosts.peekCapabilities(built)?.search).toBe(true)
     const ripgrep = ctx.execHosts.define((_args: null, env) => env.ripgrep, { result: z.string() })
     await expect(ripgrep(built, null, { signal: new AbortController().signal })).resolves.toBe(process.execPath)
     // The bundled worker supplies base utilities, and a reused definition runs from the connection's definition cache.

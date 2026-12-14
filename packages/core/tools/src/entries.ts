@@ -6,8 +6,8 @@ import { RUN_CODE_NAME, ToolCompositionError } from './contracts.ts'
 import type { ToolDefinition } from './contracts.ts'
 import type { ToolRegistry } from './registry.ts'
 
-/** The read methods of a registry that another registry includes. */
-export type ToolSource = Pick<ToolRegistry, 'get' | 'getAll'>
+/** An inclusion may declare names for restrictions even when it has no standalone definition. */
+export type ToolSource = Pick<ToolRegistry, 'get' | 'getAll'> & { readonly conditionalNames?: readonly string[] }
 
 /** Several different definitions that one place offers under one name. */
 class AmbiguousCandidate {

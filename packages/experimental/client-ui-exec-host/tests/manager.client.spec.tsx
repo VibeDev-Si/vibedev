@@ -15,8 +15,9 @@ const draft: SshHostDraft = {
 const host: SshHostRow = { displayName: draft.name, handle: 'managed-1', source: 'managed', revision: 'v1', draft }
 const alias: SshHostRow = { displayName: 'ops', handle: 'ops', source: 'openssh', revision: '', draft: null }
 const verified: SshHostCheck = {
-  kind: 'verified', platform: 'linux', directory: '/srv/work', writable: true, sandbox: true, search: false,
+  kind: 'verified', platform: 'linux', directory: '/srv/work', writable: true, sandbox: true, search: false, bash: 'verified',
 }
+const limited = { ...verified, sandbox: false, search: true, bash: 'restricted' } as const
 const trust: SshHostCheck = {
   kind: 'trust', hostname: '2001:db8::1', port: 2222, keys: [
     { type: 'ssh-ed25519', fingerprint: `SHA256:${'A'.repeat(43)}` },
@@ -218,9 +219,12 @@ it('requires an explicit fingerprint choice and confirmation before testing a dr
   click(en.trust)
   await screen.findByText(verified.directory)
   expect(page.test).toHaveBeenLastCalledWith(target, trust.keys[1]?.fingerprint, expect.any(AbortSignal))
+  expect(screen.getByText(en.readable)).toBeTruthy()
   expect(screen.getByText(en.writable)).toBeTruthy()
   expect(screen.getByText(en.available)).toBeTruthy()
   expect(screen.getByText(en.unavailable)).toBeTruthy()
+  expect(screen.getByText(en.bashLabel)).toBeTruthy()
+  expect(screen.getByText(en.passed)).toBeTruthy()
   expect(page.save).not.toHaveBeenCalled()
   expect(page.start).not.toHaveBeenCalled()
   escape()
@@ -367,14 +371,15 @@ it('displays read-only and missing capabilities separately, and never substitute
   const page = setup({ rows: [host] })
   await screen.findByText(host.displayName)
   const directory = '/very/' + 'long-directory/'.repeat(100)
-  page.test.mockResolvedValueOnce({ ...verified, directory, platform: 'win32', writable: false, sandbox: false, search: true })
+  page.test.mockResolvedValueOnce({ ...verified, directory, platform: 'win32', writable: false, sandbox: false, bash: 'unavailable' })
   click('Test connection: Café build')
   const result = within(await dialog(en.test))
   await result.findByText(directory)
   expect(result.getByText('Windows')).toBeTruthy()
   expect(result.getByText(en.readOnlyDir)).toBeTruthy()
-  expect(result.getByText(en.available)).toBeTruthy()
-  expect(result.getByText(en.unavailable)).toBeTruthy()
+  expect(result.getByText(en.readable)).toBeTruthy()
+  expect(result.getAllByText(en.unavailable)).toHaveLength(3)
+  expect(result.getByRole('status').textContent).toContain(en.windowsHint)
   page.test.mockResolvedValueOnce({ ...verified, platform: 'freebsd' })
   click(en.testAgain)
   await result.findByText(verified.directory)
@@ -383,6 +388,99 @@ it('displays read-only and missing capabilities separately, and never substitute
   expect(page.start).not.toHaveBeenCalled()
   escape()
   expect(screen.queryByRole('dialog')).toBeNull()
+})
+
+it.each(Object.entries({ zh, en, ja, de, es, fr, pt, ru }))('shows file access, search and the Bash restriction in %s before launch', async (_locale, dictionary) => {
+  const page = setup({ dictionary, rows: [host] })
+  await screen.findByText(host.displayName)
+  page.test.mockResolvedValue(limited)
+  const launch = dictionary.actionFor.replace('{name}', host.displayName).replace('{action}', dictionary.use)
+  const trigger = button(launch)
+  trigger.focus()
+  fireEvent.click(trigger)
+  const result = within(await dialog(dictionary.test))
+  await result.findByText(limited.directory)
+  const status = result.getByRole('status').textContent
+  const summary = dictionary.connected.replace('{status}', dictionary.restricted)
+  expect(status).toContain(summary)
+  expect(status).toContain(dictionary.fileTools)
+  expect(status).toContain(dictionary.linuxHint)
+  expect(status).toContain('bwrap')
+  expect(status).not.toContain(dictionary.passed)
+  for (const key of ['directoryAccess', 'readable', 'writeCheck', 'writable', 'executable', 'sandbox', 'bashLabel', 'restricted'] as const) {
+    expect(result.getByText(dictionary[key])).toBeTruthy()
+  }
+  expect(page.start).not.toHaveBeenCalled()
+  expect(document.activeElement).toBe(button(dictionary.done))
+  escape()
+  expect(document.activeElement).toBe(trigger)
+  expect(screen.getByRole('listitem').textContent).toContain(summary)
+  search(dictionary.restricted)
+  expect(screen.getByText(host.displayName)).toBeTruthy()
+  click(dictionary.actionFor.replace('{name}', host.displayName).replace('{action}', dictionary.review))
+  expect(page.test).toHaveBeenCalledOnce()
+  click(dictionary.continueLimited)
+  await waitFor(() => { expect(page.close).toHaveBeenCalledOnce() })
+  expect(page.test).toHaveBeenCalledTimes(2)
+  expect(page.test).toHaveBeenLastCalledWith({ kind: 'saved', handle: host.handle, revision: host.revision }, null, expect.any(AbortSignal))
+  expect(page.start).toHaveBeenCalledExactlyOnceWith(host, limited.directory, expect.any(AbortSignal))
+})
+
+it.each([
+  [{ ...limited, platform: 'darwin' }, en.macHint],
+  [{ ...limited, sandbox: true }, en.policyHint],
+  [{ ...verified, bash: 'unavailable' }, en.bashHint],
+  [{ ...verified, bash: 'unknown', search: null }, en.unconfirmedHint],
+] as const)('explains %j without implying that every command is verified', async (observed, hint) => {
+  const page = setup()
+  await screen.findByText(alias.displayName)
+  page.test.mockResolvedValueOnce(observed)
+  click('Use in new session: ops')
+  const result = within(await dialog(en.test))
+  await result.findByText(observed.directory)
+  expect(result.getByRole('status').textContent).toContain(hint)
+  expect(result.queryByText(en.passed)).toBeNull()
+  if (observed.search === null) expect(result.getAllByText(en.unconfirmed)).toHaveLength(2)
+  expect(page.start).not.toHaveBeenCalled()
+  click(en.testAgain)
+  await result.findByText(en.passed)
+  expect(page.start).not.toHaveBeenCalled()
+  click(en.use)
+  await waitFor(() => { expect(page.close).toHaveBeenCalledOnce() })
+  expect(page.start).toHaveBeenCalledExactlyOnceWith(alias, verified.directory, expect.any(AbortSignal))
+})
+
+it('rechecks after saving, reports a changed limitation and never accepts a stale result for a different directory', async () => {
+  const page = setup()
+  await screen.findByText(host.displayName)
+  click('Edit: Café build')
+  const moved = { ...limited, directory: '/different' }
+  page.test.mockResolvedValueOnce(limited).mockResolvedValueOnce(moved).mockResolvedValueOnce({ kind: 'failed', issue: 'conflict' })
+  click(en.saveAndUse)
+  await screen.findByText(limited.directory)
+  expect(page.start).not.toHaveBeenCalled()
+  click(en.continueLimited)
+  await screen.findByText(moved.directory)
+  expect(page.start).not.toHaveBeenCalled()
+  click(en.continueLimited)
+  await screen.findByText(en.conflict)
+  expect(page.start).not.toHaveBeenCalled()
+  expect(page.save).toHaveBeenCalledOnce()
+})
+
+it('does not use a recheck to accept a newly restricted host or bypass a changed host key', async () => {
+  const page = setup()
+  await screen.findByText(alias.displayName)
+  page.test.mockResolvedValueOnce(verified).mockResolvedValueOnce(limited).mockResolvedValueOnce({ kind: 'failed', issue: 'changed' })
+  click('Test connection: ops')
+  await screen.findByText(en.passed)
+  click(en.use)
+  await screen.findByText(en.restricted)
+  expect(page.start).not.toHaveBeenCalled()
+  click(en.continueLimited)
+  await screen.findByText(en.changed)
+  expect(screen.queryByRole('button', { name: en.continueLimited })).toBeNull()
+  expect(page.start).not.toHaveBeenCalled()
 })
 
 it('prevents duplicate saves, preserves a committed row after a failed check, and retries without resaving', async () => {
@@ -465,6 +563,7 @@ it('keeps an unchanged draft result on save and validates IP, path and name boun
 it('shows the same dynamic fields in every translation', () => {
   const parameters = (value: string) => (value.match(/\{\w+\}/g) ?? []).sort()
   for (const dictionary of [zh, ja, es, fr, de, pt, ru]) {
+    expect(Object.keys(dictionary).sort()).toEqual(Object.keys(en).sort())
     for (const [key, value] of Object.entries(dictionary)) {
       expect(value.trim()).not.toBe('')
       expect(parameters(value)).toEqual(parameters(en[key as keyof typeof en]))

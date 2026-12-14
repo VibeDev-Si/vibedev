@@ -10,6 +10,10 @@ import type { Copy } from './locales.ts'
 import css from './Manager.module.css'
 
 const platforms = new Map([['win32', 'Windows'], ['darwin', 'macOS'], ['linux', 'Linux']])
+type Verified = Extract<SshHostCheck, { kind: 'verified' }>
+const commandLabels = {
+  verified: 'passed', restricted: 'restricted', unavailable: 'unavailable', unknown: 'unconfirmed',
+} as const
 
 /** A completed check, not a claim that a connection is still live. */
 export interface Report {
@@ -43,7 +47,7 @@ interface Check {
 export function testStatus(report: Report | undefined, t: Copy['t']): string {
   if (!report) return t('notTested')
   const { result } = report
-  if (result.kind === 'verified') return t('passed')
+  if (result.kind === 'verified') return t('connected', { status: t(commandLabels[result.bash]) })
   if (result.issue === 'changed') return t('blocked')
   if (result.issue === 'cancelled') return t('stopped')
   return t('failed')
@@ -64,6 +68,13 @@ function targetFor(request: Request): SshHostCheckTarget {
   return { kind: 'draft', draft: request.draft }
 }
 
+/** Continuing with limited capabilities applies only to the result the user just reviewed. */
+function readyForSession(result: Verified, reviewed: Verified | undefined): boolean {
+  if (result.bash === 'verified') return true
+  return reviewed?.bash === result.bash && reviewed.directory === result.directory && reviewed.platform === result.platform
+    && reviewed.sandbox === result.sandbox && reviewed.search === result.search && reviewed.writable === result.writable
+}
+
 /**
  * Own one settings visit's test and its optional continuation into a new session. An aborted or superseded
  * check cannot record a result, start a session, or dismiss a later dialog.
@@ -76,7 +87,7 @@ export function useConnections(manager: ManagerActions, close: () => void) {
   const active = useRef<AbortController | null>(null)
   useEffect(() => () => active.current?.abort(), [])
 
-  const run = useCallback(async (request: Request, fingerprint: string | null = null): Promise<void> => {
+  const run = useCallback(async (request: Request, fingerprint: string | null = null, reviewed?: Verified): Promise<void> => {
     active.current?.abort()
     const controller = new AbortController()
     active.current = controller
@@ -99,7 +110,7 @@ export function useConnections(manager: ManagerActions, close: () => void) {
     }
     const report = { result, at: new Date() }
     request.remember(report)
-    if (result.kind !== 'verified' || request.kind !== 'saved' || !request.launch) {
+    if (result.kind !== 'verified' || request.kind !== 'saved' || !request.launch || !readyForSession(result, reviewed)) {
       setCheck({ request, phase: { kind: 'complete', report } })
       return
     }
@@ -191,6 +202,24 @@ function Verification({ challenge, name, onTrust, onCancel, t }: Copy & {
   </Modal>
 }
 
+function commandHint(result: Verified, t: Copy['t']): string {
+  if (result.platform === 'win32') return t('windowsHint')
+  if (result.platform === 'darwin') return t('macHint')
+  if (result.bash === 'unavailable') return t('bashHint')
+  if (result.platform === 'linux' && !result.sandbox) return t('linuxHint')
+  if (result.bash === 'restricted') return t('policyHint')
+  return t('unconfirmedHint')
+}
+
+function Capability({ label, value, available }: { label: string; value: string; available: boolean | null }) {
+  let state: 'done' | 'warning' | 'idle' = 'idle'
+  if (available !== null) state = available ? 'done' : 'warning'
+  return <>
+    <dt>{label}</dt>
+    <dd className={css.capability}><StateDot size={8} state={state} /><span>{value}</span></dd>
+  </>
+}
+
 function Outcome({ report, t }: Copy & { report: Report }) {
   const { result } = report
   if (result.kind === 'failed' && result.issue === 'cancelled') return <div className={css.progress} role="status">
@@ -200,17 +229,26 @@ function Outcome({ report, t }: Copy & { report: Report }) {
     <IconWarningOutlineRegular size={18} aria-hidden="true" />
     <div><div className={css.label}>{reportLabel(report, t)}</div>{t(result.issue)}</div>
   </div>
-  return <div className={css.stack} role="status">
-    <div className={css.success}>
-      <IconCheckCircleOutlineMedium size={18} aria-hidden="true" />
-      {reportLabel(report, t)}
+  const tested = result.bash === 'verified'
+  const Icon = tested ? IconCheckCircleOutlineMedium : IconWarningOutlineRegular
+  let search = t('unconfirmed')
+  if (result.search !== null) search = t(result.search ? 'executable' : 'unavailable')
+  return <div className={css.stack} role="status" aria-atomic="true">
+    <div className={tested ? css.success : css.warning}>
+      <Icon size={18} aria-hidden="true" />
+      <div>
+        <div className={css.verdict}>{reportLabel(report, t)}</div>
+        {!tested && <div className={css.recovery}>{t('fileTools')} {commandHint(result, t)}</div>}
+      </div>
     </div>
     <dl className={css.facts}>
       <dt>{t('platform')}</dt><dd>{platforms.get(result.platform) ?? result.platform}</dd>
       <dt>{t('directoryLabel')}</dt><dd><code dir="ltr">{result.directory}</code></dd>
-      <dt>{t('directoryAccess')}</dt><dd>{t(result.writable ? 'writable' : 'readOnlyDir')}</dd>
-      <dt>{t('sandbox')}</dt><dd>{t(result.sandbox ? 'available' : 'unavailable')}</dd>
-      <dt>{t('searchTools')}</dt><dd>{t(result.search ? 'available' : 'unavailable')}</dd>
+      <Capability label={t('directoryAccess')} available value={t('readable')} />
+      <Capability label={t('writeCheck')} available={result.writable} value={t(result.writable ? 'writable' : 'readOnlyDir')} />
+      <Capability label={t('searchTools')} available={result.search} value={search} />
+      <Capability label={t('sandbox')} available={result.sandbox} value={t(result.sandbox ? 'available' : 'unavailable')} />
+      <Capability label={t('bashLabel')} available={result.bash === 'unknown' ? null : tested} value={t(commandLabels[result.bash])} />
     </dl>
   </div>
 }
@@ -224,20 +262,23 @@ export function ConnectionDialog({ check, run, dismiss, t }: Copy & Pick<ReturnT
   check: Check
 }) {
   const { request, phase } = check
+  const complete = phase.kind === 'complete'
+  const verified = complete && phase.report.result.kind === 'verified' ? phase.report.result : undefined
   const close = useCallback(() => { dismiss(check) }, [check, dismiss])
-  const retry = useCallback(() => { void run(request) }, [request, run])
+  const retry = useCallback(() => {
+    if (verified && request.kind === 'saved') void run({ ...request, launch: false })
+    else void run(request)
+  }, [request, run, verified])
   const useInSession = useMemo(() => {
     if (request.kind !== 'saved') return undefined
-    return () => { void run({ ...request, launch: true }) }
-  }, [request, run])
+    return () => { void run({ ...request, launch: true }, null, verified) }
+  }, [request, run, verified])
   const trust = useCallback((key: string) => { void run(request, key) }, [request, run])
   const saved = request.kind === 'saved'
   const name = saved ? request.row.displayName : request.draft.name
   if (phase.kind === 'trust') return <Verification challenge={phase} name={name} onTrust={trust} onCancel={close} t={t} />
   const profile = saved ? request.row.draft : request.draft
   const pending = phase.kind === 'testing' || phase.kind === 'starting'
-  const complete = phase.kind === 'complete'
-  const verified = complete && phase.report.result.kind === 'verified'
   const blocked = complete && phase.report.result.kind === 'failed' && phase.report.result.issue === 'changed'
   return <Modal open title={t('test')}
     closeLabel={t('close')} onClose={close} backdropBlur={false}
@@ -251,7 +292,7 @@ export function ConnectionDialog({ check, run, dismiss, t }: Copy & Pick<ReturnT
         {t(verified ? 'testAgain' : 'retry')}
       </Button>}
       {verified && saved && <Button variant="primary" icon={<IconNewChatOutlineRegular size={16} />}
-        onClick={useInSession}>{t('use')}</Button>}
+        onClick={useInSession}>{t(verified.bash === 'verified' ? 'use' : 'continueLimited')}</Button>}
     </div>}>
     <div className={css.stack}>
       <div className={css.summary}>

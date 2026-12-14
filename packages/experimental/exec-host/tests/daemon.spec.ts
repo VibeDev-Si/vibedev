@@ -1,10 +1,10 @@
-import { access, mkdir, mkdtemp, readFile, realpath, rm, symlink } from 'node:fs/promises'
+import { access, chmod, mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { basename, join } from 'node:path'
 import { PassThrough } from 'node:stream'
 import { serialize } from 'node:v8'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { daemonHome, serveConnection } from '../src/daemon.ts'
+import { daemonBash, daemonHome, serveConnection } from '../src/daemon.ts'
 import { SANDBOX_UNAVAILABLE } from '../src/errors.ts'
 import { EXEC_HOST_PROTOCOL_VERSION, RemoteRequestError, RpcPeer, type RpcHandler } from '../src/protocol.ts'
 import { probeRunner } from '../src/sandbox.ts'
@@ -24,6 +24,7 @@ const opened: { input: PassThrough; closed: Promise<Error> }[] = []
 
 afterEach(async () => {
   vi.restoreAllMocks()
+  vi.unstubAllEnvs()
   for (const { input } of opened) input.end()
   // A closed connection has ended its workers and exec process groups.
   await Promise.all(opened.splice(0).map(({ closed }) => closed))
@@ -42,6 +43,12 @@ const bounds: Bounds = { maxFrameBytes: 64 * 1024, maxMessageBytes: 1024 * 1024 
  * is refused here on every host and never depends on the host's own bubblewrap.
  */
 const noRunner: ExecHostSandboxCapability = { runners: [], enforcement: 'none' }
+
+/** The native daemon may or may not have Bash; controlled PATH cases pin the exact verdict. */
+function daemonReply(sandbox = noRunner, home = daemonHome()) {
+  const bash: unknown = expect.any(Boolean)
+  return { ...authReply({ cwd: process.cwd(), home, sandbox, search: false }), bash }
+}
 
 function connection(
   handler?: RpcHandler, sizes = bounds,
@@ -66,9 +73,7 @@ function connection(
 /** An authenticated connection, as the host service opens one. */
 async function daemon(handler?: RpcHandler, sizes = bounds, cancelGraceMs = 10_000): Promise<Opened> {
   const opened = connection(handler, sizes, { cancelGraceMs })
-  await expect(opened.peer.request('auth', authRequest(opened.limits))).resolves.toEqual(
-    authReply({ cwd: process.cwd(), home: daemonHome(), sandbox: noRunner }),
-  )
+  await expect(opened.peer.request('auth', authRequest(opened.limits))).resolves.toEqual(daemonReply())
   return opened
 }
 
@@ -129,9 +134,7 @@ describe('execution host daemon', () => {
       await expect(peer.request('auth', authRequest({ ...limits, ...invalid }))).rejects.toThrow()
     }
     // A field this release does not know authenticates just the same.
-    await expect(peer.request('auth', { ...authRequest(limits), future: 'ignored' })).resolves.toEqual(
-      authReply({ cwd: process.cwd(), home: daemonHome(), sandbox: noRunner }),
-    )
+    await expect(peer.request('auth', { ...authRequest(limits), future: 'ignored' })).resolves.toEqual(daemonReply())
     await expect(peer.request('auth', authRequest(limits))).rejects.toThrow('already authenticated')
   })
 
@@ -146,6 +149,40 @@ describe('execution host daemon', () => {
     await expect(peer.request('auth', authRequest(limits))).resolves.toMatchObject({
       daemon: { version: 'unknown', node: process.versions.node, platform: process.platform },
     })
+  })
+
+  it('checks the POSIX env launcher and Bash in PATH order without relying on a run directory', () => {
+    const executable = vi.fn((file: string) => file === '/usr/bin/env' || file === '/tools here/bash')
+    expect(daemonBash('win32', '/tools here', executable)).toBe(false)
+    expect(daemonBash('linux', undefined, executable)).toBe(false)
+    expect(executable).not.toHaveBeenCalled()
+    expect(daemonBash('linux', '/tools here', file => file !== '/usr/bin/env')).toBe(false)
+    expect(daemonBash('linux', '/missing:/tools here:/unused', executable)).toBe(true)
+    expect(executable.mock.calls.flat()).toEqual(['/usr/bin/env', '/missing/bash', '/tools here/bash'])
+    for (const path of ['/missing', '', 'relative:/tools here', '/missing::/tools here']) {
+      expect(daemonBash('darwin', path, executable)).toBe(false)
+    }
+  })
+
+  it('reports only the availability of the configured ripgrep file, never its path', async () => {
+    directory = await mkdtemp(join(tmpdir(), 'dsh-daemon-search-'))
+    for (const ripgrep of ['rg', join(directory, 'missing'), directory, process.execPath]) {
+      const { peer, limits } = connection(undefined, bounds, { ripgrep })
+      await expect(peer.request('auth', authRequest(limits))).resolves.toEqual({ ...daemonReply(), search: ripgrep === process.execPath })
+    }
+  })
+
+  it.skipIf(process.platform === 'win32')('reports the execute bit of Bash and ripgrep without running either', async () => {
+    directory = await mkdtemp(join(tmpdir(), 'dsh-daemon-path-'))
+    const program = join(directory, 'bash')
+    await writeFile(program, '#!/bin/sh\n: > "$0.ran"\n', { mode: 0o600 })
+    vi.stubEnv('PATH', directory)
+    for (const available of [false, true]) {
+      if (available) await chmod(program, 0o700)
+      const { peer, limits } = connection(undefined, bounds, { ripgrep: program })
+      await expect(peer.request('auth', authRequest(limits))).resolves.toEqual({ ...daemonReply(), bash: available, search: available })
+    }
+    await expect(access(`${program}.ran`)).rejects.toMatchObject({ code: 'ENOENT' })
   })
 
   it('bounds frames before auth by the handshake limits and messages after it by the host limits', async () => {
@@ -720,9 +757,7 @@ describe('execution host sandbox', () => {
       process.env.HOME = ''
       try {
         const { peer, limits } = connection()
-        await expect(peer.request('auth', authRequest(limits))).resolves.toEqual(
-          authReply({ cwd: process.cwd(), home: process.cwd(), sandbox: noRunner }),
-        )
+        await expect(peer.request('auth', authRequest(limits))).resolves.toEqual(daemonReply(noRunner, process.cwd()))
       } finally {
         if (previous === undefined) delete process.env.HOME
         else process.env.HOME = previous
@@ -732,9 +767,7 @@ describe('execution host sandbox', () => {
 
   it('reports the confinement it can enforce in its handshake reply', async () => {
     const { peer, limits } = connection(undefined, bounds, { sandbox: confining })
-    await expect(peer.request('auth', authRequest(limits))).resolves.toEqual(
-      authReply({ cwd: process.cwd(), home: daemonHome(), sandbox: confining }),
-    )
+    await expect(peer.request('auth', authRequest(limits))).resolves.toEqual(daemonReply(confining))
   })
 
   it('runs a confined policy where no runner is usable, fencing its writes and refusing its commands', async () => {

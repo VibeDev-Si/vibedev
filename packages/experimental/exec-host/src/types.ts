@@ -67,7 +67,7 @@ export interface ExecHostSandboxCapability {
   readonly enforcement: ExecHostSandboxEnforcement
 }
 
-/** What a daemon reports about itself: its platform, working directory, canonical home directory, and sandbox capability. */
+/** Facts reported at authentication. Executable availability does not grant permission to run a command. */
 export interface ExecHostCapabilities {
   /** The daemon machine's `process.platform`. */
   readonly platform: string
@@ -77,6 +77,10 @@ export interface ExecHostCapabilities {
   readonly home: string
   /** The confinement the daemon can enforce. */
   readonly sandbox: ExecHostSandboxCapability
+  /** Whether `/usr/bin/env` and `bash` on the daemon's PATH are executable on a non-Windows host. Absent if not reported. */
+  readonly bash?: boolean
+  /** Whether the daemon's configured ripgrep is executable. Absent if not reported. */
+  readonly search?: boolean
 }
 
 /**

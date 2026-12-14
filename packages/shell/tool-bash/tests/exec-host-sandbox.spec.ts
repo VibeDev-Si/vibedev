@@ -629,6 +629,12 @@ describe('exec-host background bash confinement', () => {
 describe('withEscalationHint', () => {
   const refusal = new ExecHostError('this daemon cannot enforce sandbox mode "read-only"', 'SANDBOX_UNAVAILABLE')
 
+  it('asks to recheck the runner, not to bypass it, for a pinned connection', () => {
+    const message = 'The remote command sandbox is unavailable. Ask the user to check the remote runner and test the connection again. '
+      + 'Do not bypass confinement.'
+    expect(withEscalationHint(refusal, ['danger-full-access'], true)).toMatchObject({ message, code: 'SANDBOX_UNAVAILABLE' })
+  })
+
   it('adds the danger-full-access hint to a refusal to confine, keeping its name, its code and the refusal as its cause', () => {
     const hinted = withEscalationHint(refusal, ['workspace-write', 'danger-full-access'])
     expect(hinted).toBeInstanceOf(HarnessError)

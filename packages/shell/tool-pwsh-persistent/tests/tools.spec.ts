@@ -340,6 +340,17 @@ async function setup(
 }
 
 describe('tool-pwsh-persistent', () => {
+  it('stops before opening a terminal when the user selects another machine during initialization', async () => {
+    const { ctx, owner, stub } = await setup({ backendType: 'stub' })
+    vi.spyOn(ctx.workingDirectory, 'ensure').mockImplementationOnce(async () => {
+      vi.spyOn(ctx.workingDirectory, 'host').mockReturnValue({ id: 'target', cwd: '/remote' })
+      return '/workspace'
+    })
+    expect(text(await call(ctx, owner, 'Get-Location'))).toContain('requires a local target')
+    expect(stub.sessions).toHaveLength(0)
+    expect(ctx.tools.get('pwsh', owner)).toBeUndefined()
+  })
+
   it('registers a configurable schema and reuses one owner shell', async () => {
     const { ctx, owner, stub, fiber } = await setup({
       backendType: 'stub',

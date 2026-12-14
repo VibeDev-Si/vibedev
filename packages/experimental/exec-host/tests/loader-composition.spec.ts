@@ -26,7 +26,7 @@ import { daemonLaunchArgv } from '@deepseek-ai/dsh-exec-host-local/src/launch.ts
 import { EXEC_HOST_WIRE_INCOMPATIBLE } from '../src/wire.ts'
 import ExecHostRegistry, {
   ExecHostError,
-  type Config, type ExecHostConfirmation, type ExecHostDefineOptions, type ExecHostErrorCode, type ExecHostFunction,
+  type Config, type ExecHostChannel, type ExecHostConfirmation, type ExecHostDefineOptions, type ExecHostErrorCode, type ExecHostFunction,
   type ExecHostHandlers, type ExecHostOpenContext, type ExecHostRunner, type ExecHostValue,
 } from '../src/index.ts'
 
@@ -711,11 +711,16 @@ describe('execution host through real Loader composition', () => {
     expect(runs!.map(({ definition }) => definition?.methods)).toEqual([[], undefined, undefined, [], ['unused'], undefined])
     expect(runs![4]!.definition?.source).toBe(runs![0]!.definition?.source)
     expect(runs![4]!.hash).not.toBe(runs![0]!.hash)
+    const first = ctx.execHosts.peekCapabilities(handle)
+    expect(first).toMatchObject({ platform: process.platform, search: false })
     channels[0]!.close()
     await channels[0]!.ended
+    expect(ctx.execHosts.peekCapabilities(handle)).toBeUndefined()
     // The registry drops the closed connection in promise callbacks, which all run before the next macrotask.
     await new Promise(resolve => setImmediate(resolve))
     await expect(twin(handle, 5, { signal })).resolves.toBe(6)
+    expect(ctx.execHosts.peekCapabilities(handle)).toEqual(first)
+    expect(ctx.execHosts.peekCapabilities(handle)).not.toBe(first)
     expect(carried()).toEqual([[true, false, false, true, true, false], [true]])
     // Another execution host's connection receives the same definition on its own first run.
     const elsewhere = ExecHostHandle('cached-elsewhere')
@@ -1411,14 +1416,20 @@ describe('execution host capability negotiation and run policy', () => {
     return requests
   }
 
-  it('reports the daemon platform, working directory, home directory and sandbox capability', async () => {
+  it('reports the daemon platform, directories, sandbox and executable availability', async () => {
     const ctx = await boot(serve)
-    await expect(ctx.execHosts.capabilities(target(ctx), { signal: new AbortController().signal })).resolves.toEqual({
+    expect(ctx.execHosts.peekCapabilities(target(ctx))).toBeUndefined()
+    const { bash, ...facts } = await ctx.execHosts.capabilities(target(ctx), { signal: new AbortController().signal })
+    expect(bash).toBeTypeOf('boolean')
+    if (process.platform === 'win32') expect(bash).toBe(false)
+    expect(facts).toEqual({
       platform: process.platform,
       cwd: root,
       home: daemonHome(),
       sandbox: daemonCapability(),
+      search: false,
     })
+    expect(ctx.execHosts.peekCapabilities(target(ctx))).toMatchObject({ platform: process.platform, search: false })
   })
 
   it('reports a channel that ends during the handshake, a cancelled read and a disposed registry', async () => {
@@ -1440,6 +1451,7 @@ describe('execution host capability negotiation and run policy', () => {
       },
     })
     await expect(ctx.execHosts.capabilities(handle, { signal })).rejects.toMatchObject(withCode('EXEC_HOST_UNREACHABLE'))
+    expect(ctx.execHosts.peekCapabilities(handle)).toBeUndefined()
     // A handshake close is retried once, and the second attempt reports the transport's end reason.
     expect(opens).toBe(2)
     const disposal = new AbortController()
@@ -1465,6 +1477,7 @@ describe('execution host capability negotiation and run policy', () => {
     })
     try {
       await expect(ctx.execHosts.capabilities(replacing, { signal })).rejects.toThrow('was unregistered')
+      expect(ctx.execHosts.peekCapabilities(replacing)).toBeUndefined()
     } finally {
       disposeReplacement?.()
     }
@@ -1514,9 +1527,10 @@ describe('execution host capability negotiation and run policy', () => {
   /** A channel whose daemon answers `auth` with this reply, recording each handshake request it received. */
   function negotiation(
     ctx: Context, handle: string, reply: () => unknown, answer: (params: unknown) => unknown = () => null,
-  ): unknown[] {
+  ) {
     const handshakes: unknown[] = []
-    ctx.execHosts.register({ handle: ExecHostHandle(handle), displayName: handle }, {
+    const channels: ExecHostChannel[] = []
+    const unregister = ctx.execHosts.register({ handle: ExecHostHandle(handle), displayName: handle }, {
       async open() {
         const toDaemon = new PassThrough()
         const toHost = new PassThrough()
@@ -1527,23 +1541,80 @@ describe('execution host capability negotiation and run policy', () => {
           }
           return answer(params)
         })
-        return {
-          input: toHost, output: toDaemon, security: { kind: 'authenticated-transport' as const }, ended: peer.closed,
+        const channel: ExecHostChannel = {
+          input: toHost, output: toDaemon, security: { kind: 'authenticated-transport' }, ended: peer.closed,
           close: () => { toDaemon.end(); toHost.end() },
         }
+        channels.push(channel)
+        return channel
       },
     })
-    return handshakes
+    return { handshakes, channels, unregister }
   }
+
+  it('peeks only after authentication without opening, confirming or retaining a replaced connection', async () => {
+    const ctx = await boot(serve)
+    const registry = ctx.execHosts
+    const signal = new AbortController().signal
+    const handle = ExecHostHandle('reporting')
+    expect(registry.peekCapabilities(handle)).toBeUndefined()
+    const entered = Promise.withResolvers<undefined>()
+    const reply = Promise.withResolvers<ReturnType<typeof authReply>>()
+    const old = negotiation(ctx, handle, () => { entered.resolve(undefined); return reply.promise })
+    expect(registry.peekCapabilities(handle)).toBeUndefined()
+    expect(old.channels).toHaveLength(0)
+    const reading = registry.capabilities(handle, { signal })
+    await entered.promise
+    expect(registry.peekCapabilities(handle)).toBeUndefined()
+    reply.resolve(authReply({ platform: 'linux', bash: true, search: false }))
+    const facts = await reading
+    expect(registry.peekCapabilities(handle)).toBe(facts)
+    const pinned = registry.define(() => null, { result: z.null() })
+    await expect(pinned(handle, null, { signal, expectedCapabilities: facts })).resolves.toBeNull()
+    expect(facts).toMatchObject({ platform: 'linux', bash: true, search: false })
+    expect([facts, facts.sandbox, facts.sandbox.runners].every(Object.isFrozen)).toBe(true)
+    expect(old.handshakes).toHaveLength(1)
+    old.unregister()
+    expect(registry.peekCapabilities(handle)).toBeUndefined()
+    const replacement = negotiation(ctx, handle, () => authReply({ bash: false, search: true }))
+    expect(registry.peekCapabilities(handle)).toBeUndefined()
+    await expect(pinned(handle, null, { signal, expectedCapabilities: facts })).rejects.toMatchObject(withCode('EXEC_HOST_UNREACHABLE'))
+    expect(replacement.channels).toHaveLength(0)
+    await registry.capabilities(handle, { signal })
+    await expect(pinned(handle, null, { signal, expectedCapabilities: facts })).rejects.toMatchObject(withCode('EXEC_HOST_UNREACHABLE'))
+    expect(registry.peekCapabilities(handle)).toMatchObject({ bash: false, search: true })
+    await ctx.fiber.dispose()
+    expect(registry.peekCapabilities(handle)).toBeUndefined()
+  })
+
+  it.each(['input', 'output'] as const)('drops handshake facts synchronously when the channel loses its %s', async (side) => {
+    const ctx = await boot(serve)
+    const handle = ExecHostHandle('disconnected')
+    const { channels } = negotiation(ctx, handle, () => authReply({ bash: true }))
+    await ctx.execHosts.capabilities(handle, { signal: new AbortController().signal })
+    expect(ctx.execHosts.peekCapabilities(handle)).toMatchObject({ bash: true })
+    channels[0]![side].destroy()
+    expect(ctx.execHosts.peekCapabilities(handle)).toBeUndefined()
+    expect(channels).toHaveLength(1)
+  })
+
+  it.each(['bash', 'search'])('rejects a non-boolean %s fact without publishing the handshake', async (key) => {
+    const ctx = await boot(serve)
+    const handle = ExecHostHandle('malformed')
+    negotiation(ctx, handle, () => ({ ...authReply(), [key]: 'false' }))
+    await expect(ctx.execHosts.capabilities(handle, { signal: new AbortController().signal })).rejects.toMatchObject(withCode('EXEC_HOST_UNREACHABLE'))
+    expect(ctx.execHosts.peekCapabilities(handle)).toBeUndefined()
+  })
 
   it('sends the protocol, required capabilities and host identity, and fixes the verdict for the connection', async () => {
     const ctx = await boot(serve)
     // A reply with a field this host does not know still authenticates.
-    const handshakes = negotiation(ctx, 'negotiated', () => ({ ...authReply(), surprise: 'ignored' }), () => 'ran')
+    const { handshakes } = negotiation(ctx, 'negotiated', () => ({ ...authReply(), surprise: 'ignored' }), () => 'ran')
     const signal = new AbortController().signal
     const handle = ExecHostHandle('negotiated')
     const caps = await ctx.execHosts.capabilities(handle, { signal })
-    expect(caps).toMatchObject({ platform: process.platform, home: '/' })
+    expect(caps).toStrictEqual({ platform: process.platform, cwd: '/', home: '/', sandbox: { runners: [], enforcement: 'none' } })
+    expect(ctx.execHosts.peekCapabilities(handle)).toBe(caps)
     // A missing or empty `home` fails handshake validation.
     negotiation(ctx, 'missing-home', () => {
       const { home: _home, ...missing } = authReply()
@@ -1659,14 +1730,18 @@ describe('protocol 1.0 between this host and its daemon', () => {
         return { input: toHost, output: fromHost, security: { kind: 'authenticated-transport' as const }, ended, close: () => { toDaemon.end() } }
       },
     })
-    await expect(ctx.execHosts.capabilities(handle, { signal: new AbortController().signal })).resolves
-      .toMatchObject({ platform: process.platform })
+    const facts = await ctx.execHosts.capabilities(handle, { signal: new AbortController().signal })
+    expect(facts).toMatchObject({ platform: process.platform, search: false })
+    expect(facts.bash).toBeTypeOf('boolean')
+    expect(ctx.execHosts.peekCapabilities(handle)).toBe(facts)
     expect(EXEC_HOST_PROTOCOL_VERSION).toEqual({ major: 1, minor: 0 })
     expect([EXEC_HOST_CAPABILITIES, EXEC_HOST_REQUIRED_CAPABILITIES]).toEqual([[], []])
-    const auth = decodeFrames(Buffer.concat(fromHostBytes)).find(frame => frame.type === 'request' && frame.method === 'auth')
+    const requests = decodeFrames(Buffer.concat(fromHostBytes))
+    expect(requests).toHaveLength(1)
+    const auth = requests.find(frame => frame.type === 'request' && frame.method === 'auth')
     expect(auth?.params).toMatchObject({ protocol: { major: 1, minor: 0 }, requires: [] })
     const reply = decodeFrames(Buffer.concat(fromDaemonBytes)).find(frame => frame.type === 'result' && frame.id === auth?.id)
-    expect(reply?.value).toMatchObject({ protocol: { major: 1, minor: 0 }, capabilities: [] })
+    expect(reply?.value).toMatchObject({ protocol: { major: 1, minor: 0 }, capabilities: [], bash: facts.bash, search: false })
   })
 
   it('fences the file writes of a confined call on any host', async () => {

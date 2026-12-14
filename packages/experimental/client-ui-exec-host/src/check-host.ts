@@ -1,6 +1,6 @@
 /** Check an actual daemon channel rather than equating an SSH login with a usable workspace. */
 import { z } from 'zod'
-import type { ExecHostConfirmation, ExecHostRegistry } from '@deepseek-ai/dsh-exec-host'
+import type { ExecHostConfirmation, ExecHostContext, ExecHostRegistry } from '@deepseek-ai/dsh-exec-host'
 import { ExecHostFiles } from '@deepseek-ai/dsh-fs-exec-host'
 import { ManagedSshError } from './managed-store.ts'
 import type { SshHostCheck, SshHostIssue } from './types.ts'
@@ -94,8 +94,50 @@ interface CheckOptions {
   signal: AbortSignal
 }
 
+interface Probe {
+  folder: string
+  sandbox: boolean
+  bash: boolean | null
+}
+
+/** Shipped as source. Never use a profile field as a command, or send process output back to the desktop. */
+async function probe({ folder, sandbox: advertised, bash }: Probe, host: ExecHostContext) {
+  // Listing alone can succeed without POSIX traversal permission. Windows has no X_OK check.
+  const windows = host.platform === 'win32'
+  const readable = await host.fs.access(folder, windows ? 4 : 5).then(() => true, () => false)
+  if (!readable) return null
+  const writable = await host.fs.access(folder, windows ? 2 : 3).then(() => true, () => false)
+  const sandbox = advertised && host.platform === 'linux' && host.sandbox.mode === 'read-only' && host.sandbox.enforcement === 'full'
+  if (bash === null) return { writable, sandbox, bash: 'unknown' }
+  if (!bash) return { writable, sandbox, bash: 'unavailable' }
+  if (!sandbox) return { writable, sandbox, bash: 'restricted' }
+
+  // Ending this run stops and reaps its child. Never search a user-selected directory via a relative PATH entry.
+  host.signal.throwIfAborted()
+  const deadline = Promise.withResolvers<null>()
+  const timer = setTimeout(deadline.resolve, 5_000, null)
+  try {
+    const command = await Promise.race([deadline.promise, host.exec([
+      '/usr/bin/env', '-u', 'BASH_ENV', '-u', 'ENV', '-u', 'SHELLOPTS', '-u', 'BASHOPTS', '-u', 'BASH_FUNC_:%%',
+      'bash', '--noprofile', '--norc', '-c', ':',
+    ], { cwd: '/' })])
+    if (!command) return { writable, sandbox, bash: 'unknown' }
+    if (command.sandbox?.mode !== 'read-only' || command.sandbox.enforcement !== 'full') {
+      return { writable, sandbox: false, bash: 'restricted' }
+    }
+    if (command.sandbox.denied) return { writable, sandbox, bash: 'restricted' }
+    if (command.signal !== null) return { writable, sandbox, bash: 'unknown' }
+    return { writable, sandbox, bash: command.exitCode === 0 ? 'verified' : 'unavailable' }
+  } catch (error) {
+    const code = (error as { code?: string } | null)?.code
+    if (code === 'SANDBOX_UNAVAILABLE') return { writable, sandbox: false, bash: 'restricted' }
+    if (code === 'SANDBOX_DENIED') return { writable, sandbox, bash: 'restricted' }
+    return { writable, sandbox, bash: 'unknown' }
+  } finally { clearTimeout(timer) }
+}
+
 /**
- * Check the same capability and file operations as the New Session picker. Test W_OK without touching a remote file.
+ * Verify the picker directory and check permissions and Bash without writing a file or relaxing confinement.
  * @param options - admitted destination and cancellation of this check.
  * @returns a fingerprint question, a verified directory with capability observations, or a safe issue.
  */
@@ -119,13 +161,17 @@ export async function checkSshHost(options: CheckOptions): Promise<SshHostCheck>
     const location = await files.resolve(directory || capabilities.home, { signal })
     await files.listDir(location, signal)
     const path = files.processPath(location)
-    const permissions = registry.define(async (folder: string, host) => {
-      const writable = await host.fs.access(folder, host.platform === 'win32' ? 2 : 3).then(() => true, () => false)
-      return { writable, search: host.ripgrep !== undefined }
-    }, { result: z.object({ writable: z.boolean(), search: z.boolean() }).strict() })
-    const info = await permissions(handle, path, { signal, sandbox: { mode: 'read-only', workspaceRoot: path } })
-    return { kind: 'verified', directory: path, platform: capabilities.platform, ...info,
-      sandbox: capabilities.sandbox.enforcement === 'full' }
+    const inspect = registry.define(probe, { result: z.strictObject({
+      writable: z.boolean(), sandbox: z.boolean(), bash: z.enum(['verified', 'restricted', 'unavailable', 'unknown']),
+    }).nullable() })
+    const { platform, sandbox, bash, search } = capabilities
+    const confined = platform === 'linux' && sandbox.enforcement === 'full' && sandbox.runners.includes('bwrap')
+    const info = await inspect(handle, { folder: path, sandbox: confined, bash: bash ?? null }, {
+      signal, awaitStop: true, expectedCapabilities: capabilities, sandbox: { mode: 'read-only', workspaceRoot: path },
+    })
+    signal.throwIfAborted()
+    if (!info) return { kind: 'failed', issue: 'directory' }
+    return { kind: 'verified', directory: path, platform, ...info, search: search ?? null }
   } catch (error) {
     signal.throwIfAborted()
     if (prompt && !previous && error instanceof Error && 'code' in error && error.code === 'EXEC_HOST_SSH_HOST_KEY_UNTRUSTED') {

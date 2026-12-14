@@ -57,6 +57,20 @@ describe('VibeDev Web defaults bundle', () => {
   const targeted = parsed.filter(entry => entry.insert === undefined)
   const inserted = parsed.flatMap(entry => entry.insert ?? [])
 
+  it('keeps the remote Bash producer available on Windows without granting a shell to Chat', () => {
+    const web = applyEntryPatches([], [...webAppPatches().map(path => load(path)), parsed].flatMap(layer =>
+      layer as PatchOptions[]), () => {}).data as Row[]
+    const preset = (id: string) => web.find(row => row.id === `preset-${id}`)?.config?.plugins as Row[]
+    for (const id of ['standard', 'ptc', 'cordis']) {
+      const tools = preset(id)
+      expect(tools.find(row => row.id === 'tool-bash')).toEqual({ id: 'tool-bash', name: '@deepseek-ai/dsh-tool-bash' })
+      expect(tools.find(row => row.id === 'tool-pwsh')?.disabled).toEqual({ __jsExpr: "process.platform !== 'win32'" })
+    }
+    expect(preset('minimal').find(row => row.id === 'remote-bash')?.config)
+      .toEqual({ remoteOnly: true, enableRunInBackground: false })
+    expect(preset('chat').some(row => row.name?.startsWith('@deepseek-ai/dsh-tool-bash'))).toBe(false)
+  })
+
   it('ships with the dsh family version and declares its patch', () => {
     expect(manifest.name).toBe('@vibedev/dsh-web-defaults')
     expect(manifest.private).toBeUndefined()

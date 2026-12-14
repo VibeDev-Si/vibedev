@@ -3,29 +3,29 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/context/working-directory-context/README.md
 /:
-  en: ce7bf6b9e8e7899f
-  zh: 22d0cc49793adc49
+  en: f0636e9bdef7e4ef
+  zh: 9ee19725fe7b6dab
 /deepseek-ai-dsh-working-directory-context:
   en: 67d2228e38c6a325
   zh: 88d7bd8cf98f3add
 /deepseek-ai-dsh-working-directory-context/summary:
-  en: 29b75b6257a31f6d
-  zh: 97e01ab895384c6e
+  en: e8227c1e08a33c09
+  zh: efbbb1cf51accdf7
 /deepseek-ai-dsh-working-directory-context/table-of-contents:
   en: d152484eb41ac6b4
   zh: 09388d293f9be9cb
 /deepseek-ai-dsh-working-directory-context/use-this-package:
-  en: 4a7efc32f8fd4cf4
-  zh: dc1ca782fa2c14e4
+  en: df5e3f7a3258431f
+  zh: bbae67d60dbb7567
 /deepseek-ai-dsh-working-directory-context/understand-the-implementation:
   en: 2d21fa2aad5a729d
   zh: cfbfada0eb647435
 /deepseek-ai-dsh-working-directory-context/understand-the-implementation/design-concept:
-  en: 50c5a86366daa87f
-  zh: c81657d2406986ed
+  en: 3b3c802adb0412dd
+  zh: ae0b38c557b72571
 /deepseek-ai-dsh-working-directory-context/understand-the-implementation/source-map:
-  en: 0e80455d9b370d85
-  zh: 9b1762273df3da2a
+  en: 6b73d72914c73890
+  zh: e1bc2d720d2356e8
 /deepseek-ai-dsh-working-directory-context/further-exploration:
   en: affab5c45de0e86b
   zh: 4f2fd689386d923e
@@ -36,20 +36,23 @@
   en: 6fcebaf8006123ef
   zh: 950162891001da33
 /deepseek-ai-dsh-working-directory-context/model-experience/working-directory-context/what-the-model-sees:
-  en: 9f081393cf159642
-  zh: 83093cae58ceb8b4
+  en: ef3ea2bfa69105cb
+  zh: fc1fd3ed45dff2a4
 /deepseek-ai-dsh-working-directory-context/model-experience/working-directory-context/what-the-model-sees/runtime-context-line:
   en: 61127803bec1af59
   zh: 8c1b432ddf7d20b5
+/deepseek-ai-dsh-working-directory-context/model-experience/working-directory-context/what-the-model-sees/missing-route-for-the-selected-execution-host:
+  en: d529e127c64b79c8
+  zh: 3bd6a9067eeac897
 /deepseek-ai-dsh-working-directory-context/model-experience/working-directory-context/token-effect:
-  en: c3cfc511251572a0
-  zh: d724c6035be2163a
+  en: 0669ba741fd75ad4
+  zh: 11f7e29cd51dc2b3
 /deepseek-ai-dsh-working-directory-context/model-experience/working-directory-context/kv-cache-effect:
   en: 5ba3fba24217489b
   zh: 4a666116041bb319
 /deepseek-ai-dsh-working-directory-context/known-limitations-and-deferred-work:
-  en: 8ce607401a7e44a8
-  zh: 04a7c62c93a13ec6
+  en: ae2160410ed28f41
+  zh: e324dddac8134ba6
 /deepseek-ai-dsh-working-directory-context/known-limitations-and-deferred-work/dev-note:
   en: e67f633dc6fe7773
   zh: 3bb0c20c93f16f98

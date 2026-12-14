@@ -26,6 +26,7 @@ import { FiberState } from '@deepseek-ai/cordis'
 import type { Context } from '@deepseek-ai/cordis'
 import z from '@deepseek-ai/schemastery'
 import { defineTool, TOOL_ABORTED, ToolArgsError, ToolContextUnavailableError } from '@deepseek-ai/dsh-tools'
+import { agentToolView } from '@deepseek-ai/dsh-tools/pipeline'
 import type { GenericCallView, TerminalCallView, ToolDefinition, ToolExecution, ToolResult, ToolResultView } from '@deepseek-ai/dsh-tools'
 import { HarnessError } from '@deepseek-ai/dsh-llm'
 import type { JobId, JobRegistry, JobView } from '@deepseek-ai/dsh-jobs'
@@ -303,7 +304,8 @@ export function apply(ctx: Context, config: Config = {}): void {
   ctx.systemPrompt.section({
     name: 'tool:pwsh',
     order: ctx.systemPrompt.getSectionOrder('TOOL_PWSH'),
-    text: 'Non-zero exits are reported as `[exit code: N]` markers; investigate failures before moving on. '
+    text: ({ agent }) => agent && ctx.workingDirectory.host(agent.session) ? ''
+      : 'Non-zero exits are reported as `[exit code: N]` markers; investigate failures before moving on. '
       + 'On Windows a killed process settles as `[exit code: 1]` without a signal marker; treat a bare exit 1 after an interruption as a termination, not a command failure.',
     retirement: 'The pwsh tool is no longer available. Its guidance no longer applies.',
   })
@@ -555,6 +557,9 @@ export function apply(ctx: Context, config: Config = {}): void {
           ? standingPolicy
           : { ...(standingPolicy as SandboxExecutionPolicy), mode: approvedMode }
         const cwd = exec.agent === undefined ? undefined : await ctx.workingDirectory.ensure(exec.agent, exec.signal)
+        if (exec.host || (exec.agent && ctx.workingDirectory.host(exec.agent.session))) {
+          throw new ToolContextUnavailableError('PowerShell requires the local machine. The execution target changed; no command ran.')
+        }
         const workdir = resolveWorkdir(args.workdir, cwd)
         const request: ShellExecRequest = {
           command: args.command,
@@ -643,18 +648,23 @@ export function apply(ctx: Context, config: Config = {}): void {
   // variant replaces it for as long as `ctx.jobs` is present, and the
   // foreground-only one returns when the registry unloads while this plugin
   // stays. Both registrations belong to this plugin's own fiber.
+  const register = (jobs?: JobRegistry) => {
+    const definition = pwshTool(jobs)
+    return ctx.tools.include(agentToolView('pwsh', agent =>
+      agent && ctx.workingDirectory.host(agent.session) ? undefined : definition))
+  }
   if (!backgroundEnabled) {
-    ctx.tools.register(pwshTool(undefined))
+    register()
     return
   }
-  let foregroundOnly = ctx.get('jobs') === undefined ? ctx.tools.register(pwshTool(undefined)) : undefined
+  let foregroundOnly = ctx.get('jobs') === undefined ? register() : undefined
   ctx.inject(['jobs'], (jobCtx) => {
     foregroundOnly?.()
     foregroundOnly = undefined
-    const unregister = ctx.tools.register(pwshTool(jobCtx.jobs))
+    const unregister = register(jobCtx.jobs)
     jobCtx.effect(() => () => {
       unregister()
-      if (ctx.fiber.state === FiberState.ACTIVE) foregroundOnly = ctx.tools.register(pwshTool(undefined))
+      if (ctx.fiber.state === FiberState.ACTIVE) foregroundOnly = register()
     })
   })
 }

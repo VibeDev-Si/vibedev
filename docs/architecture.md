@@ -89,7 +89,7 @@ A **step** is one model request plus the tools it calls. A **turn** is zero or m
 ```text
 turn/start
   claim next-step input plus one queued message
-  snapshot model selection; capture ToolStep; assemble sections + ToolStep schemas
+  snapshot model; await agent/prepare-tools; capture ToolStep; assemble prompt and schemas
   -> agent/pre-step; project runtime context at fallback
                                      reject | enter(messages, startsRequestSeries?)
      reject, or a first enter rewritten empty -> close the turn with no step

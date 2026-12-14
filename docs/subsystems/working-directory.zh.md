@@ -16,7 +16,7 @@ Session 的当前目录由 [`dsh-working-directory`](../../packages/session/work
 
 ## 模型上下文
 
-[`dsh-working-directory-context`](../../packages/context/working-directory-context/README.zh.md) 把初始值与后续当前值作为必需的用户上下文快照交给模型，即使可选运行时上下文被禁用也不例外，并在每次组装提示词之前通过 `ensure` 验证该目录。当 `ctx.toolExecHosts` 报告模型无法切换宿主且 Session 已选定执行宿主时，快照改为给出该宿主的目录。每次已提交变更都会尝试通过普通 Agent 收件箱排入通知；取消或销毁可能丢弃尚未进入请求的通知。目录事件仍然保留，下一次获准进入的请求会收到当前值。目录上下文不进入系统提示词。
+[`dsh-working-directory-context`](../../packages/context/working-directory-context/README.zh.md) 在必需的用户上下文快照中提供当前目录。只允许模型使用所选远程工作区时，快照显示它的目录。自动恢复缺失的本机目录会保留远端选择，不会向模型发送本机路径通知。找不到远程路由时，插件会跳过本机校验、提示路由不可用，并拦截原本会误在本机运行的机器相关工具。其他目录变更会排入通知；取消可能丢弃该通知，但不会丢失目录事件。目录上下文不进入系统提示词。
 
 <!-- BEGIN GENERATED cordis-surface (gen-cordis-catalog.ts) — do not edit between markers -->
 

@@ -1,5 +1,5 @@
 ---
-description: "Required runtime context that names the Session's working directory in every model request, for users and maintainers composing the directory service."
+description: "Tell the model which directory it works in and prevent local fallback when a selected remote host loses its routing service."
 kind: "package-reference"
 ---
 
@@ -9,7 +9,7 @@ English | [中文](README.zh.md)
 
 ## Summary
 
-`dsh-working-directory-context` tells the model which directory it works in. Every request of an Agent carries the required runtime-context line `Current working directory: "<path>".`, which stays when optional runtime context is off and never enters the system prompt. Before each request the plugin validates the Session's directory through [`dsh-working-directory`](../../session/working-directory/README.md), so a directory that disappeared is replaced by the original project first. The `dsh-base` and `dsh-sdk-minimal` bundles mount it beside the directory service.
+`dsh-working-directory-context` tells the model which directory it works in. If the Session selected a remote host but its routing service is missing, the model receives recovery instructions instead of a local path. The plugin blocks tool calls that would silently run locally. The `dsh-base` and `dsh-sdk-minimal` bundles mount it beside [`dsh-working-directory`](../../session/working-directory/README.md).
 
 ## Table of Contents
 
@@ -31,7 +31,9 @@ Mount this plugin in a composition with `@deepseek-ai/dsh-working-directory` and
 - name: '@deepseek-ai/dsh-working-directory-context'
 ```
 
-The line names the directory `ctx.workingDirectory.get(session)` reports after validation. With the experimental [`dsh-tool-exec-host`](../../experimental/tool-exec-host/README.md) plugin and `allowHostSwitch: false`, an execution host that the Session selected is the Agent's only machine, and the line names the directory on that host instead.
+Without a remote selection, the line names the Session's validated local directory. With the experimental [`dsh-tool-exec-host`](../../experimental/tool-exec-host/README.md) plugin and `allowHostSwitch: false`, the selected execution host is the Agent's only machine, so the line names its remote directory instead. With `allowHostSwitch: true`, the line names the local directory and the routing plugin describes the selected host separately. Recovering a local directory does not switch hosts.
+
+If a remote selection survives removal of the routing service, restore the remote execution extension or start a new local Session. The selection stays recorded. Restoring the service or explicitly returning to the local machine clears the warning on the next assembly.
 
 -----
 
@@ -45,15 +47,17 @@ This section explains the design of the plugin; the observable behavior is cover
 
 ### Design concept
 
-The plugin registers the required `working-directory:current` entry at the `WORKING_DIRECTORY` context order, 100, without variable interpolation, and a `system-prompt/assemble` listener with `prepend: true`, which makes it the outermost listener. For an assembly with an Agent, the listener awaits `ctx.workingDirectory.ensure(agent, signal)`, which may commit a recovery and queue its notice, runs the inner listeners, and then writes the entry with the current text: it adds the entry when an inner listener removed it and overwrites replaced text. Assemblies without an Agent carry no entry. Each assembly reads the optional `ctx.toolExecHosts` service through `ctx.get`, so the plugin has no runtime dependency on tool-exec-host.
+The outer `system-prompt/assemble` listener restores the required `working-directory:current` entry after inner transforms. Assemblies without an Agent carry no entry. The listener validates the local directory through `ctx.workingDirectory.ensure` unless the Session has a remote selection but `ctx.get('toolExecHosts')` is absent. In that case, even a missing local project cannot hide the routing warning.
 
-Disposing the plugin removes the entry and the listener. An assembly that is in progress when the plugin is disposed rejects with `WorkingDirectoryError` `WORKING_DIRECTORY_UNAVAILABLE`.
+While `tools` is available, a guard checks the same condition at execution time. It denies local-only and `bound` calls without a resolved target as `HOST_UNAVAILABLE`. It leaves `independent` and `explicit` tools, calls already bound to a remote host (including program calls and explicit `prefix` or `parameter` targets), and calls without an Agent unchanged.
+
+Disposing the plugin removes the entry, listener and guard. An assembly that is in progress when the plugin is disposed rejects with `WorkingDirectoryError` `WORKING_DIRECTORY_UNAVAILABLE`.
 
 ### Source map
 
 | File | Role |
 |---|---|
-| [`src/index.ts`](src/index.ts) | Plugin entry: the context entry and the assembly listener |
+| [`src/index.ts`](src/index.ts) | Directory context, assembly listener and tool guard |
 
 </details>
 
@@ -78,7 +82,7 @@ Read these pages when the package-level contract is not enough.
 
 #### What the model sees
 
-One required runtime-context line for every request of an Agent, also when optional runtime context is off. `<path>` is the Session's directory, or the selected execution host's directory while `ctx.toolExecHosts` reports that the model cannot switch hosts. It is JSON-quoted and never interpolated, so `{{name}}` in a directory name stays literal, and a prompt-assembly transform cannot remove or replace the line.
+Every Agent request carries one required runtime-context line, even when optional runtime context is off. The path is JSON-quoted and never interpolated, so `{{name}}` stays literal. A prompt-assembly transform cannot remove or replace the line.
 
 ##### Runtime-context line
 
@@ -86,9 +90,15 @@ One required runtime-context line for every request of an Agent, also when optio
 Current working directory: "<path>".
 ```
 
+##### Missing route for the selected execution host
+
+```markdown
+Routing to the selected remote host is unavailable. Do not run tools locally. Ask the user to restore the remote execution extension or start a new local session.
+```
+
 #### Token effect
 
-One short line in each runtime-context snapshot. A changed directory, a recovery, or a host selection that changes the named directory appends one snapshot; an unchanged directory adds nothing.
+Changing the displayed directory or entering or leaving the warning state appends one runtime-context snapshot. An unchanged line adds nothing. A denied tool call adds an error result.
 
 #### KV Cache effect
 
@@ -98,8 +108,7 @@ The line stays out of the system prompt, so the cached prefix is the same in eve
 
 <a id="known-limitations-and-deferred-work"></a>
 
-- **Missing original project** — when the Session's directory and the original project are both unavailable, `ensure` rejects and every model turn fails until a directory is [restored or selected](../../session/working-directory/README.md#known-limitations-and-deferred-work).
-- **Local directory validated while an execution host is named** — the plugin calls `ensure` for the Session's local directory even while the line names an execution host's directory. A recovery records a `workspace-root/change` without `host`, which selects the local host, so the line and the following tool calls return to this machine.
+- **Missing original project** — except while reporting a missing route, the plugin validates the local directory even when it names a remote directory. If both the local directory and original project are unavailable, `ensure` rejects and model turns fail until a directory is [restored or selected](../../session/working-directory/README.md#known-limitations-and-deferred-work).
 - **Host directory not revalidated** — the line names the execution host's directory as the selection recorded it; nothing checks before a request that the directory still exists on that host.
 
 <a id="dev-note"></a>

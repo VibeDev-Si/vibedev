@@ -9,17 +9,17 @@
   en: 7e66f65c4a67a120
   zh: 216f471c00c11921
 /deepseek-ai-dsh-tool-exec-host/summary:
-  en: 95240652f66293c9
-  zh: 0af47696b7debf5d
+  en: 327d327a7db28364
+  zh: f35f6d072c7381ce
 /deepseek-ai-dsh-tool-exec-host/table-of-contents:
   en: d152484eb41ac6b4
   zh: 48ba698e3bec8c5a
 /deepseek-ai-dsh-tool-exec-host/use-this-package:
-  en: 2d7b474c90c12067
-  zh: 977acea3d1cd1a00
+  en: 95d1d17bdc00f9e1
+  zh: 0546cf6abd7d2502
 /deepseek-ai-dsh-tool-exec-host/understand-the-implementation:
-  en: 964c87d4090b770c
-  zh: a6d65d9abcd816c1
+  en: 24f32ae22015c2d9
+  zh: 2190748162fd4175
 /deepseek-ai-dsh-tool-exec-host/further-exploration:
   en: f5119860f94bc54e
   zh: e5f59036ac7380a3
@@ -39,14 +39,14 @@
   en: 4d3c844866d8fde8
   zh: 94b8e4639550f323
 /deepseek-ai-dsh-tool-exec-host/model-experience/host-discovery-and-selection-schemas/kv-cache-effect:
-  en: 596e6e64748564ee
-  zh: 92b78b4a84ccb891
+  en: 81b45554abe22ef8
+  zh: b770e7efcc7b2104
 /deepseek-ai-dsh-tool-exec-host/model-experience/selected-host-context:
   en: c501d5b9e381c1f9
   zh: 7aea7b32b2ec6373
 /deepseek-ai-dsh-tool-exec-host/model-experience/selected-host-context/what-the-model-sees:
-  en: 92f892ca6379d7fb
-  zh: 11da7cf20f3b1981
+  en: c2697196c00e2ec7
+  zh: 315dc42b1912ac76
 /deepseek-ai-dsh-tool-exec-host/model-experience/selected-host-context/what-the-model-sees/verbatim-text-while-the-local-host-is-selected:
   en: 082e669fcc124bb6
   zh: d9088d4b2b75ddcc
@@ -54,11 +54,11 @@
   en: 357e2d64f6f20c7c
   zh: 3ef61e3df0b38511
 /deepseek-ai-dsh-tool-exec-host/model-experience/selected-host-context/token-effect:
-  en: 50caa11318ebbdee
-  zh: 36b82b751260c78c
+  en: 7e5104e1aeef14dd
+  zh: 16733058eb50ded5
 /deepseek-ai-dsh-tool-exec-host/model-experience/selected-host-context/kv-cache-effect:
-  en: 711bdfc079d89094
-  zh: 248e344cddd8c058
+  en: 65b90174029f225c
+  zh: 5f3887a58575c040
 /deepseek-ai-dsh-tool-exec-host/model-experience/host-parameter-in-the-parameter-style:
   en: 14094a8846d5b02b
   zh: 48096e4305c4766d
@@ -87,8 +87,8 @@
   en: 25c6d98be85191fd
   zh: f84616ef2d905c05
 /deepseek-ai-dsh-tool-exec-host/model-experience/tool-calls-on-another-host/what-the-model-sees:
-  en: f3a8dd170e11bf81
-  zh: 77ec20fc070e21dd
+  en: 6060666a7a5d6569
+  zh: 42b3c40a24035de7
 /deepseek-ai-dsh-tool-exec-host/model-experience/tool-calls-on-another-host/token-effect:
   en: 7ec264a32ae81981
   zh: 87ad0ae3252da9f6
@@ -96,8 +96,8 @@
   en: 7e9c8aaf0ac258c0
   zh: f8e65dfcd7601b78
 /deepseek-ai-dsh-tool-exec-host/known-limitations-and-deferred-work:
-  en: 511ab7887df66857
-  zh: 055909be3a841d70
+  en: 53b5c9e3603fd261
+  zh: 34cf09566da64922
 /deepseek-ai-dsh-tool-exec-host/known-limitations-and-deferred-work/dev-note:
-  en: ce52afea8f37de34
-  zh: 0ec357ed087f68e3
+  en: f3788c1f23566524
+  zh: 9fdecfdd490e61d2

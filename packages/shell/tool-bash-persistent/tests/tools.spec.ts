@@ -335,6 +335,17 @@ async function setup(
 }
 
 describe('tool-bash-persistent', () => {
+  it('does not start a local terminal when a remote directory replaces the selection during initialization', async () => {
+    const { ctx, owner, stub } = await setup()
+    vi.spyOn(ctx.workingDirectory, 'ensure').mockImplementationOnce(async () => {
+      vi.spyOn(ctx.workingDirectory, 'host').mockReturnValue({ id: 'target', cwd: '/remote' })
+      return '/workspace'
+    })
+    expect(text(await call(ctx, owner, 'pwd'))).toContain('requires a local target')
+    expect(stub.sessions).toHaveLength(0)
+    expect(ctx.tools.get('bash', owner)).toBeUndefined()
+  })
+
   it('registers a configurable schema and reuses one owner shell', async () => {
     const { ctx, owner, stub, fiber } = await setup({
       backendType: 'stub',

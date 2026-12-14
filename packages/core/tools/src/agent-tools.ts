@@ -3,6 +3,36 @@ import type { Agent } from '@deepseek-ai/dsh-agent'
 import type { ScopeKey } from '@deepseek-ai/dsh-scope'
 import type { ToolDefinition } from './contracts.ts'
 import { NativeToolRegistry } from './native-registry.ts'
+import { assertToolDefinition, type ToolSource } from './entries.ts'
+
+/**
+ * A live inclusion for one name whose definition depends on the viewing Agent. The definition must keep its
+ * identity while available: both a captured model step and an admitted call check it again before dispatch.
+ * @param name - name of every variant this source contributes.
+ * @param select - synchronous lookup; undefined denotes a catalog, preset or standalone call, not a Session.
+ * @returns a source for `ctx.tools.include` in the contributing scope, subject to descendant restrictions.
+ */
+export function agentToolView(name: string, select: (agent?: Agent) => ToolDefinition | undefined): ToolSource {
+  const validated = new WeakSet<ToolDefinition>()
+  const current = (scope?: ScopeKey): ToolDefinition | undefined => {
+    const agent = scope !== undefined && 'session' in scope ? scope as Agent : undefined
+    const definition = select(agent)
+    if (definition && !validated.has(definition)) {
+      if (definition.name !== name) throw new Error(`expected a definition for "${name}"`)
+      assertToolDefinition(definition)
+      validated.add(definition)
+    }
+    return definition
+  }
+  return {
+    conditionalNames: [name],
+    get: (called, scope) => called === name ? current(scope) : undefined,
+    getAll: (scope) => {
+      const definition = current(scope)
+      return definition === undefined ? [] : [definition]
+    },
+  }
+}
 
 /** The Agent tool registry each registered definition belongs to, read by {@link AgentToolRegistry.registryOf}. */
 const registries = new WeakMap<ToolDefinition, AgentToolRegistry>()

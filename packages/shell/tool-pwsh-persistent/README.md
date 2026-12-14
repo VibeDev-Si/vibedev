@@ -27,7 +27,9 @@ English | [中文](README.zh.md)
 
 A new shell starts in the Session's current working directory. Once created, its directory and environment remain independent of later Session directory changes.
 
-Load this plugin in any composition where the agent should keep PowerShell state between commands — the persistent counterpart of `dsh-tool-pwsh` for work that needs cross-call state. It registers the `pwsh` tool and requires the `ctx.tools` and `ctx.terminals` services plus an owning agent session at execution time.
+Persistent `pwsh` runs only on the local machine. Selecting a remote host hides this tool; a queued call that finds a remote selection fails without sending the command. Returning to local makes the tool available again. The Minimal preset uses a separate [one-shot Bash tool](../tool-bash/README.md#running-on-a-remote-execution-host) for eligible remote hosts, without background jobs or local PowerShell state.
+
+This plugin requires `ctx.tools`, `ctx.terminals`, `ctx.workingDirectory`, and an owning agent session at execution time.
 
 ### When to choose it
 

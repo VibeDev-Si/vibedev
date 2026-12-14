@@ -16,7 +16,11 @@
  * @module @deepseek-ai/dsh-tool-bash
  */
 
-import type {} from '@deepseek-ai/dsh-working-directory'
+import type { WorkingDirectoryHost } from '@deepseek-ai/dsh-working-directory'
+import type { Agent } from '@deepseek-ai/dsh-agent'
+import type { ExecHostCapabilities } from '@deepseek-ai/dsh-exec-host'
+import type {} from '@deepseek-ai/dsh-tool-exec-host'
+import { agentToolView } from '@deepseek-ai/dsh-tools/pipeline'
 import { FiberState } from '@deepseek-ai/cordis'
 import type { Context } from '@deepseek-ai/cordis'
 import z from '@deepseek-ai/schemastery'
@@ -43,6 +47,8 @@ export const inject = ['tools', 'shell', 'systemPrompt', 'shellEnv', 'workingDir
 
 /** Configuration for the bash tool. */
 export interface Config {
+  /** Offer only the one-shot Bash of a selected execution host, leaving the local name to a persistent shell. */
+  remoteOnly?: boolean
   /**
    * Expose `run_in_background` while a job registry is composed (default
    * true); disabled calls are also rejected. Without a registry the tool is
@@ -62,6 +68,7 @@ export interface Config {
 
 /** Runtime configuration schema for the bash tool plugin. */
 export const Config: z<Config> = z.object({
+  remoteOnly: z.boolean().default(false),
   enableRunInBackground: z.boolean().default(true),
   promoteOnTimeout: z.boolean().default(true),
 })
@@ -129,7 +136,11 @@ function validateBashArgs(args: BashToolArgs, effectiveMode: SandboxMode | undef
   validateEscalationArgs(args.sandbox_permissions, justification)
 }
 
-function bashDescription(): string {
+function bashDescription(remote: boolean): string {
+  if (remote) return 'Execute a command on the selected remote POSIX machine with bash -c, never on this computer. '
+    + 'Each call starts a fresh shell. Use POSIX paths and workdir, not cd. No local environment variables are forwarded. '
+    + 'Give description before command. Check the absolute target before deleting or moving files; guard path variables with ${VAR:?}. '
+    + 'Only the output tails are returned, after exit. Do not work around a sandbox denial.'
   return 'Execute a bash command (`bash -c`) and return its stdout/stderr. '
     + 'Each call runs in a fresh shell; pass `workdir` instead of using `cd`. '
     + `Managed \`$${DSH_ENV_PREFIX}*\` variables expose current harness environment facts. `
@@ -271,6 +282,18 @@ const BACKGROUND_OUTPUT_PROPERTIES = {
   cwd: { type: 'string', required: true },
 } as const
 
+/** The exact selection, connection and policy used when the model learned this command. */
+interface RemoteBash {
+  readonly selection: WorkingDirectoryHost
+  readonly capabilities: ExecHostCapabilities
+  readonly mode: SandboxMode | undefined
+}
+
+/**
+ * Contribute local Bash only to a compatible executor. Remote definitions require a selected, authenticated host.
+ * @param ctx - the tool's scope, shell defaults and optional execution-host registry.
+ * @param config - background support, timeout behavior and local availability.
+ */
 export function apply(ctx: Context, config: Config = {}): void {
   const backgroundEnabled = config.enableRunInBackground ?? true
   // Keeping a timed-out command needs the whole background surface: the job
@@ -316,11 +339,38 @@ export function apply(ctx: Context, config: Config = {}): void {
     )
   }
 
-  // Cross-call guidance belongs in the prompt rather than one-call schema prose.
+  const local = !config.remoteOnly && ctx.shell.program?.dialect !== 'pwsh'
+  const remote = (agent: Agent, selection: WorkingDirectoryHost): RemoteBash | undefined => {
+    const hosts = ctx.get('execHosts')
+    if (!hosts || !ctx.get('toolExecHosts')) return undefined
+    const capabilities = hosts.peekCapabilities(hosts.handle(selection.id))
+    if (!capabilities || capabilities.platform === 'win32' || capabilities.bash !== true) return undefined
+    const mode = ctx.get('sandboxPolicy')?.resolve({ session: agent.session }).mode
+    if (defaultMode !== undefined && mode === undefined) return undefined
+    if (mode !== undefined && mode !== 'danger-full-access'
+      && (capabilities.platform !== 'linux' || capabilities.sandbox.enforcement !== 'full' || !capabilities.sandbox.runners.includes('bwrap'))) {
+      return undefined
+    }
+    return { selection, capabilities, mode }
+  }
+  const checkTarget = (expected: RemoteBash, exec: ToolExecution): ToolHostTarget => {
+    const agent = exec.agent
+    const current = agent && ctx.workingDirectory.host(agent.session)
+    const observed = agent && current && remote(agent, current)
+    if (!observed || current !== expected.selection || exec.host?.id !== current.id || exec.host.cwd !== current.cwd
+      || observed.capabilities !== expected.capabilities || observed.mode !== expected.mode || ctx.fiber.state !== FiberState.ACTIVE) {
+      throw new ToolContextUnavailableError('The remote target, connection, or permissions changed. No command ran; check the current environment.')
+    }
+    return exec.host
+  }
   ctx.systemPrompt.section({
     name: 'tool:bash',
     order: ctx.systemPrompt.getSectionOrder('TOOL_BASH'),
-    text: 'Check the [exit code: N] marker on every bash result; investigate failures before moving on.',
+    text: ({ agent }) => {
+      const target = agent && ctx.workingDirectory.host(agent.session)
+      const available = agent && target ? remote(agent, target) !== undefined : local
+      return available ? 'Check the [exit code: N] marker on every bash result; investigate failures before moving on.' : ''
+    },
     retirement: 'The bash tool is no longer available. Its guidance no longer applies.',
   })
 
@@ -336,9 +386,11 @@ export function apply(ctx: Context, config: Config = {}): void {
    */
   const execHostBash = execHostBashRunners(ctx, escalationModes)
   const executeOnExecHost = async (
-    args: BashToolArgs, exec: ToolExecution, target: ToolHostTarget, jobs: JobRegistry | undefined,
+    args: BashToolArgs, exec: ToolExecution, target: ToolHostTarget, jobs: JobRegistry | undefined, expected?: RemoteBash,
   ) => {
-    const standingPolicy = resolveSandboxPolicy(exec)
+    const standingPolicy = expected && exec.agent
+      ? ctx.get('sandboxPolicy')?.resolve({ session: exec.agent.session })
+      : resolveSandboxPolicy(exec)
     validateBashArgs(args, standingPolicy?.mode, { escalation: escalationModes.length > 0, background: backgroundEnabled })
     const approvedMode = args.sandbox_permissions !== undefined && args.justification !== undefined
       ? await approveBashEscalation(
@@ -349,13 +401,15 @@ export function apply(ctx: Context, config: Config = {}): void {
     const resolved = approvedMode === undefined
       ? standingPolicy
       : { ...(standingPolicy as SandboxExecutionPolicy), mode: approvedMode }
+    if (expected) checkTarget(expected, exec)
+    const pin = expected === undefined ? {} : { expectedCapabilities: expected.capabilities }
     if (args.run_in_background === true) {
       if (jobs === undefined) throw new ToolContextUnavailableError(BACKGROUND_UNAVAILABLE)
       // The caller owns cancellation until ctx.jobs commits detached ownership.
       if (exec.signal.aborted) throw toolAborted()
       const { stdoutMaxBytes } = ctx.shell.resolve({ command: args.command, onExpiry: 'none' })
       const job = execHostBash.start(target, {
-        command: args.command, workdir: args.workdir, maxBytes: stdoutMaxBytes, sandboxPolicy: resolved,
+        command: args.command, workdir: args.workdir, maxBytes: stdoutMaxBytes, sandboxPolicy: resolved, ...pin,
       })
       return { kind: 'background' as const, jobId: jobs.start({ ...jobIdentity(args, exec), run: job.run }), cwd: job.cwd }
     }
@@ -363,12 +417,12 @@ export function apply(ctx: Context, config: Config = {}): void {
     try {
       const request = {
         command: args.command, workdir: args.workdir, timeoutMs: spec.timeoutMs, maxBytes: spec.stdoutMaxBytes,
-        sandboxPolicy: resolved,
+        sandboxPolicy: resolved, ...pin,
       }
       return await execHostBash.run(target, exec.signal, request)
     } catch (error) {
       if (exec.signal.aborted) throw toolAborted()
-      throw withEscalationHint(error, escalationModes)
+      throw withEscalationHint(error, escalationModes, expected !== undefined)
     }
   }
 
@@ -378,9 +432,9 @@ export function apply(ctx: Context, config: Config = {}): void {
    * registers its run; without one the tool is foreground-only and the
    * executor's deadline kills the command.
    */
-  const bashTool = (jobs: JobRegistry | undefined): ToolDefinition => {
+  const bashTool = (jobs: JobRegistry | undefined, expected?: RemoteBash): ToolDefinition => {
     const background = jobs !== undefined
-    const promote = background && promoteOnTimeout
+    const promote = background && promoteOnTimeout && expected === undefined
     /** Register the command as a job; the process spawns inside the starter, after admission. */
     const startJob = (registry: JobRegistry, args: BashToolArgs, exec: ToolExecution, spec: ShellExecSpec): StartedJob => {
       let proc: ShellExecution | undefined
@@ -488,7 +542,7 @@ export function apply(ctx: Context, config: Config = {}): void {
     }
     return defineTool({
       name: 'bash',
-      description: bashDescription(),
+      description: bashDescription(expected !== undefined),
       parameters: {
         description: {
           type: 'string',
@@ -599,6 +653,9 @@ export function apply(ctx: Context, config: Config = {}): void {
       },
       host: 'bound',
       async execute(args: BashToolArgs, exec) {
+        if (expected) {
+          return executeOnExecHost(args, exec, checkTarget(expected, exec), jobs, expected)
+        }
         if (exec.host !== undefined) return executeOnExecHost(args, exec, exec.host, jobs)
         // Description is display metadata; workdir defaults to the caller's session.
         const standingPolicy = resolveSandboxPolicy(exec)
@@ -610,6 +667,9 @@ export function apply(ctx: Context, config: Config = {}): void {
           ? standingPolicy
           : { ...(standingPolicy as SandboxExecutionPolicy), mode: approvedMode }
         const cwd = exec.agent === undefined ? undefined : await ctx.workingDirectory.ensure(exec.agent, exec.signal)
+        if (!local || (exec.agent && ctx.workingDirectory.host(exec.agent.session))) {
+          throw new ToolContextUnavailableError('A local Bash call cannot run for a remote target. No command ran.')
+        }
         const workdir = resolveWorkdir(args.workdir, cwd)
         const dshEnv = ctx.shellEnv.collect(exec)
         const request: ShellExecRequest = {
@@ -661,18 +721,33 @@ export function apply(ctx: Context, config: Config = {}): void {
   // variant replaces it for as long as `ctx.jobs` is present, and the
   // foreground-only one returns when the registry unloads while this plugin
   // stays. Both registrations belong to this plugin's own fiber.
+  const register = (jobs?: JobRegistry) => {
+    const here = local ? bashTool(jobs) : undefined
+    const targets = new WeakMap<WorkingDirectoryHost, { facts: RemoteBash; tool: ToolDefinition }>()
+    return ctx.tools.include(agentToolView('bash', (agent) => {
+      const target = agent && ctx.workingDirectory.host(agent.session)
+      if (!agent || !target) return here
+      const facts = remote(agent, target)
+      if (!facts) return undefined
+      const cached = targets.get(target)
+      if (cached && cached.facts.capabilities === facts.capabilities && cached.facts.mode === facts.mode) return cached.tool
+      const tool = bashTool(jobs, facts)
+      targets.set(target, { facts, tool })
+      return tool
+    }))
+  }
   if (!backgroundEnabled) {
-    ctx.tools.register(bashTool(undefined))
+    register()
     return
   }
-  let foregroundOnly = ctx.get('jobs') === undefined ? ctx.tools.register(bashTool(undefined)) : undefined
+  let foregroundOnly = ctx.get('jobs') === undefined ? register() : undefined
   ctx.inject(['jobs'], (jobCtx) => {
     foregroundOnly?.()
     foregroundOnly = undefined
-    const unregister = ctx.tools.register(bashTool(jobCtx.jobs))
+    const unregister = register(jobCtx.jobs)
     jobCtx.effect(() => () => {
       unregister()
-      if (ctx.fiber.state === FiberState.ACTIVE) foregroundOnly = ctx.tools.register(bashTool(undefined))
+      if (ctx.fiber.state === FiberState.ACTIVE) foregroundOnly = register()
     })
   })
 }

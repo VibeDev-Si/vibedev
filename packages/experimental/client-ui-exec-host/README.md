@@ -36,11 +36,15 @@ After enabling the plugin, open **Settings → SSH hosts** on the local desktop.
 
 For an unknown host key, use **Test connection** in the desktop app. Check the host, port, key type and single SHA256 fingerprint with the administrator over a separate trusted channel. If they match, check **I’ve verified that the fingerprint matches** and choose **Trust and continue**. Otherwise cancel. A changed or revoked key blocks the connection. Have the administrator verify the change and review the relevant trust record; the dialog cannot replace a key.
 
-A successful test reaches the execution service and lists the directory. It reports the remote platform, resolved directory, write permission, command sandbox and file search availability. The permission check is read-only: it does not create a test file in the working directory. A pass does not guarantee that writes, searches or commands will succeed.
+**Connected** means the remote service could list and access the resolved directory. The report shows the remote system, directory and write permission check. It does not create a test file. File search reports whether the service found an executable copy of ripgrep, not the result of a search.
+
+The Bash check runs a fixed no-op with startup files disabled only when the Linux host reports executable Bash and a working read-only sandbox. A pass confirms only this command. If the sandbox is unavailable, ask the administrator to check that bubblewrap (`bwrap`) is installed and allowed for the SSH user. The macOS service has no command sandbox. The test never retries with broader permissions. Older services may not report Bash or search capabilities; the result then says **Not verified**.
 
 ### Choose where tools run
 
 Choose **Save and use** in the editor or **Use in new session** on a listed host. Both check the connection before opening a new session in the verified directory. Neither changes your current conversation. **Save and use** saves first, so you can edit the entry even if the check fails. If you have no local workspace, VibeDev asks you to choose one for the file tree, terminals and diffs.
+
+If Bash is restricted, unavailable or not verified, review the result and choose **Start session anyway** to use remote file tools. VibeDev rechecks the host before starting. **Test again** alone does not start a session.
 
 To pick another directory, choose a host under **New Session → Local machine**. The directory picker starts at the saved default or the remote home directory. Browse or type an existing path. **Open** records the displayed directory; **Cancel** keeps the previous selection. The picker cannot approve an unknown key. Test the host in Settings first if the key is not yet trusted.
 
@@ -56,7 +60,7 @@ VibeDev stores connection settings, including the private key path but not key c
 
 ### Configure the bundle
 
-For a custom [profile](../../boot/app-boot/README.md#profiles), include `@deepseek-ai/dsh-client-ui-exec-host` in `dsh.profile.bundles`. In VibeDev you can turn the bundle off again in **Plugins**. Without it, tools run locally even when a session has a recorded host selection.
+For a custom [profile](../../boot/app-boot/README.md#profiles), include `@deepseek-ai/dsh-client-ui-exec-host` in `dsh.profile.bundles`. Turning the bundle off in **Plugins** does not clear a session’s remote selection. The [working-directory guard](../../context/working-directory-context/README.md#use-this-package) blocks local fallback. Re-enable the bundle to use the selected host or start a new local session.
 
 The bundle inserts four plugin rows, each without configuration:
 
@@ -96,7 +100,7 @@ The Host exposes two Typert Remote services. [`sshManager`](src/ssh-manager.ts) 
 | `sshManager.removeHost(handle, revision, signal)` | Removes only the matching managed revision and releases its registration. |
 | `sshManager.test(target, fingerprint, signal)` | Checks a `SshHostCheckTarget`: a `saved` handle, including an alias, or a `draft` in an isolated registry. Pass `null` first. After `trust`, retry once for the same target with the exact fingerprint the user verified, before the prompt expires. |
 
-`SshHostDraft` carries `name`, `hostname`, `port`, `user`, `auth` (`agent` or `key`), `identityFile` (empty for `agent`) and `directory`. `SshHostCheck` is `verified` with `directory`, `platform`, `writable`, `sandbox` and `search`, `trust` with `hostname`, `port` and one entry in `keys` (`type` and `fingerprint`), or `failed` with an `issue` of type `SshHostIssue`. Rejected management requests use `sshManager/failed` with an issue, not raw SSH diagnostics.
+`SshHostDraft` carries `name`, `hostname`, `port`, `user`, `auth` (`agent` or `key`), `identityFile` (empty for `agent`) and `directory`. `SshHostCheck` is `verified` with `directory`, `platform`, `writable`, `sandbox`, `search` (null if unreported) and `bash` (`verified`, `restricted`, `unavailable` or `unknown`), `trust` with `hostname`, `port` and one entry in `keys` (`type` and `fingerprint`), or `failed` with an `issue` of type `SshHostIssue`. The [read-only probe](src/check-host.ts) gives Bash five seconds, returns no process output and waits for cancellation to settle. Rejected management requests use `sshManager/failed` with an issue, not raw SSH diagnostics.
 
 [`execHostOption`](src/index.ts) owns the picker and session selection:
 
@@ -128,7 +132,7 @@ The client registers `remote-exec-host` in `conversation.hero.options` and `exec
 <a id="model-experience"></a>
 ## Model Experience
 
-Indirectly, through the [`tool-exec-host` plugin](../tool-exec-host/README.md#model-experience), which runs supported tool calls on the chosen execution host and, under this bundle's default settings, makes that host the model's only machine: the model's working directory is the chosen directory, its context names no host, and the skills whose resources are on this machine give way to the host's own.
+Indirectly, through the [`tool-exec-host` plugin](../tool-exec-host/README.md#model-experience), which routes supported tool calls to the selected host. By default the selected directory becomes the model’s working directory, and skills with local resources give way to the remote host’s skills. The model receives capability information from the execution connection, not the SSH settings report.
 
 #### KV Cache effect
 
@@ -144,7 +148,7 @@ The option itself sends no model request.
 - **Initial load** — the option stays hidden if the initial session state cannot be read. A failed refresh keeps the previous list.
 - **Desktop-only management** — browsers and remote views cannot manage, browse, select or switch away from desktop-saved hosts. The picker can still list other registered hosts, including OpenSSH aliases. Connecting to an alias requires a trusted key or a verified `ssh.hostKeys` pin. With no visible hosts or selection, the browser hides the option.
 - **Unavailable keys** — a missing or linked private key leaves the saved entry editable but unavailable for selection. Choose a regular local key file or use the SSH agent.
-- **Command sandbox** — under **Workspace Write** or **Read Only**, remote `bash` fails without a usable sandbox runner such as `bwrap` on Linux. File tools use the execution host’s own file guard. See [tool-exec-host limitations](../tool-exec-host/README.md#known-limitations-and-deferred-work).
+- **Command sandbox** — under **Workspace Write** or **Read Only**, the session offers no shell unless the remote service reports both Bash and a usable sandbox runner (`bwrap` on Linux). File tools use the execution host’s own file guard. See [tool-exec-host limitations](../tool-exec-host/README.md#known-limitations-and-deferred-work).
 - **Platform limits** — `glob` and `grep` need remote ripgrep. Native Windows destinations do not support remote Bash, ripgrep or confined commands. A listed alias is not evidence that the remote service can start.
 
 -----

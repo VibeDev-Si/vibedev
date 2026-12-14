@@ -12,7 +12,7 @@
 
 import type { Context } from '@deepseek-ai/cordis'
 import type {
-  ExecHostContext, ExecHostHandle, ExecHostRegistry, ExecHostRunner, ExecHostSandboxEnforcement,
+  ExecHostCapabilities, ExecHostContext, ExecHostHandle, ExecHostRegistry, ExecHostRunner, ExecHostSandboxEnforcement,
 } from '@deepseek-ai/dsh-exec-host'
 import type { JobHandle, JobHooks, JobOutcome } from '@deepseek-ai/dsh-jobs'
 import { HarnessError } from '@deepseek-ai/dsh-llm'
@@ -153,6 +153,8 @@ export interface ExecHostBashCommand {
   readonly command: string
   readonly workdir: string | undefined
   readonly maxBytes: number
+  /** A session-bound command may only use the connection whose facts the model saw. */
+  readonly expectedCapabilities?: ExecHostCapabilities
   /**
    * The sandbox policy this host resolved for the call, or undefined when the composition mounts no policy. Its mode
    * is enforced on the target machine — `danger-full-access` runs there unconfined, exactly as it does locally — and
@@ -279,7 +281,10 @@ async function execute(
     cwd: target.cwd,
     workdir: command.workdir,
     maxBytes: command.maxBytes,
-  }, { signal, awaitStop, ...sandbox === undefined ? {} : { sandbox } })
+  }, {
+    signal, awaitStop, ...sandbox === undefined ? {} : { sandbox },
+    ...command.expectedCapabilities === undefined ? {} : { expectedCapabilities: command.expectedCapabilities },
+  })
 }
 
 /**
@@ -357,13 +362,16 @@ const UNCONFINABLE_HINT = '[sandbox: no confined mode can run commands on this h
  * @param error - the failure of an exec-host call.
  * @param escalationModes - the escalation targets this composition advertises; without `danger-full-access` it offers
  *   no hint.
+ * @param pinned - a selected target whose sandbox became unavailable must be checked again, not retried unconfined.
  * @returns the refusal carrying the hint, else the unchanged failure.
  */
-export function withEscalationHint(error: unknown, escalationModes: readonly SandboxMode[]): unknown {
-  if (!escalationModes.includes('danger-full-access') || !(error instanceof HarnessError) || error.code !== 'SANDBOX_UNAVAILABLE') {
-    return error
-  }
-  const hinted = new HarnessError(`${error.message}\n${UNCONFINABLE_HINT}`, error.code, { cause: error })
+export function withEscalationHint(error: unknown, escalationModes: readonly SandboxMode[], pinned = false): unknown {
+  if (!(error instanceof HarnessError) || error.code !== 'SANDBOX_UNAVAILABLE') return error
+  if (!pinned && !escalationModes.includes('danger-full-access')) return error
+  const message = pinned
+    ? 'The remote command sandbox is unavailable. Ask the user to check the remote runner and test the connection again. Do not bypass confinement.'
+    : `${error.message}\n${UNCONFINABLE_HINT}`
+  const hinted = new HarnessError(message, error.code, { cause: error })
   hinted.name = error.name
   return hinted
 }
@@ -439,7 +447,8 @@ export function execHostBashRunners(ctx: Context, escalationModes: readonly Sand
             try {
               outcome = await execute(definition, target, controller.signal, command, true)
             } catch (error) {
-              return rejectedOutcome(withEscalationHint(error, escalationModes), controller.signal, target.id)
+              const failure = withEscalationHint(error, escalationModes, command.expectedCapabilities !== undefined)
+              return rejectedOutcome(failure, controller.signal, target.id)
             }
             if (outcome.kind !== 'exited') return { status: 'failed', detail: refusal(outcome, target.id).message }
             appendStream(job, outcome.stdout, 'stdout')

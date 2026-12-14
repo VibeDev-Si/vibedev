@@ -1685,10 +1685,16 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
       },
       {
         signature: 'async capabilities(handle: ExecHostHandle, options: Pick<ExecHostOpenContext, \'signal\' | \'confirm\'>): Promise<ExecHostCapabilities>',
-        description: 'Read what one execution host\'s daemon reports about itself: its platform, its working directory, its canonical home directory, and its sandbox capability. Opens or reuses the execution host\'s connection, so the facts are those of the daemon serving this registration; a daemon that goes idle and restarts reports the facts of its replacement.',
+        description: 'Read the daemon\'s handshake facts. Opens or reuses the execution host\'s connection; a restarted daemon reports its own facts when the replacement connection authenticates.',
         parameters: [{ name: 'handle', description: 'provider-owned execution host identifier.' }, { name: 'options', description: 'cancellation while opening, and an optional transport trust decision. Without a waiting caller that can confirm, the transport must refuse untrusted hosts.' }],
-        returns: 'the daemon\'s platform, working directory, canonical home directory, and sandbox capability.',
+        returns: 'the daemon\'s platform, directories, sandbox capability and any reported executable availability.',
         throws: ['{ExecHostError} `EXEC_HOST_UNREACHABLE` when the daemon cannot be reached, `EXEC_HOST_WIRE_INCOMPATIBLE` for an unreadable handshake, `EXEC_HOST_DISPOSED` after disposal, and a transport\'s own `HarnessError`.'],
+      },
+      {
+        signature: 'peekCapabilities(handle: ExecHostHandle): ExecHostCapabilities | undefined',
+        description: 'Read the current run connection\'s handshake facts without opening a channel or consulting the copy connection.',
+        parameters: [{ name: 'handle', description: 'provider-owned execution host identifier.' }],
+        returns: 'the immutable facts, or undefined unless this registration has a live, authenticated run connection.',
       },
       {
         signature: 'define<A extends ExecHostValue, T, H extends ExecHostHandlers = Record<never, never>>( fn: ExecHostFunction<A, NoInfer<H>>, options: ExecHostDefineOptions<T, H>, ): ExecHostRunner<A, T>',
@@ -6756,6 +6762,14 @@ export const EVENT_API: readonly EventApiEntry[] = [
     parameters: [{ name: 'payload', description: '.modelSelection - captured step selection, retained across retries; omitted effort uses adapter defaults. Scope-filtered dispatch (`@deepseek-ai/dsh-scope`): agent-scoped listeners receive only that agent.' }],
   },
   {
+    name: 'agent/prepare-tools',
+    mode: 'serial',
+    signature: '\'agent/prepare-tools\'(this: Scoped<Agent>, payload: { agent: Agent; signal: AbortSignal }): undefined | Promise<undefined>',
+    summary: 'Refresh capabilities needed to declare tools for a model step.',
+    description: 'Refresh capabilities needed to declare tools for a model step. Runs in order before tool capture, never for catalog inspection, an idle Session restore or a retry of an already prepared request. A listener must honor cancellation; throwing fails step preparation.',
+    parameters: [{ name: 'payload', description: '.signal - the current turn\'s cancellation signal.' }],
+  },
+  {
     name: 'agent/request-error',
     mode: 'waterfall',
     signature: '\'agent/request-error\'(this: Scoped<Agent>, payload: { agent: Agent; turn: number; step: number; provider: string; failure: LlmFailure; retryPolicy: ResolvedRetryPolicy | undefined; signal: AbortSignal }, next: () => Promise<RequestErrorAction>): Promise<RequestErrorAction>',
@@ -9037,7 +9051,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'ExecHostCapabilities',
-    declaration: 'export interface ExecHostCapabilities {\n    readonly platform: string;\n    readonly cwd: string;\n    readonly home: string;\n    readonly sandbox: ExecHostSandboxCapability;\n}',
+    declaration: 'export interface ExecHostCapabilities {\n    readonly platform: string;\n    readonly cwd: string;\n    readonly home: string;\n    readonly sandbox: ExecHostSandboxCapability;\n    readonly bash?: boolean;\n    readonly search?: boolean;\n}',
   },
   {
     name: 'ExecHostChannel',
@@ -9137,11 +9151,11 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'ExecHostRegistry',
-    declaration: 'export class ExecHostRegistry extends Service {\n    static Config: schema<Config>;\n    readonly limits: ExecHostLimits;\n    constructor(ctx: Context, config: Config);\n    handle(value: string): ExecHostHandle;\n    register(info: ExecHostInfo, transport: ExecHostTransport): () => void;\n    list(): readonly ExecHostInfo[];\n    get(handle: ExecHostHandle): ExecHostInfo;\n    async copy(handle: ExecHostHandle, request: ExecHostCopyRequest, options: ExecHostCopyOptions): Promise<ExecHostCopyResult>;\n    async capabilities(handle: ExecHostHandle, options: Pick<ExecHostOpenContext, \'signal\' | \'confirm\'>): Promise<ExecHostCapabilities>;\n    define<A extends ExecHostValue, T, H extends ExecHostHandlers = Record<never, never>>(fn: ExecHostFunction<A, NoInfer<H>>, options: ExecHostDefineOptions<T, H>): ExecHostRunner<A, T>;\n}',
+    declaration: 'export class ExecHostRegistry extends Service {\n    static Config: schema<Config>;\n    readonly limits: ExecHostLimits;\n    constructor(ctx: Context, config: Config);\n    handle(value: string): ExecHostHandle;\n    register(info: ExecHostInfo, transport: ExecHostTransport): () => void;\n    list(): readonly ExecHostInfo[];\n    get(handle: ExecHostHandle): ExecHostInfo;\n    async copy(handle: ExecHostHandle, request: ExecHostCopyRequest, options: ExecHostCopyOptions): Promise<ExecHostCopyResult>;\n    async capabilities(handle: ExecHostHandle, options: Pick<ExecHostOpenContext, \'signal\' | \'confirm\'>): Promise<ExecHostCapabilities>;\n    peekCapabilities(handle: ExecHostHandle): ExecHostCapabilities | undefined;\n    define<A extends ExecHostValue, T, H extends ExecHostHandlers = Record<never, never>>(fn: ExecHostFunction<A, NoInfer<H>>, options: ExecHostDefineOptions<T, H>): ExecHostRunner<A, T>;\n}',
   },
   {
     name: 'ExecHostRunner',
-    declaration: 'export type ExecHostRunner<A extends ExecHostValue, T> = (handle: ExecHostHandle, args: A, options: {\n    readonly signal: AbortSignal;\n    readonly awaitStop?: boolean;\n    readonly confirm?: (question: ExecHostConfirmation) => Promise<boolean>;\n    readonly sandbox?: SandboxExecutionPolicy;\n}) => Promise<T>;',
+    declaration: 'export type ExecHostRunner<A extends ExecHostValue, T> = (handle: ExecHostHandle, args: A, options: {\n    readonly signal: AbortSignal;\n    readonly awaitStop?: boolean;\n    readonly expectedCapabilities?: ExecHostCapabilities;\n    readonly confirm?: (question: ExecHostConfirmation) => Promise<boolean>;\n    readonly sandbox?: SandboxExecutionPolicy;\n}) => Promise<T>;',
   },
   {
     name: 'ExecHostSandbox',
@@ -13125,7 +13139,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'SshHostCheck',
-    declaration: 'export type SshHostCheck = {\n    readonly kind: \'verified\';\n    readonly directory: string;\n    readonly platform: string;\n    readonly writable: boolean;\n    readonly sandbox: boolean;\n    readonly search: boolean;\n} | {\n    readonly kind: \'trust\';\n    readonly hostname: string;\n    readonly port: number;\n    readonly keys: readonly {\n        readonly type: string;\n        readonly fingerprint: string;\n    }[];\n} | {\n    readonly kind: \'failed\';\n    readonly issue: SshHostIssue;\n};',
+    declaration: 'export type SshHostCheck = {\n    readonly kind: \'verified\';\n    readonly directory: string;\n    readonly platform: string;\n    readonly writable: boolean;\n    readonly sandbox: boolean;\n    readonly search: boolean | null;\n    readonly bash: \'verified\' | \'restricted\' | \'unavailable\' | \'unknown\';\n} | {\n    readonly kind: \'trust\';\n    readonly hostname: string;\n    readonly port: number;\n    readonly keys: readonly {\n        readonly type: string;\n        readonly fingerprint: string;\n    }[];\n} | {\n    readonly kind: \'failed\';\n    readonly issue: SshHostIssue;\n};',
   },
   {
     name: 'SshHostCheckTarget',

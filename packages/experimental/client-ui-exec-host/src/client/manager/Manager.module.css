@@ -285,7 +285,7 @@ button.status {
 .progress { align-items: center; color: var(--dsw-alias-label-secondary); background: var(--dsw-alias-bg-module-platform); }
 .success, .warning { align-items: flex-start; }
 .success svg, .warning svg, .notice svg { flex: none; margin-top: 1px; }
-.warning {
+.status[data-state='warning'], .warning {
   color: color-mix(in srgb, var(--dsw-alias-state-warn-label) 48%, var(--dsw-alias-label-primary));
   background: var(--dsw-alias-state-warn-tertiary);
 }
@@ -317,12 +317,21 @@ button.status {
 .fingerprint { color: var(--dsw-alias-label-primary); font-size: 12px; line-height: 18px; word-break: break-all; }
 .facts {
   display: grid;
-  grid-template-columns: minmax(0, auto) minmax(0, 1fr);
-  gap: 10px 16px;
+  grid-template-columns: fit-content(42%) minmax(0, 1fr);
+  gap: 8px 16px;
   margin: 0;
 }
 .facts dt { color: var(--dsw-alias-label-secondary); }
-.facts dd { margin: 0; }
+.facts dd { margin: 0; min-width: 0; }
+.verdict { font-weight: 500; font-variant-numeric: tabular-nums; }
+.recovery { margin-block-start: 4px; color: var(--dsw-alias-label-primary); }
+.capability { display: grid; grid-template-columns: 8px minmax(0, 1fr); gap: 8px; }
+.capability > span:first-child { margin-block-start: 6px; }
+
+@container hostDialog (width < 410px) {
+  .facts { column-gap: 10px; }
+  .buttons button:nth-child(3) { flex: 1 0 100%; }
+}
 
 @media (pointer: coarse) {
   .rowButtons button, .editorButtons button, .buttons button, .tools button, .entry button { min-height: 44px; }

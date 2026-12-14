@@ -16,6 +16,8 @@
 
 `SshHostCheck` 返回已验证的目录及其能力、待确认的指纹或分类后的失败原因。`ExecHostOpenContext` 提供取消信号、停止进程的宽限期和可选的 `confirm` 回调。远端探测本身不能授予信任。确认只对相同的目标和密钥生效一次；发现变化时拒绝连接。检查会读取目录并查询访问权限，不在目录中创建文件。SSH 提供方仍可能在远程用户缓存中准备运行时。
 
+目录访问、写权限、搜索与命令执行分别检查。只有固定的 Bash 探测在已验证的只读沙箱中成功，才表示该探测命令实际执行过。无法进行命令测试时，仍可使用已验证的目录。
+
 ## 定义与运行
 
 `define(fn, options)` 绑定自包含函数、其结果校验和发起端处理函数，并返回 `ExecHostRunner`。每次使用执行宿主句柄、参数和信号调用该运行器，最多运行一次函数：该次调用会解析到该句柄当前的注册项，发送参数，以及根据该定义的函数源码和发起端方法名称计算的哈希（在该连接的守护进程持有该定义之前还会附带定义本身），并通过所属定义的 `result` 校验返回值。定义时不与任何执行宿主通信。注册表和发起端处理函数在 dsh 中运行。每次运行占用目标执行进程的一个 worker 线程，因此阻塞的函数不会延迟其他运行。`ExecHostContext` 属于该进程，提供该进程的 `fs`、与 `FileSystem` 对齐的 `files`（`ExecHostContextFiles`）、路径、工作目录、平台、进程执行、信号、上限和类型化 `origin` 方法，以及其提供方安装的 ripgrep 可执行文件的路径（如有）。发起端调用仅限于活跃的运行及其所属连接。
@@ -31,6 +33,8 @@
 每个连接都以注册表发送、守护进程应答的 `auth` 请求开始。请求包含 host 的 `protocol`（`{ major, minor }`）、host 对守护进程要求的能力、host 自身的包版本、可接受的认证机制以及该连接的限制。应答包含守护进程的协议、能力清单和 `ExecHostCapabilities`。本版本使用协议 1.0，该协议不定义任何能力名称，因此两份清单都为空。两个方向都会丢弃接收方不认识的字段，因此 `minor` 的追加不会破坏连接。判定结果对连接固定：协议 `major` 不同，或守护进程缺少 host 要求的能力，该连接就以 `EXEC_HOST_PROTOCOL_UNSUPPORTED` 关闭，消息给出双方的版本与协议、缺失的能力、守护进程的绝对路径以及应采取的动作。
 
 宿主和守护进程还需要兼容的底层结构化克隆编码。使用格式 16 的发送端在检测运行时编码后，只发送格式 15 也能表示的数据。遇到未知格式或无法解码的握手时，连接以 `EXEC_HOST_WIRE_INCOMPATIBLE` 失败。不会为尝试其他编码而重放已经发送的运行。
+
+可选的 `bash` 与 `search` 字段报告可执行文件检查结果，不代表命令执行结果。旧版守护进程可能省略任一字段。`peekCapabilities(handle)` 只读取当前已认证的执行连接，不会打开新通道。传入 `expectedCapabilities` 的运行只能使用原连接；不会重新拨号，也不会把旧的批准转交替换后的连接。
 
 ## 沙箱策略
 
@@ -96,17 +100,23 @@ get(handle: ExecHostHandle): ExecHostInfo
 async copy(handle: ExecHostHandle, request: ExecHostCopyRequest, options: ExecHostCopyOptions): Promise<ExecHostCopyResult>
 
 /**
- * Read what one execution host's daemon reports about itself: its platform, its working directory, its canonical home
- * directory, and its sandbox capability. Opens or reuses the execution host's connection, so the facts are those of
- * the daemon serving this registration; a daemon that goes idle and restarts reports the facts of its replacement.
+ * Read the daemon's handshake facts. Opens or reuses the execution host's connection; a restarted daemon reports
+ * its own facts when the replacement connection authenticates.
  * @param handle - provider-owned execution host identifier.
  * @param options - cancellation while opening, and an optional transport trust decision. Without a waiting caller
  * that can confirm, the transport must refuse untrusted hosts.
- * @returns the daemon's platform, working directory, canonical home directory, and sandbox capability.
+ * @returns the daemon's platform, directories, sandbox capability and any reported executable availability.
  * @throws {ExecHostError} `EXEC_HOST_UNREACHABLE` when the daemon cannot be reached, `EXEC_HOST_WIRE_INCOMPATIBLE`
  * for an unreadable handshake, `EXEC_HOST_DISPOSED` after disposal, and a transport's own `HarnessError`.
  */
 async capabilities(handle: ExecHostHandle, options: Pick<ExecHostOpenContext, 'signal' | 'confirm'>): Promise<ExecHostCapabilities>
+
+/**
+ * Read the current run connection's handshake facts without opening a channel or consulting the copy connection.
+ * @param handle - provider-owned execution host identifier.
+ * @returns the immutable facts, or undefined unless this registration has a live, authenticated run connection.
+ */
+peekCapabilities(handle: ExecHostHandle): ExecHostCapabilities | undefined
 
 /**
  * Define `fn` for execution processes; each run names its execution host. Only its source text and the names of its origin

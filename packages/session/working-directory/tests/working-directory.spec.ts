@@ -146,6 +146,47 @@ describe('Session working directories', () => {
     })])
   })
 
+  it('recovers only the local directory while an execution host is selected, including on replay', async () => {
+    await using f = await fixture()
+    const { session } = f.agent
+    const host = { id: 'build', cwd: '/srv/app' }
+    session.append('workspace-root/change', { cwd: join(f.root, 'removed'), host })
+    session.append('working-directory/change', { cwd: f.root })
+    const selected = f.ctx.workingDirectory.host(session)
+    const before = session.seq
+    await expect(f.ctx.workingDirectory.ensure(f.agent)).resolves.toBe(f.root)
+    await expect(f.ctx.workingDirectory.ensure(f.agent)).resolves.toBe(f.root)
+    expect(session.snapshotEvents(before)).toEqual([expect.objectContaining({ type: 'workspace-root/change', data: { cwd: f.root, host } })])
+    expect(f.ctx.workingDirectory.host(session)).toBe(selected)
+    expect(f.harness.claim(f.agent, 'next-step', 1)).toEqual([])
+    const restored = await createLiveSession(f.ctx, {
+      id: brandString<SessionId>('recovered-host'), meta: { cwd: f.root }, seed: session.snapshotEvents(),
+    })
+    expect(f.ctx.workingDirectory.get(restored)).toBe(f.root)
+    expect(f.ctx.workingDirectory.host(restored)).toEqual(host)
+  })
+
+  it('keeps the latest host when the selection changes during directory inspection', async () => {
+    await using f = await fixture()
+    const { session } = f.agent
+    const cwd = join(f.root, 'removed')
+    const host = { id: 'test', cwd: '/srv/other' }
+    session.append('workspace-root/change', { cwd, host: { id: 'build', cwd: '/srv/app' } })
+    const stat = f.ctx.fs.stat.bind(f.ctx.fs)
+    const probe = vi.spyOn(f.ctx.fs, 'stat').mockImplementationOnce(async (target, signal) => {
+      const info = await stat(target, signal)
+      session.append('workspace-root/change', { cwd, host })
+      return info
+    })
+    try {
+      await expect(f.ctx.workingDirectory.ensure(f.agent)).resolves.toBe(f.root)
+      expect(f.ctx.workingDirectory.host(session)).toEqual(host)
+      expect(f.harness.claim(f.agent, 'next-step', 1)).toEqual([])
+    } finally {
+      probe.mockRestore()
+    }
+  })
+
   it('reports a missing original project and permits an explicit directory change to recover', async () => {
     await using f = await fixture()
     const origin = join(f.root, 'original')

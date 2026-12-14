@@ -1,5 +1,5 @@
 ---
-description: "Change one Session’s working directory while existing processes retain theirs. The selected directory survives replay, and each change queues a notice for the model. A missing directory restores the original project when it remains available."
+description: "Change a Session’s local working directory or restore its original project without losing a selected execution host during recovery."
 kind: "package-reference"
 ---
 
@@ -9,7 +9,7 @@ English | [中文](README.zh.md)
 
 ## Summary
 
-Change one Session’s working directory while existing processes retain theirs. The selected directory survives replay, and each change queues a notice for the model. A missing directory restores the original project when it remains available.
+Change one Session’s local working directory while existing processes retain theirs. The directory and execution host survive replay. If the local directory disappears, automatic recovery restores the original project when available and keeps the selected host.
 
 ## Table of Contents
 
@@ -25,7 +25,7 @@ Change one Session’s working directory while existing processes retain theirs.
 <a id="use-this-package"></a>
 ## Use this package
 
-Mount alongside `fs` and `sessionProjections`. `defaultDirectory` selects an absolute fallback for Sessions without an original directory; omission uses the launch directory. See the [configuration catalog](../../../docs/config-catalog.md#deepseek-aidsh-working-directory). Mount [`dsh-working-directory-context`](../../context/working-directory-context/README.md) beside it to name the directory in every model request.
+Mount alongside `fs` and `sessionProjections`. `defaultDirectory` selects an absolute fallback for Sessions without an original directory; omission uses the launch directory. See the [configuration catalog](../../../docs/config-catalog.md#deepseek-aidsh-working-directory). Mount [`dsh-working-directory-context`](../../context/working-directory-context/README.md) beside it to report the working directory or unavailable remote routing in model requests.
 
 ```yaml
 - name: '@deepseek-ai/dsh-working-directory'
@@ -45,7 +45,11 @@ Directory validation and publication delegate through `working-directory/access`
 <details>
 <summary>Implementation internals — click to expand</summary>
 
-The Session projection owns the effective directory and exposes it in Session observations, so cold readers can use it without activating an Agent; the header continues to identify the original project. Every change the service records is a `workspace-root/change` with only `cwd`. Another plugin may record one that keeps `cwd` and names, in its optional `host`, the execution host and directory that later tool calls target; the directory fold reads only `cwd`, a separate `workingDirectoryHost` projection folds that selection for `host(session)` and gives an open Session's client view the same value, and the service's own changes carry no `host`, so they select the local host. The fold ignores the `working-directory/change` events earlier releases stored, which no writer records now, so a directory the model once chose never becomes the workspace. Changes serialize per Session, validate through the filesystem provider, check cancellation and Agent lifetime, commit an event, and queue a user-context notice. If notice queuing fails after commit, the operation returns the committed directory and logs a warning; the next request or resume still receives the directory through the required runtime context of `dsh-working-directory-context`. Existing processes and sandbox grants keep their independent ownership. The [service implementation](src/index.ts) defines the API. Failures are `WorkingDirectoryError` instances: `WORKING_DIRECTORY_INVALID` for an empty or malformed path, `WORKING_DIRECTORY_NOT_FOUND` when a requested change names no existing directory, and `WORKING_DIRECTORY_UNAVAILABLE` when neither the current directory nor the original project exists or the service has been disposed.
+The Session header identifies the original project. Two projections read the latest `workspace-root/change`: `workingDirectory` reads its local `cwd`, and `workingDirectoryHost` reads its optional `host`. Session observations expose both without activating an Agent. Both projections ignore legacy `working-directory/change` events, so a directory the model once chose never becomes the workspace.
+
+`set` records a move to a different directory without `host`, selecting the local machine. When `ensure` restores a missing local directory, it copies the host and remote directory selected at commit time. A selection made during filesystem inspection therefore survives recovery. Neither operation changes existing processes or sandbox grants.
+
+Changes serialize per Session and check filesystem validity, cancellation and Agent lifetime before commit. If a notice cannot be queued after commit, the service warns and returns the committed directory. The [service implementation](src/index.ts) defines the API. Failures are `WorkingDirectoryError` instances: `WORKING_DIRECTORY_INVALID` for an empty or malformed path, `WORKING_DIRECTORY_NOT_FOUND` when a requested change names no existing directory, and `WORKING_DIRECTORY_UNAVAILABLE` when neither the current directory nor the original project exists or the service has been disposed.
 
 No runtime invariant companion is published because the service reads its only directory state from the Session projection and checks filesystem validity at use.
 
@@ -69,11 +73,11 @@ No runtime invariant companion is published because the service reads its only d
 
 #### What the model sees
 
-Each committed change, including automatic recovery, attempts to queue one user-context notice through the ordinary Agent inbox: `The working directory changed from <previous> to <directory>.` for a Host move and `The working directory <previous> is unavailable. The working directory is now <directory>.` for a recovery, each directory JSON-quoted. Cancellation or disposal may discard unadmitted notices; the durable directory remains available to the next request. The `Current working directory` runtime-context line belongs to [`dsh-working-directory-context`](../../context/working-directory-context/README.md#model-experience).
+An explicit move queues `The working directory changed from <previous> to <directory>.` in the Agent inbox. Recovery on the local host queues `The working directory <previous> is unavailable. The working directory is now <directory>.` Paths are JSON-quoted. Recovery while a remote host is selected queues no notice: only the local directory changed. Cancellation or disposal may discard unadmitted notices without reverting the directory. [`dsh-working-directory-context`](../../context/working-directory-context/README.md#model-experience) reports the current selection in runtime context.
 
 #### Token effect
 
-Each committed change adds one short notice to the conversation history; an unchanged directory adds nothing.
+Each admitted notice adds one short message. An unchanged directory or local recovery under a remote selection adds nothing.
 
 #### KV Cache effect
 
@@ -84,7 +88,7 @@ Append-only: a notice follows retained history and leaves the stable system-prom
 <a id="known-limitations-and-deferred-work"></a>
 
 - **Stored directory changes** — a Session stored by an earlier release resumes in its original project, even when it had entered a worktree or its model had changed directory. `enter_worktree` or another Host move returns it to the worktree.
-- **Missing original project** — when the current directory and the original project are both unavailable, `ensure` rejects; `dsh-working-directory-context` calls it before every prompt assembly, so every model turn fails, including chat-only turns. The service does not choose or recreate a repository. Restore the original directory, or use SDK `setWorkingDirectory` (`set_working_directory` in Python) or `ctx.workingDirectory.set` to select an existing absolute directory before retrying. Existing shells retain their process-local directories.
+- **Missing original project** — when the current directory and the original project are both unavailable, `ensure` rejects. The service does not choose or recreate a repository. Restore the original directory, or use SDK `setWorkingDirectory` (`set_working_directory` in Python) or `ctx.workingDirectory.set` to select an existing absolute directory before retrying. Existing shells retain their process-local directories.
 
 <a id="dev-note"></a>
 ### Dev Note

@@ -85,7 +85,9 @@ ctx.tools.register(defineTool({
 
 在每个模型步骤之前，AgentLoop 把 `ctx.tools.getAll(agent)` 捕获为 `ToolStep`。该步骤的提示词声明这些条目，其批次调用与程序调用只执行这些确切的定义；模型响应期间注册或替换的工具从下一个步骤起生效，而对已声明、但其提供方已将其移除或为该 Agent 撤下的工具的调用以 `UNKNOWN_TOOL` 失败。模型直接调用根注册表只在程序中绑定的工具时，该调用会在 `tools/pre-execute`、审批、守卫和执行包装层之前以 `UNKNOWN_TOOL` 失败，其消息会列出该步骤可以调用的条目。调用任何地方都未注册的名称，或调用因限制或其提供方而未向该 Agent 提供的工具时，策略照常运行，调用随后在分发时失败。分发恰好运行准备该调用时捕获的定义。请求重试保留该步骤的工具。
 
-工具依赖 Agent 状态的提供方会引入一个 `AgentToolRegistry`（与 `ToolStep`、`NativeToolRegistry` 一起从 `@deepseek-ai/dsh-tools/pipeline` 导出），把该工具注册在其中，并在状态变化时调用 `set(agent, names)`：Agent 创建或恢复时、插件加载时（针对已存在的 Agent）、状态本身变化时，以及空白会话的预设变化（`agent-preset/selected`）把活跃 Agent 移入该提供方所属预设时。步骤使用的是它开始之前已设置的工具。不限作用域的视图列出每个已注册工具，因此限制与 `toolOrder` 可以在 Agent 看到该工具之前指名它；不带 Agent 的调用会到达工具主体，工具主体在需要 Agent 时检查 `exec.agent`。Web 工具在该 Agent 的模型路由、某个凭据或 Web 提供方变化时调用 `set()`；Plan、Office 与 Team 在各自的状态变化时调用它。按 Agent 提供工具的提供方依据自己的注册表为每个 Agent 决定其使用指引，例如 `registry.get(name, agent)`。`AgentToolRegistry.registryOf(definition)` 返回持有某个定义的注册表，因此在另一个作用域中注册该定义替代版本的提供方（例如 LiveShare 的受限副本），只把替代版本提供给该注册表的 `get(name, agent)` 返回原定义的那些 Agent。
+若单个工具的定义取决于查看它的 Agent，可从 `@deepseek-ai/dsh-tools/pipeline` 导入 `agentToolView`，并调用 `ctx.tools.include(agentToolView(name, select))`。每次查询时，`select` 同步返回该名称的定义，或返回 `undefined` 隐藏工具。工具目录、预设和独立调用在查询时传入的是 `undefined`，而非 Agent。只要同一变体仍然可用，就应复用同一个定义对象：步骤和已准备的调用都会在分发前核对对象身份。下级作用域的限制仍然生效。
+
+若要管理一组工具，请引入 `AgentToolRegistry`（与 `ToolStep`、`NativeToolRegistry` 一起从同一模块导出），把工具注册在其中，并在状态变化时调用 `set(agent, names)`：Agent 创建或恢复时、插件加载时（针对已存在的 Agent）、状态本身变化时，以及空白会话的预设变化（`agent-preset/selected`）把活跃 Agent 移入该提供方所属预设时。步骤使用的是它开始之前已设置的工具。不限作用域的视图列出每个已注册工具，因此限制与 `toolOrder` 可以在 Agent 看到该工具之前指名它；不带 Agent 的调用会到达工具主体，工具主体在需要 Agent 时检查 `exec.agent`。Web 工具在该 Agent 的模型路由、某个凭据或 Web 提供方变化时调用 `set()`；Plan、Office 与 Team 在各自的状态变化时调用它。按 Agent 提供工具的提供方依据自己的注册表为每个 Agent 决定其使用指引，例如 `registry.get(name, agent)`。`AgentToolRegistry.registryOf(definition)` 返回持有某个定义的注册表，因此在另一个作用域中注册该定义替代版本的提供方（例如 LiveShare 的受限副本），只把替代版本提供给该注册表的 `get(name, agent)` 返回原定义的那些 Agent。
 
 ### 按 agent 限制工具
 

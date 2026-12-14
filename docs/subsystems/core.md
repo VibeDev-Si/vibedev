@@ -1038,6 +1038,28 @@ Types: [Scoped](scope.md) · [UserMessage](session.md)
 
 Source: [`packages/core/agent/src/runtime-types.ts`](../../packages/core/agent/src/runtime-types.ts)
 
+<a id="agentprepare-tools--serial"></a>
+
+#### `agent/prepare-tools` — serial
+
+Refresh capabilities needed to declare tools for a model step. Runs in order before tool capture, never for catalog inspection, an idle Session restore or a retry of an already prepared request. A listener must honor cancellation; throwing fails step preparation.
+
+```ts cordis-catalog
+/**
+ * Refresh capabilities needed to declare tools for a model step. Runs in order before tool capture,
+ * never for catalog inspection, an idle Session restore or a retry of an already prepared request.
+ * A listener must honor cancellation; throwing fails step preparation.
+ * @param payload.agent - the Agent about to capture its tools.
+ * @param payload.signal - the current turn's cancellation signal.
+ * @mode serial
+ */
+'agent/prepare-tools'(this: Scoped<Agent>, payload: { agent: Agent; signal: AbortSignal }): undefined | Promise<undefined>
+```
+
+Types: [Scoped](scope.md)
+
+Source: [`packages/core/agent/src/runtime-types.ts`](../../packages/core/agent/src/runtime-types.ts)
+
 <a id="agentrequest-error--waterfall"></a>
 
 #### `agent/request-error` — waterfall

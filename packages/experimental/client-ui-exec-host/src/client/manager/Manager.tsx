@@ -57,8 +57,8 @@ function LastCheck({ row, report, check, busy, t }: Copy & Pick<ListActions, 'ch
   if (!report) return <span className={css.status}><StateDot state="idle" />{t('notTested')}</span>
   const result = report.result
   const cancelled = result.kind === 'failed' && result.issue === 'cancelled'
-  let state: 'done' | 'idle' | 'error' = 'error'
-  if (result.kind === 'verified') state = 'done'
+  let state: 'done' | 'warning' | 'idle' | 'error' = 'error'
+  if (result.kind === 'verified') state = result.bash === 'verified' ? 'done' : 'warning'
   if (cancelled) state = 'idle'
   return <Tooltip portal label={t('review')}>
     <button type="button" className={css.status} data-state={state} disabled={busy} onClick={() => { check(row, false, report) }}

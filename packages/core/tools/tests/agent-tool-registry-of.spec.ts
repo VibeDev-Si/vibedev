@@ -1,5 +1,6 @@
 /** `AgentToolRegistry.registryOf()`: the registry a replacement of a per-Agent definition follows. */
 import SessionProjectionRegistry from '@deepseek-ai/dsh-session-projection'
+import PersistedSessionDataService from '@deepseek-ai/dsh-session-data-persisted'
 import * as NativeRoot from '@deepseek-ai/dsh-tool-registry-native'
 import { afterEach, describe, expect, it } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
@@ -10,7 +11,7 @@ import type { SessionId } from '@deepseek-ai/dsh-session'
 import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
 import ToolRuntime from '@deepseek-ai/dsh-tools'
 import type { ToolDefinition } from '@deepseek-ai/dsh-tools'
-import { AgentToolRegistry } from '@deepseek-ai/dsh-tools/pipeline'
+import { AgentToolRegistry, agentToolView } from '@deepseek-ai/dsh-tools/pipeline'
 
 const contexts: Context[] = []
 afterEach(async () => {
@@ -28,6 +29,18 @@ function tool(name: string): ToolDefinition {
 }
 
 describe('AgentToolRegistry.registryOf', () => {
+  it('selects the same live per-Agent entry for listing and dispatch without inventing a preset selection', () => {
+    const a = { session: {} }
+    const entry = tool('selected')
+    const scoped = agentToolView(entry.name, viewer => viewer === a ? entry : undefined)
+    expect(scoped.getAll()).toEqual([])
+    expect(scoped.getAll({})).toEqual([])
+    expect(scoped.get('other', a)).toBeUndefined()
+    expect(scoped.getAll(a)).toEqual([entry])
+    expect(scoped.get(entry.name, a)).toBe(entry)
+    expect(() => agentToolView('other', () => entry).getAll()).toThrow('expected a definition')
+  })
+
   it('names the registry holding a definition while it is registered there', () => {
     const offers = new AgentToolRegistry()
     const media = tool('read_media')
@@ -59,6 +72,7 @@ describe('AgentToolRegistry.registryOf', () => {
   it('lets a replacement in an Agent scope follow the original\'s per-Agent offer', async () => {
     const ctx = new Context()
     contexts.push(ctx)
+    await ctx.plugin(PersistedSessionDataService)
     await ctx.plugin(SessionProjectionRegistry)
     await ctx.plugin(SystemPrompt)
     await ctx.plugin(ToolRuntime)
