@@ -146,6 +146,8 @@ export interface SettingsGeneralItemOwnerProps {
 export interface SettingsSectionViewProps {
   /** The `settings.section` entry id to render. */
   id: string
+  /** Optional action for the first visit, never persisted. */
+  initialAction?: string
   /** The rendering surface's leave action. */
   close: () => void
 }
@@ -170,6 +172,8 @@ export interface SettingsHeaderOwnerProps {
  * onboarding coordinator's `openSection`/`complete` precedent, inverted.
  */
 export interface SettingsSectionOwnerProps {
+  /** Requested initial presentation, if the section was opened through an explicit shortcut. */
+  initialAction?: string
   /** Leave the page: close the settings panel, or on the Plugins page return to the view the page was opened from. */
   close: () => void
 }

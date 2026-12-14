@@ -1,7 +1,7 @@
 {
   "meta": {
-    "title": "Host",
-    "description": "Fügt der neuen Sitzung eine Option hinzu, die Werkzeugaufrufe auf einem registrierten Ausführungshost in einem gewählten Verzeichnis ausführt.",
+    "title": "SSH-Ausführungshost",
+    "description": "Verwalten und testen Sie SSH-Hosts in der Desktop-App. Wählen Sie in einer neuen Sitzung ein Remote-Verzeichnis für unterstützte Werkzeuge.",
     "detail": "docs/DETAIL.md"
   }
 }

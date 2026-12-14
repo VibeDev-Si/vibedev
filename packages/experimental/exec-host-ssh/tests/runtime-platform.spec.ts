@@ -81,10 +81,10 @@ describe('SSH runtime destination detection', () => {
 
   it.each([255, null])('reports SSH outcome %s without starting another probe', async (code) => {
     const run = runWith(result('', code), result('x64'))
-    await expect(probeRuntimeTarget(run, signal())).rejects.toMatchObject({ code: 'EXEC_HOST_SSH_BOOTSTRAP_FAILED' })
+    await expect(probeRuntimeTarget(run, signal())).rejects.toMatchObject({ code: 'EXEC_HOST_SSH_CONNECTION_FAILED' })
     expect(run).toHaveBeenCalledTimes(1)
     await expect(probeRuntimeTarget(runWith(result('', 1), result('', code)), signal()))
-      .rejects.toMatchObject({ code: 'EXEC_HOST_SSH_BOOTSTRAP_FAILED' })
+      .rejects.toMatchObject({ code: 'EXEC_HOST_SSH_CONNECTION_FAILED' })
   })
 
   it('does not try PowerShell after the caller cancels uname', async () => {
@@ -115,6 +115,31 @@ async function temporaryProfile(): Promise<string> {
 }
 
 describe.skipIf(process.platform === 'win32')('POSIX pre-Node commands', () => {
+  it('runs a read-only probe only with the verified cached executable on a POSIX shell', async () => {
+    const root = await temporaryProfile()
+    const directory = join(root, '.cache', 'dsh', 'daemon', 'node', key)
+    const node = join(directory, 'node')
+    const script = '#!/bin/sh\n[ "$1" = --input-type=commonjs ] && [ "$2" = - ] || exit 99\ncat\n'
+    const keys = new Map([['linux-x64', key]])
+    const run: RuntimeCommandRunner = async (command, input) => {
+      const fixture = 'uname() { if [ "$1" = -s ]; then echo Linux; else echo x86_64; fi; }; ldd() { echo glibc; };'
+      const child = spawnSync('/bin/sh', ['-c', `${fixture}\n${command}`], {
+        input, encoding: 'utf8', timeout: 10_000, env: { ...process.env, HOME: root },
+      })
+      expect(child.error).toBeUndefined()
+      return { exitCode: child.status, stdout: child.stdout, stderr: child.stderr }
+    }
+    const inspect = () => probeRuntimeTarget(run, signal(), false, keys, 'inspected')
+    const miss = { ...linux, cache: { key, path: '' } }
+    await expect(inspect()).resolves.toEqual(miss)
+    await mkdir(directory, { recursive: true })
+    await writeFile(node, script, { mode: 0o700 })
+    await writeFile(`${node}.sha256`, hash(Buffer.from(script)))
+    await expect(inspect()).resolves.toEqual({ ...linux, cache: { key, path: node, daemon: result('inspected') } })
+    await writeFile(node, `${script}# corrupted`)
+    await expect(inspect()).resolves.toEqual(miss)
+  })
+
   it('recognizes a real POSIX shell whose PATH has no uname', async () => {
     const root = await temporaryProfile()
     const run = vi.fn<RuntimeCommandRunner>(async (command) => {

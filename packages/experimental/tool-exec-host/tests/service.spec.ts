@@ -174,6 +174,18 @@ describe('toolExecHosts service', () => {
       .rejects.toThrow(`${JSON.stringify(file)} is not a directory on host "build"`)
   })
 
+  it('invalidates pending directory checks even when a newer request stays on the local host', async () => {
+    const ctx = await boot()
+    const owner = await agent(ctx)
+    const target = { host: 'build', cwd: directory! }
+    const check = ctx.toolExecHosts.set(owner.session, target)
+    const failed = expect(check).rejects.toThrow('selection changed')
+    await ctx.toolExecHosts.set(owner.session, undefined)
+    await failed
+    await expect(ctx.toolExecHosts.set(owner.session, target, { signal: AbortSignal.abort(new Error('stopped')) })).rejects.toThrow('stopped')
+    expect(selections(owner)).toEqual([])
+  })
+
   it('refuses a Session that used the worktree plugin, and fails loud on a conflicting host name', async () => {
     const ctx = await boot()
     const owner = await agent(ctx)

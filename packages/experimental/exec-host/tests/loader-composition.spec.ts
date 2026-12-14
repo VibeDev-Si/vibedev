@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os'
 import { PassThrough, Writable } from 'node:stream'
 import { basename, join } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
+import v8 from 'node:v8'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { z } from 'zod'
 import { Context } from '@deepseek-ai/cordis'
@@ -22,7 +23,9 @@ import ToolRuntime, { defineTool } from '@deepseek-ai/dsh-tools'
 import { daemonHome } from '../src/daemon.ts'
 import { ExecHostHandle } from '../src/handle.ts'
 import { daemonLaunchArgv } from '@deepseek-ai/dsh-exec-host-local/src/launch.ts'
+import { EXEC_HOST_WIRE_INCOMPATIBLE } from '../src/wire.ts'
 import ExecHostRegistry, {
+  ExecHostError,
   type Config, type ExecHostConfirmation, type ExecHostDefineOptions, type ExecHostErrorCode, type ExecHostFunction,
   type ExecHostHandlers, type ExecHostOpenContext, type ExecHostRunner, type ExecHostValue,
 } from '../src/index.ts'
@@ -793,6 +796,27 @@ describe('execution host through real Loader composition', () => {
     expect(asked).toBe(1)
   })
 
+  it('lets a capability read confirm the transport and reuse that handshake for the first run', async () => {
+    const ctx = await boot(serve)
+    const handle = ExecHostHandle('confirm-probe')
+    const signal = new AbortController().signal
+    const confirm = vi.fn(async () => true)
+    const trust = question('compare this fingerprint')
+    const open = vi.fn(async (context: ExecHostOpenContext) => {
+      if (!await context.confirm?.(trust)) throw new HarnessError('not trusted', 'UNTRUSTED')
+      const input = new PassThrough()
+      const output = new PassThrough()
+      const peer = new RpcPeer(output, input, peerLimits, async method => method === 'auth' ? authReply() : 'ran')
+      return { input, output, security: { kind: 'authenticated-transport' as const }, ended: peer.closed, close: () => { output.end() } }
+    })
+    ctx.execHosts.register({ handle, displayName: 'Confirm probe' }, { open })
+    await expect(ctx.execHosts.capabilities(handle, { signal })).rejects.toMatchObject({ code: 'UNTRUSTED' })
+    await expect(ctx.execHosts.capabilities(handle, { signal, confirm })).resolves.toMatchObject({ home: '/' })
+    await expect(runOnce(ctx.execHosts, handle, () => null, null, { signal, result: z.string() })).resolves.toBe('ran')
+    expect(confirm).toHaveBeenCalledExactlyOnceWith(trust)
+    expect(open).toHaveBeenCalledTimes(2)
+  })
+
   it('does not redirect an in-progress run to a replacement registration', async () => {
     const ctx = await boot(serve)
     const key = ExecHostHandle('replace-during-handshake')
@@ -978,6 +1002,93 @@ describe('execution host through real Loader composition', () => {
     expect(opens).toBe(2)
   })
 
+  it('refuses an unknown local V8 writer before sending auth and closes its only channel', async () => {
+    const ctx = await boot(serve)
+    const handle = ExecHostHandle('unknown-writer')
+    const input = new PassThrough()
+    const output = new PassThrough()
+    const ended = Promise.withResolvers<Error>()
+    const close = vi.fn(() => { ended.resolve(new Error('closed')) })
+    const open = vi.fn(async () => ({ input, output, security: { kind: 'authenticated-transport' as const }, ended: ended.promise, close }))
+    ctx.execHosts.register({ handle, displayName: 'Unknown writer' }, { open })
+    const probe = vi.spyOn(v8, 'serialize').mockReturnValueOnce(Buffer.of(0xff, 17, 0x5f))
+    try {
+      const reading = ctx.execHosts.capabilities(handle, { signal: new AbortController().signal })
+      await expect(reading).rejects.toMatchObject(withCode(EXEC_HOST_WIRE_INCOMPATIBLE))
+      expect(open).toHaveBeenCalledTimes(1)
+      expect(close).toHaveBeenCalledTimes(1)
+      expect(output.readableLength).toBe(0)
+    } finally {
+      probe.mockRestore()
+    }
+  })
+
+  it('keeps a typed transport failure during the handshake even when the byte stream reaches EOF first', async () => {
+    const ctx = await boot(serve)
+    const handle = ExecHostHandle('wire-refusal')
+    const failure = new ExecHostError('daemon could not decode auth', EXEC_HOST_WIRE_INCOMPATIBLE)
+    const open = vi.fn(async () => {
+      const input = new PassThrough()
+      const output = new PassThrough()
+      const ended = Promise.withResolvers<Error>()
+      output.once('data', () => { input.end() })
+      return { input, output, security: { kind: 'authenticated-transport' as const }, ended: ended.promise, close: () => { ended.resolve(failure) } }
+    })
+    ctx.execHosts.register({ handle, displayName: 'Refusal' }, { open })
+    await expect(ctx.execHosts.capabilities(handle, { signal: new AbortController().signal })).rejects.toBe(failure)
+    expect(open).toHaveBeenCalledTimes(1)
+  })
+
+  it('reports an undecodable run reply as an unknown outcome without opening another channel or replaying the run', async () => {
+    const ctx = await boot(serve)
+    const handle = ExecHostHandle('sent-once')
+    let runs = 0
+    const open = vi.fn(async () => {
+      const input = new PassThrough()
+      const output = new PassThrough()
+      const peer = new RpcPeer(output, input, peerLimits, async (method, _params, signal) => {
+        if (method === 'auth') return authReply()
+        runs++
+        input.write(Buffer.of(0, 0, 0, 3, 0xff, 0x7f, 0x5f))
+        return await new Promise((resolve) => { signal.addEventListener('abort', resolve, { once: true }) })
+      })
+      const ended = peer.closed.then(() => new ExecHostError('daemon disconnected', EXEC_HOST_WIRE_INCOMPATIBLE))
+      return { input, output, security: { kind: 'authenticated-transport' as const }, ended, close: () => { peer.close(new Error('closed')) } }
+    })
+    ctx.execHosts.register({ handle, displayName: 'Sent once' }, { open })
+    const pending = runOnce(ctx.execHosts, handle, () => null, null, { signal: new AbortController().signal, result: z.null() })
+    await expect(pending).rejects.toMatchObject(withCode('EXEC_HOST_OUTCOME_UNKNOWN'))
+    await expect(pending).rejects.toThrow(/undecodable frame.*daemon disconnected/)
+    expect(open).toHaveBeenCalledTimes(1)
+    expect(runs).toBe(1)
+  })
+
+  it.each([
+    new HarnessError('second open timed out', 'TRANSPORT_TIMEOUT'),
+    new ExecHostError('second open refused', EXEC_HOST_WIRE_INCOMPATIBLE),
+    new ExecHostError('second open incompatible', EXEC_HOST_PROTOCOL_UNSUPPORTED, {
+      remote: { name: 'Error', message: 'daemon refusal', code: EXEC_HOST_PROTOCOL_UNSUPPORTED },
+    }),
+  ])('reports the first handshake loss alongside a reconnect failure with code $code', async (failure) => {
+    const ctx = await boot(serve)
+    const handle = ExecHostHandle('two-failures')
+    let attempts = 0
+    ctx.execHosts.register({ handle, displayName: 'Two failures' }, {
+      async open() {
+        if (++attempts === 2) throw failure
+        return {
+          input: new PassThrough(), output: new PassThrough(), security: { kind: 'authenticated-transport' },
+          ended: Promise.resolve(new Error('first channel exited')), close() {},
+        }
+      },
+    })
+    const reading = ctx.execHosts.capabilities(handle, { signal: new AbortController().signal })
+    await expect(reading).rejects.toMatchObject({ code: failure.code, name: failure.name, cause: { errors: [expect.any(Error), failure] } })
+    await expect(reading).rejects.toThrow(/first channel exited.*second open/)
+    if (failure instanceof ExecHostError) await expect(reading).rejects.toHaveProperty('remote', failure.remote)
+    expect(attempts).toBe(2)
+  })
+
   it('times out an open that does not complete, excluding the time a person spends confirming', async () => {
     const ctx = await boot(serve, { execHost: 'slow', connectTimeoutMs: 100 })
     const seen: AbortSignal[] = []
@@ -1000,6 +1111,8 @@ describe('execution host through real Loader composition', () => {
     const ctx = await boot(serve, { execHost: 'shared' })
     const asked: string[] = []
     const opening = Promise.withResolvers<AbortSignal>()
+    const deciding = Promise.withResolvers<undefined>()
+    const approval = Promise.withResolvers<boolean>()
     const answered = Promise.withResolvers<boolean>()
     ctx.execHosts.register({ handle: ExecHostHandle('shared'), displayName: 'shared' }, {
       open: async (open) => {
@@ -1010,19 +1123,39 @@ describe('execution host through real Loader composition', () => {
     })
     const first = new AbortController()
     const second = new AbortController()
-    const silent = runOnce(ctx.execHosts, target(ctx), () => null, null, { signal: first.signal, result: z.null(), confirm: async () => { asked.push('first'); return await new Promise(() => {}) } })
+    const silent = runOnce(ctx.execHosts, target(ctx), () => null, null, { signal: first.signal, result: z.null(), confirm: () => {
+      asked.push('first')
+      deciding.resolve(undefined)
+      return approval.promise
+    } })
     void silent.catch(() => {})
     const signal = await opening.promise
-    first.abort(new Error('first left'))
+    await deciding.promise
     const waiting = runOnce(ctx.execHosts, target(ctx), () => null, null, { signal: second.signal, result: z.null(), confirm: async () => { asked.push('second'); return true } })
+    first.abort(new Error('first left'))
     await expect(silent).rejects.toThrow('first left')
     expect(signal.aborted).toBe(false)
+    // Keeping the open alive does not authorize a departed waiter to answer the original challenge.
+    approval.resolve(true)
+    await expect(answered.promise).resolves.toBe(false)
     second.abort(new Error('second left'))
     await expect(waiting).rejects.toThrow('second left')
     expect(signal.aborted).toBe(true)
     expect(signal.reason).toEqual(new Error('Every run waiting for the execution host connection was cancelled'))
     expect(asked).toEqual(['first'])
-    void answered
+  })
+
+  it('propagates a live confirmation failure and never assumes trust', async () => {
+    const ctx = await boot(serve, { execHost: 'review' })
+    ctx.execHosts.register({ handle: ExecHostHandle('review'), displayName: 'review' }, {
+      async open(open) {
+        await open.confirm!(question('fingerprint'))
+        throw new Error('unreachable')
+      },
+    })
+    await expect(ctx.execHosts.capabilities(target(ctx), { signal: new AbortController().signal,
+      confirm: async () => { throw new Error('confirmation session unavailable') },
+    })).rejects.toThrow('confirmation session unavailable')
   })
 
   it('closes a channel a transport hands over after its open was aborted', async () => {
@@ -1190,12 +1323,13 @@ describe('execution host through real Loader composition', () => {
   it('preserves the name, message and code of errors from the function and from host handlers', async () => {
     const ctx = await boot(serve)
     const signal = new AbortController().signal
-    const missing = runOnce(ctx.execHosts, target(ctx), async (path: string, env) => await env.fs.readFile(path), '/nonexistent/dsh-exec-host', {
+    const absent = join(root!, 'missing-file')
+    const missing = runOnce(ctx.execHosts, target(ctx), async (path: string, env) => await env.fs.readFile(path), absent, {
       signal, result: z.unknown(),
     })
     await expect(missing).rejects.toMatchObject({
       name: 'ExecHostError', code: 'EXEC_HOST_RUN_FAILED', message: expect.stringContaining('ENOENT') as string,
-      remote: { name: 'Error', code: 'ENOENT', message: expect.stringContaining('/nonexistent/dsh-exec-host') as string },
+      remote: { name: 'Error', code: 'ENOENT', message: expect.stringContaining(absent) as string },
     })
     await expect(runOnce(ctx.execHosts, target(ctx), async (_args: null, env) => {
       try {
@@ -1447,9 +1581,9 @@ describe('execution host capability negotiation and run policy', () => {
     await expect(refused).rejects.toThrow(`Upgrade this Harness so both ends speak protocol ${EXEC_HOST_PROTOCOL_VERSION.major + 1}`)
   })
 
-  it('reports a daemon that refuses the handshake with the protocol code rather than as an unreachable host', async () => {
+  it.each([EXEC_HOST_PROTOCOL_UNSUPPORTED, EXEC_HOST_WIRE_INCOMPATIBLE] as const)('keeps daemon protocol code %s', async (code) => {
     const ctx = await boot(serve)
-    const refusal = new RemoteRequestError({ name: 'Error', message: 'the daemon speaks another protocol', code: EXEC_HOST_PROTOCOL_UNSUPPORTED })
+    const refusal = new RemoteRequestError({ name: 'Error', message: 'the daemon speaks another protocol', code })
     ctx.execHosts.register({ handle: ExecHostHandle('refusing'), displayName: 'Refusing' }, {
       async open() {
         const toDaemon = new PassThrough()
@@ -1462,7 +1596,7 @@ describe('execution host capability negotiation and run policy', () => {
       },
     })
     const refused = ctx.execHosts.capabilities(ExecHostHandle('refusing'), { signal: new AbortController().signal })
-    await expect(refused).rejects.toMatchObject(withCode(EXEC_HOST_PROTOCOL_UNSUPPORTED))
+    await expect(refused).rejects.toMatchObject(withCode(code))
     await expect(refused).rejects.toThrow('the daemon speaks another protocol')
   })
 

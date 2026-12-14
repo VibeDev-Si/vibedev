@@ -399,11 +399,21 @@ describe('host file copy', () => {
     await expect(stat(request.localPath)).rejects.toMatchObject({ code: 'ENOENT' })
   })
 
+  it('refuses an undecodable copy handshake before touching the destination, without reconnecting', async () => {
+    const { registry, handle, register, request } = await fixture()
+    const open = vi.fn(async () => replyChannel([lengthPrefix(1), Buffer.from([1])]))
+    register({ open })
+    const copying = registry.copy(handle, request, { signal: new AbortController().signal })
+    await expect(copying).rejects.toMatchObject({ code: 'EXEC_HOST_WIRE_INCOMPATIBLE' })
+    await expect(copying).rejects.toThrow('undecodable frame')
+    expect(open).toHaveBeenCalledTimes(1)
+    await expect(stat(request.localPath)).rejects.toMatchObject({ code: 'ENOENT' })
+  })
+
   it.each([
     { chunks: ['text'], message: 'channel delivered text' },
     { chunks: failedInput('input failed'), message: 'input failed' },
     { chunks: [lengthPrefix(64 * 1024 + 1)], message: 'frames hold 1 to 1024 bytes' },
-    { chunks: [lengthPrefix(1), Buffer.from([1])], message: 'undecodable frame' },
     { chunks: [Buffer.alloc(2), Buffer.alloc(2)], message: 'sent a frame of 0 bytes' },
   ])('reports a copy connection that fails its handshake as unreachable: $message', async ({ chunks, message }) => {
     const { registry, handle, register, request } = await fixture()

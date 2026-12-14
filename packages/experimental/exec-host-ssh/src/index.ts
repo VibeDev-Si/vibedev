@@ -5,23 +5,26 @@
  * proxy settings apply, is trusted only by a pinned fingerprint or a person's confirmation.
  */
 
-import { appendFile, mkdir } from 'node:fs/promises'
+import { constants, type Stats } from 'node:fs'
+import { lstat, mkdir, open, realpath, rmdir } from 'node:fs/promises'
 import { randomUUID } from 'node:crypto'
-import { dirname, isAbsolute, posix } from 'node:path'
+import { dirname, isAbsolute, posix, relative, resolve } from 'node:path'
+import { isDeepStrictEqual } from 'node:util'
 import type { Context } from '@deepseek-ai/cordis'
 import type { ExecHostChannel, ExecHostConfirmation, ExecHostCopyRequest, ExecHostOpenContext, ExecHostTransport } from '@deepseek-ai/dsh-exec-host'
 import { SubprocessExecutableNotFoundError } from '@deepseek-ai/dsh-subprocess'
-import { dshPath, expandHomePath } from '@deepseek-ai/dsh-home-paths'
+import { canonicalizeWatchPath, dshPath, expandHomePath } from '@deepseek-ai/dsh-home-paths'
 import { HarnessError } from '@deepseek-ai/dsh-llm'
 import schema from '@deepseek-ai/schemastery'
+import { satisfies } from 'semver'
 import { z } from 'zod'
 import {
   commandRunner, describeEnd, fetchHostKeys, isKnownHost, remoteCommand, resolveDestination, sshOptionQuote,
-  type CommandRunner, type RemoteDaemon, type ScannedKey, type SshDestination,
+  type CommandRunner, type RemoteDaemon, type SshDestination, type ToolArgv,
 } from './openssh.ts'
-import { bootstrapDaemon, loadDaemon, type Installation } from './bootstrap/daemon.ts'
+import { bootstrapDaemon, cachedDaemonProbe, loadDaemon, type Installation } from './bootstrap/daemon.ts'
 import { SshExecHostError } from './errors.ts'
-import { provisionNode } from './bootstrap/node-runtime.ts'
+import { pinnedArchiveKeys, provisionNode } from './bootstrap/node-runtime.ts'
 import { probeRuntimeTarget, type RuntimeCommandRunner } from './bootstrap/runtime-platform.ts'
 import { EXEC_HOST_DAEMON_UPGRADE_REQUIRED } from '@deepseek-ai/dsh-exec-host'
 import { BOOTSTRAP_RELEASES } from '@deepseek-ai/dsh-exec-host/bootstrap-releases'
@@ -221,22 +224,39 @@ export class SshHostKeyUntrustedError extends HarnessError {
  * Register the configured SSH execution host.
  * @param ctx - execution host and subprocess provider.
  * @param config - destination, daemon location and trust settings.
+ * @param verify - optional owner check of managed configuration and key files before each SSH or SCP process.
+ * A rejection prevents launch. Ordinary OpenSSH configuration needs no owner check.
  */
-export function apply(ctx: Context, config: Config): void {
+export function apply(ctx: Context, config: Config, verify?: () => Promise<void>): void {
   const parsed = configSchema.parse(config)
   const bootstrap = resolveBootstrap(parsed)
+  const cacheKeys = parsed.node === undefined ? pinnedArchiveKeys(bootstrap.node) : undefined
   const configArgs = parsed.configFile === undefined ? [] : ['-F', expandHomePath(parsed.configFile)]
   const ssh: [string, ...string[]] = [parsed.ssh[0], ...parsed.ssh.slice(1), ...configArgs]
   const info = { handle: ctx.execHosts.handle(parsed.handle ?? `ssh-${parsed.host}`), displayName: parsed.displayName ?? parsed.host }
   const resolved = { ...parsed, ssh }
   const knownHostsFile = resolved.knownHostsFile ?? dshPath('state', 'exec-host-ssh', 'known_hosts')
   const cwd = dirname(knownHostsFile)
-  const run = commandRunner(ctx.subprocess, cwd, resolved.killGraceMs, resolved.maxOutputBytes)
-  const prepareConnection = async (context: Pick<ExecHostOpenContext, 'signal' | 'confirm'>): Promise<readonly string[]> => {
+  const prepareConnection = async (context: Pick<ExecHostOpenContext, 'signal' | 'confirm'>) => {
+    // A changed profile invalidates the whole opening, including concurrent source probes and download fallbacks.
+    const invalid = new AbortController()
+    const signal = AbortSignal.any([context.signal, invalid.signal])
+    const beforeSpawn = async (tool: ToolArgv): Promise<void> => {
+      if (tool === resolved.sshKeygen || verify === undefined) return
+      try {
+        await verify()
+      } catch (cause) {
+        invalid.abort(cause)
+        throw cause
+      }
+    }
+    const run = commandRunner(ctx.subprocess, cwd, resolved.killGraceMs, resolved.maxOutputBytes, beforeSpawn)
+    signal.throwIfAborted()
     await mkdir(cwd, { recursive: true, mode: 0o700 })
-    const destination = await resolveDestination(run, ssh, resolved.host, context.signal)
-    await trust(run, resolved, knownHostsFile, destination, context)
-    return sshConnectionOptions([knownHostsFile, ...destination.userKnownHostsFiles])
+    const destination = await resolveDestination(run, ssh, resolved.host, signal)
+    await trust(run, resolved, knownHostsFile, destination, { ...context, signal })
+    const connection = sshConnectionOptions([knownHostsFile, ...destination.userKnownHostsFiles])
+    return { run, signal, connection }
   }
   // A daemon this provider cannot reconcile is reported once: later opens fail with that report instead of repeating
   // the SSH round trips, and only a provider reload clears it, including after the file is replaced.
@@ -247,24 +267,29 @@ export function apply(ctx: Context, config: Config): void {
   const transport: ExecHostTransport = {
     async open(context) {
       if (refused !== undefined) throw refused
-      const connection = await prepareConnection(context)
-      const remoteRun: RuntimeCommandRunner = (command, input, signal) => run(ssh, [
+      const { run, signal, connection } = await prepareConnection(context)
+      const remoteRun: RuntimeCommandRunner = (command, input, stop) => run(ssh, [
         '-T', ...connection, '--', resolved.host, command,
-      ], { signal, ...input === undefined ? {} : { input } })
+      ], { signal: stop, ...input === undefined ? {} : { input } })
       const bundle = await loadDaemon()
-      const target = await probeRuntimeTarget(remoteRun, context.signal, resolved.node !== undefined)
+      const release = ripgrepFailure === undefined ? ripgrepRelease : undefined
+      let probe: string | undefined
+      if (cacheKeys !== undefined && resolved.daemonPath === undefined && satisfies(bootstrap.node.version, bundle.node)) {
+        probe = cachedDaemonProbe(bundle, release)
+      }
+      const target = await probeRuntimeTarget(remoteRun, signal, resolved.node !== undefined, cacheKeys, probe)
       const shell = target.platform === 'win32' ? 'windows' : 'posix'
       if (resolved.daemonPath !== undefined && !(shell === 'windows'
         ? /^(?:[a-zA-Z]:[\\/]|\\\\)/.test(resolved.daemonPath) : posix.isAbsolute(resolved.daemonPath))) {
         throw new SshExecHostError('EXEC_HOST_SSH_BOOTSTRAP_FAILED', `daemonPath must be an absolute path on ${resolved.host}.`)
       }
-      const node = resolved.node ?? await provisionNode(remoteRun, target, bootstrap.node, bundle.node, context.signal)
+      const node = resolved.node ?? await provisionNode(remoteRun, target, bootstrap.node, bundle.node, signal)
       let installed: Installation
       try {
-        const release = ripgrepFailure === undefined ? ripgrepRelease : undefined
+        const cachedProbe = target.cache?.path === node ? target.cache.daemon : undefined
         installed = await bootstrapDaemon(remoteRun, {
-          host: resolved.host, daemonPath: resolved.daemonPath, node, shell, ...bootstrap.ripgrep,
-        }, bundle, release, context.signal)
+          host: resolved.host, daemonPath: resolved.daemonPath, node, shell, cachedProbe, ...bootstrap.ripgrep,
+        }, bundle, release, signal)
       } catch (error) {
         if (error instanceof SshExecHostError && error.code === EXEC_HOST_DAEMON_UPGRADE_REQUIRED) refused = error
         throw error
@@ -275,7 +300,13 @@ export function apply(ctx: Context, config: Config): void {
         ctx.logger.warn('exec-host-ssh: %s, so glob and grep fail in execution host "%s" until this provider reloads', ripgrep.failure, info.handle)
       }
       const remote = { ...resolved, node, shell, daemonPath, digest, ripgrep: ripgrep !== undefined && 'path' in ripgrep ? ripgrep.path : undefined } satisfies RemoteDaemon
-      return connect(ctx, remote, cwd, connection, context.signal)
+      try {
+        return await connect(ctx, remote, cwd, connection, signal, verify)
+      } catch (cause) {
+        signal.throwIfAborted()
+        if (cause instanceof HarnessError) throw cause
+        throw new SshExecHostError('EXEC_HOST_SSH_DAEMON_START_FAILED', 'Could not launch the SSH daemon channel. Check the OpenSSH installation.', { cause })
+      }
     },
     async copy(request, options) {
       const { signal, maxBytesPerSecond, compression, onProgress } = options
@@ -293,9 +324,9 @@ export function apply(ctx: Context, config: Config): void {
         if (error instanceof SubprocessExecutableNotFoundError) return 'unsupported'
         throw error
       }
-      const connection = await prepareConnection(options)
+      const { run, connection } = await prepareConnection(options)
       const sshExecutable = await ctx.subprocess.resolveExecutable(parsed.ssh[0], undefined, signal)
-      const args = ['-s', '-S', sshExecutable, ...configArgs, ...connection, '-o', 'ControlPath=none',
+      const args = ['-s', '-S', sshExecutable, ...configArgs, ...connection,
         '-o', compression === true ? 'Compression=yes' : 'Compression=no']
       if (kibibits !== undefined) args.push('-l', String(Math.min(kibibits, 2_147_483_647)))
       // scp prints each acknowledged SFTP write and each received range only as debug output, whose wording can change
@@ -318,8 +349,7 @@ export function apply(ctx: Context, config: Config): void {
       if (result.exitCode === 0) return 'copied'
       const status = result.exitCode === null ? 'terminated' : `exit code ${result.exitCode}`
       throw new SshExecHostError('EXEC_HOST_SSH_COPY_FAILED',
-        `Secure copy ${request.direction} for ${resolved.host} did not complete (${status}). `
-        + `The destination may be incomplete.${result.stderr === '' ? '' : ` ${result.stderr}`}`)
+        `Secure copy ${request.direction} for ${resolved.host} did not complete (${status}). The destination may be incomplete.`)
     },
   }
   ctx.effect(() => ctx.execHosts.register(info, transport), 'exec-host-ssh.exec-host')
@@ -329,41 +359,125 @@ async function trust(
   run: CommandRunner, config: z.infer<typeof configSchema>,
   knownHostsFile: string, destination: SshDestination, context: Pick<ExecHostOpenContext, 'signal' | 'confirm'>,
 ): Promise<void> {
-  const files = [knownHostsFile, ...destination.userKnownHostsFiles, ...destination.globalKnownHostsFiles]
+  const cwd = dirname(knownHostsFile)
+  const configured = [...destination.userKnownHostsFiles, ...destination.globalKnownHostsFiles].map(file => resolve(cwd, file))
+  const files = [knownHostsFile, ...configured]
+  await checkTrustFile(knownHostsFile)
   // A recorded key, matching or not, is left to ssh's strict check: a changed key must fail, never be re-trusted here.
   if (await isKnownHost(run, config.sshKeygen, destination.knownHostsName, files, context.signal)) return
-  const scratch = `${knownHostsFile}.fetch-${randomUUID()}`
-  const keys = await fetchHostKeys(run, config, config.host, destination, scratch, context.signal)
-  const pinned = keys.filter(key => config.hostKeys.includes(key.fingerprint))
-  if (pinned.length > 0) {
-    await record(knownHostsFile, pinned)
-    return
+  const target = await separateTrustFile(knownHostsFile, configured)
+  const scratch = `${target}.fetch-${randomUUID()}`
+  const { line, type, fingerprint } = await fetchHostKeys(run, config, config.host, destination, scratch, context.signal)
+  if (!config.hostKeys.includes(fingerprint)) {
+    const listing = `${type} ${fingerprint}`
+    const question: ExecHostConfirmation = {
+      hostname: destination.hostname,
+      port: Number(destination.port),
+      keys: [{ type, fingerprint }],
+      detail: `Trust the SSH host key of ${destination.knownHostsName}? Compare with \`ssh-keygen -lf\` of the host's /etc/ssh/ssh_host_*_key.pub:\n${listing}`,
+    }
+    const accepted = context.confirm !== undefined && await context.confirm(question)
+    context.signal.throwIfAborted()
+    if (!accepted) throw new SshHostKeyUntrustedError(
+      `SSH host key of ${destination.knownHostsName} is not trusted. After verifying it on the host, add its fingerprint to hostKeys:\n${listing}`,
+    )
   }
-  const listing = keys.map(key => `${key.type} ${key.fingerprint}`).join('\n')
-  const question: ExecHostConfirmation = {
-    hostname: destination.hostname,
-    port: Number(destination.port),
-    keys: keys.map(({ type, fingerprint }) => ({ type, fingerprint })),
-    detail: `Trust the SSH host key of ${destination.knownHostsName}? Compare with \`ssh-keygen -lf\` of the host's /etc/ssh/ssh_host_*_key.pub:\n${listing}`,
-  }
-  const accepted = context.confirm !== undefined && await context.confirm(question)
+  // Different registrations may use the same trust file. Serialize the recheck and append, not the human decision.
+  const lock = `${target}.lock`
   context.signal.throwIfAborted()
-  if (accepted) {
-    await record(knownHostsFile, keys)
-    return
+  try {
+    await mkdir(lock, { mode: 0o700 })
+  } catch (cause) {
+    throw new SshExecHostError('EXEC_HOST_SSH_CONNECTION_FAILED', 'Cannot lock the SSH trust file. Check for another update or an abandoned lock.', { cause })
   }
-  throw new SshHostKeyUntrustedError(
-    `SSH host key of ${destination.knownHostsName} is not trusted. After verifying it on the host, add its fingerprint to hostKeys:\n${listing}`,
-  )
+  try {
+    const current = await resolveDestination(run, config.ssh, config.host, context.signal)
+    const prior = await checkTrustFile(target)
+    if (!isDeepStrictEqual(current, destination)
+      || await isKnownHost(run, config.sshKeygen, destination.knownHostsName, files, context.signal)
+      || relative(target, await separateTrustFile(knownHostsFile, configured)) !== '') {
+      throw new SshExecHostError('EXEC_HOST_SSH_HOST_KEY_CHANGED', 'The SSH destination or trust record changed during verification. Review it before reconnecting.')
+    }
+    try {
+      await record(target, prior, line, context.signal)
+    } catch (cause) {
+      context.signal.throwIfAborted()
+      if (cause instanceof SshExecHostError) throw cause
+      const code = (cause as NodeJS.ErrnoException).code
+      if (code === 'EEXIST' || code === 'ELOOP' || code === 'ENOENT') {
+        throw new SshExecHostError('EXEC_HOST_SSH_HOST_KEY_CHANGED', 'The SSH trust file changed during verification. Inspect the file before reconnecting.', { cause })
+      }
+      throw new SshExecHostError('EXEC_HOST_SSH_CONNECTION_FAILED', 'Could not confirm the SSH trust file update. Inspect the file and its permissions.', { cause })
+    }
+  } finally {
+    await rmdir(lock)
+  }
 }
 
-async function record(file: string, keys: readonly ScannedKey[]): Promise<void> {
-  await appendFile(file, keys.map(key => `${key.line}\n`).join(''), { mode: 0o600 })
+async function trustFileInfo(file: string): Promise<Stats | undefined> {
+  try {
+    return await lstat(file)
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return
+    throw new SshExecHostError('EXEC_HOST_SSH_CONNECTION_FAILED', 'Cannot inspect the SSH trust file. Check its permissions.', { cause: error })
+  }
+}
+
+async function checkTrustFile(file: string): Promise<Stats | undefined> {
+  const info = await trustFileInfo(file)
+  if (info === undefined || (info.isFile() && info.nlink === 1)) return info
+  throw new SshExecHostError('EXEC_HOST_SSH_CONNECTION_FAILED', 'The SSH trust file must be a regular file without links.')
+}
+
+/** Resolve missing leaves through their actual parents. A dangling user link is not proof of absence. */
+async function separateTrustFile(file: string, configured: readonly string[]): Promise<string> {
+  try {
+    await checkTrustFile(file)
+    const target = await canonicalizeWatchPath(file)
+    for (const other of configured) {
+      const info = await trustFileInfo(other)
+      let actual: string
+      if (info === undefined) actual = await canonicalizeWatchPath(other)
+      else actual = await realpath(other)
+      if (relative(target, actual) === '') {
+        throw new SshExecHostError('EXEC_HOST_SSH_CONNECTION_FAILED', 'Choose a separate SSH trust file, not a user or global known-hosts file.')
+      }
+    }
+    return target
+  } catch (cause) {
+    if (cause instanceof SshExecHostError) throw cause
+    throw new SshExecHostError('EXEC_HOST_SSH_CONNECTION_FAILED', 'Cannot resolve the SSH trust files. Check the known-hosts paths and permissions.', { cause })
+  }
+}
+
+async function record(file: string, prior: Stats | undefined, line: string, signal: AbortSignal): Promise<void> {
+  signal.throwIfAborted()
+  let flags = constants.O_APPEND | constants.O_RDWR | constants.O_NOFOLLOW | constants.O_NONBLOCK
+  if (prior === undefined) flags |= constants.O_CREAT | constants.O_EXCL
+  const handle = await open(file, flags, 0o600)
+  try {
+    const info = await handle.stat()
+    const path = await lstat(file)
+    const changed = prior !== undefined && (prior.dev !== info.dev || prior.ino !== info.ino
+      || prior.size !== info.size || prior.mtimeMs !== info.mtimeMs)
+    if (changed || !path.isFile() || info.nlink !== 1 || info.dev !== path.dev || info.ino !== path.ino) {
+      throw new SshExecHostError('EXEC_HOST_SSH_HOST_KEY_CHANGED', 'The SSH trust file changed during verification. Check the file before reconnecting.')
+    }
+    let separator = ''
+    if (info.size > 0) {
+      const last = await handle.read(Buffer.alloc(1), 0, 1, info.size - 1)
+      if (last.buffer[0] !== 10) separator = '\n'
+    }
+    signal.throwIfAborted()
+    await handle.appendFile(`${separator}${line}\n`)
+  } finally {
+    await handle.close()
+  }
 }
 
 function sshConnectionOptions(knownHostsFiles: readonly string[]): string[] {
-  return ['-o', 'BatchMode=yes', '-o', 'StrictHostKeyChecking=yes',
-    '-o', `UserKnownHostsFile=${knownHostsFiles.map(sshOptionQuote).join(' ')}`]
+  return ['-o', 'BatchMode=yes', '-o', 'StrictHostKeyChecking=yes', '-o', 'UpdateHostKeys=no', '-o', 'VerifyHostKeyDNS=no',
+    '-o', `UserKnownHostsFile=${knownHostsFiles.map(sshOptionQuote).join(' ')}`, '-o', 'ControlPath=none', '-o', 'CheckHostIP=no']
 }
 
 function scpOperands(host: string, { localPath, remotePath, direction }: ExecHostCopyRequest): readonly [string, string] | undefined {
@@ -376,11 +490,13 @@ function scpOperands(host: string, { localPath, remotePath, direction }: ExecHos
 
 async function connect(
   ctx: Context, config: z.infer<typeof configSchema> & RemoteDaemon,
-  cwd: string, connection: readonly string[], signal: AbortSignal,
+  cwd: string, connection: readonly string[], signal: AbortSignal, verify?: () => Promise<void>,
 ): Promise<ExecHostChannel> {
   const [program, ...prefix] = config.ssh
   const executable = await ctx.subprocess.resolveExecutable(program, undefined, signal)
   const remote = remoteCommand(config)
+  signal.throwIfAborted()
+  if (verify !== undefined) await verify()
   signal.throwIfAborted()
   const handle = ctx.subprocess.spawn({
     argv: [executable, ...prefix, '-T', ...connection, '--', config.host, remote],

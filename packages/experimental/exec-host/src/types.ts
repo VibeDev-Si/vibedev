@@ -11,7 +11,8 @@ import type { ExecHostHandle } from './handle.ts'
  * A value that crosses the connection as a `node:v8` structured clone, and the daemon's thread boundary as a
  * `postMessage` structured clone: primitives other than symbols, plain objects and arrays, `Date`, `RegExp`, `Map`,
  * `Set`, `ArrayBuffer`, typed arrays such as `Uint8Array`, and errors, which keep only their message, stack, cause and a
- * standard name such as `TypeError`. `undefined` is preserved, also as a property value. Class instances arrive as plain
+ * standard name such as `TypeError`. An `ArrayBuffer` must be mutable with a maximum length below 2^32 bytes. A view
+ * sends only its visible bytes. `undefined` is preserved, also as a property value. Class instances arrive as plain
  * objects of their own enumerable properties, and a `Buffer` arrives as a `Uint8Array`. Functions, symbols, promises and
  * other values the algorithm cannot clone pass this type but fail their message at run time, before anything is sent.
  */
@@ -284,7 +285,10 @@ export interface ExecHostChannel {
   readonly output: Writable
   /** What the transport guarantees about this channel. */
   readonly security: ExecHostChannelSecurity
-  /** Resolves once the channel has ended, with an error describing why, such as an exit status and stderr. */
+  /**
+   * Resolves once the channel has ended, with an error describing why, such as an exit status and stderr.
+   * A `HarnessError` during the handshake reports the transport's own code and stops automatic reconnection.
+   */
   readonly ended: Promise<Error>
   /** End the channel; `ended` settles once its resources are released. Idempotent. */
   close(): void
@@ -320,7 +324,7 @@ export interface ExecHostOpenContext {
   /** Grace negotiated for exec process groups; process supervisors allow this before forcing daemon termination. */
   readonly killGraceMs: number
   /**
-   * Ask a person to agree, when the run that opens the channel can reach one.
+   * Ask a person to agree when a waiting run, capability read or copy can reach one.
    * @param question - the decision and the facts to verify.
    * @returns whether the person agreed.
    */

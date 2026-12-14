@@ -1,7 +1,7 @@
 {
   "meta": {
-    "title": "Host",
-    "description": "Añade una opción a la sesión nueva que ejecuta las llamadas a herramientas en un host de ejecución registrado, en el directorio que elijas.",
+    "title": "Host de ejecución SSH",
+    "description": "Gestiona y prueba hosts SSH en la aplicación de escritorio. Elige un directorio remoto para las herramientas compatibles en una sesión nueva.",
     "detail": "docs/DETAIL.md"
   }
 }

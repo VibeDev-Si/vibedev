@@ -1393,7 +1393,7 @@ export interface Config {
 
 ## `@deepseek-ai/dsh-exec-host`
 
-- `source`: [`packages/experimental/exec-host/src/index.ts:45`](../packages/experimental/exec-host/src/index.ts)
+- `source`: [`packages/experimental/exec-host/src/index.ts:46`](../packages/experimental/exec-host/src/index.ts)
 
 ```ts config-catalog
 /** Connection and execution bounds shared by registered execution hosts. */
@@ -1457,7 +1457,7 @@ export interface Config {
 ## `@deepseek-ai/dsh-exec-host-ssh`
 
 - `inject`: `execHosts` · `subprocess`
-- `source`: [`packages/experimental/exec-host-ssh/src/index.ts:47`](../packages/experimental/exec-host-ssh/src/index.ts)
+- `source`: [`packages/experimental/exec-host-ssh/src/index.ts:50`](../packages/experimental/exec-host-ssh/src/index.ts)
 
 ```ts config-catalog
 /** One SSH execution host; no model argument selects these values. */
@@ -1533,7 +1533,7 @@ interface BinaryBootstrapConfig {
 
 - `inject`: `execHosts`
 - `refs`: [`SshExecHost`](../packages/experimental/exec-host-ssh/src/index.ts)
-- `source`: [`packages/experimental/exec-host-ssh-config/src/index.ts:19`](../packages/experimental/exec-host-ssh-config/src/index.ts)
+- `source`: [`packages/experimental/exec-host-ssh-config/src/index.ts:64`](../packages/experimental/exec-host-ssh-config/src/index.ts)
 
 ```ts config-catalog
 /** Discovery source and common SSH-provider configuration. */
@@ -2508,7 +2508,7 @@ export interface Config {
 ## `@deepseek-ai/dsh-host-authentication-desktop`
 
 - `inject`: `connection` · `connection.authentication`
-- `source`: [`packages/host/authentication-desktop/src/index.ts:12`](../packages/host/authentication-desktop/src/index.ts)
+- `source`: [`packages/host/authentication-desktop/src/index.ts:31`](../packages/host/authentication-desktop/src/index.ts)
 
 ```ts config-catalog
 /** In-memory startup input supplied by the Desktop process owner. */

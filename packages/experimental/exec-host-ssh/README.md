@@ -64,9 +64,11 @@ The [configuration catalog](../../../docs/config-catalog.md#deepseek-aidsh-exec-
 
 ### Host keys
 
-Each open reads effective destination settings with `ssh -G`. Existing keys in the configured known-hosts files are checked with `StrictHostKeyChecking=yes`. A changed key is never re-trusted automatically.
+Each open reads effective destination settings with `ssh -G`. Every SSH command and direct copy uses `ControlPath=none` so it cannot reuse another process's trust decision. Existing user, global and provider records are checked with `StrictHostKeyChecking=yes`. A changed or revoked key fails with `EXEC_HOST_SSH_HOST_KEY_CHANGED`; the provider never replaces it. OpenSSH cannot add keys or IP records automatically or accept DNS records instead of a known-hosts match.
 
-For an unknown host, OpenSSH fetches the offered key through the user's configured proxy or jump host, records it in a temporary file under `accept-new`, and stops before authenticating. The provider accepts it only when its fingerprint is pinned in `hostKeys`, or the run's `confirm` callback obtains agreement after the person verifies the fingerprints on the destination. The question carries the host name, the port and each key's type and fingerprint for a client to render, and `detail`, the same facts as English text. Accepted keys are appended to `knownHostsFile`; the user's own known-hosts files are unchanged. Otherwise `SshHostKeyUntrustedError` reports `EXEC_HOST_SSH_HOST_KEY_UNTRUSTED` and the fingerprints to verify.
+For an unknown host, OpenSSH fetches the offered key through the configured proxy or jump host using `accept-new` only in a private temporary file, without offering credentials. The provider requires exactly one key and verifies its SHA-256 fingerprint. It accepts a `hostKeys` match or an explicit `confirm` decision after independent verification. The question contains the host name, port, key type, fingerprint and English `detail`, never a raw key line. A caller continuing a previous question must match the destination and fingerprint again. Without approval, `SshHostKeyUntrustedError` reports `EXEC_HOST_SSH_HOST_KEY_UNTRUSTED`.
+
+Before appending that one key, the provider locks the separate `knownHostsFile`, rechecks the effective destination and trust records, and rejects a conflict, a linked trust file or a path that resolves to a user or global file, including through a directory alias. It never edits user or global records. Home directories with spaces and Windows `__PROGRAMDATA__` paths are supported. If `ssh -G` prints ambiguous paths, use absolute paths without extra whitespace. If an interrupted update leaves a `<knownHostsFile>.lock` directory, inspect the records and remove the lock only after confirming no update is active.
 
 ### File copies over SSH
 
@@ -84,6 +86,8 @@ Configure managed Node and ripgrep under `bootstrap.node` and `bootstrap.ripgrep
 
 After SSH host verification, the provider detects the destination OS and architecture. It reuses a verified executable in the SSH user's `~/.cache/dsh/daemon/node/`. On a cache miss it probes the configured sources from the destination and downloads there first. If that fails, the host probes and downloads the same target build, checks its SHA-256, and sends the bytes over SSH stdin. A stalled source gives way to the next one while time remains in the phase. The destination uses curl's low-speed check; the host measures time since the last payload bytes. A progressing download can use the remaining phase budget. This works without an installed daemon or SFTP. Both paths verify the payload before running it and publish only a complete executable.
 
+With a trusted POSIX host and all default artifacts cached, opening a channel needs two remote SSH commands. One detects the target, verifies the pinned release's cached Node against its SHA-256 receipt, and uses that executable for a read-only daemon and ripgrep probe. The second rechecks the chosen daemon's SHA-256 before launch. The probe executes neither the daemon nor a user operation. A cache miss continues through installation; a custom Node, a custom daemon path or native Windows can require separate probes. The registry shares a live channel between capability checks and subsequent operations.
+
 The default release uses pinned Node SHA-256 checksums for macOS x64/ARM64, Windows x64/ARM64, and Linux x64 (glibc or musl), ARM64 (glibc), ppc64le, and s390x. For another release, use an exact version compatible with the daemon (`^24.22.3 || >=26.13.1`). The first configured HTTPS source is trusted to supply its `SHASUMS256.txt`; other sources supply only the matching bytes. If the provider recognizes the target but there is no compatible archive, set `bootstrap.node.file` to a trusted unpacked Node executable for that target and version. For an unidentified target that can run POSIX shell commands or Windows PowerShell, set `node` to an already installed remote executable. Do not combine `bootstrap.node.file` with `node`.
 
 On macOS and Linux, the remote download uses `curl`, and the installer needs `tar` for archives and `sha256sum` or `shasum` for checksums. Native Windows needs Windows PowerShell; remote downloading also needs `curl.exe` 8.4 or newer to enforce the download size limit. The registry's `connectTimeoutMs` defaults to 60 seconds and covers Node acquisition, SSH upload, daemon installation, and optional ripgrep installation together. Increase it for slower links or a larger `bootstrap.node.downloadTimeoutMs`.
@@ -92,7 +96,7 @@ On macOS and Linux, the remote download uses `curl`, and the installer needs `ta
 
 The provider checks that the selected Node executable meets the daemon's engine range and provides the required built-in modules. It reads the standalone bundle from the installed `@deepseek-ai/dsh-exec-host/daemon.js` export. A daemon file's first line (its banner) states the package version, protocol `{ major, minor }`, capabilities, and Node engine range. The provider reads the banner and checks the file's SHA-256 before reuse without executing the file.
 
-An installed daemon is reused, without rewriting it, when its protocol major equals the bundle's and its capabilities cover every capability the bundle requires, whatever its release. A different patch version, a newer minor and an identical release stay untouched, so one destination serves Harness releases of the same major and a rolled-back Harness keeps working. A same-release file with different bytes is replaced, because the local build differs. A daemon that lacks a required capability is replaced when it comes from an older release.
+An installed daemon with the same protocol major and all required capabilities can be reused across releases. The selected Node must satisfy both the installed and bundled engine ranges for reuse. A mismatch leaves the file unchanged and reports `EXEC_HOST_SSH_NODE_UNSUPPORTED`; choose a compatible Node or a distinct `daemonPath`. A same-release file with different bytes is replaced, because the local build differs. A daemon that lacks a required capability is replaced when it comes from an older release.
 
 If the daemon is absent, or an older one must be replaced, the provider sends the bundle over SSH stdin to remote Node. Node validates the upload digest in a private random temporary file and acquires a directory lock before publication. It rechecks the destination, creates an absent target with an exclusive hard link, or atomically replaces the file it inspected. A changed destination must match the requested bundle or installation fails. A busy lock reports an error and requires retry after the other installer finishes. Bootstrap requires no `scp`, SFTP, `cat` or `mv`.
 
@@ -110,7 +114,9 @@ If ripgrep cannot be set up within `bootstrap.ripgrep.setupTimeoutMs`, or instal
 
 ### Independent execution hosts
 
-Each new channel starts its own remote daemon process, including channels to the same destination. The registry reuses a live channel for the same registration. Handles identify registry entries and do not select remote resident instances. Removing the provider removes its registry contribution and closes its channel.
+Each new channel starts its own remote daemon process, including channels to the same destination. Handles identify registry entries and do not select remote resident instances. Removing the provider removes its registry contribution and closes its channel.
+
+OpenSSH connection failures distinguish `EXEC_HOST_SSH_NETWORK_TIMEOUT`, `EXEC_HOST_SSH_CONNECTION_REFUSED` and `EXEC_HOST_SSH_AUTH_FAILED`. Unknown or localized diagnostics use `EXEC_HOST_SSH_CONNECTION_FAILED` without exposing raw stderr. Daemon launch failures report `EXEC_HOST_SSH_DAEMON_START_FAILED`; incompatible frame encodings report `EXEC_HOST_WIRE_INCOMPATIBLE`. A host-key or authentication failure does not trigger another installation source or a host download.
 
 -----
 
@@ -120,7 +126,7 @@ Each new channel starts its own remote daemon process, including channels to the
 <details>
 <summary>Implementation internals — click to expand</summary>
 
-The provider contributes metadata and a transport; it implements no function-execution protocol. After trust checks and daemon bootstrap, SSH launches the bundled daemon in module mode with `serve --stdio`, and `--ripgrep` when ripgrep is installed, on the destination. The registry authenticates that channel before running functions over its common peer. The transport owns the SSH process and closes it when the registry releases the channel. Standard input and output carry frames; exit status and retained stderr explain connection termination. SSH config discovery composes this same plugin for each selected alias.
+The provider contributes metadata and a transport; it implements no function-execution protocol. An owner of temporary configuration can supply `apply(ctx, config, verify)` to check the configuration and identity before each SSH or SCP process. A rejection stops the operation before launch. After trust checks and daemon bootstrap, SSH launches the bundled daemon in module mode with `serve --stdio`, and `--ripgrep` when ripgrep is installed, on the destination. The registry authenticates that channel before running functions over its common peer. The transport owns the SSH process and closes it when the registry releases the channel. Standard input and output carry frames; exit status and retained stderr explain connection termination. SSH config discovery composes this same plugin for each selected alias.
 
 | File | Owns |
 |---|---|
@@ -160,9 +166,9 @@ None; this package neither assembles nor sends model requests.
 
 - The SSH user needs write access to its cache and configured daemon directory. A daemon of another protocol major, a newer daemon that lacks a required capability, and an unrecognized file require human review; they are never replaced automatically.
 - Native Windows supports the daemon with Windows `cmd.exe` or PowerShell as the OpenSSH login shell. This does not add remote Bash, ripgrep, or confined command execution support on Windows.
-- Each open starts an SSH process and a fresh remote daemon. OpenSSH `ControlMaster` settings govern underlying connection sharing. Closing SSH ends remote functions only once the remote daemon observes its closed input; this provider supplies no remote process supervisor.
+- Each open starts a fresh remote daemon. Closing SSH ends remote functions only once the remote daemon observes its closed input; this provider supplies no remote process supervisor.
 - Remote login output on stdout corrupts the protocol channel.
-- Trust records are managed through `knownHostsFile`; there is no dedicated trust-settings page.
+- A changed host key requires independent review of the trust records. A first-contact confirmation cannot authorize a replacement.
 - The destination's ripgrep download ignores proxy environment variables unless Node starts with `NODE_USE_ENV_PROXY`. A destination that reaches the npm registry only through a proxy can use the host-side ripgrep download.
 
 <a id="dev-note"></a>

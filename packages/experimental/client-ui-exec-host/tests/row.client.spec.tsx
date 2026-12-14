@@ -61,6 +61,26 @@ it('keeps the handle of an execution host the Host no longer lists', () => {
   expect(placeOf(view.container)).toEqual({ name: 'gone', directory: '/w' })
 })
 
+it('shows the restricted remote status without an alias list or a projection', () => {
+  const { view } = renderRow(undefined, { status: 'ready', state: { hosts: [], selection: null, restricted: true } })
+  expect(placeOf(view.container)).toEqual({ name: en.restricted, directory: null })
+})
+
+it('withholds a private handle and path from the panel even when the projection precedes the picker refresh', () => {
+  const target = { id: 'vd-ssh-private', cwd: '/private/remote/project' }
+  const { view } = renderRow(target)
+  expect(placeOf(view.container)).toEqual({ name: en.restricted, directory: null })
+  expect(view.container.innerHTML).not.toContain(target.id)
+  expect(view.container.innerHTML).not.toContain(target.cwd)
+})
+
+it('retains the Desktop selection when its managed host is no longer listed', () => {
+  const target = { id: 'vd-ssh-missing', cwd: '/project' }
+  const selection = { host: target.id, cwd: target.cwd }
+  const { view } = renderRow(target, { status: 'ready', state: { hosts: [], selection } })
+  expect(placeOf(view.container)).toEqual({ name: target.id, directory: target.cwd })
+})
+
 it('shows nothing with nothing to choose between, and nothing before the Host describes the Session', () => {
   renderRow(null, { status: 'ready', state: { ...STATE, hosts: [] } })
   expect(document.querySelector('[data-session-panel-exec-host]')).toBeNull()

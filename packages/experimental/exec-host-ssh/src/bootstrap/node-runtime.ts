@@ -5,7 +5,7 @@ import { posix, win32 } from 'node:path'
 import { satisfies } from 'semver'
 import { BOOTSTRAP_RELEASES } from '@deepseek-ai/dsh-exec-host/bootstrap-releases'
 import { bootstrapBytes, installBinaryWithFallback, readBootstrapFile, tryBinarySources } from './binary-install.ts'
-import { SshExecHostError } from '../errors.ts'
+import { connectionFailure, SshConnectionError, SshExecHostError } from '../errors.ts'
 import { runtimeCommand, type RuntimeCommandRunner, type RuntimeOperation, type RuntimeTarget } from './runtime-platform.ts'
 
 const maxBytes = 128 * 1024 * 1024
@@ -29,7 +29,27 @@ function failure(message: string, cause?: unknown): SshExecHostError {
 }
 
 function transportFailure(error: unknown): boolean {
-  return error instanceof SshExecHostError && error.code === 'EXEC_HOST_SSH_BOOTSTRAP_FAILED'
+  return error instanceof SshConnectionError
+}
+
+function cacheKey(version: string, target: string, identity: readonly unknown[]): string {
+  return `${version}-${target}-${sha256(JSON.stringify(identity))}`
+}
+
+/**
+ * Compute cache keys for pinned archives before the remote platform is known. A local file or a raw executable
+ * also requires checking the executable against a supplied digest, separately from the receipt.
+ * @param config - selected managed Node release and optional trusted executable.
+ * @returns the archive cache keys, or undefined when provisioning must check the cache separately.
+ */
+export function pinnedArchiveKeys(config: NodeRuntimeOptions): ReadonlyMap<string, string> | undefined {
+  const [pinned] = BOOTSTRAP_RELEASES
+  if (config.file !== undefined || config.version !== pinned.version) return
+  const keys = new Map<string, string>()
+  for (const { target, artifact } of pinned.builds) {
+    if (artifact.format === 'tar.gz') keys.set(target, cacheKey(config.version, target, ['release', artifact.sha256]))
+  }
+  return keys
 }
 
 async function request(url: string, method: 'GET' | 'HEAD', signal: AbortSignal): Promise<Response> {
@@ -102,8 +122,11 @@ async function prefer(
   const probes = sources.map(async (source) => { await probe(source, stop); return source })
   const first = await Promise.any(probes).catch(() => undefined)
   finished.abort()
-  await Promise.allSettled(probes)
+  const settled = await Promise.allSettled(probes)
   signal.throwIfAborted()
+  for (const outcome of settled) {
+    if (outcome.status === 'rejected' && outcome.reason instanceof SshConnectionError) throw outcome.reason
+  }
   if (first === undefined) return sources
   return [first, ...sources.filter(source => source !== first)]
 }
@@ -121,6 +144,7 @@ async function prefer(
 export async function provisionNode(
   run: RuntimeCommandRunner, target: RuntimeTarget, config: NodeRuntimeOptions, engine: string, signal: AbortSignal,
 ): Promise<string> {
+  signal.throwIfAborted()
   const { host, version, sources, file, downloadTimeoutMs } = config
   if (!satisfies(version, engine)) {
     throw failure(`Node ${version} cannot run the execution host daemon on ${host}; select a bootstrap.node.version matching ${engine}.`)
@@ -132,10 +156,8 @@ export async function provisionNode(
     stop.throwIfAborted()
     const result = await run(runtimeCommand(target, operation), input, stop)
     stop.throwIfAborted()
-    if (result.exitCode === 255 || result.exitCode === null) {
-      throw new SshExecHostError('EXEC_HOST_SSH_BOOTSTRAP_FAILED', `SSH connection failed while preparing Node on ${host}: ${result.stderr}`)
-    }
-    if (result.exitCode !== 0) throw failure(`SSH Node ${operation.kind} on ${host} exited ${result.exitCode}: ${result.stderr}`)
+    if (result.exitCode === 255 || result.exitCode === null) throw connectionFailure('Node preparation', result.stderr)
+    if (result.exitCode !== 0) throw failure(`SSH Node ${operation.kind} on ${host} exited ${result.exitCode}.`)
     return result.stdout.trim()
   }
   const path = target.platform === 'win32' ? win32 : posix
@@ -161,9 +183,11 @@ export async function provisionNode(
     const localDigest = input === undefined ? undefined : sha256(input)
     const pinnedRelease = pinnedArtifact?.sha256
     const cacheIdentity = localDigest === undefined ? ['release', pinnedRelease ?? sources] : ['executable', localDigest]
-    const key = `${version}-${target.distribution}-${sha256(JSON.stringify(cacheIdentity))}`
+    const key = cacheKey(version, target.distribution, cacheIdentity)
     const executableDigest = localDigest ?? (layout.format === 'executable' ? pinnedRelease : undefined)
-    const cached = await remote({ kind: 'cached', key, ...(executableDigest === undefined ? {} : { digest: executableDigest }) }, signal)
+    let cached: string
+    if (target.cache?.key === key && executableDigest === undefined) cached = target.cache.path
+    else cached = await remote({ kind: 'cached', key, ...(executableDigest === undefined ? {} : { digest: executableDigest }) }, signal)
     if (cached !== '') return checkedPath(cached)
     const common = { kind: 'install', key, version, maxBytes, ...(archiveMember === undefined ? {} : { archiveMember }) } as const
     const upload = async (bytes: Uint8Array, digest: string): Promise<string> =>
@@ -222,6 +246,7 @@ export async function provisionNode(
     }, signal)
     if (acquired.ok) return acquired.value
     const { remoteError, hostError } = acquired
+    if (hostError instanceof SshConnectionError) throw hostError
     throw failure(`Node runtime acquisition failed for ${host} (${target.distribution}): remote download: ${String(remoteError)}; local download and upload: ${String(hostError)}. Check bootstrap.node.sources or configure bootstrap.node.file.`,
       [remoteError, hostError])
   } catch (cause) {

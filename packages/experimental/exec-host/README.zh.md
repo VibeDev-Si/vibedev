@@ -96,7 +96,7 @@ export function apply(ctx: Context): void {
 }
 ```
 
-一次运行可以通过 `sandbox` 选项携带来自 `@deepseek-ai/dsh-sandbox` 的 `SandboxExecutionPolicy`，其中的路径是目标机器上的绝对路径；缺省表示 `danger-full-access`，而 `sessionId` 留在本机。`ctx.execHosts.capabilities(handle, { signal })` 打开或复用该执行主机的连接，并报告其守护进程提供什么：守护进程的 `platform`、其 `cwd`（未指名目录的调用应使用的 workspace 根目录）、其规范 `home` 目录，以及 `ExecHostSandboxCapability`——其 `runners` 按偏好顺序列出可用的 `bwrap` 或 `landlock` runner，并且仅当其中之一可用时其 `enforcement` 才是 `full`。报告 `none` 的守护进程仍会执行受限模式的运行：该次运行的写入受其文件围栏约束，而该次运行启动的每个命令都会以 `SANDBOX_UNAVAILABLE` 失败并指名模式和平台，而不是不加约束地运行。
+一次运行可以通过 `sandbox` 选项携带来自 `@deepseek-ai/dsh-sandbox` 的 `SandboxExecutionPolicy`，其中的路径是目标机器上的绝对路径；缺省表示 `danger-full-access`，而 `sessionId` 留在本机。`ctx.execHosts.capabilities(handle, { signal, confirm? })` 打开或复用该执行主机的连接，并报告其守护进程提供什么：守护进程的 `platform`、其 `cwd`（未指名目录的调用应使用的 workspace 根目录）、其规范 `home` 目录，以及 `ExecHostSandboxCapability`——其 `runners` 按偏好顺序列出可用的 `bwrap` 或 `landlock` runner，并且仅当其中之一可用时其 `enforcement` 才是 `full`。报告 `none` 的守护进程仍会执行受限模式的运行：该次运行的写入受其文件围栏约束，而该次运行启动的每个命令都会以 `SANDBOX_UNAVAILABLE` 失败并指名模式和平台，而不是不加约束地运行。
 
 注册表和处理函数在发起端 dsh 进程中运行。只有函数源码和处理函数名称（由 `define` 读取一次并计算哈希）以及每次调用的参数会传到执行进程。`ExecHostContext` 提供该进程的 `fs`、与 `FileSystem` 对齐的 `files`（`ExecHostContextFiles`，基于受围栏保护的 `host.fs` 与 `host.sandbox` 运行 `@deepseek-ai/dsh-util-file-operations`）、`path`、`cwd`、`platform`、`sandbox`、不经 shell 的 `exec`、`signal`、`limits` 和 `origin`，以及 `ripgrep`：守护进程启动时指定的 ripgrep 可执行文件的绝对路径，提供方未安装时不存在该字段。`host.sandbox` 以只读方式报告本次运行的策略——其 `mode`、`enforcement`、`workspaceRoot`、`additionalWritableRoots` 和 `canWrite(path)`——而 `host.fs` 以该策略围栏每一个写入类操作：围栏先解析目标的真实路径，因此即使路径通过 `..`、符号链接或硬链接逃逸，可写根目录之外的目标仍会以 `SANDBOX_DENIED` 被拒绝。读取不受限制，`danger-full-access` 跳过该检查。函数只能引用自身参数、`ExecHostContext` 和其 `node:vm` 上下文中的全局变量。每次运行都在 worker 线程中获得全新的上下文，其中没有 `require`、`import` 或 `process`；除 JavaScript 内置对象外，上下文还提供 `setTimeout`、`clearTimeout`、`setInterval`、`clearInterval`、`queueMicrotask`、`Buffer`、`TextEncoder`、`TextDecoder`、`URL`、`URLSearchParams`、`structuredClone`、`AbortController`、`AbortSignal`、`atob`、`btoa` 和 `performance`。这些实用 API、函数的参数和 `host` 返回的值都来自 worker 的 realm，因此用该上下文自身的内置对象（如 `Uint8Array`）对这些对象执行 `instanceof` 检查时，结果可能为 false。一个 worker 每次只执行一个运行，同一 worker 上的所有运行共享相同的 worker realm 对象，例如 `Buffer`、`URL`、`host.fs` 和 `host.path`；函数若修改这些对象（例如为其属性赋值），该修改会影响该 worker 之后的运行。运行通过 `setTimeout`、`setInterval` 或 `AbortSignal.timeout` 启动、且在运行结束时仍未触发的定时器不会再触发。上下文还为 esbuild 的 `keepNames` 提供空操作 `__name`；其他生成的辅助函数必须自包含。
 
@@ -114,7 +114,9 @@ export function apply(ctx: Context): void {
 
 调用的信号一旦中止，调用就以中止原因拒绝。传入 `awaitStop: true` 的调用则改为等待守护进程的应答：运行启动的每个进程都结束后，它以 `EXEC_HOST_RUN_STOPPED` 拒绝；运行在取消送达之前已经完成时，它返回该结果；连接在守护进程应答之前结束时，它以 `EXEC_HOST_OUTCOME_UNKNOWN` 拒绝。这样的调用若在运行发送之前（连接期间或请求发出之前）被取消，会以 `EXEC_HOST_RUN_STOPPED` 拒绝，因为没有任何内容运行。
 
-`exec` 返回退出码、信号、stdout 和 stderr，包括非零退出的情况。它会一直读取命令的输出，直到命令退出：每条流保留最后 `floor((maxMessageBytes - 4096) / 4)` 字节，因此同时返回两条流的结果能放进一条消息，`stdoutTruncated` 或 `stderrTruncated` 表示更早的字节已被丢弃。未提供 `input` 时，命令的标准输入为空设备。只有该次运行被取消或结束，或者连接关闭，才会提前结束命令。运行的结果也必须在 `maxMessageBytes` 以内。每次调用都通过所属定义的 `result` 校验返回值。`ExecHostError` 错误码区分执行主机不可达、断连后结果未知、取消后运行已停止、请求被拒绝、执行失败、结果无效和注册表已销毁等情况，`SANDBOX_UNAVAILABLE` 则报告此执行主机无法在该次运行的策略下约束的命令。本次运行的策略拒绝的文件操作会以 `EXEC_HOST_RUN_FAILED` 使运行失败，并将 `remote.code` 设为 `SANDBOX_DENIED`，同时指名操作、路径、模式以及本可允许它的可写根目录。发送前丢失的连接会重连一次；已发送的运行不会重放。提供方的 `HarnessError` 会原样传递。调用时传入的 `confirm` 选项允许等待中的调用方回答传输方式的信任确认问题；确认耗时不计入连接时限。
+`exec` 返回退出码、信号、stdout 和 stderr，包括非零退出的情况。它会一直读取命令的输出，直到命令退出：每条流保留最后 `floor((maxMessageBytes - 4096) / 4)` 字节，因此同时返回两条流的结果能放进一条消息，`stdoutTruncated` 或 `stderrTruncated` 表示更早的字节已被丢弃。未提供 `input` 时，命令的标准输入为空设备。只有该次运行被取消或结束，或者连接关闭，才会提前结束命令。运行的结果也必须在 `maxMessageBytes` 以内。每次调用都通过所属定义的 `result` 校验返回值。`ExecHostError` 错误码区分执行主机不可达、断连后结果未知、取消后运行已停止、请求被拒绝、执行失败、结果无效和注册表已销毁等情况，`SANDBOX_UNAVAILABLE` 则报告此执行主机无法在该次运行的策略下约束的命令。本次运行的策略拒绝的文件操作会以 `EXEC_HOST_RUN_FAILED` 使运行失败，并将 `remote.code` 设为 `SANDBOX_DENIED`，同时指名操作、路径、模式以及本可允许它的可写根目录。
+
+发送前若连接因不明原因断开，注册表会重连一次。重连也失败时，错误报告两次失败原因，并保留第二次的错误码。握手无法编解码（`EXEC_HOST_WIRE_INCOMPATIBLE`）或提供方返回 `HarnessError` 时，注册表停止建连，不再重试。已发送的运行不会重放。查询能力或发起运行时可传入 `confirm`，在等待共享连接期间回答传输层的信任确认问题；如果没有等待中的调用方能确认，则拒绝不受信任的主机。确认耗时不计入连接时限。
 
 函数抛出异常时，运行以 `EXEC_HOST_RUN_FAILED` 失败，错误消息取自所抛出错误的消息，`remote` 保存该错误的 `name`、`message` 和字符串 `code`，例如 `ENOENT` 这类 errno 名称或某个 `HarnessError` 错误码。如果 worker 线程在运行期间失败或退出，或者守护进程无法发送结果，`remote` 改为报告这一失败。处理函数抛出异常的发起端调用会在函数内被拒绝，所带错误包含处理函数错误的 `name`、`message` 和 `code`。
 
@@ -127,7 +129,7 @@ export function apply(ctx: Context): void {
 
 通过 `signal` 取消传输或设置传输期限。复制可通过 `confirm` 询问传输信任问题。若设置 `maxBytesPerSecond`，它必须是以字节/秒计的正整数；省略时不要求限速。`compression: true` 允许提供方使用自己的压缩方式；回退到守护进程时使用 Zstandard。省略该选项或设为 `false` 时请求不压缩传输。`onProgress(bytesTransferred)` 接收到目前为止已传输的文件字节累计数，按压缩前的大小计。进度报告不保证送达，提供方可能一次也不发送，因此只应在 `copy()` 成功后使用目标文件。该回调不得抛出异常。
 
-提供方可实现 `copy` 方法，注册表优先使用该方法。成功时返回 `'copied'`，只有在尚未尝试传输时才能返回 `'unsupported'`。如果没有该方法或方法返回 `'unsupported'`，注册表为该执行主机使用执行连接之外的第二条守护进程连接。第一次这样的复制会像运行打开执行连接那样打开并认证这条连接，之后的复制复用它，直到它关闭；打开失败时报告 `EXEC_HOST_UNREACHABLE`。每次复制以一个 `copy` 帧开始。文件数据不经过执行连接，也不计入 `maxMessageBytes`；复制失败或取消后，执行连接仍可使用。
+提供方可实现 `copy` 方法，注册表优先使用该方法。成功时返回 `'copied'`，只有在尚未尝试传输时才能返回 `'unsupported'`。如果没有该方法或方法返回 `'unsupported'`，注册表为该执行主机使用执行连接之外的第二条守护进程连接。第一次这样的复制会打开并认证这条连接，失败时采用与运行相同的错误码；之后的复制复用它，直到它关闭。每次复制以一个 `copy` 帧开始。文件数据不经过执行连接，也不计入 `maxMessageBytes`；复制失败或取消后，执行连接仍可使用。
 
 ### 执行守护进程
 
@@ -167,6 +169,7 @@ export function apply(ctx: Context): void {
 | [`src/types.ts`](src/types.ts) | 执行上下文与传输接口 |
 | [`src/handle.ts`](src/handle.ts) | 由提供方管理的品牌类型句柄 |
 | [`src/protocol.ts`](src/protocol.ts) | 对称请求通信端、帧拆分和校验 |
+| [`src/wire.ts`](src/wire.ts) | 运行时格式检查和格式 15 编码 |
 | [`src/daemon.ts`](src/daemon.ts) | worker 线程池、定义缓存、`exec` 和进程清理 |
 | [`src/sandbox.ts`](src/sandbox.ts) | runner 选择、运行策略解析、`exec` 包装及其拒绝分类 |
 | [`src/worker-loop.ts`](src/worker-loop.ts) | worker 线程内的运行求值、定时器和基础实用 API |
@@ -207,7 +210,7 @@ export function apply(ctx: Context): void {
 - **受限策略在运行时无法放宽。** 升权留给拥有审批的工具：运行的 `host.sandbox` 是只读的，放宽后的重试是以更宽策略发起的新运行。
 - **尚无随产品交付的工具或配置使用此能力。** 现有工具继续使用各自当前的文件系统和子进程服务。
 - **没有远程进程监管器。** 守护进程使用 Node 标准库 API，只有在观察到连接关闭后才会结束其 worker 和 `exec` 进程组。如果 SSH 没有把网络故障报告给远程守护进程，它们会继续运行；被 `SIGKILL` 终止的守护进程会留下仍在运行的 `exec` 进程组。
-- **帧使用 `node:v8` 序列化格式。** Node 24 和 26 写入相同的格式版本；如果某个对端运行更新的 Node 版本，且另一端无法读取其格式，连接会因帧无法解码的错误而失败。
+- **帧使用 `node:v8` 格式 15。** 原生格式为 15 的运行时直接写入。原生格式为 16 的运行时（如 Electron 44）会对照格式 15 的样本检查编码，并在发送前拒绝不可变的 `ArrayBuffer` 和最大容量超过 4,294,967,295 字节的缓冲区。类型化数组只发送其视图可见的字节。未知的写入格式会终止握手；请在两端使用兼容的运行时。
 - **分段消息按顺序发送。** 大小接近 `maxMessageBytes` 的消息会使同一方向上之后所有单帧容纳不下的消息等待，直到该消息发送完毕。
 - **定义按连接缓存。** 每个新连接都会重新接收每个定义，其守护进程会保留收到的每个定义，直到连接关闭。没有连接心跳。调用方为停滞的工作提供取消信号；已完成的副作用不会回滚。
 
@@ -218,5 +221,7 @@ export function apply(ctx: Context): void {
 <summary>维护者工作背景 — 点击展开</summary>
 
 协议测试在标准输入输出上启动守护进程的 TypeScript 源码：`daemonLaunchArgv` 通过绑定到本仓库 tsconfig 的 tsx 钩子启动它，因为纯 Node 子进程会把工作区导入按包 `exports` 解析到尚未构建的 `lib/`。构建产物 `lib/daemon.js` 则在纯 Node 下启动，不带钩子。发布路径冒烟测试启动构建后的独立 `lib/daemon.js` 包。Vitest 覆盖率统计观察不到 worker 线程，因此 `tests/worker-loop.spec.ts` 在测试进程中通过 `MessageChannel` 运行 `runWorker`，守护进程测试和组合测试则使用真实的 worker。
+
+离线检查格式 16 与 15 的互通性时，设置 `ELECTRON_RUN_AS_NODE=1`，在本包目录运行 `electron tests/electron-wire.ts <absolute-node-path> [daemon.js]`。省略最后一个参数时运行源码守护进程，也可以传入独立的守护进程包来验证相应版本。
 
 </details>

@@ -9,6 +9,6 @@ import type {} from '@deepseek-ai/dsh-client-ui-settings/client'
  * @param props - the caller's entry id and leave action, plus the declared child render share.
  * @returns the entry, or nothing when no entry has that id.
  */
-export function SettingsSectionView({ id, close, renderSlot }: FactoryComponentPropsOf<'settings.section.view'>): ReactNode {
-  return renderSlot('settings.section', { close }, { only: id })
+export function SettingsSectionView({ id, close, initialAction, renderSlot }: FactoryComponentPropsOf<'settings.section.view'>): ReactNode {
+  return renderSlot('settings.section', { close, ...(initialAction === undefined ? {} : { initialAction }) }, { only: id })
 }

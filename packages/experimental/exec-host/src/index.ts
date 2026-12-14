@@ -19,14 +19,15 @@ import { copyOnPeer } from './copy.ts'
 import {
   asError, definitionHash, EXEC_HOST_PROTOCOL_UNSUPPORTED,
   EXEC_HOST_PROTOCOL_VERSION, EXEC_HOST_REQUIRED_CAPABILITIES, MIN_LIMIT_BYTES, RemoteRequestError, RpcNotSentError,
-  RpcPeer, missingCapabilities, protocolUnsupportedMessage,
+  RpcDisconnectedError, RpcPeer, missingCapabilities, protocolUnsupportedMessage,
   type RunDefinition,
 } from './protocol.ts'
 import { packageVersion } from './version.ts'
+import { EXEC_HOST_WIRE_INCOMPATIBLE, WireFormatError } from './wire.ts'
 import type {
   ExecHostAuthMechanism, ExecHostCapabilities, ExecHostChannel, ExecHostChannelSecurity, ExecHostConfirmation,
   ExecHostCopyOptions, ExecHostCopyRequest, ExecHostCopyResult, ExecHostFunction, ExecHostHandler, ExecHostHandlers,
-  ExecHostInfo, ExecHostLimits, ExecHostTransport, ExecHostValue,
+  ExecHostInfo, ExecHostLimits, ExecHostOpenContext, ExecHostTransport, ExecHostValue,
 } from './types.ts'
 
 export { ExecHostError, SANDBOX_DENIED, SANDBOX_UNAVAILABLE, type ExecHostErrorCode } from './errors.ts'
@@ -371,9 +372,13 @@ export class ExecHostRegistry extends Service {
     if (transport.copy !== undefined && await transport.copy(request, options) === 'copied') return
     options.signal.throwIfAborted()
     // One reconnect covers a connection that closed during its handshake; a copy that was sent is never sent again.
-    for (let attempt = 0; ; attempt++) {
-      const connection = await this.connected(handle, options, attempt === 0, this.copyConnections)
-      if (connection === undefined) continue
+    let first: ConnectionLostError | undefined
+    for (;;) {
+      const connection = await this.connected(handle, options, first, this.copyConnections)
+      if (connection instanceof ConnectionLostError) {
+        first = connection
+        continue
+      }
       await copyOnPeer(connection.peer, request, options)
       return
     }
@@ -384,19 +389,23 @@ export class ExecHostRegistry extends Service {
    * directory, and its sandbox capability. Opens or reuses the execution host's connection, so the facts are those of
    * the daemon serving this registration; a daemon that goes idle and restarts reports the facts of its replacement.
    * @param handle - provider-owned execution host identifier.
-   * @param options - cancellation while the connection opens.
+   * @param options - cancellation while opening, and an optional transport trust decision. Without a waiting caller
+   * that can confirm, the transport must refuse untrusted hosts.
    * @returns the daemon's platform, working directory, canonical home directory, and sandbox capability.
-   * @throws {ExecHostError} `EXEC_HOST_UNREACHABLE` when the daemon cannot be reached, `EXEC_HOST_DISPOSED`
-   * after disposal, and a transport's own `HarnessError`.
+   * @throws {ExecHostError} `EXEC_HOST_UNREACHABLE` when the daemon cannot be reached, `EXEC_HOST_WIRE_INCOMPATIBLE`
+   * for an unreadable handshake, `EXEC_HOST_DISPOSED` after disposal, and a transport's own `HarnessError`.
    */
-  async capabilities(handle: ExecHostHandle, options: { readonly signal: AbortSignal }): Promise<ExecHostCapabilities> {
+  async capabilities(handle: ExecHostHandle, options: Pick<ExecHostOpenContext, 'signal' | 'confirm'>): Promise<ExecHostCapabilities> {
     options.signal.throwIfAborted()
     if (this.disposal !== undefined) throw this.disposal
-    // Opening the connection resolves the registration, which refuses a handle nobody registered; one reconnect covers a
-    // daemon that hung up before it answered the handshake.
-    for (let attempt = 0; ; attempt++) {
-      const connection = await this.connected(handle, { signal: options.signal }, attempt === 0)
-      if (connection !== undefined) return connection.capabilities
+    // A retry must not pass this caller's trust decision to a replacement registration.
+    const registration = this.registration(handle)
+    let first: ConnectionLostError | undefined
+    for (;;) {
+      registration.lifetime.signal.throwIfAborted()
+      const connection = await this.connected(handle, options, first)
+      if (!(connection instanceof ConnectionLostError)) return connection.capabilities
+      first = connection
     }
   }
 
@@ -439,38 +448,43 @@ export class ExecHostRegistry extends Service {
     if (this.disposal !== undefined) throw this.disposal
     const registration = this.registration(handle)
     // One reconnect covers a connection that closed before this run was sent, such as a daemon that just went idle.
-    for (let attempt = 0; ; attempt++) {
+    let first: ConnectionLostError | undefined
+    for (;;) {
       if (this.registrations.get(handle) !== registration) throw unreachable(new Error(`Execution host "${handle}" was unregistered`))
-      const connection = await this.connected(handle, options, attempt === 0)
-      if (connection === undefined) continue
+      const connection = await this.connected(handle, options, first)
+      if (connection instanceof ConnectionLostError) {
+        first = connection
+        continue
+      }
       try {
         return await this.send(connection, handle, definition, args, options)
       } catch (error) {
         // The connection closed between opening and sending; nothing ran, so reconnect once.
         /* v8 ignore start -- needs the channel to end between the handshake reply and the run request. */
-        if (attempt === 0 && error instanceof ConnectionLostError) continue
-        if (error instanceof ConnectionLostError) throw unreachable(error)
+        if (!(error instanceof ConnectionLostError)) throw error
+        if (first !== undefined) throw retryFailed(first, error)
+        first = error
         /* v8 ignore stop */
-        throw error
       }
     }
   }
 
   /**
    * Wait for an open, authenticated connection. Failures here precede sending, so nothing ran remotely.
-   * @returns the connection, or undefined when it closed before use and one retry remains.
+   * @returns the connection, or the first loss when it closed before use and one retry remains.
    */
   private async connected(
-    id: ExecHostHandle, options: CallOptions, retry: boolean, connections = this.connections,
-  ): Promise<Connection | undefined> {
+    id: ExecHostHandle, options: CallOptions, first: ConnectionLostError | undefined, connections = this.connections,
+  ): Promise<Connection | ConnectionLostError> {
     const waiter: Waiter = { confirm: options.confirm, signal: options.signal }
     const entry = this.connect(connections, id, waiter)
     let connection: Connection
     try {
       connection = await abortable(entry.connection, options.signal)
     } catch (error) {
-      if (retry && error instanceof ConnectionLostError) return undefined
       if (options.signal.aborted) throw options.awaitStop === true ? runStopped(id, false, error) : error
+      if (first !== undefined) throw retryFailed(first, error)
+      if (error instanceof ConnectionLostError) return error
       if (error instanceof HarnessError) throw error
       throw unreachable(error)
     } finally {
@@ -580,11 +594,21 @@ export class ExecHostRegistry extends Service {
     const deadline = new Deadline(connectTimeoutMs, () => new Error(`Execution host "${id}" did not connect within ${connectTimeoutMs} ms`))
     const aborted = AbortSignal.any([this.lifetime.signal, signal, deadline.signal])
     const confirm = async (question: ExecHostConfirmation): Promise<boolean> => {
-      const asked = [...waiters].find(waiter => waiter.confirm !== undefined && !waiter.signal.aborted)?.confirm
-      if (asked === undefined) return false
+      const asked = [...waiters].find(waiter => waiter.confirm !== undefined && !waiter.signal.aborted)
+      if (!asked?.confirm) return false
+      const ask = asked.confirm
       deadline.pause()
       try {
-        return await asked(question)
+        // Another caller may keep the transport alive, but cannot keep this person's authorization alive.
+        const stop = AbortSignal.any([asked.signal, aborted])
+        const approved = await abortable(Promise.resolve().then(() => {
+          stop.throwIfAborted()
+          return ask(question)
+        }), stop)
+        return approved && !stop.aborted
+      } catch (error) {
+        if (asked.signal.aborted) return false
+        throw error
       } finally {
         deadline.resume()
       }
@@ -625,14 +649,20 @@ export class ExecHostRegistry extends Service {
         }
         connection = { peer, channel, capabilities, definitions: new Set() }
       } catch (error) {
+        const refusal = unsupportedHandshake(error)
+        if (refusal !== undefined) {
+          peer.close(refusal)
+          throw refusal
+        }
         if (peer.failed) {
-          // The channel ended during the handshake; this is retryable because nothing was sent.
+          // A typed transport failure already identifies the cause. Only an unexplained loss gets one reconnect.
           /* v8 ignore next -- an abort while waiting for the channel's end reports the original error instead. */
-          const reason = await withEnd(channel, error, aborted).catch(() => asError(error))
-          throw new ConnectionLostError(reason.message, { cause: error })
+          const reason = await withEnd(channel, error, aborted, 'handshake').catch(() => asError(error))
+          if (reason instanceof HarnessError) throw reason
+          throw new ConnectionLostError(reason.message, { cause: reason })
         }
         peer.close(asError(error))
-        throw unsupportedHandshake(error) ?? error
+        throw error
       }
       return connection
     } finally {
@@ -699,11 +729,16 @@ function handshakeRefusal({ protocol, capabilities, daemon }: AuthResponse): Exe
   }), EXEC_HOST_PROTOCOL_UNSUPPORTED)
 }
 
-/** A daemon's own protocol refusal during the handshake, as this host reports it. */
-function unsupportedHandshake(error: unknown): ExecHostError | undefined {
-  if (!(error instanceof RemoteRequestError) || error.code !== EXEC_HOST_PROTOCOL_UNSUPPORTED) return undefined
+/** Failures for which opening the same channel again cannot make the handshake succeed. */
+function unsupportedHandshake(error: unknown): HarnessError | undefined {
+  if (error instanceof HarnessError) return error
+  if (error instanceof WireFormatError || (error instanceof RpcNotSentError && error.cause instanceof WireFormatError)) {
+    return new ExecHostError(error.message, EXEC_HOST_WIRE_INCOMPATIBLE, { cause: error })
+  }
+  if (!(error instanceof RemoteRequestError)) return undefined
+  if (error.code !== EXEC_HOST_PROTOCOL_UNSUPPORTED && error.code !== EXEC_HOST_WIRE_INCOMPATIBLE) return undefined
   const remote = { name: error.name, message: error.message, code: error.code }
-  return new ExecHostError(error.message, EXEC_HOST_PROTOCOL_UNSUPPORTED, { cause: error, remote })
+  return new ExecHostError(error.message, error.code, { cause: error, remote })
 }
 
 function unreachable(error: unknown): ExecHostError {
@@ -727,6 +762,20 @@ function runStopped(handle: ExecHostHandle, answered: boolean, cause: unknown): 
 /** The channel ended before a run was sent; a retry may reconnect. */
 class ConnectionLostError extends Error {
   override name = 'ConnectionLostError'
+}
+
+/** Keep both attempts without changing a provider error shared by other waiters. */
+function retryFailed(first: ConnectionLostError, error: unknown): HarnessError {
+  const second = asError(error)
+  let message = first.message
+  if (message !== second.message) message = `Execution host connection failed: ${first.message}; reconnect failed: ${second.message}`
+  const cause = /* plain-error: The public failure retains both exceptions. */ new AggregateError([first, error], message, { cause: error })
+  if (error instanceof ExecHostError) {
+    const { remote } = error
+    return new ExecHostError(message, error.code, { cause, ...remote === undefined ? {} : { remote } })
+  }
+  if (error instanceof HarnessError) return Object.assign(new HarnessError(message, error.code, { cause }), { name: error.name })
+  return new ExecHostError(message, 'EXEC_HOST_UNREACHABLE', { cause })
 }
 
 /** Pausable timer that aborts its signal when the remaining time runs out. */
@@ -776,11 +825,13 @@ class Deadline {
  * @param channel - the channel the operation used.
  * @param error - the error the operation received.
  * @param signal - stops waiting for the channel's end.
+ * @param phase - only a handshake can report the provider's failure without an unknown run outcome.
  * @returns the error to report.
  */
-async function withEnd(channel: ExecHostChannel, error: unknown, signal: AbortSignal): Promise<Error> {
+async function withEnd(channel: ExecHostChannel, error: unknown, signal: AbortSignal, phase: 'handshake' | 'sent' = 'sent'): Promise<Error> {
   const reason = asError(error)
   const ended = await abortable(channel.ended, signal)
+  if (phase === 'handshake' && (ended instanceof HarnessError || reason instanceof RpcDisconnectedError)) return ended
   // The end may itself be the reason when it closed the connection before the input stream ended.
   return new Error([...new Set([reason.message, ended.message])].join('; '), { cause: reason })
 }

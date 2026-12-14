@@ -3,11 +3,15 @@
  * lookup and scanning, fingerprints, and remote shell commands.
  */
 
-import { readFile, rm } from 'node:fs/promises'
+import { createHash } from 'node:crypto'
+import { readFile, rm, stat, writeFile } from 'node:fs/promises'
+import { homedir } from 'node:os'
+import { isAbsolute, join, relative } from 'node:path'
 import { finished } from 'node:stream/promises'
+import { ExecHostError } from '@deepseek-ai/dsh-exec-host'
 import type SubprocessRuntime from '@deepseek-ai/dsh-subprocess'
 import { expandHomePath } from '@deepseek-ai/dsh-home-paths'
-import { SshExecHostError } from './errors.ts'
+import { connectionFailure, SshExecHostError } from './errors.ts'
 
 /** Effective OpenSSH settings of one destination, from `ssh -G`. */
 export interface SshDestination {
@@ -52,16 +56,26 @@ export type CommandRunner = (
  * @param cwd - working directory of the commands.
  * @param graceMs - termination grace for cancelled commands.
  * @param maxBytes - collected bytes per output stream; truncated output fails the command.
+ * @param beforeSpawn - optional verification of the tool's local inputs immediately before launch.
  * @returns the runner.
  */
-export function commandRunner(subprocess: SubprocessRuntime, cwd: string, graceMs: number, maxBytes: number): CommandRunner {
-  return async ([program, ...prefix], args, { input, signal, stderrLine }) => {
+export function commandRunner(
+  subprocess: SubprocessRuntime, cwd: string, graceMs: number, maxBytes: number,
+  beforeSpawn?: (tool: ToolArgv) => Promise<void>,
+): CommandRunner {
+  return async (tool, args, { input, signal, stderrLine }) => {
+    const [program, ...prefix] = tool
     let executable: string
     try {
       executable = await subprocess.resolveExecutable(program, undefined, signal)
     } catch (cause) {
       signal.throwIfAborted()
       throw new SshExecHostError('EXEC_HOST_SSH_DEPENDENCY_MISSING', `Required local executable ${program} is unavailable. Install the OpenSSH client or configure its executable path.`, { cause })
+    }
+    if (beforeSpawn !== undefined) {
+      signal.throwIfAborted()
+      await beforeSpawn(tool)
+      signal.throwIfAborted()
     }
     const handle = subprocess.spawn({
       argv: [executable, ...prefix, ...args], cwd, graceMs, signal,
@@ -102,7 +116,7 @@ export function commandRunner(subprocess: SubprocessRuntime, cwd: string, graceM
       return { text: chunk.text, truncated: chunk.lossy }
     }
     const stdout = read('stdout')
-    if (stdout.truncated) throw new Error(`${program} printed more than ${maxBytes} bytes`)
+    if (stdout.truncated) throw new SshExecHostError('EXEC_HOST_SSH_CONNECTION_FAILED', `${program} printed more than ${maxBytes} bytes`)
     await drained
     return { exitCode: outcome.exitCode, stdout: stdout.text, stderr: (handle.stderr === undefined ? read('stderr').text : `${kept}${partial}`).trim() }
   }
@@ -117,8 +131,10 @@ export function commandRunner(subprocess: SubprocessRuntime, cwd: string, graceM
  * @returns the effective settings.
  */
 export async function resolveDestination(run: CommandRunner, ssh: ToolArgv, host: string, signal: AbortSignal): Promise<SshDestination> {
-  const result = await run(ssh, ['-G', '--', host], { signal })
-  if (result.exitCode !== 0) throw new Error(`ssh -G ${host} failed: ${result.stderr}`)
+  const result = await run(ssh, ['-G', '-o', 'ControlPath=none', '--', host], { signal })
+  if (result.exitCode !== 0) {
+    throw new SshExecHostError('EXEC_HOST_SSH_CONNECTION_FAILED', 'SSH configuration lookup (ssh -G) failed. Check the OpenSSH configuration and destination.')
+  }
   const settings = new Map<string, string>()
   for (const line of result.stdout.split('\n')) {
     const separator = line.indexOf(' ')
@@ -127,6 +143,11 @@ export async function resolveDestination(run: CommandRunner, ssh: ToolArgv, host
   const hostname = settings.get('hostname') ?? host
   const port = settings.get('port') ?? '22'
   const alias = settings.get('hostkeyalias')
+  // known_hosts interprets whitespace, glob patterns and comma-separated lists. Trust only one literal name.
+  if (![hostname, alias ?? hostname].every(name => name.length > 0 && !/[\s,!?*|#@\p{Cc}\p{Cf}]/u.test(name))
+    || !/^\d{1,5}$/.test(port) || Number(port) === 0 || Number(port) > 65535) {
+    throw new SshExecHostError('EXEC_HOST_SSH_CONNECTION_FAILED', 'Invalid SSH hostname, host key alias or port. Check the OpenSSH configuration.')
+  }
   return {
     hostname, port,
     knownHostsName: alias ?? (port === '22' ? hostname : `[${hostname}]:${port}`),
@@ -136,8 +157,39 @@ export async function resolveDestination(run: CommandRunner, ssh: ToolArgv, host
 }
 
 function splitFiles(value: string | undefined): string[] {
-  // Older OpenSSH releases print `~/` paths unexpanded; ssh-keygen -f needs the expanded path.
-  return value === undefined ? [] : value.split(/\s+/).filter(file => file !== '' && file !== 'none').map(expandHomePath)
+  if (!value || value === 'none') return []
+  // ssh -G can flatten a list without quoting spaces. Recognize the entire home prefix before splitting;
+  // guessing that an unqualified fragment is a second file could silently drop an existing trust record.
+  const home = homedir()
+  const files: string[] = []
+  const invalid = () => new SshExecHostError('EXEC_HOST_SSH_CONNECTION_FAILED',
+    'Cannot identify the OpenSSH known-hosts paths. Use separate absolute paths without ambiguous whitespace.')
+  let rest = value
+  while (rest !== '') {
+    const quoted = /^"([^"]+)"(?=\s|$)/.exec(rest)
+    let file: string
+    if (quoted?.[1] !== undefined) {
+      file = quoted[1]
+      rest = rest.slice(quoted[0].length).trimStart()
+    } else {
+      let start = 0
+      if (/\s/.test(home) && /[\\/]/.test(rest.charAt(home.length)) && relative(home, rest.slice(0, home.length)) === '') start = home.length
+      const end = rest.slice(start).search(/\s/)
+      const length = end < 0 ? rest.length : start + end
+      file = rest.slice(0, length)
+      rest = rest.slice(length).trimStart()
+      if (file.includes('"')) throw invalid()
+    }
+    if (/^__PROGRAMDATA__[\\/]/i.test(file)) {
+      const root = process.env.ProgramData ?? process.env.PROGRAMDATA
+      if (!root || !isAbsolute(root)) throw invalid()
+      file = join(root, file.slice('__PROGRAMDATA__/'.length))
+    }
+    file = expandHomePath(file)
+    if ((!isAbsolute(file) && file !== value) || /%|\$\{|[\r\n\0]/.test(file)) throw invalid()
+    if (file !== '/dev/null') files.push(file)
+  }
+  return files
 }
 
 /** One fetched host key with its fingerprint. */
@@ -160,7 +212,7 @@ export interface ScannedKey {
  * @param destination - effective settings.
  * @param scratch - scratch known-hosts file, removed afterwards.
  * @param signal - cancellation.
- * @returns the fetched keys.
+ * @returns the sole offered key. An ambiguous or malformed result cannot be confirmed or pinned.
  */
 export async function fetchHostKeys(
   run: CommandRunner,
@@ -169,32 +221,39 @@ export async function fetchHostKeys(
   destination: SshDestination,
   scratch: string,
   signal: AbortSignal,
-): Promise<ScannedKey[]> {
+): Promise<ScannedKey> {
   let lines: string[]
   let stderr: string
+  await writeFile(scratch, '', { flag: 'wx', mode: 0o600 })
   try {
     const probe = await run(tools.ssh, [
       '-T', '-o', 'BatchMode=yes', '-o', 'StrictHostKeyChecking=accept-new', '-o', 'HashKnownHosts=no',
       '-o', `UserKnownHostsFile=${sshOptionQuote(scratch)}`, '-o', 'GlobalKnownHostsFile=/dev/null',
+      '-o', 'CheckHostIP=no', '-o', 'VerifyHostKeyDNS=no', '-o', 'UpdateHostKeys=no',
       '-o', 'ControlPath=none', '-o', 'PreferredAuthentications=none', '--', host, 'true',
     ], { signal })
     stderr = probe.stderr
-    lines = (await readFile(scratch, 'utf8').catch(() => '')).split('\n').map(line => line.trim()).filter(line => line !== '' && !line.startsWith('#'))
+    lines = (await readFile(scratch, 'utf8')).split('\n').map(line => line.trim()).filter(line => line !== '' && !line.startsWith('#'))
   } finally {
     await rm(scratch, { force: true })
   }
-  if (lines.length === 0) throw new Error(`ssh could not fetch the host key of ${host}: ${stderr}`)
-  const keys: ScannedKey[] = []
-  for (const fetched of lines) {
-    const line = [destination.knownHostsName, ...fetched.split(/\s+/).slice(1)].join(' ')
-    const printed = await run(tools.sshKeygen, ['-l', '-f', '-'], { input: `${line}\n`, signal })
-    const [, fingerprint, type] = /^\d+ (SHA256:\S+) .* \((\S+)\)$/.exec(printed.stdout.trim()) ?? []
-    if (printed.exitCode !== 0 || fingerprint === undefined || type === undefined) {
-      throw new Error(`ssh-keygen could not fingerprint a key of ${destination.hostname}: ${printed.stderr}`)
-    }
-    keys.push({ line, fingerprint, type })
+  signal.throwIfAborted()
+  const [fetched] = lines
+  if (fetched === undefined) throw connectionFailure('host key retrieval', stderr)
+  const [name, algorithm, encoded, extra] = fetched.split(/\s+/)
+  if (lines.length !== 1 || name?.toLowerCase() !== destination.knownHostsName.toLowerCase() || extra !== undefined
+    || !algorithm || !encoded || !/^[A-Za-z0-9+/]+={0,2}$/.test(encoded)) {
+    throw new SshExecHostError('EXEC_HOST_SSH_HOST_KEY_CHANGED', 'SSH did not return exactly one host key for this destination. Verify the host configuration and key independently.')
   }
-  return keys
+  const line = `${destination.knownHostsName} ${algorithm} ${encoded}`
+  const printed = await run(tools.sshKeygen, ['-l', '-E', 'sha256', '-f', '-'], { input: `${line}\n`, signal })
+  signal.throwIfAborted()
+  const [, fingerprint, type] = /^\d+ (SHA256:[A-Za-z0-9+/]{43}) .* \(([\w-]+)\)$/.exec(printed.stdout.trim()) ?? []
+  const digest = createHash('sha256').update(Buffer.from(encoded, 'base64')).digest('base64').replace(/=+$/, '')
+  if (printed.exitCode !== 0 || fingerprint !== `SHA256:${digest}` || type === undefined) {
+    throw new SshExecHostError('EXEC_HOST_SSH_CONNECTION_FAILED', 'ssh-keygen could not verify the offered SSH key fingerprint. Check the host key and OpenSSH installation.')
+  }
+  return { line, fingerprint, type }
 }
 
 /**
@@ -210,8 +269,19 @@ export async function isKnownHost(
   run: CommandRunner, sshKeygen: ToolArgv, name: string, files: readonly string[], signal: AbortSignal,
 ): Promise<boolean> {
   for (const file of files) {
+    signal.throwIfAborted()
+    try {
+      if (!(await stat(file)).isFile()) throw new SshExecHostError('EXEC_HOST_SSH_CONNECTION_FAILED', 'Expected a regular SSH known-hosts file.')
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') continue
+      if (error instanceof SshExecHostError) throw error
+      throw new SshExecHostError('EXEC_HOST_SSH_CONNECTION_FAILED', 'Cannot read an SSH known-hosts file. Check its permissions.', { cause: error })
+    }
     const result = await run(sshKeygen, ['-F', name, '-f', file], { signal })
     if (result.exitCode === 0 && result.stdout.trim() !== '') return true
+    if (result.exitCode !== 1 || result.stderr !== '') {
+      throw new SshExecHostError('EXEC_HOST_SSH_CONNECTION_FAILED', 'Cannot check the SSH known-hosts file. Verify the file and ssh-keygen installation.')
+    }
   }
   return false
 }
@@ -294,21 +364,26 @@ export function sshOptionQuote(path: string): string {
  * @param host - destination named in the message.
  * @param done - the process outcome, which rejects when the provider could not run it.
  * @param stderr - reads the retained standard error once the process has ended.
- * @returns the error that ended the channel.
+ * @returns the classified channel error without replaying the command or exposing process diagnostics.
  */
 export async function describeEnd(
   host: string, done: Promise<{ readonly exitCode: number | null; readonly signal: string | null }>, stderr: () => string,
 ): Promise<Error> {
-  const detail = (): string => {
-    const text = stderr().trim()
-    return text === '' ? '' : `: ${text}`
-  }
+  let outcome: Awaited<typeof done>
   try {
-    const outcome = await done
-    return new Error(`ssh to ${host} exited with ${outcome.signal ?? `code ${outcome.exitCode}`}${detail()}`)
-  } catch (error) {
-    return new Error(`ssh to ${host} failed: ${error instanceof Error ? error.message : String(error)}${detail()}`)
+    outcome = await done
+  } catch (cause) {
+    return new SshExecHostError('EXEC_HOST_SSH_DAEMON_START_FAILED', `SSH could not start the execution daemon on ${host}. Check the OpenSSH installation.`, { cause })
   }
+  const diagnostic = stderr()
+  if (outcome.exitCode === 255) return connectionFailure('daemon connection', diagnostic)
+  if (diagnostic.includes('Execution host peer sent an undecodable frame')
+    || diagnostic.includes('Execution host cannot write V8 format ')
+    || diagnostic.includes('Unable to deserialize cloned data due to invalid or unsupported version')) {
+    return new ExecHostError('The execution daemon could not decode a protocol frame. Check host and daemon compatibility.', 'EXEC_HOST_WIRE_INCOMPATIBLE')
+  }
+  const status = outcome.signal ?? `code ${outcome.exitCode}`
+  return new SshExecHostError('EXEC_HOST_SSH_DAEMON_START_FAILED', `SSH execution daemon on ${host} exited with ${status}. Check the remote Node and daemon installation.`)
 }
 
 /** Daemon location and start-up options on the destination. */

@@ -11,6 +11,7 @@ import { createClientTest, type TestClient, webApp } from '@deepseek-ai/dsh-clie
 import { inject } from '../src/client/index.ts'
 import type { SettingsRootInjected } from '../src/client/shell-contract.ts'
 import { SettingsRoot } from '../src/client/SettingsRoot.tsx'
+import type { createSettingsShellStore } from '../src/client/shell-store.ts'
 import type { DesktopUpdatePresentation } from '../src/types.ts'
 
 const SELF = '@deepseek-ai/dsh-client-ui-settings-general'
@@ -83,6 +84,48 @@ describe('ui-settings-general shell', () => {
     const c = await start()
     expect(c.ctx.slots.entries('sidebar.settings').map(entry => entry.component)).toEqual([SettingsRoot])
     for (const name of CHILD_NAMES) expect(c.ctx.slots.spec(name)).toEqual(CHILD_SPECS[name])
+  }, COLD_BOOT_TIMEOUT_MS)
+
+  it('opens only installed sections and forgets the navigation binding when the shell unloads', async ({ start }) => {
+    const c = await start()
+    const store = c.ctx.slots.entries('sidebar.settings')[0]!.store as ReturnType<typeof createSettingsShellStore>
+    const shell = store.create()
+    c.ctx.configForms.openSection('absent', 'add')
+    expect(shell.getSnapshot().open).toBe(false)
+    c.ctx.configForms.openSection('models', 'add')
+    expect(shell.getSnapshot()).toEqual({ open: true, activeId: 'models', initialAction: 'add' })
+    c.ctx.configForms.openSection('general')
+    expect(shell.getSnapshot()).toEqual({ open: true, activeId: 'general' })
+    shell.actions.close()
+    await c.unload(SELF)
+    c.ctx.configForms.openSection('models')
+    expect(shell.getSnapshot().open).toBe(false)
+  }, COLD_BOOT_TIMEOUT_MS)
+
+  it('shares the new section route with the keyboard shortcut without displacing another modal', async ({ start }) => {
+    const c = await start()
+    const register = vi.spyOn(c.ctx.shortcuts, 'register')
+    try {
+      await c.reload(SIDEBAR)
+      await c.flush()
+      const command = register.mock.calls.find(([entry]) => entry.id === 'settings.open')?.[0]
+      if (!command) throw new Error('Missing settings shortcut after the sidebar remounted')
+      const store = c.ctx.slots.entries('sidebar.settings')[0]!.store as ReturnType<typeof createSettingsShellStore>
+      const shell = store.create()
+      const request = (modal: string | null) => command.resolve({ region: 'page', target: null, modal })
+      expect(request('other')).toEqual({ status: 'blocked', reason: 'modal' })
+      expect(shell.getSnapshot().open).toBe(false)
+      const open = request(null)
+      if (open.status !== 'handled') throw new Error('The settings shortcut should open the panel')
+      open.run()
+      expect(shell.getSnapshot().open).toBe(true)
+      c.ctx.configForms.openSection('models', 'add')
+      const close = request('settings')
+      if (close.status !== 'handled') throw new Error('Expected the settings shortcut to target the active panel')
+      close.run()
+      // No modal DOM is mounted here. Closing that layer is a renderer action; do not navigate to another page.
+      expect(shell.getSnapshot().activeId).toBe('models')
+    } finally { register.mockRestore() }
   }, COLD_BOOT_TIMEOUT_MS)
 
   withoutSettingsAccess('leaves sidebar.settings unoccupied while the current Peer may not read the settings description', async ({ start }) => {

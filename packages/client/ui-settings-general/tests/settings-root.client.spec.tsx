@@ -184,7 +184,7 @@ function mount({
     view.rerender(<SettingsRoot {...props} />)
   }
   return {
-    view, renderSlot, renderFactorySlot, bump, listeners, reconnect,
+    view, renderSlot, renderFactorySlot, bump, listeners, reconnect, shell,
     setConnectionState, setDesktopUpdate, setShortcuts, setOnboardingActive, setWide,
   }
 }
@@ -197,6 +197,21 @@ function openPanel() {
 }
 
 describe('SettingsRoot trigger', () => {
+  it('drops a requested action after navigation, section removal or reopening the shell', () => {
+    const { shell, renderFactorySlot, bump } = mount({ onboardingActive: false })
+    const last = () => renderFactorySlot.mock.calls.at(-1)?.[1]
+    act(() => { shell.actions.openSection('models', 'add') })
+    expect(last()).toMatchObject({ id: 'models', initialAction: 'add' })
+    fireEvent.click(screen.getByRole('button', { name: 'General' }))
+    expect(last()).not.toHaveProperty('initialAction')
+    act(() => { shell.actions.openSection('models', 'add') })
+    bump([{ id: 'general', order: 0, label: 'General' }])
+    expect(last()).not.toHaveProperty('initialAction')
+    act(() => { shell.actions.close() })
+    openPanel()
+    expect(last()).not.toHaveProperty('initialAction')
+  })
+
   it('shows installation instead of expected backend reconnection and restores connection feedback after failure', () => {
     const presentation = { phase: 'installing' as const, version: '1.0.1' }
     const f = mount({ dictionary: zh, connectionState: 'connecting',

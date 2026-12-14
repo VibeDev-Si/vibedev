@@ -46,6 +46,7 @@ export const DESKTOP_IPC = {
   /** Equals MESSAGES_LINK_CLICKED_CHANNEL (messages-guest-protocol.ts), which the guest preload sends. */
   messagesLinkClicked: 'dsh-desktop:messages-link-clicked',
   directoryPick: 'dsh-desktop:directory-pick',
+  sshIdentityPick: 'vibedev:ssh-identity-pick',
   fileDragPrepare: 'dsh-desktop:file-drag-prepare',
   fileDragCancel: 'dsh-desktop:file-drag-cancel',
   fileDragStart: 'dsh-desktop:file-drag-start',
@@ -206,6 +207,8 @@ export interface DshDesktopProductApi {
    * @returns `name=value` fields separated by `; `, with no hostname, user name, or serial number.
    */
   deviceInfo(): Promise<string>
+  /** @returns the selected file's local path, never its key material, or null on cancellation. */
+  pickSshIdentity(): Promise<string | null>
   /**
    * Textures the Desktop Host presents in this window; see {@link SharedTextureClientExport}. Desktop-internal: frame
    * forwarding consumes it for the document's whole life, so plugins use frame forwarding instead.

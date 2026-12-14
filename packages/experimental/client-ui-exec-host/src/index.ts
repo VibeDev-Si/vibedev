@@ -14,12 +14,15 @@ import { ExecHostFiles } from '@deepseek-ai/dsh-fs-exec-host'
 import type { Session } from '@deepseek-ai/dsh-session'
 import type { ToolExecHostService } from '@deepseek-ai/dsh-tool-exec-host'
 import { Remote, RemoteError, TypertRemoteService } from '@deepseek-ai/dsh-typert-protocol'
+import { SshManagerService } from './ssh-manager.ts'
+import { MANAGED_SSH_PREFIX } from './managed-store.ts'
 import type {
   ExecHostOptionDirectory, ExecHostOptionHost, ExecHostOptionListing, ExecHostOptionRefusedReason,
   ExecHostOptionSelection, ExecHostOptionState, ExecHostOptionUnavailableReason,
 } from './types.ts'
 
 export type * from './types.ts'
+export { SshManagerService } from './ssh-manager.ts'
 
 declare module '@deepseek-ai/cordis' {
   interface Context {
@@ -39,6 +42,13 @@ function messageOf(error: unknown): string {
 }
 
 const UNAVAILABLE_REASONS: ReadonlyMap<string, ExecHostOptionUnavailableReason> = new Map([
+  ['EXEC_HOST_WIRE_INCOMPATIBLE', 'wireIncompatible'],
+  ['EXEC_HOST_SSH_NETWORK_TIMEOUT', 'sshTimeout'],
+  ['EXEC_HOST_SSH_CONNECTION_REFUSED', 'sshNetwork'],
+  ['EXEC_HOST_SSH_CONNECTION_FAILED', 'sshNetwork'],
+  ['EXEC_HOST_SSH_AUTH_FAILED', 'sshAuthFailed'],
+  ['EXEC_HOST_SSH_HOST_KEY_CHANGED', 'sshHostKeyChanged'],
+  ['EXEC_HOST_SSH_DAEMON_START_FAILED', 'bootstrapFailed'],
   ['EXEC_HOST_UNREACHABLE', 'unreachable'],
   ['EXEC_HOST_SSH_NODE_NOT_FOUND', 'nodeNotFound'],
   ['EXEC_HOST_SSH_NODE_UNSUPPORTED', 'nodeUnsupported'],
@@ -54,14 +64,18 @@ const UNAVAILABLE_REASONS: ReadonlyMap<string, ExecHostOptionUnavailableReason> 
 /** Preserve a known setup failure across Remote calls, including when the filesystem adapter wraps it. */
 function unavailableFailure(host: string | null, error: unknown): RemoteError<'execHostOption/unavailable'> {
   const seen = new Set<Error>()
+  let fallback: ExecHostOptionUnavailableReason | undefined
   for (let cause = error; cause instanceof Error && !seen.has(cause); cause = cause.cause) {
     seen.add(cause)
     const reason = cause instanceof HarnessError ? UNAVAILABLE_REASONS.get(cause.code) : undefined
-    if (reason !== undefined) {
-      return new RemoteError('execHostOption/unavailable', messageOf(error), { host, reason }, { cause: error })
+    if (reason && reason !== 'unreachable') {
+      return new RemoteError('execHostOption/unavailable', `Execution host unavailable: ${reason}`, { host, reason })
     }
+    fallback ??= reason
   }
-  return new RemoteError('execHostOption/unavailable', messageOf(error), { host }, { cause: error })
+  const details = fallback ? { host, reason: fallback } : { host }
+  if (host?.startsWith(MANAGED_SSH_PREFIX)) return new RemoteError('execHostOption/unavailable', 'Execution host unavailable', details)
+  return new RemoteError('execHostOption/unavailable', messageOf(error), details, { cause: error })
 }
 
 /**
@@ -138,12 +152,14 @@ function selectionFailure(host: string | null, error: unknown): RemoteError {
 export class ExecHostOptionService extends TypertRemoteService {
   /** A service method's `this.ctx` is the caller's context, so the methods reach other services through this one. */
   private readonly host: Context
+  private readonly manager: SshManagerService
   private files: { readonly registry: ExecHostRegistry; readonly files: ExecHostFiles } | undefined
 
   /** @param ctx - the Host plugin context. */
   constructor(ctx: Context) {
     super(ctx, 'execHostOption')
     this.host = ctx
+    this.manager = new SshManagerService(ctx)
   }
 
   /**
@@ -154,13 +170,38 @@ export class ExecHostOptionService extends TypertRemoteService {
    * @returns the execution hosts and the selection.
    */
   @Remote
-  // oxlint-disable-next-line typescript/require-await -- async keeps a refused or cancelled request a rejection, as Remote callers expect
   async state(session: Session, signal: AbortSignal): Promise<ExecHostOptionState> {
     signal.throwIfAborted()
     const service = this.host.get('toolExecHosts')
+    const defaults = this.authorized() ? await this.manager.directories() : undefined
+    signal.throwIfAborted()
+    const local = defaults !== undefined && this.authorized()
+    const hosts = service === undefined ? [] : this.listedHosts(service)
+    const selection = service?.selectionOf(session)
+    const restricted = !local && selection?.host.startsWith(MANAGED_SSH_PREFIX)
     return {
-      hosts: service === undefined ? [] : this.listedHosts(service),
-      selection: service?.selectionOf(session) ?? null,
+      hosts: hosts.filter(item => local || !item.handle.startsWith(MANAGED_SSH_PREFIX)).map((item) => {
+        const directory = defaults?.get(item.handle)
+        return directory ? { ...item, directory } : item
+      }),
+      selection: restricted ? null : selection ?? null,
+      ...(restricted ? { restricted: true } : {}),
+    }
+  }
+
+  private authorized(): boolean {
+    return this.host.get('desktopAuthority')?.owns(this.ctx.invocation?.peer) === true
+  }
+
+  private requireAccess(handle: string): void {
+    if (handle.startsWith(MANAGED_SSH_PREFIX) && !this.authorized()) {
+      throw new RemoteError('execHostOption/unknown-host', 'Unknown execution host', { handle })
+    }
+  }
+
+  private requireChange(service: ToolExecHostService, session: Session): void {
+    if (service.selectionOf(session)?.host.startsWith(MANAGED_SSH_PREFIX) && !this.authorized()) {
+      throw new RemoteError('execHostOption/unknown-host', 'Unknown execution host', { handle: '' })
     }
   }
 
@@ -178,6 +219,7 @@ export class ExecHostOptionService extends TypertRemoteService {
    */
   @Remote
   async listDirectories(handle: string, path: string | undefined, signal: AbortSignal): Promise<ExecHostOptionListing> {
+    this.requireAccess(handle)
     const execHosts = this.host.get('execHosts')
     if (execHosts === undefined) {
       throw new RemoteError('execHostOption/unavailable', 'this Host runs no execution-host registry', { host: handle })
@@ -193,6 +235,7 @@ export class ExecHostOptionService extends TypertRemoteService {
       requested = path ?? capabilities.home
       const target = await files.resolve(requested, { signal })
       const entries = await files.listDir(target, signal)
+      this.requireAccess(handle)
       const directory = files.processPath(target)
       const trail = crumbsOf(directory)
       return {
@@ -208,6 +251,7 @@ export class ExecHostOptionService extends TypertRemoteService {
       }
     } catch (error) {
       if (signal.aborted) throw signal.reason
+      if (error instanceof RemoteError) throw error
       throw requested === undefined ? unavailableFailure(handle, error) : readFailure(handle, requested, error)
     }
   }
@@ -228,14 +272,25 @@ export class ExecHostOptionService extends TypertRemoteService {
   @Remote
   async setSelection(session: Session, handle: string, cwd: string, signal: AbortSignal): Promise<ExecHostOptionSelection> {
     signal.throwIfAborted()
+    this.requireAccess(handle)
     const service = this.targeting(handle)
+    this.requireChange(service, session)
+    const peer = this.ctx.invocation?.peer
+    const stop = peer ? AbortSignal.any([peer.signal, signal]) : signal
     try {
-      const committed = await service.set(session, { host: handle, cwd })
+      const committed = await service.set(session, { host: handle, cwd }, { signal: stop, beforeCommit: (canonical) => {
+        this.requireAccess(handle)
+        this.requireChange(service, session)
+        if (canonical !== cwd) {
+          throw new RemoteError('execHostOption/refused', 'The directory changed', { host: handle, reason: 'invalidSelection' })
+        }
+      } })
       /* v8 ignore next -- set() answers undefined only for the local target, which this call never names */
       if (committed === undefined) throw new RemoteError('execHostOption/unavailable', `host ${JSON.stringify(handle)} recorded no selection`, { host: handle })
       return { host: committed.host, cwd: committed.cwd }
     } catch (error) {
-      if (signal.aborted) throw signal.reason
+      if (stop.aborted) throw stop.reason
+      if (error instanceof RemoteError) throw error
       throw selectionFailure(handle, error)
     }
   }
@@ -251,7 +306,9 @@ export class ExecHostOptionService extends TypertRemoteService {
   @Remote
   async clearSelection(session: Session, signal: AbortSignal): Promise<void> {
     signal.throwIfAborted()
+    this.ctx.invocation?.peer.signal.throwIfAborted()
     const service = this.service(null)
+    this.requireChange(service, session)
     try {
       await service.set(session, undefined)
     } catch (error) {

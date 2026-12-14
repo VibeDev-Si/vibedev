@@ -5,7 +5,7 @@ import { IconHubOutlineRegular, Tooltip } from '@deepseek-ai/dsh-client-ui-primi
 import type { InjectFace, PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type {} from '@deepseek-ai/dsh-client-ui-session-panel/client'
 import type {} from '@deepseek-ai/dsh-working-directory/types'
-import type { ExecHostFace } from './controller.ts'
+import { visibleSelection, type ExecHostFace } from './controller.ts'
 import type { NS } from './locales.ts'
 import css from './ExecHostRow.module.css'
 
@@ -22,25 +22,29 @@ export type ExecHostRowProps =
  * Render where the Session's tool calls run now: the selected execution host's name and its directory, or the local
  * machine. The selection follows the Session's log, so a change made by the model or by the New Session option shows
  * here as it commits; the host's name comes from the Host's list, and one the Host no longer lists keeps its
- * handle. Like the option, the row shows nothing while the Host lists no execution host and none is selected.
+ * handle. Restricted targets show only their remote status, even when the Session projection includes their path.
  * @param props - the Session's execution-host projection, the option's state, and copy.
  * @returns the row, or null when there is nothing to choose between.
  */
 export function ExecHostRow({ useProjection, useExecHost, ensure, t }: ExecHostRowProps): ReactNode {
-  const selection = useProjection('workingDirectoryHost')
+  const current = useProjection('workingDirectoryHost')
   const snapshot = useExecHost(value => value)
   ensure()
   if (snapshot.status !== 'ready') return null
   const { hosts } = snapshot.state
-  if (selection == null && hosts.length === 0) return null
+  const selection = visibleSelection(snapshot.state, current)
+  if (selection === null && hosts.length === 0) return null
   let name = t('label')
   let tip = t('tipLocal')
   let directory: string | undefined
-  if (selection != null) {
-    const listed = hosts.find(host => host.handle === selection.id)
-    name = listed === undefined ? selection.id : listed.displayName
+  if (selection === 'restricted') {
+    name = t('restricted')
+    tip = t('tipRestricted')
+  } else if (selection !== null) {
+    const listed = hosts.find(host => host.handle === selection.host)
+    name = listed === undefined ? selection.host : listed.displayName
     tip = listed === undefined
-      ? t('tipStale', { handle: selection.id, cwd: selection.cwd })
+      ? t('tipStale', { handle: selection.host, cwd: selection.cwd })
       : t('tipHost', { host: listed.displayName, cwd: selection.cwd })
     directory = selection.cwd
   }

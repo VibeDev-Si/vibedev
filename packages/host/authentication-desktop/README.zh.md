@@ -33,6 +33,8 @@ Desktop 启动 owner 收到父进程的私有凭据后，通过 Cordis 挂载插
 
 Provider 接受单个与自身凭据匹配的 `dsh-desktop-session` Cookie 值。重复值、格式错误和不匹配凭据均拒绝。认证成功的 HTTP 和 WebSocket 准入复用已有 Peer。插件卸载移除 Provider 注册，并通过原 Connection 生命周期结束该 Peer。
 
+只允许当前桌面外壳调用的宿主服务通过 `ctx.desktopAuthority.owns(ctx.invocation?.peer)` 核验身份。其他所有者、浏览器、缺少调用方或已经释放的 Peer 均不符合条件。该服务通过 `home` 提供本机应用状态根目录，不提供私有凭据。
+
 -----
 
 <a id="understand-the-implementation"></a>

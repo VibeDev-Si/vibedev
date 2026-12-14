@@ -5,10 +5,8 @@
     "outDir": "lib/types",
     "tsBuildInfoFile": "lib/tsconfig.host.tsbuildinfo"
   },
-  "files": [
-    "src/index.ts",
-    "src/types.ts"
-  ],
+  "include": ["src/*.ts"],
+  "exclude": ["src/css-modules.d.ts"],
   "references": [
     {
       "path": "../../../vendor/cordis"
@@ -19,6 +17,10 @@
     {
       "path": "../../experimental/exec-host"
     },
+    { "path": "../../experimental/exec-host-ssh" },
+    { "path": "../../experimental/exec-host-ssh-config" },
+    { "path": "../../host/authentication-desktop" },
+    { "path": "../../util/atomic-write" },
     {
       "path": "../../experimental/tool-exec-host"
     },

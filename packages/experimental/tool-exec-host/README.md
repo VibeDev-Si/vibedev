@@ -69,6 +69,8 @@ The generated [configuration catalog](../../../docs/config-catalog.md#deepseek-a
 
 `ctx.toolExecHosts` is the Host service a Host plugin uses instead: `hosts()` lists the selectable hosts, `selectionOf(session)` reads the selection, and `set(session, { host, cwd } | undefined)` records one after checking the directory with one remote function run. `allowHostSwitch` and `localAlias` report the configuration that decides how model context describes hosts. Both paths append `workspace-root/change` `{ cwd, host: { id, cwd } }`, whose `cwd` is the Session's current local directory and whose `host` names the execution host and its directory; selecting the local host appends `{ cwd }` alone. The working-directory service has no operation for this event, so the plugin appends it directly, reading the local directory in the same synchronous step. Directory readers read only `cwd`, so they never treat a path on another host as a local directory. The host-only `toolExecHost` projection folds these events into the last directory of each execution host and whether the Session used the worktree plugin.
 
+`set` also accepts an optional third argument with `signal` and an optional synchronous `beforeCommit` check. A cancelled or superseded request cannot overwrite a later selection while waiting for a directory. The daemon checks absolute paths in its own platform syntax.
+
 Tools that support execution hosts read the target from `exec.host` and run through the execution-host registry themselves.
 
 | File | Role |

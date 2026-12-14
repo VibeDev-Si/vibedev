@@ -42,6 +42,8 @@ A page that edits a namespace another plugin owns registers through `ctx.configF
 <a id="filling-the-settings-slots"></a>
 ### Filling the settings slots
 
+The authorized shell calls `ctx.configForms.bindNavigation()` while mounted. Another Client feature may call `ctx.configForms.openSection(id, action?)` to open an existing section. Its optional `initialAction` lasts only until the person selects a different section or closes the panel. Without a shell or a matching registration, the request does nothing.
+
 A settings surface registers into the slot types this package declares. The shell (`sidebar.settings` occupant, navigation, chrome) lives in ui-settings-general; Settings pages, including a plugin's own settings page, register `settings.section` contributions; the `settings.section.view` Component Factory, registered by ui-settings-general, declares that slot and renders the entry whose `id` the caller passes, with the caller's `close` action, both in Settings and on the [Plugins page](../ui-plugin-manager/README.md#configuration-pages); onboarding steps register `settings.onboarding`. Cross-namespace surfaces (schema introspection, the served-namespace directory, `hasDocument`) read the same mirror through `ctx.configForms.describe()`.
 
 To customize a page's navigation icon, use `ctx.slots.inject('settings.section.icon', ...)` and register an icon component with the same `id` as its `settings.section` contribution. Unmatched ids never render, and the icon's `label` option is not displayed. The component receives `size` in pixels and `active`; the shell owns the button, label, and decorative icon wrapper. Without a matching icon registration, the shell renders its default glyph. Disposing the icon contribution restores that glyph.

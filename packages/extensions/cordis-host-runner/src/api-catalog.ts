@@ -1393,6 +1393,24 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
     ],
   },
   {
+    key: 'desktopAuthority',
+    summary: 'Identity of this running shell, for Host operations restricted to the originating desktop.',
+    description: 'Identity of this running shell, for Host operations restricted to the originating desktop.',
+    methods: [
+      {
+        signature: 'readonly home: string | undefined',
+        description: 'Application state root supplied to this Host at startup.',
+        parameters: [],
+      },
+      {
+        signature: 'owns(peer: PeerScope | undefined): boolean',
+        description: 'Check peer identity, not just the owner role or the request origin.',
+        parameters: [{ name: 'peer', description: 'the caller admitted by the gateway, if any.' }],
+        returns: 'true only for this shell\'s live peer.',
+      },
+    ],
+  },
+  {
     key: 'desktopFiles',
     summary: 'Verified open, reveal, and file-association queries on the Host desktop.',
     description: 'Verified open, reveal, and file-association queries on the Host desktop.',
@@ -1598,7 +1616,7 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
     description: 'Serves the New Session execution-host option. The execution hosts and the Session\'s selection come from `ctx.toolExecHosts`, whose `set()` validates the host and its directory and appends the Session\'s `workspace-root/change`; the directory menu reads the host through ExecHostFiles.',
     methods: [
       {
-        signature: '@Remote // oxlint-disable-next-line typescript/require-await -- async keeps a refused or cancelled request a rejection, as Remote callers expect async state(session: Session, signal: AbortSignal): Promise<ExecHostOptionState>',
+        signature: '@Remote async state(session: Session, signal: AbortSignal): Promise<ExecHostOptionState>',
         description: 'Read what the option shows for one Session: the execution hosts its tool calls can run on and its current selection. A Host without the tool-exec-host service answers no execution hosts, which leaves the option hidden.',
         parameters: [{ name: 'session', description: 'Session whose tool execution the option describes.' }, { name: 'signal', description: 'request cancellation.' }],
         returns: 'the execution hosts and the selection.',
@@ -1666,11 +1684,11 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         returns: 'the file\'s absolute path on the execution host, once the copy succeeds.',
       },
       {
-        signature: 'async capabilities(handle: ExecHostHandle, options: { readonly signal: AbortSignal }): Promise<ExecHostCapabilities>',
+        signature: 'async capabilities(handle: ExecHostHandle, options: Pick<ExecHostOpenContext, \'signal\' | \'confirm\'>): Promise<ExecHostCapabilities>',
         description: 'Read what one execution host\'s daemon reports about itself: its platform, its working directory, its canonical home directory, and its sandbox capability. Opens or reuses the execution host\'s connection, so the facts are those of the daemon serving this registration; a daemon that goes idle and restarts reports the facts of its replacement.',
-        parameters: [{ name: 'handle', description: 'provider-owned execution host identifier.' }, { name: 'options', description: 'cancellation while the connection opens.' }],
+        parameters: [{ name: 'handle', description: 'provider-owned execution host identifier.' }, { name: 'options', description: 'cancellation while opening, and an optional transport trust decision. Without a waiting caller that can confirm, the transport must refuse untrusted hosts.' }],
         returns: 'the daemon\'s platform, working directory, canonical home directory, and sandbox capability.',
-        throws: ['{ExecHostError} `EXEC_HOST_UNREACHABLE` when the daemon cannot be reached, `EXEC_HOST_DISPOSED` after disposal, and a transport\'s own `HarnessError`.'],
+        throws: ['{ExecHostError} `EXEC_HOST_UNREACHABLE` when the daemon cannot be reached, `EXEC_HOST_WIRE_INCOMPATIBLE` for an unreadable handshake, `EXEC_HOST_DISPOSED` after disposal, and a transport\'s own `HarnessError`.'],
       },
       {
         signature: 'define<A extends ExecHostValue, T, H extends ExecHostHandlers = Record<never, never>>( fn: ExecHostFunction<A, NoInfer<H>>, options: ExecHostDefineOptions<T, H>, ): ExecHostRunner<A, T>',
@@ -5274,6 +5292,79 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
     ],
   },
   {
+    key: 'sshHostProviders',
+    summary: 'Factory shared by SSH discovery sources attached to this execution registry.',
+    description: 'Factory shared by SSH discovery sources attached to this execution registry.',
+    methods: [
+      {
+        signature: 'aliases(): readonly string[]',
+        description: 'List aliases across loaded OpenSSH configuration files.',
+        parameters: [],
+        returns: 'handles contributed by discovery, not by other transports.',
+      },
+      {
+        signature: 'include(source: () => readonly string[]): () => void',
+        description: 'Track a separate configuration source for its lifetime.',
+        parameters: [{ name: 'source', description: 'reads only handles from this source\'s active child providers.' }],
+        returns: 'a disposer that stops including these aliases.',
+      },
+      {
+        signature: 'create(input: Partial<SshProviderProfile>): SshProviderProfile',
+        description: 'Validate a profile before registering it.',
+        parameters: [{ name: 'input', description: 'local SSH profile.' }],
+        returns: 'the validated provider configuration.',
+      },
+      {
+        signature: 'mount(profile: SshProviderProfile, verify?: () => Promise<void>): Promise<{ dispose(): Promise<void> }>',
+        description: 'Register one saved profile for selection in Sessions.',
+        parameters: [{ name: 'profile', description: 'a validated local profile.' }, { name: 'verify', description: 'recheck the private configuration and identity before invoking OpenSSH.' }],
+        returns: 'a lease on the live registration.',
+      },
+      {
+        signature: 'preview(profile: SshProviderProfile, verify?: () => Promise<void>): Promise<{ registry: ExecHostRegistry; dispose(): Promise<void> }>',
+        description: 'Test a draft without publishing it to Sessions.',
+        parameters: [{ name: 'profile', description: 'one temporary profile.' }, { name: 'verify', description: 'recheck the draft configuration and identity before invoking OpenSSH.' }],
+        returns: 'a private registry and its teardown.',
+      },
+    ],
+  },
+  {
+    key: 'sshManager',
+    summary: 'Profiles are bound to one local desktop, not to other callers who also hold an owner role.',
+    description: 'Profiles are bound to one local desktop, not to other callers who also hold an owner role.',
+    methods: [
+      {
+        signature: 'async directories(): Promise<ReadonlyMap<string, string>>',
+        description: 'Supply only the start paths to the local picker. Called internally after matching the local peer.',
+        parameters: [],
+        returns: 'per-host defaults, leaving system aliases available if local profile storage fails.',
+      },
+      {
+        signature: '@Remote async list(signal: AbortSignal): Promise<readonly SshHostRow[]>',
+        description: 'List this desktop\'s own profiles and locally discovered read-only aliases.',
+        parameters: [{ name: 'signal', description: 'cancellation of the settings read.' }],
+        returns: 'the latest committed rows, never private key contents.',
+      },
+      {
+        signature: '@Remote async save(draft: SshHostDraft, handle: string | null, revision: string, signal: AbortSignal): Promise<SshHostRow>',
+        description: 'Add or replace exactly the revision a person was editing. Saving never contacts a host.',
+        parameters: [{ name: 'draft', description: 'replacement fields, including only the identity file path.' }, { name: 'handle', description: 'the previous managed handle or null for a new host.' }, { name: 'revision', description: 'previous revision, empty on creation.' }, { name: 'signal', description: 'cancellation before the commit begins.' }],
+        returns: 'committed profile with its new revision.',
+      },
+      {
+        signature: '@Remote async removeHost(handle: string, revision: string, signal: AbortSignal): Promise<void>',
+        description: 'Remove only an application-owned profile; this never deletes keys, history or remote files.',
+        parameters: [{ name: 'handle', description: 'the managed handle.' }, { name: 'revision', description: 'the displayed revision.' }, { name: 'signal', description: 'cancellation before the commit begins.' }],
+      },
+      {
+        signature: '@Remote async test(target: SshHostCheckTarget, fingerprint: string | null, signal: AbortSignal): Promise<SshHostCheck>',
+        description: 'Check the actual connection and directory, optionally continuing one previously shown host-key question.',
+        parameters: [{ name: 'target', description: 'saved profile, existing OpenSSH alias, or an unpublished draft.' }, { name: 'fingerprint', description: 'null on first contact, then the exact fingerprint selected by the person.' }, { name: 'signal', description: 'cancellation of SSH setup or the directory checks.' }],
+        returns: 'a sanitized check result or an explicit question; never decides trust by itself.',
+      },
+    ],
+  },
+  {
     key: 'storage',
     summary: 'The storage hub service.',
     description: 'The storage hub service. Backends register under `backend`; data forms mount under their `StorageForms` key and are reached as `ctx.storage.<form>`.',
@@ -5832,9 +5923,9 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         returns: 'the selected host and directory, or undefined while the local host is selected.',
       },
       {
-        signature: 'async set(session: Session, target: ToolExecHostSelection | undefined): Promise<ToolExecHostSelection | undefined>',
+        signature: 'async set(session: Session, target: ToolExecHostSelection | undefined, options?: { readonly signal: AbortSignal; readonly beforeCommit?: (directory: string) => void }, ): Promise<ToolExecHostSelection | undefined>',
         description: 'Record the host one Session\'s following tool calls run on. The switch style reads it for every call prepared afterwards, so a Host plugin can select a host for a new Session; the Session\'s local working directory is kept.',
-        parameters: [{ name: 'session', description: 'Session whose selection changes.' }, { name: 'target', description: 'host and absolute directory in it, or undefined to select the local host.' }],
+        parameters: [{ name: 'session', description: 'Session whose selection changes.' }, { name: 'target', description: 'host and absolute directory in it, or undefined to select the local host.' }, { name: 'options', description: 'optional caller cancellation and a synchronous authorization check just before recording a remote directory.' }],
         returns: 'the committed selection, or undefined for the local host.',
         throws: ['WorktreeSessionError when the Session has used the worktree plugin, whose checkouts are local directories.', 'ToolExecHostSelectionError when the host is the local one, the directory is not absolute, or the host reports no such directory.', 'ExecHostAliasConflictError when a registered execution host handle equals the local alias.', 'the caller\'s abort reason.'],
       },
@@ -9030,7 +9121,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'ExecHostOptionHost',
-    declaration: 'export interface ExecHostOptionHost {\n    readonly handle: string;\n    readonly displayName: string;\n}',
+    declaration: 'export interface ExecHostOptionHost {\n    readonly handle: string;\n    readonly displayName: string;\n    readonly directory?: string;\n}',
   },
   {
     name: 'ExecHostOptionListing',
@@ -9042,7 +9133,11 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'ExecHostOptionState',
-    declaration: 'export interface ExecHostOptionState {\n    readonly hosts: readonly ExecHostOptionHost[];\n    readonly selection: ExecHostOptionSelection | null;\n}',
+    declaration: 'export interface ExecHostOptionState {\n    readonly hosts: readonly ExecHostOptionHost[];\n    readonly restricted?: boolean;\n    readonly selection: ExecHostOptionSelection | null;\n}',
+  },
+  {
+    name: 'ExecHostRegistry',
+    declaration: 'export class ExecHostRegistry extends Service {\n    static Config: schema<Config>;\n    readonly limits: ExecHostLimits;\n    constructor(ctx: Context, config: Config);\n    handle(value: string): ExecHostHandle;\n    register(info: ExecHostInfo, transport: ExecHostTransport): () => void;\n    list(): readonly ExecHostInfo[];\n    get(handle: ExecHostHandle): ExecHostInfo;\n    async copy(handle: ExecHostHandle, request: ExecHostCopyRequest, options: ExecHostCopyOptions): Promise<ExecHostCopyResult>;\n    async capabilities(handle: ExecHostHandle, options: Pick<ExecHostOpenContext, \'signal\' | \'confirm\'>): Promise<ExecHostCapabilities>;\n    define<A extends ExecHostValue, T, H extends ExecHostHandlers = Record<never, never>>(fn: ExecHostFunction<A, NoInfer<H>>, options: ExecHostDefineOptions<T, H>): ExecHostRunner<A, T>;\n}',
   },
   {
     name: 'ExecHostRunner',
@@ -13027,6 +13122,30 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'SpillSource',
     declaration: 'export type SpillSource = {\n    kind: \'tool\';\n    toolName: string;\n    callId: ToolCallId;\n    label: string;\n} | {\n    kind: \'session-reference\';\n    sessionId: SessionId;\n    label: string;\n};',
+  },
+  {
+    name: 'SshHostCheck',
+    declaration: 'export type SshHostCheck = {\n    readonly kind: \'verified\';\n    readonly directory: string;\n    readonly platform: string;\n    readonly writable: boolean;\n    readonly sandbox: boolean;\n    readonly search: boolean;\n} | {\n    readonly kind: \'trust\';\n    readonly hostname: string;\n    readonly port: number;\n    readonly keys: readonly {\n        readonly type: string;\n        readonly fingerprint: string;\n    }[];\n} | {\n    readonly kind: \'failed\';\n    readonly issue: SshHostIssue;\n};',
+  },
+  {
+    name: 'SshHostCheckTarget',
+    declaration: 'export type SshHostCheckTarget = {\n    readonly kind: \'saved\';\n    readonly handle: string;\n    readonly revision?: string;\n} | {\n    readonly kind: \'draft\';\n    readonly draft: SshHostDraft;\n};',
+  },
+  {
+    name: 'SshHostDraft',
+    declaration: 'export interface SshHostDraft {\n    readonly name: string;\n    readonly hostname: string;\n    readonly port: number;\n    readonly user: string;\n    readonly auth: \'key\' | \'agent\';\n    readonly identityFile: string;\n    readonly directory: string;\n}',
+  },
+  {
+    name: 'SshHostIssue',
+    declaration: 'export type SshHostIssue = \'denied\' | \'invalid\' | \'conflict\' | \'storage\' | \'missing\' | \'key\' | \'changed\' | \'auth\' | \'network\' | \'timeout\' | \'protocol\' | \'dependency\' | \'node\' | \'daemon\' | \'directory\' | \'cancelled\' | \'unknown\';',
+  },
+  {
+    name: 'SshHostRow',
+    declaration: 'export interface SshHostRow {\n    readonly handle: string;\n    readonly displayName: string;\n    readonly source: \'managed\' | \'openssh\';\n    readonly draft: SshHostDraft | null;\n    readonly revision: string;\n}',
+  },
+  {
+    name: 'SshProviderProfile',
+    declaration: 'export type SshProviderProfile = SshExecHost.Config;',
   },
   {
     name: 'SshStreamEndpoint',

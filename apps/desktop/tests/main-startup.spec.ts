@@ -2068,6 +2068,22 @@ describe('desktop main startup', () => {
     await expect(handler(event)).rejects.toThrow('unowned renderer')
   })
 
+  it('returns the SSH identity path only to the current product main frame', async () => {
+    await import('../src/main.ts')
+    await harness.preparing.promise
+    const window = harness.windows[0]!
+    const pick = harness.handlers.get(DESKTOP_IPC.sshIdentityPick)!
+    const owned = { sender: window.webContents, senderFrame: window.webContents.mainFrame }
+    await expect(pick({ ...owned, senderFrame: { url: 'dsh-app://app/' } })).rejects.toThrow('Rejected')
+    expect(harness.dialog.showOpenDialog).not.toHaveBeenCalled()
+    harness.dialog.showOpenDialog.mockResolvedValueOnce({ canceled: true, filePaths: [] })
+    await expect(pick(owned)).resolves.toBeNull()
+    harness.dialog.showOpenDialog.mockResolvedValueOnce({ canceled: false, filePaths: ['/local/key'] })
+    await expect(pick(owned)).resolves.toBe('/local/key')
+    window.webContents.mainFrame.url = 'https://other.example/'
+    await expect(pick(owned)).rejects.toThrow('Rejected')
+  })
+
   it('holds boot injections until the Host is ready and rejects foreign boot callers', async () => {
     await import('../src/main.ts')
     await harness.preparing.promise

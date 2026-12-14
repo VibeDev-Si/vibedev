@@ -8,6 +8,14 @@ import { SettingsSectionView } from '../src/client/SettingsSectionView.tsx'
 afterEach(cleanup)
 
 describe('SettingsSectionView', () => {
+  it('forwards a scoped initial action only to the requested section', () => {
+    const close = vi.fn()
+    const renderSlot = vi.fn(() => null)
+    const props = { id: 'hosts', initialAction: 'add', close, renderSlot } as Partial<FactoryComponentPropsOf<'settings.section.view'>>
+    render(<SettingsSectionView {...props as FactoryComponentPropsOf<'settings.section.view'>} />)
+    expect(renderSlot).toHaveBeenCalledExactlyOnceWith('settings.section', { close, initialAction: 'add' }, { only: 'hosts' })
+  })
+
   it('renders the requested entry with the caller\'s leave action', () => {
     const close = vi.fn()
     const renderSlot = vi.fn(() => <p>page body</p>)

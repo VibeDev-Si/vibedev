@@ -91,6 +91,12 @@
       "fork": "4c82b8cd3c4c",
       "upstream": "03890ed99288"
     },
+    "packages/client/ui-settings-general/src/client/SettingsSectionView.tsx#SettingsSectionView": {
+      "kind": "internal",
+      "reason": "The settings shell forwards an optional initial action to its own section renderer. Existing callers may still omit it. FORK-DELTA: SSH execution hosts.",
+      "fork": "e9f65a66c895",
+      "upstream": "8940ed9262de"
+    },
     "packages/client/ui-settings-models/src/client/ModelListEditor.tsx#ModelListEditorProps": {
       "kind": "internal",
       "reason": "The Models settings page passes the selected protocol and discovered model preset to its editor. The component drops its reasoningLevelsOnly prop. See the FORK-DELTA reasoning editor mapping row.",
@@ -132,6 +138,30 @@
       "reason": "This Pick of ToolRowProps is shared by the UI package's own read, read_image and read_media rows. It adds media and errorSummary to their card material, not to the tool.call.toolview registration contract. FORK-DELTA: Media delivery and local video ranges.",
       "fork": "26af81483609",
       "upstream": "ae1e2c3a7c34"
+    },
+    "packages/experimental/client-ui-exec-host/src/client/ExecHostOption.tsx#ExecHostOption": {
+      "kind": "internal",
+      "reason": "Bundle-owned New Session renderer receives optional management controls and reads the selection through the standard Session projection. FORK-DELTA: SSH execution hosts.",
+      "fork": "c892be12b550",
+      "upstream": "355cd2c4f898"
+    },
+    "packages/experimental/client-ui-exec-host/src/client/ExecHostOption.tsx#ExecHostOptionProps": {
+      "kind": "internal",
+      "reason": "Only the internal conversation slot supplies these component props, including its runtime projection hook. Not a plugin-facing slot definition. FORK-DELTA: SSH execution hosts.",
+      "fork": "719db5b5d78a",
+      "upstream": "0849c583e808"
+    },
+    "packages/experimental/client-ui-exec-host/src/types.ts#declare module '@deepseek-ai/dsh-typert-protocol' RemoteErrorDetailsMap": {
+      "kind": "compatible",
+      "reason": "Adds a dedicated typed error for SSH management without removing or narrowing any existing Remote error detail. FORK-DELTA: SSH execution hosts.",
+      "fork": "0c655c1d4889",
+      "upstream": "4348c41a205f"
+    },
+    "packages/experimental/client-ui-exec-host/src/types.ts#ExecHostOptionUnavailableReason": {
+      "kind": "compatible",
+      "reason": "The experimental picker can report more specific SSH and wire failures. Existing reasons remain accepted. The bundled UI handles the expanded union. FORK-DELTA: SSH execution hosts.",
+      "fork": "533e6af5543e",
+      "upstream": "16af8bfd6e84"
     },
     "packages/experimental/client-ui-read-aloud/src/client/ReadAloudNotice.tsx#ReadAloudNotice": {
       "kind": "internal",
@@ -192,6 +222,60 @@
       "reason": "The activation prompt's props gain `useVibedevSignIn`; only this package registers the prompt. FORK-DELTA: sign-in by provider in the voice UIs.",
       "fork": "2047c13bd01a",
       "upstream": "e3fdee230a08"
+    },
+    "packages/experimental/exec-host-ssh/src/bootstrap/runtime-platform.ts#probeRuntimeTarget": {
+      "kind": "internal",
+      "reason": "Private bootstrap helper can piggyback validated cache information on the POSIX runtime probe. Existing callers may omit it. FORK-DELTA: SSH execution hosts.",
+      "fork": "eee92f9be5dd",
+      "upstream": "ec605e417fb6"
+    },
+    "packages/experimental/exec-host-ssh/src/errors.ts#SshExecHostErrorCode": {
+      "kind": "compatible",
+      "reason": "SSH failure categories are refined with new literals, retaining all earlier codes and the same error shape. FORK-DELTA: SSH execution hosts.",
+      "fork": "1cb90c4e7c0f",
+      "upstream": "9accde105861"
+    },
+    "packages/experimental/exec-host-ssh/src/index.ts#apply": {
+      "kind": "compatible",
+      "reason": "The managed-provider wrapper alone supplies an optional third argument for file checks. Ordinary two-argument Cordis activation remains supported. FORK-DELTA: SSH execution hosts.",
+      "fork": "74720644c8a1",
+      "upstream": "1decd2b0e146"
+    },
+    "packages/experimental/exec-host-ssh/src/openssh.ts#commandRunner": {
+      "kind": "internal",
+      "reason": "The transport's process runner accepts an optional integrity check before spawning OpenSSH; it is not a published plugin entry. FORK-DELTA: SSH execution hosts.",
+      "fork": "c478670f9cb7",
+      "upstream": "6fcb940b9b73"
+    },
+    "packages/experimental/exec-host-ssh/src/openssh.ts#fetchHostKeys": {
+      "kind": "internal",
+      "reason": "The private key probe yields the one validated key, never an unconfirmed collection. Its only production caller checks the same fingerprint. FORK-DELTA: SSH execution hosts.",
+      "fork": "4914d240dc29",
+      "upstream": "81d14b5db508"
+    },
+    "packages/experimental/exec-host/src/errors.ts#ExecHostErrorCode": {
+      "kind": "compatible",
+      "reason": "Adds a distinct incompatible-wire diagnostic alongside the existing codes. The error object and existing literal values are unchanged. FORK-DELTA: SSH execution hosts.",
+      "fork": "5f7b2edec571",
+      "upstream": "149cda1507f2"
+    },
+    "packages/experimental/exec-host/src/index.ts#ExecHostRegistry": {
+      "kind": "compatible",
+      "reason": "Capabilities accepts an optional confirmation callback in addition to the existing required abort signal. Signal-only calls never imply consent. FORK-DELTA: SSH execution hosts.",
+      "fork": "6a19ab1ac611",
+      "upstream": "a0ddad38c7bf"
+    },
+    "packages/experimental/tool-exec-host/src/change-host.ts#resolveDirectory": {
+      "kind": "internal",
+      "reason": "A private shipped resolver can require an absolute path in the target syntax. Omission retains model-directed relative path support. FORK-DELTA: SSH execution hosts.",
+      "fork": "969fca1f14fc",
+      "upstream": "fecf34fde378"
+    },
+    "packages/experimental/tool-exec-host/src/service.ts#ToolExecHostService": {
+      "kind": "compatible",
+      "reason": "The set method retains its two arguments and optional third options add caller cancellation and a synchronous commit guard. A superseded request cannot replace a newer target. FORK-DELTA: SSH execution hosts.",
+      "fork": "8d68fe268b41",
+      "upstream": "1a58bc92ffaf"
     },
     "packages/fs/tool-fs/src/index.ts#Config": {
       "kind": "compatible",

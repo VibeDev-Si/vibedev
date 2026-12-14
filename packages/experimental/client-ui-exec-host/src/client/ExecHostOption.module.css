@@ -25,6 +25,9 @@
   font-weight: 500;
   line-height: 20px;
   white-space: nowrap;
+}
+
+button.option {
   cursor: pointer;
 }
 
@@ -34,7 +37,7 @@
 }
 
 @media (hover: hover) {
-  .option:hover:not(:disabled) {
+  button.option:hover:not(:disabled) {
     background: var(--dsw-alias-interactive-bg-hover);
   }
 }
@@ -61,14 +64,18 @@
 }
 
 .option[data-selected] .name {
+  flex: none;
+  max-width: 52%;
   color: var(--dsw-alias-label-primary);
 }
 
-/* A long host name must not consume the whole chip: the path keeps a readable start. */
+/* Keep the final component visible; project names distinguish long paths sharing a home directory. */
 .directory {
   flex: 0 1 auto;
   min-width: 4em;
   overflow: hidden;
+  direction: rtl;
+  text-align: left;
   color: var(--dsw-alias-label-tertiary);
   font-family: var(--ds-font-family-code);
   text-overflow: ellipsis;

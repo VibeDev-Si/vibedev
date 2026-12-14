@@ -253,6 +253,21 @@ const SERVICE_ROLES: ServiceRole[] = [
     note: 'Streams the MCP server rows of the profile\'s composition to the Connectors tab and runs each save, removal, and switch as one Host operation over the configuration editor, the plugin manager, credentials, and the MCP manager; registers the account of each OAuth server row that is on with `ctx.mcpAccounts` while that service is loaded.',
   },
   {
+    key: 'sshManager',
+    pkg: 'client-ui-exec-host',
+    title: 'Desktop SSH host settings',
+    mode: 'service',
+    note: 'Lists, checks and maintains local SSH profiles for the original Desktop peer. Draft connections run in a private registry.',
+  },
+  {
+    key: 'sshHostProviders',
+    pkg: 'exec-host-ssh-config',
+    title: 'SSH execution host registration',
+    mode: 'service',
+    consumers: ['client-ui-exec-host'],
+    note: 'Reports discovered OpenSSH aliases and creates saved or temporary SSH providers without sharing private configuration with Sessions.',
+  },
+  {
     key: 'execHostOption',
     pkg: 'client-ui-exec-host',
     title: 'Execution host a Session\'s tool calls run on',
@@ -283,6 +298,14 @@ const SERVICE_ROLES: ServiceRole[] = [
     mode: 'core',
     consumers: ['api-gateway', 'host-frontend-static'],
     note: 'Applies source policy and shared HTTP request dispatch; credential verification belongs to ConnectionAuthentication, and API adapters register endpoints and streams.',
+  },
+  {
+    key: 'desktopAuthority',
+    pkg: 'host-authentication-desktop',
+    title: 'Local Desktop caller identity',
+    mode: 'service',
+    consumers: ['client-ui-exec-host'],
+    note: 'Checks identity against the live Desktop peer created by the private startup credential provider, independently of the owner role.',
   },
   {
     key: 'connection.authentication',

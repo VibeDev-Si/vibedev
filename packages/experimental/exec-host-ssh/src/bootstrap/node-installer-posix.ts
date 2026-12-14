@@ -1,14 +1,38 @@
 /** The static POSIX shell body that installs Node on an SSH destination. */
 
+const prelude = `set -eu
+umask 077
+fail() { printf '%s\\n' "$1" >&2; exit 1; }
+hash_file() {
+  if command -v sha256sum >/dev/null 2>&1; then sum=$(sha256sum < "$1") || return 1
+  else sum=$(shasum -a 256 < "$1") || return 1
+  fi
+  printf '%s' "\${sum%% *}"
+}`
+
+const paths = `case "$HOME" in /*) ;; *) fail 'Remote HOME is not absolute' ;; esac
+root="$HOME/.cache/dsh/daemon/node"
+key=$1
+exe="$root/$key/node"
+receipt="$exe.sha256"`
+
+const check = `if [ ! -L "$root/$key" ] && [ -f "$exe" ] && [ -x "$exe" ] && [ ! -L "$exe" ] && [ -f "$receipt" ] && [ ! -L "$receipt" ] && [ "$(wc -c < "$receipt")" -eq 64 ]; then
+  hash=$(hash_file "$exe") || fail 'Cannot verify cached Node runtime'
+  if [ "$hash" = "$(cat "$receipt")" ] && { [ -z "$2" ] || [ "$hash" = "$2" ]; }; then printf '%s\\n' "$exe"; fi
+fi`
+
+/** Read-only cache lookup for the combined platform probe; accepts the cache key and optional executable digest. */
+export const POSIX_NODE_CACHE = `${prelude}
+${paths}
+${check}`
+
 /**
  * Node installer for POSIX shells, run as `sh -c <installer> <name> <arguments>`. Arguments:
  * `probe <url> <seconds>`, `manifest <url> <seconds> <limit>`, `cached <key> <digest>`, and
  * `install <key> <version> <digest> <limit> <member> <platform/arch> <url> <seconds> <idle>`, where an empty URL reads the
  * payload from standard input.
  */
-export const POSIX_NODE_INSTALLER = `set -eu
-umask 077
-fail() { printf '%s\\n' "$1" >&2; exit 1; }
+export const POSIX_NODE_INSTALLER = `${prelude}
 fetch() {
   fetch_url=$1; fetch_seconds=$2; shift 2
   curl -q --fail --silent --show-error --globoff --location --max-redirs 5 --proto =https --proto-redir =https --max-time "$fetch_seconds" "$@" --url "$fetch_url"
@@ -30,12 +54,6 @@ download() {
   status=$(cat "$work/curl-status")
   [ "$status" = 0 ] || fail "Node runtime download failed (curl exit $status)"
 }
-hash_file() {
-  if command -v sha256sum >/dev/null 2>&1; then sum=$(sha256sum < "$1") || return 1
-  else sum=$(shasum -a 256 < "$1") || return 1
-  fi
-  printf '%s' "\${sum%% *}"
-}
 stage() {
   work=$(mktemp -d "$1/.stage.XXXXXXXXXX")
   trap 'rm -rf "$work"' EXIT
@@ -50,16 +68,9 @@ case "$operation" in
   cached|install) ;;
   *) fail "Unknown Node runtime operation $operation" ;;
 esac
-case "$HOME" in /*) ;; *) fail 'Remote HOME is not absolute' ;; esac
-root="$HOME/.cache/dsh/daemon/node"
-key=$1
-exe="$root/$key/node"
-receipt="$exe.sha256"
+${paths}
 if [ "$operation" = cached ]; then
-  if [ ! -L "$root/$key" ] && [ -f "$exe" ] && [ -x "$exe" ] && [ ! -L "$exe" ] && [ -f "$receipt" ] && [ ! -L "$receipt" ] && [ "$(wc -c < "$receipt")" -eq 64 ]; then
-    hash=$(hash_file "$exe") || fail 'Cannot verify cached Node runtime'
-    if [ "$hash" = "$(cat "$receipt")" ] && { [ -z "$2" ] || [ "$hash" = "$2" ]; }; then printf '%s\\n' "$exe"; fi
-  fi
+  ${check}
   exit 0
 fi
 version=$2; digest=$3; limit=$4; member=$5; machine=$6; url=$7; seconds=$8; idle=$9

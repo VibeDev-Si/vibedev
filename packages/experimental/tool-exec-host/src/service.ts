@@ -4,7 +4,7 @@
  * @module
  */
 
-import { isAbsolute } from 'node:path'
+import { posix, win32 } from 'node:path'
 import { Service, type Context } from '@deepseek-ai/cordis'
 import type { ExecHostRegistry } from '@deepseek-ai/dsh-exec-host'
 import { HarnessError } from '@deepseek-ai/dsh-llm'
@@ -55,6 +55,7 @@ export class ToolExecHostSelectionError extends HarnessError {
 /** Reads and records the host a Session's tool calls run on, and reports whether the model can switch hosts. */
 export class ToolExecHostService extends Service {
   private readonly lifetime = new AbortController()
+  private readonly pending = new WeakMap<Session, object>()
 
   /**
    * @param ctx - context owning the service registration.
@@ -113,6 +114,7 @@ export class ToolExecHostService extends Service {
    * afterwards, so a Host plugin can select a host for a new Session; the Session's local working directory is kept.
    * @param session - Session whose selection changes.
    * @param target - host and absolute directory in it, or undefined to select the local host.
+   * @param options - optional caller cancellation and a synchronous authorization check just before recording a remote directory.
    * @returns the committed selection, or undefined for the local host.
    * @throws WorktreeSessionError when the Session has used the worktree plugin, whose checkouts are local directories.
    * @throws ToolExecHostSelectionError when the host is the local one, the directory is not absolute, or the
@@ -120,13 +122,18 @@ export class ToolExecHostService extends Service {
    * @throws ExecHostAliasConflictError when a registered execution host handle equals the local alias.
    * @throws the caller's abort reason.
    */
-  async set(session: Session, target: ToolExecHostSelection | undefined): Promise<ToolExecHostSelection | undefined> {
+  async set(session: Session, target: ToolExecHostSelection | undefined,
+    options?: { readonly signal: AbortSignal; readonly beforeCommit?: (directory: string) => void },
+  ): Promise<ToolExecHostSelection | undefined> {
+    const signal = options ? AbortSignal.any([options.signal, this.lifetime.signal]) : this.lifetime.signal
+    signal.throwIfAborted()
     this.store.assertSelectable(session)
     if (target === undefined) {
+      this.pending.delete(session)
       if (this.store.selected(session) !== undefined) this.store.select(session, this.workingDirectory.get(session), undefined)
       return undefined
     }
-    if (!isAbsolute(target.cwd)) {
+    if (!posix.isAbsolute(target.cwd) && !win32.isAbsolute(target.cwd)) {
       throw new ToolExecHostSelectionError(`directory ${JSON.stringify(target.cwd)} of host ${JSON.stringify(target.host)} must be absolute`)
     }
     const found = this.aliases.find(target.host)
@@ -136,12 +143,21 @@ export class ToolExecHostService extends Service {
     if (found.host === undefined) {
       throw new ToolExecHostSelectionError(`host ${JSON.stringify(target.host)} is the local machine, which keeps the Session working directory; select undefined instead`)
     }
-    const directory = await this.resolve(
-      this.execHosts.handle(found.host), { base: null, path: target.cwd }, { signal: this.lifetime.signal },
-    )
+    const previous = this.store.selected(session)
+    const attempt = {}
+    this.pending.set(session, attempt)
+    const directory = await this.resolve(this.execHosts.handle(found.host), { base: null, path: target.cwd, absolute: true }, { signal })
+    signal.throwIfAborted()
+    const current = this.store.selected(session)
+    if (this.pending.get(session) !== attempt || current?.id !== previous?.id || current?.cwd !== previous?.cwd
+      || this.aliases.find(found.alias)?.host !== found.host) {
+      throw new ToolExecHostSelectionError('Execution host selection changed during directory verification')
+    }
+    this.pending.delete(session)
     if (directory.kind !== 'directory') {
       throw new ToolExecHostSelectionError(`${JSON.stringify(directory.path)} ${directory.kind === 'missing' ? 'does not exist' : 'is not a directory'} on host ${JSON.stringify(target.host)}`)
     }
+    options?.beforeCommit?.(directory.path)
     this.store.select(session, this.workingDirectory.get(session), { host: found.alias, cwd: directory.path })
     return { host: found.alias, cwd: directory.path }
   }

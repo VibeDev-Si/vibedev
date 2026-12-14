@@ -188,6 +188,23 @@ Types: [AuthenticationProvider](../../packages/client/connection/README.md#brows
 
 Source: [`packages/client/connection/src/authentication.ts`](../../packages/client/connection/src/authentication.ts)
 
+<a id="ctxdesktopauthority--desktopauthority"></a>
+
+### `ctx.desktopAuthority` — `DesktopAuthority`
+
+Identity of this running shell, for Host operations restricted to the originating desktop.
+
+```ts cordis-catalog
+/**
+ * Check peer identity, not just the owner role or the request origin.
+ * @param peer - the caller admitted by the gateway, if any.
+ * @returns true only for this shell's live peer.
+ */
+owns(peer: PeerScope | undefined): boolean
+```
+
+Source: [`packages/host/authentication-desktop/src/index.ts`](../../packages/host/authentication-desktop/src/index.ts)
+
 <a id="ctxdevicehub--devicehub"></a>
 
 ### `ctx.deviceHub` — `DeviceHub`

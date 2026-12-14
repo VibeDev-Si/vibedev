@@ -33,6 +33,8 @@ The Desktop startup owner mounts the plugin through Cordis after receiving its p
 
 The provider accepts one `dsh-desktop-session` Cookie value matching its credential. Duplicate values, malformed credentials and mismatches are rejected. Successful HTTP and WebSocket admission reuse its existing Peer. Disposing this plugin removes its provider registration and ends that Peer through the normal Connection lifecycle.
 
+Host services that require this exact shell use `ctx.desktopAuthority.owns(ctx.invocation?.peer)`. A different owner, a browser, an absent caller or a disposed Peer does not qualify. The authority supplies the local application state root as `home`, never its private credential.
+
 -----
 
 <a id="understand-the-implementation"></a>

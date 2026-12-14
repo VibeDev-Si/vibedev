@@ -10,6 +10,12 @@
 
 [单目标 SSH](../../packages/experimental/exec-host-ssh/README.zh.md)、[SSH 配置](../../packages/experimental/exec-host-ssh-config/README.zh.md)和[本地](../../packages/experimental/exec-host-local/README.zh.md)提供方使用同一套函数执行协议。SSH 配置发现针对具体别名组合使用单目标 SSH 提供方，并在加载期间跟随配置文件的变化。SSH 和本地传输均为每个新连接启动全新的 `daemon.js serve --stdio` 进程；复用活跃通道时保留该进程。
 
+## 桌面端 SSH 配置
+
+[执行主机选项](../../packages/experimental/client-ui-exec-host/README.zh.md)的 `ctx.sshManager` 只接受发起本机登录的桌面端对等方调用。`SshHostDraft` 指定连接地址、用户、认证方式和可选的工作目录，可以引用本机私钥文件路径，但不包含密钥内容。`SshHostRow` 标识注册项、来源和修订版本。系统别名没有可编辑的草稿。`SshHostCheckTarget` 选择已保存的注册项或草稿；未保存的草稿在隔离的注册表中测试。
+
+`SshHostCheck` 返回已验证的目录及其能力、待确认的指纹或分类后的失败原因。`ExecHostOpenContext` 提供取消信号、停止进程的宽限期和可选的 `confirm` 回调。远端探测本身不能授予信任。确认只对相同的目标和密钥生效一次；发现变化时拒绝连接。检查会读取目录并查询访问权限，不在目录中创建文件。SSH 提供方仍可能在远程用户缓存中准备运行时。
+
 ## 定义与运行
 
 `define(fn, options)` 绑定自包含函数、其结果校验和发起端处理函数，并返回 `ExecHostRunner`。每次使用执行宿主句柄、参数和信号调用该运行器，最多运行一次函数：该次调用会解析到该句柄当前的注册项，发送参数，以及根据该定义的函数源码和发起端方法名称计算的哈希（在该连接的守护进程持有该定义之前还会附带定义本身），并通过所属定义的 `result` 校验返回值。定义时不与任何执行宿主通信。注册表和发起端处理函数在 dsh 中运行。每次运行占用目标执行进程的一个 worker 线程，因此阻塞的函数不会延迟其他运行。`ExecHostContext` 属于该进程，提供该进程的 `fs`、与 `FileSystem` 对齐的 `files`（`ExecHostContextFiles`）、路径、工作目录、平台、进程执行、信号、上限和类型化 `origin` 方法，以及其提供方安装的 ripgrep 可执行文件的路径（如有）。发起端调用仅限于活跃的运行及其所属连接。
@@ -23,6 +29,8 @@
 ## 握手
 
 每个连接都以注册表发送、守护进程应答的 `auth` 请求开始。请求包含 host 的 `protocol`（`{ major, minor }`）、host 对守护进程要求的能力、host 自身的包版本、可接受的认证机制以及该连接的限制。应答包含守护进程的协议、能力清单和 `ExecHostCapabilities`。本版本使用协议 1.0，该协议不定义任何能力名称，因此两份清单都为空。两个方向都会丢弃接收方不认识的字段，因此 `minor` 的追加不会破坏连接。判定结果对连接固定：协议 `major` 不同，或守护进程缺少 host 要求的能力，该连接就以 `EXEC_HOST_PROTOCOL_UNSUPPORTED` 关闭，消息给出双方的版本与协议、缺失的能力、守护进程的绝对路径以及应采取的动作。
+
+宿主和守护进程还需要兼容的底层结构化克隆编码。使用格式 16 的发送端在检测运行时编码后，只发送格式 15 也能表示的数据。遇到未知格式或无法解码的握手时，连接以 `EXEC_HOST_WIRE_INCOMPATIBLE` 失败。不会为尝试其他编码而重放已经发送的运行。
 
 ## 沙箱策略
 
@@ -92,12 +100,13 @@ async copy(handle: ExecHostHandle, request: ExecHostCopyRequest, options: ExecHo
  * directory, and its sandbox capability. Opens or reuses the execution host's connection, so the facts are those of
  * the daemon serving this registration; a daemon that goes idle and restarts reports the facts of its replacement.
  * @param handle - provider-owned execution host identifier.
- * @param options - cancellation while the connection opens.
+ * @param options - cancellation while opening, and an optional transport trust decision. Without a waiting caller
+ * that can confirm, the transport must refuse untrusted hosts.
  * @returns the daemon's platform, working directory, canonical home directory, and sandbox capability.
- * @throws {ExecHostError} `EXEC_HOST_UNREACHABLE` when the daemon cannot be reached, `EXEC_HOST_DISPOSED`
- * after disposal, and a transport's own `HarnessError`.
+ * @throws {ExecHostError} `EXEC_HOST_UNREACHABLE` when the daemon cannot be reached, `EXEC_HOST_WIRE_INCOMPATIBLE`
+ * for an unreadable handshake, `EXEC_HOST_DISPOSED` after disposal, and a transport's own `HarnessError`.
  */
-async capabilities(handle: ExecHostHandle, options: { readonly signal: AbortSignal }): Promise<ExecHostCapabilities>
+async capabilities(handle: ExecHostHandle, options: Pick<ExecHostOpenContext, 'signal' | 'confirm'>): Promise<ExecHostCapabilities>
 
 /**
  * Define `fn` for execution processes; each run names its execution host. Only its source text and the names of its origin
@@ -117,6 +126,102 @@ define<A extends ExecHostValue, T, H extends ExecHostHandlers = Record<never, ne
 ```
 
 Source: [`packages/experimental/exec-host/src/index.ts`](../../packages/experimental/exec-host/src/index.ts)
+
+<a id="ctxsshhostproviders--sshhostproviders"></a>
+
+### `ctx.sshHostProviders` — `SshHostProviders`
+
+Factory shared by SSH discovery sources attached to this execution registry.
+
+```ts cordis-catalog
+/**
+ * List aliases across loaded OpenSSH configuration files.
+ * @returns handles contributed by discovery, not by other transports.
+ */
+aliases(): readonly string[]
+
+/**
+ * Track a separate configuration source for its lifetime.
+ * @param source - reads only handles from this source's active child providers.
+ * @returns a disposer that stops including these aliases.
+ */
+include(source: () => readonly string[]): () => void
+
+/**
+ * Validate a profile before registering it.
+ * @param input - local SSH profile.
+ * @returns the validated provider configuration.
+ */
+create(input: Partial<SshProviderProfile>): SshProviderProfile
+
+/**
+ * Register one saved profile for selection in Sessions.
+ * @param profile - a validated local profile.
+ * @param verify - recheck the private configuration and identity before invoking OpenSSH.
+ * @returns a lease on the live registration.
+ */
+mount(profile: SshProviderProfile, verify?: () => Promise<void>): Promise<{ dispose(): Promise<void> }>
+
+/**
+ * Test a draft without publishing it to Sessions.
+ * @param profile - one temporary profile.
+ * @param verify - recheck the draft configuration and identity before invoking OpenSSH.
+ * @returns a private registry and its teardown.
+ */
+preview(profile: SshProviderProfile, verify?: () => Promise<void>): Promise<{ registry: ExecHostRegistry; dispose(): Promise<void> }>
+```
+
+Source: [`packages/experimental/exec-host-ssh-config/src/index.ts`](../../packages/experimental/exec-host-ssh-config/src/index.ts)
+
+<a id="ctxsshmanager--sshmanagerservice"></a>
+
+### `ctx.sshManager` — `SshManagerService`
+
+Profiles are bound to one local desktop, not to other callers who also hold an owner role.
+
+```ts cordis-catalog
+/**
+ * Supply only the start paths to the local picker. Called internally after matching the local peer.
+ * @returns per-host defaults, leaving system aliases available if local profile storage fails.
+ */
+async directories(): Promise<ReadonlyMap<string, string>>
+
+/**
+ * List this desktop's own profiles and locally discovered read-only aliases.
+ * @param signal - cancellation of the settings read.
+ * @returns the latest committed rows, never private key contents.
+ */
+@Remote async list(signal: AbortSignal): Promise<readonly SshHostRow[]>
+
+/**
+ * Add or replace exactly the revision a person was editing. Saving never contacts a host.
+ * @param draft - replacement fields, including only the identity file path.
+ * @param handle - the previous managed handle or null for a new host.
+ * @param revision - previous revision, empty on creation.
+ * @param signal - cancellation before the commit begins.
+ * @returns committed profile with its new revision.
+ */
+@Remote async save(draft: SshHostDraft, handle: string | null, revision: string, signal: AbortSignal): Promise<SshHostRow>
+
+/**
+ * Remove only an application-owned profile; this never deletes keys, history or remote files.
+ * @param handle - the managed handle.
+ * @param revision - the displayed revision.
+ * @param signal - cancellation before the commit begins.
+ */
+@Remote async removeHost(handle: string, revision: string, signal: AbortSignal): Promise<void>
+
+/**
+ * Check the actual connection and directory, optionally continuing one previously shown host-key question.
+ * @param target - saved profile, existing OpenSSH alias, or an unpublished draft.
+ * @param fingerprint - null on first contact, then the exact fingerprint selected by the person.
+ * @param signal - cancellation of SSH setup or the directory checks.
+ * @returns a sanitized check result or an explicit question; never decides trust by itself.
+ */
+@Remote async test(target: SshHostCheckTarget, fingerprint: string | null, signal: AbortSignal): Promise<SshHostCheck>
+```
+
+Source: [`packages/experimental/client-ui-exec-host/src/ssh-manager.ts`](../../packages/experimental/client-ui-exec-host/src/ssh-manager.ts)
 
 <a id="exec-hosts-events"></a>
 

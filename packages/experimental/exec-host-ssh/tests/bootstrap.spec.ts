@@ -505,6 +505,44 @@ fs.openSync = function(file, ...args) {
     })
   })
 
+  it('uses the original upload checks after a combined daemon miss without another probe', async () => {
+    const common = { nodeVersion: '24.22.3', platform: 'linux', arch: 'x64', daemonPath: '/cache/daemon.js' }
+    const missing = { ...common, status: 'missing', ripgrep: { path: '/cache/rg', digest: null, writable: true } }
+    const cachedProbe = { exitCode: 0, stdout: JSON.stringify(missing), stderr: '' }
+    const upload = vi.fn(async (command: string, input?: string | Uint8Array) => {
+      expect(command).toContain('"mode":"upload"')
+      expect(command).toContain(bundle.digest)
+      expect(input).toBe(bundle.source)
+      return { exitCode: 0, stdout: JSON.stringify({ ...common, status: 'ready' }), stderr: '' }
+    })
+    const settings = { ...config, daemonPath: undefined, cachedProbe }
+    await expect(bootstrapDaemon(upload, settings, bundle, undefined, active())).resolves.toMatchObject({ digest: bundle.digest })
+    expect(upload).toHaveBeenCalledTimes(1)
+    const malformed = { ...cachedProbe, stdout: 'SECRET_TOKEN' }
+    const failed = bootstrapDaemon(upload, { ...settings, cachedProbe: malformed }, bundle, undefined, active())
+    await expect(failed).rejects.toMatchObject({ code: 'EXEC_HOST_SSH_BOOTSTRAP_FAILED' })
+    await expect(failed).rejects.not.toThrow('SECRET_TOKEN')
+    expect(upload).toHaveBeenCalledTimes(1)
+  })
+
+  it.each(['probe', 'upload', 'ripgrep'])('stops on a changed host key during daemon %s without a download fallback', async (phase) => {
+    const fetch = vi.spyOn(globalThis, 'fetch').mockRejectedValue(new Error('No network in bootstrap failure test'))
+    const refused = { exitCode: 255, stdout: '', stderr: 'WARNING: REMOTE HOST IDENTIFICATION HAS CHANGED!\nSECRET' }
+    const run = vi.fn(async (command: string) => {
+      if (command.includes(`"mode":"${phase}"`)) return refused
+      const details = { daemonPath: '/cache/daemon.js', nodeVersion: '24.22.3', platform: process.platform, arch: process.arch }
+      const initial = { ...details, status: 'missing', ripgrep: { path: '/cache/rg', digest: null, writable: true } }
+      const report = command.includes('"mode":"probe"') ? initial : { ...details, status: 'ready' }
+      return { exitCode: 0, stdout: JSON.stringify(report), stderr: '' }
+    })
+    try {
+      const request = bootstrapDaemon(run, config, bundle, pinnedRipgrep, active())
+      await expect(request).rejects.toMatchObject({ code: 'EXEC_HOST_SSH_HOST_KEY_CHANGED' })
+      await expect(request).rejects.not.toThrow('SECRET')
+      expect(fetch).not.toHaveBeenCalled()
+    } finally { fetch.mockRestore() }
+  })
+
   it('reports filesystem installation failures without changing an existing parent file', async () => {
     await fs.writeFile(join(root, "daemon folder's path"), 'parent is a file')
     await expect(bootstrapDaemon(run, config, bundle, release, active())).rejects.toMatchObject({ code: 'EXEC_HOST_SSH_BOOTSTRAP_FAILED' })
