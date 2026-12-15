@@ -194,7 +194,7 @@ jobs:
 
       # Windows 版 Computer Use 的 helper（dsh-cua-windows.exe，.NET 10 自包含发布）不在 git 里，npm 包也不带。
       # 和上游 cua-helper-package-windows.yml 一样：锁定还原、跑协议测试、按同样参数 publish，再写上游格式的 cua-helper.json；
-      # 然后放进 packages/experimental/cua-windows/native/bin/win-x64，安装版的提供方就在
+      # 然后放进 packages/computer-use/cua-windows/native/bin/win-x64，安装版的提供方就在
       # resources\app.asar.unpacked\dsh\node_modules\@deepseek-ai\dsh-cua-windows\native\bin\win-x64 找它。
       # Windows 不签名，与主程序相同。任何一步失败都让整个 job 失败。
       - name: 装 .NET 10 SDK
@@ -205,7 +205,7 @@ jobs:
       - name: 构建并放入 Windows Computer Use helper
         run: |
           $ErrorActionPreference = 'Stop'
-          $native = 'packages/experimental/cua-windows/native'
+          $native = 'packages/computer-use/cua-windows/native'
           $publish = 'dist/cua-helper-win-x64'
           $destination = "$native/bin/win-x64"
           foreach ($path in $publish, $destination) {
@@ -599,7 +599,7 @@ jobs:
         run: pnpm --dir apps/desktop run package:mac:arm64 --check --build-version "$PACKAGE_VERSION"
 
       # Computer Use 的 macOS helper（VibeDev Computer Use.app，arm64 与 x64 两个架构）由 macos-helper job 构建、
-      # 签名、公证一次（原因见那个 job 的说明），这里下载后放进 packages/experimental/cua-macos/native/bin。
+      # 签名、公证一次（原因见那个 job 的说明），这里下载后放进 packages/computer-use/cua-macos/native/bin。
       # 打包时它整体解包到 app.asar.unpacked，打包只校验它、不重签。没有它，Mac 上的 Computer Use 只会报
       # 「helper application is missing」（0.2.3-alpha.2.20261123.1 就是这样）。任何一步失败都让整个 job 失败，
       # 不会出一个不带 helper 的安装包。这两步不换 Xcode：校验（codesign、stapler validate、spctl）与 Xcode 版本无关。
@@ -616,7 +616,7 @@ jobs:
           tar -xzf dist/cua-helper/cua-helper.tgz -C dist/cua-helper/extracted
           pnpm exec tsx scripts/cua-helper/stage.ts --from dist/cua-helper/extracted
           for arch in arm64 x64; do
-            dir="packages/experimental/cua-macos/native/bin/darwin-$arch"
+            dir="packages/computer-use/cua-macos/native/bin/darwin-$arch"
             bundle="$(node -p "require('./$dir/current.json').bundle")"
             app="$dir/$bundle/VibeDev Computer Use.app"
             test -f "$app/Contents/_CodeSignature/CodeResources"
@@ -828,7 +828,7 @@ jobs:
         run: pnpm --dir apps/desktop run package:mac:x64 --check --build-version "$PACKAGE_VERSION"
 
       # Computer Use 的 macOS helper（VibeDev Computer Use.app，arm64 与 x64 两个架构）由 macos-helper job 构建、
-      # 签名、公证一次（原因见那个 job 的说明），这里下载后放进 packages/experimental/cua-macos/native/bin。
+      # 签名、公证一次（原因见那个 job 的说明），这里下载后放进 packages/computer-use/cua-macos/native/bin。
       # 打包时它整体解包到 app.asar.unpacked，打包只校验它、不重签。没有它，Mac 上的 Computer Use 只会报
       # 「helper application is missing」（0.2.3-alpha.2.20261123.1 就是这样）。任何一步失败都让整个 job 失败，
       # 不会出一个不带 helper 的安装包。这两步不换 Xcode：校验（codesign、stapler validate、spctl）与 Xcode 版本无关。
@@ -845,7 +845,7 @@ jobs:
           tar -xzf dist/cua-helper/cua-helper.tgz -C dist/cua-helper/extracted
           pnpm exec tsx scripts/cua-helper/stage.ts --from dist/cua-helper/extracted
           for arch in arm64 x64; do
-            dir="packages/experimental/cua-macos/native/bin/darwin-$arch"
+            dir="packages/computer-use/cua-macos/native/bin/darwin-$arch"
             bundle="$(node -p "require('./$dir/current.json').bundle")"
             app="$dir/$bundle/VibeDev Computer Use.app"
             test -f "$app/Contents/_CodeSignature/CodeResources"

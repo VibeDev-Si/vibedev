@@ -1,6 +1,6 @@
 /**
  * VibeDev fork: record and check the Windows Computer Use helper that `.github/workflows/vibedev-release.yml` publishes into
- * `packages/experimental/cua-windows/native/bin/win-x64`, where the installed provider looks for it.
+ * `packages/computer-use/cua-windows/native/bin/win-x64`, where the installed provider looks for it.
  *
  * The record is upstream's standalone-ZIP `cua-helper.json` (`.github/workflows/cua-helper-package-windows.yml`, step
  * "Add helper metadata"): the same fields in the same order, `buildKey` the SHA-256 of `<commit>\n<SDK version>\nwin-x64`,

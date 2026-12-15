@@ -175,37 +175,7 @@ interface RequestImageAttachment {
 }
 ```
 
-```ts type-equiv
-/** Route-chosen limit for delivering one verbatim file to a model request natively. */
-interface FileRequestTarget {
-  /** Hard raw-byte limit before base64 expansion; a larger file is refused before any byte is read. */
-  maxBytes: number
-  /**
-   * Media types the route accepts, compared exactly with the type sniffed from
-   * the bytes (for example `video/quicktime`); a file of any other type is
-   * refused after its read. Omitted, every type is accepted.
-   */
-  mediaTypes?: readonly string[]
-  /** The adapter keeps an identifiable source-range label next to each native file in the final request. */
-  supportsRangeLabels?: boolean
-}
-```
-
-```ts type-equiv
-/** One verbatim file read whole for native delivery in a single model request. */
-interface RequestFileAttachment {
-  /** Durable verbatim file reference the bytes were read from. */
-  attachment: FileAttachmentRef
-  /** Exact stored bytes; never transcoded or resized. */
-  data: Uint8Array
-  /** Media type sniffed from the leading bytes, falling back to the display name's extension, then `application/octet-stream`. */
-  mediaType: string
-  /** Exact byte length of `data`. */
-  bytes: number
-}
-```
-
-`saveImage()` prepares and atomically commits a provider-independent normalized attachment before returning its `ImageAttachmentRef`. `saveImages()` prepares every validated attachment once before publishing the batch, so validation rejection leaves no partial objects and publication does not repeat decoding or quality selection. `admitPromptContent()` accepts the complete ordered Host prompt after upload receipt resolution, replaces base64 image uploads with durable references, passes durable file references and already stored images unchanged, and counts every image toward the per-message image count and aggregate byte limits, a stored image by the bytes of its upload. `admitEncodedImages()` supports other wire entries and delegates count, aggregate-byte, and ordered batch admission to `saveImages()`. `admitEncodedFile()` gives encoded protocol adapters the same service-owned canonical-base64 admission, and `isAttachmentError()` lets those adapters recognize stable attachment failures without importing implementation helpers. `readImage()` verifies a normalized object against the supplied complete reference without consulting Session history, then returns that reference with the bytes. Access policy belongs to the calling API; Session Controller uses the store-level [image access rule](../../.agents/notes/implemented/architecture/2026-10-23-store-scoped-image-reads.md). `imageHostPath()` exposes only the provider-owned host object location; it does not decide whether the current tool execution world can read it. `readImageRequest()` derives and caches one deterministic request version at an exact route-chosen target size and encoded-byte target. That version contains encoded bytes and metadata but no execution-world path. New entries are fully decoded before publication, while cache hits use a bounded metadata probe. Callers use `Promise.all` over the singular method when they need an ordered batch. The local implementation lazily encodes preferred candidates, singleflights equal request identities, lets each waiter cancel independently, stops shared work when no waiter remains, and bounds all transforms with its instance-level limiter, which defaults to two simultaneous transformations. The service is retention-neutral: resumed and forked sessions may share objects, so reference-aware garbage collection is deferred rather than tied to one session's deletion. `readFileRequest()` reads one verbatim file whole for native model delivery under a route-chosen `FileRequestTarget`: it compares the reference's recorded size with `maxBytes` before opening the stream, reads through `readFileStream()`, and returns the exact bytes with the media type `sniffFileMediaType()` identifies. The base class implements it, so every provider that streams verbatim files serves it unchanged.
+`saveImage()` prepares and atomically commits a provider-independent normalized attachment before returning its `ImageAttachmentRef`. `saveImages()` prepares every validated attachment once before publishing the batch, so validation rejection leaves no partial objects and publication does not repeat decoding or quality selection. `admitPromptContent()` accepts the complete ordered Host prompt after upload receipt resolution, replaces base64 image uploads with durable references, passes durable file references and already stored images unchanged, and counts every image toward the per-message image count and aggregate byte limits, a stored image by the bytes of its upload. `admitEncodedImages()` supports other wire entries and delegates count, aggregate-byte, and ordered batch admission to `saveImages()`. `admitEncodedFile()` gives encoded protocol adapters the same service-owned canonical-base64 admission, and `isAttachmentError()` lets those adapters recognize stable attachment failures without importing implementation helpers. `readImage()` verifies a normalized object against the supplied complete reference without consulting Session history, then returns that reference with the bytes. Access policy belongs to the calling API; [Session Controller](../../packages/api/session-controller/README.md) defines its store-level image access rule. `imageHostPath()` exposes only the provider-owned host object location; it does not decide whether the current tool execution world can read it. `readImageRequest()` derives and caches one deterministic request version at an exact route-chosen target size and encoded-byte target. That version contains encoded bytes and metadata but no execution-world path. New entries are fully decoded before publication, while cache hits use a bounded metadata probe. Callers use `Promise.all` over the singular method when they need an ordered batch. The local implementation lazily encodes preferred candidates, singleflights equal request identities, lets each waiter cancel independently, stops shared work when no waiter remains, and bounds all transforms with its instance-level limiter, which defaults to two simultaneous transformations. The service is retention-neutral: resumed and forked sessions may share objects, so reference-aware garbage collection is deferred rather than tied to one session's deletion.
 
 <!-- BEGIN GENERATED cordis-surface (gen-cordis-catalog.ts) — do not edit between markers -->
 
