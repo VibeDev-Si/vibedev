@@ -7,17 +7,14 @@
   - paragraph: "Computer use requires the following system permissions to run:"
   - group "Accessibility":
     - strong: Accessibility
-    - paragraph: Allow VibeDev Computer Use.app to read interface content, click, and type.
+    - paragraph: Allow DSH Computer Use.app to read interface content, click, and type.
     - button "Request permission"
   - group "Screen Recording":
     - strong: Screen Recording
-    - paragraph: Allow VibeDev Computer Use.app to capture the selected application window.
+    - paragraph: Allow DSH Computer Use.app to capture the selected application window.
     - button "Request permission"
 - region "Preferences":
   - heading "Preferences" [level=3]
-  - strong: Show live previews
-  - paragraph: Show live previews of automated app windows inside VibeDev.
-  - switch "Show live previews" [checked]
   - strong: Show operation animations
   - paragraph: Animate the virtual cursor during actions. Adds a brief delay to pointer actions and uses extra resources; turn off for better performance.
   - switch "Show operation animations" [checked]

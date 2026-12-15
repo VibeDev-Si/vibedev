@@ -3,23 +3,23 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/vibedev/README.md
 /:
-  en: 65b2b8e4bece3a41
-  zh: 3916e47aebdd7d1c
-/vibedev-vibedev-product-packages:
-  en: 07542da72fb43ab5
-  zh: 476e081d60be8780
-/vibedev-vibedev-product-packages/summary:
-  en: 13994b08ab6e80a2
-  zh: 87ceb7eb5ae8b9ad
-/vibedev-vibedev-product-packages/table-of-contents:
-  en: eeda93b794e44fb6
-  zh: 0289dcf3d117675f
-/vibedev-vibedev-product-packages/packages:
-  en: 74622a2e9e4231a1
-  zh: 3297edac48fd01bc
-/vibedev-vibedev-product-packages/subsystem-ownership:
-  en: 63e03f58cb67e1a8
-  zh: 19b43651b8ee33d2
-/vibedev-vibedev-product-packages/dev-note:
-  en: b75c8458928b72b9
-  zh: b8227aa43454c831
+  en: 0b7aa3187eb786c8
+  zh: cb13f8e96a1f45f4
+/packages-vibedev:
+  en: 4129f88f9f020992
+  zh: f359525cf0a9f09f
+/packages-vibedev/summary:
+  en: 94fc9899bf70cfc6
+  zh: e0e5aa18f689b09d
+/packages-vibedev/table-of-contents:
+  en: 1eb35b015a6c423f
+  zh: a8a3dceee2c9e943
+/packages-vibedev/packages:
+  en: 78ff0197242daa72
+  zh: 6118ec32553116be
+/packages-vibedev/related-documentation:
+  en: 8120fe8f566353c9
+  zh: b527d828485ba259
+/packages-vibedev/dev-note:
+  en: 7c5b98038704f8f0
+  zh: 4c4017983dbe070a

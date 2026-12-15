@@ -1,5 +1,5 @@
 {
-  "upstream": "upstream/dsh-v0.3.0-rc.1",
+  "upstream": "upstream/dsh-v0.3.0-rc.2",
   "reviewed": {
     "packages/boot/plugin-manager/src/types.ts#PluginInfo": {
       "kind": "compatible",
@@ -21,9 +21,9 @@
     },
     "packages/client/ui-plugin-manager/src/client/index.ts#declare module '@deepseek-ai/cordis' Context": {
       "kind": "compatible",
-      "reason": "Adds `openTab(tab)` to the `pluginNavigation` service the Plugins page provides; its other members are unchanged. FORK-DELTA: Plugins page tabs.",
-      "fork": "e0bffc9915dd",
-      "upstream": "f7c44ced37a7"
+      "reason": "Adds `openTab(tab)` to the `pluginNavigation` service the Plugins page provides alongside upstream's `openItem(id)`; every upstream member is unchanged. FORK-DELTA: Plugins page tabs.",
+      "fork": "76034cd3c8c6",
+      "upstream": "29c6b09a45fc"
     },
     "packages/client/ui-plugin-manager/src/client/manager-store.ts#ConfirmState": {
       "kind": "internal",

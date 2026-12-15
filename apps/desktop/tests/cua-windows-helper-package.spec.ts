@@ -1,6 +1,6 @@
 /**
  * VibeDev fork: the release workflow publishes the self-contained Windows Computer Use helper into
- * `packages/experimental/cua-windows/native/bin/win-x64`, where the installed provider looks for it, and Desktop packing
+ * `packages/computer-use/cua-windows/native/bin/win-x64`, where the installed provider looks for it, and Desktop packing
  * must carry that whole directory although `native/.gitignore` ignores every `bin/`.
  */
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
@@ -8,11 +8,11 @@ import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { execa } from 'execa'
 import { expect, it, onTestFinished } from 'vitest'
-import { nativeExecutablePath } from '../../../packages/experimental/cua-windows/src/native-build.ts'
+import { nativeExecutablePath } from '../../../packages/computer-use/cua-windows/src/native-build.ts'
 import { pnpmCommand } from '../../../scripts/release/process.ts'
 
 const repository = resolve(import.meta.dirname, '../../..')
-const provider = join(repository, 'packages/experimental/cua-windows')
+const provider = join(repository, 'packages/computer-use/cua-windows')
 const helper = ['dsh-cua-windows.exe', 'dsh-cua-windows.dll', 'dsh-cua-windows.deps.json', 'dsh-cua-windows.runtimeconfig.json',
   'cua-helper.json', 'zh-Hans/PresentationFramework.resources.dll']
 

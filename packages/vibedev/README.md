@@ -1,20 +1,20 @@
 ---
-description: "VibeDev product composition, browser identity and retained gateway providers."
+description: "VibeDev product packages layered on the DeepSeek Harness SDK: shared defaults, browser branding, and Web/Desktop composition."
 kind: "package-group"
 ---
 
-# vibedev/ — VibeDev product packages
+# packages/vibedev
 
 English | [中文](README.zh.md)
 
 ## Summary
 
-The defaults bundles compose VibeDev over the Harness runtime. Current dual-account composition gets its VibeDev account, models, media and search from the npm-pinned external plugin; the earlier account and gateway providers were removed with the `dsh-v0.2.1-alpha.2` merge.
+VibeDev's own packages compose the product over DeepSeek Harness without changing upstream identities. They are packed into the VibeDev app as the private `@vibedev/dsh-*` family; the fork owns their source and records changes in [FORK-DELTA.md](../../FORK-DELTA.md).
 
 ## Table of Contents
 
 - [Packages](#packages)
-- [Subsystem ownership](#subsystem-ownership)
+- [Related documentation](#related-documentation)
 - [Dev Note](#dev-note)
 
 -----
@@ -22,18 +22,19 @@ The defaults bundles compose VibeDev over the Harness runtime. Current dual-acco
 <a id="packages"></a>
 ## Packages
 
-| Package | Responsibility |
-|---|---|
-| [defaults](defaults/README.md) | Shared product composition and the external account plugin |
-| [web-defaults](web-defaults/README.md) | Web/Desktop composition, secondary DeepSeek account and persona |
-| [client-brand](client-brand/README.md) | Browser brand slots |
+| Package | Role | ctx key |
+|---|---|---|
+| [`client-brand`](client-brand/README.md) | VibeDev branding for browser sidebar and conversation views | — |
+| [`defaults`](defaults/README.md) | VibeDev product composition shared by the shipped profiles | — |
+| [`web-defaults`](web-defaults/README.md) | VibeDev product composition for Web and Desktop | — |
 
-<a id="subsystem-ownership"></a>
-## Subsystem ownership
+<a id="related-documentation"></a>
+## Related documentation
 
-[Credentials](../../docs/subsystems/credentials.md) owns authorization and token storage; [LLM streaming](../../docs/subsystems/llm-streaming.md) owns adapters and model requests; [Web](../../docs/subsystems/web.md) owns search provider selection; [Web Client](../../docs/subsystems/web-client.md) owns browser composition. Package READMEs describe product-specific behavior and compatibility constraints.
+- [FORK-DELTA](../../FORK-DELTA.md) — VibeDev changes carried over upstream, including these packages.
+- [Packages overview](../README.md) — all package groups.
 
 <a id="dev-note"></a>
 ## Dev Note
 
-None.
+These packages carry the dsh release family version and are never published to npm.

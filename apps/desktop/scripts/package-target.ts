@@ -511,7 +511,7 @@ export async function packageTarget(
         throw new Error(`desktop package: cannot clear ${output}; stop any running ${executable} and retry`, { cause })
       }
     }
-    const cuaProvider = 'packages/experimental/cua-windows'
+    const cuaProvider = 'packages/computer-use/cua-windows'
     const cuaOutput = join(REPOSITORY_ROOT, cuaProvider, 'native/bin', `win-${target.arch}`)
     // VibeDev fork: the release workflow builds and verifies the helper itself and writes cua-helper.json beside it.
     // Rebuilding here would clear that metadata before electron-builder copies the directory.
@@ -521,7 +521,7 @@ export async function packageTarget(
       await executePreparation(['--dir', cuaProvider, 'run', script], buildEnv, REPOSITORY_ROOT)
     })
     await packagingStep(run?.directory, 'windows:app-cast-helper', async () => {
-      const provider = 'packages/experimental/app-cast'
+      const provider = 'packages/computer-use/app-cast'
       // The package ships every Windows helper under this directory, so a helper left for another CPU goes too.
       clearHelperOutput(join(REPOSITORY_ROOT, provider, 'native/bin'), 'dsh-app-cast-helper.exe')
       await executePreparation(['--dir', provider, 'run', 'build:native', '--arch', target.arch],

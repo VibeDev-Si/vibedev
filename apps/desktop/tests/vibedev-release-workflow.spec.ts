@@ -226,7 +226,7 @@ describe('the windows job', () => {
     ].map(command => lines.indexOf(command))
     expect(order.every(position => position >= 0), JSON.stringify(order)).toBe(true)
     expect(order).toEqual([...order].sort((a, b) => a - b))
-    expect(script).toContain("$native = 'packages/experimental/cua-windows/native'")
+    expect(script).toContain("$native = 'packages/computer-use/cua-windows/native'")
     expect(script).toContain('$destination = "$native/bin/win-x64"')
     // Every native command is followed by an exit check: pwsh does not stop on a native failure by itself.
     for (const [position, line] of lines.entries()) {
