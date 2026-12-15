@@ -96,7 +96,7 @@
     "@deepseek-ai/dsh-workflow-ptc": "workspace:*",
     "@vibedev/dsh-defaults": "workspace:*",
     "@vibedev/dsh-web-defaults": "workspace:*",
-    "@vibedev-si/dsh-vibedev": "0.13.2",
+    "@vibedev-si/dsh-vibedev": "0.14.0",
     "@vibedev-si/dsh-vibedev-messages": "0.2.4",
     "@vibedev-si/dsh-vibedev-remote-access": "0.4.0",
     "@vibedev-si/dsh-vibedev-super": "0.1.10",

@@ -26,8 +26,8 @@ const ACCOUNT_PLUGIN_CALLBACKS: Readonly<Record<string, string>> = {
   test: 'https://matrix-test.vibedev.studio/_synapse/client/oidc/callback',
 }
 /**
- * `DEFAULT_CHAT_CONSENT_CALLBACK_URL` of `@vibedev-si/dsh-vibedev` 0.13.2 (`src/chat-consent/contract.ts`, unchanged
- * since 0.11.0; `lib/index.js` of the bundled 0.13.2 archive), the version the desktop bundles: the production homeserver's
+ * `DEFAULT_CHAT_CONSENT_CALLBACK_URL` of `@vibedev-si/dsh-vibedev` 0.14.0 (`src/chat-consent/contract.ts`, unchanged
+ * since 0.11.0; `lib/index.js` of the bundled 0.14.0 archive), the version the desktop bundles: the production homeserver's
  * callback (design/messages-port/production.md, 2026-11-22). Update it with the account plugin version the desktop bundles.
  */
 const PLUGIN_DEFAULT_CALLBACK = 'https://matrix.vibedev.studio/_synapse/client/oidc/callback'
@@ -161,7 +161,7 @@ describe('checked-in deployments', () => {
     // One defaults file serves every build; release builds ship one deployment, which must lead to that callback.
     for (const name of new Set(releaseDeployments())) expect(ACCOUNT_PLUGIN_CALLBACKS[name], name).toBe(effective)
     // PLUGIN_DEFAULT_CALLBACK states the default of this version; a new pin needs that constant checked again.
-    expect(bundledAccountPluginVersion(), 'the account plugin version whose default PLUGIN_DEFAULT_CALLBACK names').toBe('0.13.2')
+    expect(bundledAccountPluginVersion(), 'the account plugin version whose default PLUGIN_DEFAULT_CALLBACK names').toBe('0.14.0')
   })
 })
 
