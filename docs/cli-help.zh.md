@@ -109,7 +109,7 @@ Example:
 ```text
 Usage: dsh --profile cua-mcp [options]
 
-Serve DeepSeek Harness Computer Use to an MCP client over stdio.
+Serve VibeDev Computer Use to an MCP client over stdio.
 
 Options:
   -h, --help  display help for command
