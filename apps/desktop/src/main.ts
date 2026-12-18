@@ -617,7 +617,7 @@ async function main(): Promise<void> {
         const window = mainWindow
         if (window !== undefined && !window.isDestroyed()) shortcuts.attachView(window, contents)
       },
-      // Machines come online and go offline: read the list every 30 s while the window is in use.
+      // The active tab and pending logins need frequent updates; the manager slows down on this computer.
       pollMs: 30_000,
       shouldPoll: () => {
         const window = mainWindow
@@ -886,7 +886,7 @@ async function main(): Promise<void> {
         const cookie = ready.authenticationCookie
         hostCookie = cookie
         hostUrl = ready.url
-        void machines?.refresh()
+        machines?.refreshWhenVisible()
         void removeLegacyHostCookies(session.defaultSession.cookies, ready.url)
           .catch((error: unknown) => { console.error('desktop: legacy Host cookie cleanup failed', error) })
         if (ready.injections === undefined) throw new Error('Desktop Host did not provide boot injections')
@@ -1850,10 +1850,7 @@ async function main(): Promise<void> {
       return () => { releaseInput(); releaseDevTools() }
     })
     // VibeDev: machine views lie over this window below the caption; a returning window reads the machine list again.
-    if (machines !== undefined) {
-      machines.bind(window)
-      window.on('focus', () => { void machines.refresh() })
-    }
+    machines?.bind(window)
     shortcuts.attach(window)
     // VibeDev: off macOS a page that consumes F12 or Ctrl+Shift+I would hide the menu accelerators, and packaged
     // builds have no other way into the client's DevTools; the overlay and user shortcuts still take the key first.

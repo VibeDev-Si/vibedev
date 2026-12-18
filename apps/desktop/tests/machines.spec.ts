@@ -29,7 +29,7 @@ interface FakeContents extends EventEmitter {
 }
 
 function fixture(initial: { status?: LocalRemoteStatus | undefined; list?: unknown[] } = {},
-  extra: Pick<DesktopMachinesOptions, 'background' | 'onView' | 'pollMs' | 'shouldPoll' | 'confirmConnect' | 'connectFailed'> = {}) {
+  extra: Pick<DesktopMachinesOptions, 'background' | 'onView' | 'now' | 'pollMs' | 'shouldPoll' | 'confirmConnect' | 'connectFailed'> = {}) {
   // Tests replace the Edge's answer with other bodies, malformed ones included.
   const deviceLoginBody: unknown = { code: 'CODE1', finish: FINISH, expiresIn: 60 }
   const state = {
@@ -683,25 +683,235 @@ it('fills a loading view with the theme colour and reports each view the user se
   expect(seen).toEqual([f.views[1]!.webContents])
 })
 
-it('polls the list while shouldPoll holds and stops on dispose', async () => {
-  vi.useFakeTimers()
-  try {
-    let visible = true
-    const f = fixture({}, { pollMs: 1000, shouldPoll: () => visible })
-    f.state.session = true
-    await vi.advanceTimersByTimeAsync(1000)
-    expect(f.local.status).toHaveBeenCalledTimes(1)
-    visible = false
-    await vi.advanceTimersByTimeAsync(3000)
-    expect(f.local.status).toHaveBeenCalledTimes(1)
-    visible = true
-    await vi.advanceTimersByTimeAsync(1000)
+describe('caption refreshes', () => {
+  beforeEach(() => { vi.useFakeTimers() })
+  afterEach(() => { vi.useRealTimers() })
+
+  const polling = () => ({ pollMs: 30_000, now: Date.now })
+
+  it('rechecks a tunnel that connected while a manual refresh was waiting for a portal 401', async () => {
+    const f = fixture({ status: OFF_STATUS }, { ...polling(), confirmConnect: async () => true })
+    try {
+      await f.machines.refresh()
+      f.state.enableResult = 'offline'
+      const connecting = f.machines.connect()
+      await vi.advanceTimersByTimeAsync(0)
+      const delayed = Promise.withResolvers<ReturnType<typeof response>>()
+      f.fetch.mockReturnValueOnce(delayed.promise)
+      const manual = f.machines.refresh()
+      await vi.advanceTimersByTimeAsync(0)
+      expect(f.fetch).toHaveBeenCalledTimes(2)
+      f.state.status = ONLINE_STATUS
+      await vi.advanceTimersByTimeAsync(500)
+      delayed.resolve(response(401))
+      await vi.advanceTimersByTimeAsync(0)
+      await Promise.all([manual, connecting])
+      expect(f.local.deviceLogin).toHaveBeenCalledOnce()
+      expect(f.machines.snapshot().session).toBe('ready')
+    } finally { f.machines.dispose() }
+  })
+
+  it('checks an idle, unavailable plugin locally every five minutes and follows sign-in in progress', async () => {
+    const f = fixture({ status: undefined }, polling())
+    await f.machines.refresh()
+    f.state.status = { ...OFF_STATUS, signedIn: false }
+    await vi.advanceTimersByTimeAsync(300_000)
     expect(f.local.status).toHaveBeenCalledTimes(2)
-    f.machines.dispose(); f.machines.dispose()
-    await vi.advanceTimersByTimeAsync(5000)
+    f.state.status = { ...OFF_STATUS, signedIn: false, signingIn: true }
+    await vi.advanceTimersByTimeAsync(300_000)
+    expect(f.local.status).toHaveBeenCalledTimes(3)
+    expect(f.fetch).not.toHaveBeenCalled()
+    f.state.status = ONLINE_STATUS
+    f.state.session = true
+    await vi.advanceTimersByTimeAsync(30_000)
+    expect(f.fetch).toHaveBeenCalledOnce()
+    expect(f.machines.snapshot().available).toBe(true)
+    f.machines.dispose()
+  })
+
+  it('bounds idle checks after a 401 with inbound access off and rediscovers a portal session', async () => {
+    const f = fixture({ status: OFF_STATUS }, polling())
+    await f.machines.refresh()
+    expect(f.machines.snapshot().session).toBe('off')
+    f.local.status.mockClear(); f.fetch.mockClear()
+    await vi.advanceTimersByTimeAsync(3_600_000)
+    expect({ local: f.local.status.mock.calls.length, portal: f.fetch.mock.calls.length }).toEqual({ local: 12, portal: 4 })
+    f.state.session = true
+    await vi.advanceTimersByTimeAsync(900_000)
+    expect(f.machines.snapshot().session).toBe('ready')
+    expect(f.local.deviceLogin).not.toHaveBeenCalled()
+    expect(f.local.enable).not.toHaveBeenCalled()
+    f.machines.dispose()
+  })
+
+  it('does not assume an old plugin with no switch explicitly disabled inbound access', async () => {
+    const f = fixture({ status: { signedIn: true, hostId: 'home', portal: PORTAL } }, polling())
+    await f.machines.refresh()
+    f.state.session = true
+    await vi.advanceTimersByTimeAsync(300_000)
+    expect(f.machines.snapshot().session).toBe('ready')
+    expect(f.local.deviceLogin).not.toHaveBeenCalled()
+    f.machines.dispose()
+  })
+
+  it('keeps a valid portal session usable with inbound access off and follows the tab in front', async () => {
+    const f = fixture({ status: OFF_STATUS }, polling())
+    f.state.session = true
+    await f.machines.refresh()
+    await vi.advanceTimersByTimeAsync(300_000)
+    expect(f.fetch).toHaveBeenCalledTimes(2)
+    f.machines.open('study')
+    await vi.advanceTimersByTimeAsync(0)
+    expect(f.machines.snapshot().active).toBe('study')
+    expect(f.fetch).toHaveBeenCalledTimes(3)
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(f.fetch).toHaveBeenCalledTimes(5)
+    f.machines.open(null)
+    await vi.advanceTimersByTimeAsync(299_999)
+    expect(f.fetch).toHaveBeenCalledTimes(6)
+    expect(f.local.enable).not.toHaveBeenCalled()
+    expect(f.local.deviceLogin).not.toHaveBeenCalled()
+    f.machines.dispose()
+  })
+
+  it('rechecks on focus or explicit refresh and coalesces them with a slow periodic status read', async () => {
+    const f = fixture({ status: OFF_STATUS }, polling())
+    await f.machines.refresh()
+    const status = Promise.withResolvers<LocalRemoteStatus>()
+    f.local.status.mockReturnValueOnce(status.promise)
+    await vi.advanceTimersByTimeAsync(300_000)
+    f.owner.emit('focus')
+    const manual = f.machines.refresh()
+    await vi.advanceTimersByTimeAsync(300_000)
+    expect(f.local.status).toHaveBeenCalledTimes(2)
+    status.resolve(OFF_STATUS)
+    await manual
+    expect(f.fetch).toHaveBeenCalledTimes(2)
+    f.state.session = true
+    f.owner.emit('focus')
+    await vi.advanceTimersByTimeAsync(0)
+    expect(f.machines.snapshot().session).toBe('ready')
+    expect(f.fetch).toHaveBeenCalledTimes(3)
+    f.machines.dispose()
+  })
+
+  it('keeps checking the tunnel after enablement and authenticates as soon as it connects', async () => {
+    const f = fixture({ status: OFF_STATUS }, polling())
+    await f.machines.refresh()
+    f.state.status = { ...ONLINE_STATUS, tunnel: { connected: false } }
+    await vi.advanceTimersByTimeAsync(300_000)
+    expect(f.machines.snapshot().session).toBe('connecting')
+    await vi.advanceTimersByTimeAsync(30_000)
+    expect(f.local.status).toHaveBeenCalledTimes(3)
+    expect(f.fetch).toHaveBeenCalledTimes(2)
+    expect(f.local.deviceLogin).not.toHaveBeenCalled()
+    f.state.status = ONLINE_STATUS
+    await vi.advanceTimersByTimeAsync(30_000)
+    expect(f.local.deviceLogin).toHaveBeenCalledOnce()
+    expect(f.machines.snapshot().session).toBe('ready')
+    f.machines.dispose()
+  })
+
+  it('does not reuse a failed portal probe for another host', async () => {
+    const f = fixture({ status: OFF_STATUS }, polling())
+    await f.machines.refresh()
+    f.state.status = { ...OFF_STATUS, hostId: 'study', address: 'https://study.h.vibedev.studio/' }
+    f.state.session = true
+    await vi.advanceTimersByTimeAsync(300_000)
+    expect(f.machines.snapshot().session).toBe('ready')
+    expect(f.machines.snapshot().machines.map(machine => machine.id)).toEqual(['cloud1', 'home', 'attic'])
+    f.machines.dispose()
+  })
+
+  it('does not switch on after confirmation if a pending refresh finds a working session', async () => {
+    const f = fixture({ status: OFF_STATUS }, { ...polling(), confirmConnect: async () => true })
+    await f.machines.refresh()
+    const list = Promise.withResolvers<ReturnType<typeof response>>()
+    f.fetch.mockReturnValueOnce(list.promise)
+    f.owner.emit('focus')
+    const connect = f.machines.connect()
+    await vi.advanceTimersByTimeAsync(0)
+    list.resolve(response(200, { machines: f.state.list }))
+    await connect
+    expect(f.machines.snapshot().session).toBe('ready')
+    expect(f.local.enable).not.toHaveBeenCalled()
+    f.machines.dispose()
+  })
+
+  it('pauses the normal timer during confirmation and the short tunnel checks while hidden', async () => {
+    let visible = true
+    const answer = Promise.withResolvers<boolean>()
+    const f = fixture({ status: OFF_STATUS }, { ...polling(), shouldPoll: () => visible, confirmConnect: () => answer.promise })
+    f.state.enableResult = 'offline'
+    await f.machines.refresh()
+    const connect = f.machines.connect()
+    f.owner.emit('focus')
+    await vi.advanceTimersByTimeAsync(600_000)
+    expect(f.local.status).toHaveBeenCalledOnce()
+    answer.resolve(true)
+    await vi.advanceTimersByTimeAsync(0)
+    expect(f.local.status).toHaveBeenCalledTimes(2)
+    visible = false
+    f.owner.emit('hide')
+    await vi.advanceTimersByTimeAsync(60_000)
+    await connect
     expect(f.local.status).toHaveBeenCalledTimes(2)
     expect(vi.getTimerCount()).toBe(0)
-  } finally { vi.useRealTimers() }
+    f.state.status = ONLINE_STATUS
+    visible = true
+    f.owner.emit('show')
+    await vi.advanceTimersByTimeAsync(0)
+    expect(f.machines.snapshot().session).toBe('ready')
+    expect(f.local.enable).toHaveBeenCalledOnce()
+    f.machines.dispose()
+  })
+
+  it('retries old plugin and transient local or portal failures without a focus event', async () => {
+    const f = fixture({}, polling())
+    f.state.ticketError = 'REMOTE_DEVICE_LOGIN_UNSUPPORTED'
+    await f.machines.refresh()
+    f.state.ticketError = undefined
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(f.local.deviceLogin).toHaveBeenCalledTimes(2)
+    expect(f.machines.snapshot().session).toBe('ready')
+    f.local.status.mockRejectedValueOnce(new Error('host down'))
+    await f.machines.refresh()
+    f.state.listStatus = 503
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(f.machines.snapshot().session).toBe('error')
+    f.state.listStatus = 200
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(f.machines.snapshot().session).toBe('ready')
+    f.machines.dispose()
+  })
+
+  it('stops on hide, minimize, workspace exit or disposal and resumes on show or restore', async () => {
+    let visible = true
+    const f = fixture({}, { ...polling(), shouldPoll: () => visible })
+    f.state.session = true
+    await f.machines.refresh()
+    for (const [hide, show] of [['hide', 'show'], ['minimize', 'restore']] as const) {
+      const calls = f.local.status.mock.calls.length
+      visible = false
+      f.owner.emit(hide)
+      f.owner.emit('focus')
+      await vi.advanceTimersByTimeAsync(600_000)
+      expect(f.local.status).toHaveBeenCalledTimes(calls)
+      expect(vi.getTimerCount()).toBe(0)
+      visible = true
+      f.owner.emit(show); f.owner.emit('focus')
+      await vi.advanceTimersByTimeAsync(0)
+      expect(f.local.status).toHaveBeenCalledTimes(calls + 1)
+    }
+    f.machines.leaveWorkspace()
+    expect(vi.getTimerCount()).toBe(0)
+    f.machines.enterWorkspace()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(vi.getTimerCount()).toBe(1)
+    f.machines.dispose(); f.machines.dispose()
+    expect(vi.getTimerCount()).toBe(0)
+    for (const event of ['hide', 'show', 'minimize', 'restore', 'focus']) expect(f.owner.listenerCount(event)).toBe(0)
+  })
 })
 
 it('prevents and opens externally everything else, but never non-http schemes', async () => {
@@ -840,6 +1050,7 @@ it('reads the local plugin: 404 means not installed, errors carry the code', asy
   const requests: string[] = []
   const answers: ({ status: number; body: unknown } | undefined)[] = [
     { status: 404, body: {} },
+    { status: 200, body: { signedIn: false, signingIn: true, enabled: false } },
     { status: 200, body: { signedIn: true, hostId: 'home', portal: PORTAL, address: 'https://home.h.vibedev.studio/', tunnel: { connected: true }, extra: 1 } },
     undefined,
     { status: 401, body: { code: 'REMOTE_AUTH_REQUIRED' } },
@@ -854,7 +1065,8 @@ it('reads the local plugin: 404 means not installed, errors carry the code', asy
     return answer === undefined ? undefined : { status: answer.status, json: async () => answer.body }
   })
   expect(await access.status()).toBeUndefined()
-  expect(await access.status()).toEqual({ signedIn: true, enabled: false, hostId: 'home', portal: PORTAL, address: 'https://home.h.vibedev.studio/', tunnel: { connected: true } })
+  expect(await access.status()).toEqual({ signedIn: false, signingIn: true, enabled: false, hostId: '', portal: '' })
+  expect(await access.status()).toEqual({ signedIn: true, hostId: 'home', portal: PORTAL, address: 'https://home.h.vibedev.studio/', tunnel: { connected: true } })
   expect(await access.status()).toBeUndefined()
   await expect(access.deviceLogin()).rejects.toMatchObject({ code: 'REMOTE_AUTH_REQUIRED' })
   await expect(access.deviceLogin()).rejects.toMatchObject({ code: 'REMOTE_TUNNEL_OFFLINE' })
@@ -862,7 +1074,8 @@ it('reads the local plugin: 404 means not installed, errors carry the code', asy
   // A plugin older than 0.3.0 has no such route.
   await expect(access.deviceLogin()).rejects.toMatchObject({ code: 'REMOTE_DEVICE_LOGIN_UNSUPPORTED' })
   expect(await access.deviceLogin()).toEqual({ request: 'R', secret: 'S', hostId: 'home', portal: PORTAL, hostSuffix: 'h.vibedev.studio' })
-  expect(requests).toEqual(['GET /api/vibedev-remote-access/status', 'GET /api/vibedev-remote-access/status', 'GET /api/vibedev-remote-access/status',
+  expect(requests).toEqual(['GET /api/vibedev-remote-access/status', 'GET /api/vibedev-remote-access/status',
+    'GET /api/vibedev-remote-access/status', 'GET /api/vibedev-remote-access/status',
     'POST /api/vibedev-remote-access/device-login', 'POST /api/vibedev-remote-access/device-login',
     'POST /api/vibedev-remote-access/device-login', 'POST /api/vibedev-remote-access/device-login', 'POST /api/vibedev-remote-access/device-login'])
 })

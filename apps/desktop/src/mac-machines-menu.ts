@@ -15,6 +15,8 @@ export function showMacMachinesMenu(window: BrowserWindow, machines: DesktopMach
   if (x < 0 || x >= window.getContentBounds().width) return
   const state = machines.snapshot()
   if (!state.available) return
+  // Opening the native menu must not wait for the network. Selection rechecks the live list.
+  machines.refreshWhenVisible()
   const select = (id: string | null) => (): void => {
     if (!allowed() || !machines.snapshot().available) return
     machines.open(id)

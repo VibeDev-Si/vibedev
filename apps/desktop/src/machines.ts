@@ -11,8 +11,8 @@
  * the navigation policy of every view and the permissions of the partition. Everything native (session, view,
  * system browser) is injected, so the tests run without Electron.
  *
- * No password page ever opens here: the portal session always comes from the device login. While remote access is
- * switched off on this computer, the caption offers to connect, which turns it on once the owner confirms.
+ * An existing portal session works even with inbound access switched off. If the portal requires a new login,
+ * the caption offers to connect, which turns access on only after the owner confirms. No password page opens here.
  */
 import { createHash, randomBytes } from 'node:crypto'
 import type { EventEmitter } from 'node:events'
@@ -32,6 +32,11 @@ const DEVICE_ID = /^dev_[A-Za-z0-9_-]{16,64}$/
 
 /** How long after a failed device login the next one is not tried. */
 export const DEVICE_LOGIN_BACKOFF_MS = 60_000
+
+/** A visible caption showing this computer still needs to discover sign-ins and other machines. */
+const IDLE_POLL_MS = 5 * 60_000
+/** Retry a known 401 even without a window event or a change to the local switch or tunnel. */
+const PORTAL_RECHECK_MS = 15 * 60_000
 
 /** A second login interception this soon after a device login means the login did not take: no loop. */
 const RELOGIN_LOOP_MS = 15_000
@@ -67,7 +72,9 @@ export class DeviceLoginError extends HarnessError {
 /** What this computer's remote-access plugin reports (GET /api/vibedev-remote-access/status). */
 export interface LocalRemoteStatus {
   readonly signedIn: boolean
-  /** Whether remote access to this computer is switched on (the owner's switch on the Remote access page). */
+  /** True during a local sign-in attempt; otherwise absent, including on older plugins. */
+  readonly signingIn?: boolean
+  /** Whether this computer accepts inbound access. A missing switch does not confirm that access is off. */
   readonly enabled?: boolean
   /** This computer's host id; empty while not signed in. */
   readonly hostId: string
@@ -123,7 +130,8 @@ export function createLocalRemoteAccess(request: LocalRequest): LocalRemoteAcces
       const tunnel = record(body.tunnel)
       return {
         signedIn: body.signedIn === true,
-        enabled: body.enabled === true,
+        ...(body.signingIn === true ? { signingIn: true } : {}),
+        ...(typeof body.enabled === 'boolean' ? { enabled: body.enabled } : {}),
         hostId: typeof body.hostId === 'string' ? body.hostId : '',
         portal: typeof body.portal === 'string' ? body.portal : '',
         ...(typeof body.address === 'string' ? { address: body.address } : {}),
@@ -202,9 +210,9 @@ export interface DesktopMachinesOptions {
   readonly confirmConnect?: () => Promise<boolean>
   /** Tells the owner that connecting failed, with the plugin's or the Edge's code. Default: nothing. */
   readonly connectFailed?: (code: string) => void
-  /** Read the list again every this many milliseconds while `shouldPoll` holds; dispose() stops it. Default: never. */
+  /** Active tab and sign-in refresh interval in milliseconds. Omit to disable automatic caption refreshes. */
   readonly pollMs?: number
-  /** Whether a poll tick reads the list (for example: the window is visible). Default: always. */
+  /** Whether the window can refresh automatically. Show, restore and focus resume polling. Default: always. */
   readonly shouldPoll?: () => boolean
 }
 
@@ -312,7 +320,11 @@ export class DesktopMachines {
   private readonly now: () => number
   private readonly background: () => string
   private readonly onView: ((contents: WebContents) => void) | undefined
-  private poll: ReturnType<typeof setInterval> | undefined
+  private readonly pollMs: number | undefined
+  private readonly shouldPoll: () => boolean
+  private poll: ReturnType<typeof setTimeout> | undefined
+  private portalRetryAt = 0
+  private signingIn = false
   private readonly browser: MachineSession
   private owner: MachinesOwner | undefined
   private edge: Edge | undefined
@@ -354,11 +366,8 @@ export class DesktopMachines {
     this.onView = options.onView
     this.confirmConnect = options.confirmConnect ?? (() => Promise.resolve(false))
     this.connectFailed = options.connectFailed ?? (() => undefined)
-    if (options.pollMs !== undefined) {
-      const shouldPoll = options.shouldPoll ?? (() => true)
-      this.poll = setInterval(() => { if (shouldPoll()) void this.refresh() }, options.pollMs)
-      this.poll.unref()
-    }
+    this.pollMs = options.pollMs
+    this.shouldPoll = options.shouldPoll ?? (() => true)
     this.browser = options.native.session()
     this.browser.setPermissionRequestHandler((_contents, permission, callback, details) => {
       callback(this.permitted(permission, details.requestingUrl))
@@ -377,7 +386,13 @@ export class DesktopMachines {
     this.owner = owner
     owner.on('resize', this.layoutAll)
     owner.on('focus', this.focusFront)
+    owner.on('focus', this.refreshWhenVisible)
+    owner.on('show', this.refreshWhenVisible)
+    owner.on('restore', this.refreshWhenVisible)
+    owner.on('hide', this.stopPolling)
+    owner.on('minimize', this.stopPolling)
     owner.once('closed', this.ownerClosed)
+    this.schedulePoll()
   }
 
   /** @returns What the caption shows now. */
@@ -406,6 +421,9 @@ export class DesktopMachines {
     if (this.disposed || this.suspended) return
     this.workspace++
     this.suspended = true
+    this.stopPolling()
+    this.portalRetryAt = 0
+    this.signingIn = false
     this.inflight = undefined
     this.connecting = false
     this.loginBlockedUntil = 0
@@ -418,23 +436,62 @@ export class DesktopMachines {
   enterWorkspace(): void {
     if (!this.suspended || this.disposed) return
     this.suspended = false
-    void this.refresh()
+    if (this.shouldPoll()) void this.refresh()
   }
 
   private stale(workspace: number): boolean {
     return this.disposed || this.suspended || this.workspace !== workspace
   }
 
+  private canPoll(): boolean {
+    return !this.disposed && !this.suspended && !this.connecting && this.owner !== undefined
+      && !this.owner.isDestroyed() && this.shouldPoll()
+  }
+
+  /** Refresh on Host readiness and window or tab activation, unless automatic refreshes are paused. */
+  readonly refreshWhenVisible = (): void => {
+    if (this.pollMs !== undefined && this.canPoll()) void this.refresh()
+  }
+
+  private readonly stopPolling = (): void => {
+    if (this.poll !== undefined) clearTimeout(this.poll)
+    this.poll = undefined
+  }
+
+  private schedulePoll(): void {
+    this.stopPolling()
+    if (this.pollMs === undefined || this.inflight !== undefined || !this.canPoll()) return
+    let delay = IDLE_POLL_MS
+    if (this.session === 'error') delay = DEVICE_LOGIN_BACKOFF_MS
+    else if (this.signingIn || this.session === 'connecting' || this.active !== null) delay = this.pollMs
+    this.poll = setTimeout(() => {
+      this.poll = undefined
+      if (this.canPoll()) void this.readStatus()
+    }, delay)
+    this.poll.unref()
+  }
+
   /**
-   * Read this computer's plugin and the Edge again; single-flight.
+   * Explicit requests also recheck a known 401, even when joining a pending periodic status read.
    * @returns Completion of the refresh, including a device login it had to run.
    */
   refresh(): Promise<void> {
+    this.portalRetryAt = 0
+    return this.readStatus()
+  }
+
+  private readStatus(): Promise<void> {
     if (this.disposed || this.suspended) return Promise.resolve()
+    if (this.inflight !== undefined) return this.inflight
+    this.stopPolling()
     const workspace = this.workspace
-    this.inflight ??= this.doRefresh(workspace).catch(() => {
+    this.inflight = this.doRefresh(workspace).catch(() => {
       if (!this.stale(workspace)) this.fail()
-    }).finally(() => { if (this.workspace === workspace) this.inflight = undefined })
+    }).finally(() => {
+      if (this.workspace !== workspace) return
+      this.inflight = undefined
+      this.schedulePoll()
+    })
     return this.inflight
   }
 
@@ -453,6 +510,7 @@ export class DesktopMachines {
       this.applyVisibility()
       owner.webContents.focus()
       this.publish()
+      this.refreshWhenVisible()
       return
     }
     const edge = this.edge
@@ -472,6 +530,7 @@ export class DesktopMachines {
     this.applyVisibility()
     this.focusFrontView()
     this.publish()
+    this.refreshWhenVisible()
   }
 
   /**
@@ -522,8 +581,12 @@ export class DesktopMachines {
     if (this.isStopped() || this.session !== 'off' || this.connecting) return
     const workspace = this.workspace
     this.connecting = true
+    this.stopPolling()
     try {
-      if (!await this.confirmConnect() || this.stale(workspace) || this.snapshot().session !== 'off') return
+      if (!await this.confirmConnect() || this.stale(workspace)) return
+      // A read already in progress can discover an existing portal session before we switch inbound access on.
+      await this.inflight
+      if (this.stale(workspace) || this.snapshot().session !== 'off') return
       this.session = 'connecting'
       this.publish()
       try {
@@ -537,23 +600,31 @@ export class DesktopMachines {
       }
       await this.waitForTunnel(workspace)
       if (this.stale(workspace)) return
-      // The owner just asked: an earlier failed device login does not hold this one back. A look that started before
-      // the switch was on ends first; then a fresh one logs in.
+      // An earlier failed login does not hold back a confirmed connection. A hidden window resumes on activation.
       this.loginBlockedUntil = 0
-      await this.inflight?.catch(() => undefined)
-      if (this.stale(workspace)) return
-      await this.refresh()
+      if (!this.shouldPoll()) return
+      // A manual read can still be waiting for a portal reply to a pre-connection status.
+      const pending = this.inflight
+      if (pending !== undefined) {
+        await pending
+        if (this.stale(workspace) || !this.shouldPoll()) return
+      }
+      const session = this.snapshot().session
+      if (pending === undefined || session === 'off' || session === 'connecting') await this.refresh()
       // (snapshot(): the refresh changed the session.)
       if (!this.stale(workspace) && this.snapshot().session === 'error') this.connectFailed(this.lastFailure ?? 'REMOTE_CONNECT_FAILED')
     } finally {
-      if (this.workspace === workspace) this.connecting = false
+      if (this.workspace === workspace) {
+        this.connecting = false
+        this.schedulePoll()
+      }
     }
   }
 
   /** Remove and close every view and release the window; the manager answers nothing afterwards. */
   dispose(): void {
     this.disposed = true
-    if (this.poll !== undefined) { clearInterval(this.poll); this.poll = undefined }
+    this.stopPolling()
     for (const timer of this.timers) clearTimeout(timer)
     this.timers.clear()
     if (this.loginView !== undefined) this.drop(this.loginView)
@@ -566,23 +637,25 @@ export class DesktopMachines {
   private async doRefresh(workspace: number): Promise<void> {
     const status = await this.local.status()
     if (this.stale(workspace)) return
+    this.signingIn = status?.signingIn === true
     if (status === undefined || !status.signedIn) { this.becomeUnavailable(); return }
     const edge = parseEdge(status)
     if (edge === undefined) { this.fail(); return }
+    // The inbound switch alone says nothing about an existing portal session. Only reuse an actual 401 from
+    // this same portal and host while the reason a new device login was impossible still holds.
+    const stillOff = this.session === 'off' && status.enabled === false
+    const stillConnecting = this.session === 'connecting' && status.enabled === true && status.tunnel?.connected === false
+    if ((stillOff || stillConnecting) && this.now() < this.portalRetryAt && this.edge?.portal === edge.portal
+      && this.edge.hostId === edge.hostId && this.edge.hostSuffix === edge.hostSuffix) return
+    this.portalRetryAt = 0
     this.edge = edge
     this.available = true
     let list = await this.fetchList(edge)
     if (this.stale(workspace)) return
     if (list.kind === 'unauthorized') {
-      // Remote access is switched off here: no device login is possible, and the caption offers to connect.
-      if (status.enabled !== true) {
-        this.session = 'off'
-        this.publish()
-        return
-      }
-      // Switched on, the tunnel still (re)connecting: it does so by itself, and the next look logs in.
-      if (status.tunnel?.connected !== true) {
-        this.session = 'connecting'
+      if (status.enabled !== true || status.tunnel?.connected !== true) {
+        this.session = status.enabled === true ? 'connecting' : 'off'
+        this.portalRetryAt = this.now() + PORTAL_RECHECK_MS
         this.publish()
         return
       }
@@ -627,16 +700,14 @@ export class DesktopMachines {
     this.publish()
   }
 
-  /** After switching remote access on: until this computer's tunnel is connected, at most CONNECT_TIMEOUT_MS. */
-  private async waitForTunnel(workspace: number): Promise<boolean> {
+  /** Poll only while the window is visible; an unfinished connection resumes at the normal connecting interval. */
+  private async waitForTunnel(workspace: number): Promise<void> {
     for (let waited = 0; waited < CONNECT_TIMEOUT_MS; waited += CONNECT_POLL_MS) {
-      if (this.stale(workspace)) return false
+      if (this.stale(workspace) || !this.shouldPoll()) return
       const status = await this.local.status().catch(() => undefined)
-      if (this.stale(workspace)) return false
-      if (status?.tunnel?.connected === true) return true
+      if (this.stale(workspace) || status?.tunnel?.connected === true) return
       await this.sleep(CONNECT_POLL_MS)
     }
-    return false
   }
 
   /** A timer that dispose() cancels (the waiting flow then never resumes). */
@@ -857,9 +928,15 @@ export class DesktopMachines {
   private releaseOwner(): void {
     const owner = this.owner
     if (owner === undefined) return
+    this.stopPolling()
     this.owner = undefined
     owner.off('resize', this.layoutAll)
     owner.off('focus', this.focusFront)
+    owner.off('focus', this.refreshWhenVisible)
+    owner.off('show', this.refreshWhenVisible)
+    owner.off('restore', this.refreshWhenVisible)
+    owner.off('hide', this.stopPolling)
+    owner.off('minimize', this.stopPolling)
     owner.off('closed', this.ownerClosed)
     // The views belong to that window: they are gone with it.
     for (const entry of [...this.views.values()]) this.abandon(entry)
