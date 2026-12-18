@@ -154,6 +154,36 @@ interface ProjectedDimensions {
 ```
 
 ```ts type-equiv
+/** Route-chosen limit for delivering one verbatim file to a model request natively. */
+interface FileRequestTarget {
+  /** Hard raw-byte limit before base64 expansion; a larger file is refused before any byte is read. */
+  maxBytes: number
+  /**
+   * Media types the route accepts, compared exactly with the type sniffed from
+   * the bytes (for example `video/quicktime`); a file of any other type is
+   * refused after its read. Omitted, every type is accepted.
+   */
+  mediaTypes?: readonly string[]
+  /** The adapter keeps an identifiable source-range label next to each native file in the final request. */
+  supportsRangeLabels?: boolean
+}
+```
+
+```ts type-equiv
+/** One verbatim file read whole for native delivery in a single model request. */
+interface RequestFileAttachment {
+  /** Durable verbatim file reference the bytes were read from. */
+  attachment: FileAttachmentRef
+  /** Exact stored bytes; never transcoded or resized. */
+  data: Uint8Array
+  /** Media type sniffed from the leading bytes, falling back to the display name's extension, then `application/octet-stream`. */
+  mediaType: string
+  /** Exact byte length of `data`. */
+  bytes: number
+}
+```
+
+```ts type-equiv
 /** Cached request version derived from one provider-independent normalized attachment. */
 interface RequestImageAttachment {
   /** Cache and upload-index key over the attachment id, policy, and fixed encoder parameters. */

@@ -32,6 +32,7 @@ VibeDev's own packages compose the product over DeepSeek Harness without changin
 ## Related documentation
 
 - [FORK-DELTA](../../FORK-DELTA.md) — VibeDev changes carried over upstream, including these packages.
+- [Application startup](../../docs/subsystems/boot.md) — how profiles load the bundles that supply VibeDev defaults.
 - [Packages overview](../README.md) — all package groups.
 
 <a id="dev-note"></a>

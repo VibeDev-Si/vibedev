@@ -32,6 +32,7 @@ VibeDev 自有包在不改变上游身份的前提下组合产品能力。它们
 ## 相关文档
 
 - [FORK-DELTA](../../FORK-DELTA.md) — VibeDev 相对上游保留的改动，包括这些包。
+- [应用启动](../../docs/subsystems/boot.zh.md) — profile 如何加载提供 VibeDev 默认配置的 bundle。
 - [包总览](../README.zh.md) — 所有包分组。
 
 <a id="dev-note"></a>
