@@ -4,4 +4,5 @@ profile: headless
 composition: default
 recording: authored
 header:
-  class: default
+  class: vibedev-default
+  pin: true
