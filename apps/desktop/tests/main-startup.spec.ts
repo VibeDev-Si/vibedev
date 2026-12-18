@@ -1725,9 +1725,12 @@ describe('desktop main startup', () => {
       expect(() => channel({ ...event, senderFrame: { ...sender.mainFrame } }, 20)).toThrow('rejected IPC')
     }
     vi.spyOn(sender, 'getZoomFactor').mockReturnValue(1.25)
+    const beforeMenu = harness.localRemote.status.mock.calls.length
     for (const bad of ['shell', {}, NaN, -1, Infinity, 722]) expect(menu(event, bad)).toBeUndefined()
     expect(harness.popup).not.toHaveBeenCalled()
+    expect(harness.localRemote.status).toHaveBeenCalledTimes(beforeMenu)
     const answer = menu(event, 320)
+    expect(harness.localRemote.status).toHaveBeenCalledTimes(beforeMenu + 1)
     expect(harness.popup.mock.lastCall![0]).toMatchObject({ window, x: 400, y: 45 })
     const choices = harness.menu.mock.lastCall![0].filter(item => item.type === 'checkbox')
     expect(choices).toHaveLength(3)
@@ -1747,6 +1750,12 @@ describe('desktop main startup', () => {
     expect(harness.menu.mock.lastCall![0].some(item => item.checked && item.label?.includes('My cloud'))).toBe(true)
     const reconnect = harness.menu.mock.lastCall![0].find(item => item.label === zh.machineReconnect || item.label === en.machineReconnect)
     expect(reconnect?.enabled).toBe(true)
+    const manual = harness.menu.mock.lastCall![0].find(item => item.label === zh.machineRefresh || item.label === en.machineRefresh)
+    await vi.advanceTimersByTimeAsync(0)
+    const beforeRefresh = harness.machinesSession.fetch.mock.calls.length
+    ;(manual!.click as () => void)()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(harness.machinesSession.fetch).toHaveBeenCalledTimes(beforeRefresh + 1)
     harness.popup.mock.lastCall![0].callback!()
     expect(view.viewOptions?.webPreferences).toMatchObject({ sandbox: true, contextIsolation: true, nodeIntegration: false })
     expect(view.webContents.focus).toHaveBeenCalled()
