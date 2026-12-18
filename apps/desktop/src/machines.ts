@@ -603,7 +603,14 @@ export class DesktopMachines {
       // An earlier failed login does not hold back a confirmed connection. A hidden window resumes on activation.
       this.loginBlockedUntil = 0
       if (!this.shouldPoll()) return
-      await this.refresh()
+      // A manual read can still be waiting for a portal reply to a pre-connection status.
+      const pending = this.inflight
+      if (pending !== undefined) {
+        await pending
+        if (this.stale(workspace) || !this.shouldPoll()) return
+      }
+      const session = this.snapshot().session
+      if (pending === undefined || session === 'off' || session === 'connecting') await this.refresh()
       // (snapshot(): the refresh changed the session.)
       if (!this.stale(workspace) && this.snapshot().session === 'error') this.connectFailed(this.lastFailure ?? 'REMOTE_CONNECT_FAILED')
     } finally {

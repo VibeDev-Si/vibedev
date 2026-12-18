@@ -689,6 +689,28 @@ describe('caption refreshes', () => {
 
   const polling = () => ({ pollMs: 30_000, now: Date.now })
 
+  it('rechecks a tunnel that connected while a manual refresh was waiting for a portal 401', async () => {
+    const f = fixture({ status: OFF_STATUS }, { ...polling(), confirmConnect: async () => true })
+    try {
+      await f.machines.refresh()
+      f.state.enableResult = 'offline'
+      const connecting = f.machines.connect()
+      await vi.advanceTimersByTimeAsync(0)
+      const delayed = Promise.withResolvers<ReturnType<typeof response>>()
+      f.fetch.mockReturnValueOnce(delayed.promise)
+      const manual = f.machines.refresh()
+      await vi.advanceTimersByTimeAsync(0)
+      expect(f.fetch).toHaveBeenCalledTimes(2)
+      f.state.status = ONLINE_STATUS
+      await vi.advanceTimersByTimeAsync(500)
+      delayed.resolve(response(401))
+      await vi.advanceTimersByTimeAsync(0)
+      await Promise.all([manual, connecting])
+      expect(f.local.deviceLogin).toHaveBeenCalledOnce()
+      expect(f.machines.snapshot().session).toBe('ready')
+    } finally { f.machines.dispose() }
+  })
+
   it('checks an idle, unavailable plugin locally every five minutes and follows sign-in in progress', async () => {
     const f = fixture({ status: undefined }, polling())
     await f.machines.refresh()
