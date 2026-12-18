@@ -1,7 +1,7 @@
 {
   "name": "@deepseek-ai/dsh-experimental-voice-input-bundle",
   "description": "Experimental voice input with VibeDev cloud recognition through a VibeDev account or local SenseVoice, and DeepSeek cloud recognition chosen in the bundle details",
-  "version": "0.3.0-rc.3",
+  "version": "0.3.0-rc.4",
   "icon": "./icon.svg",
   "publishConfig": {
     "access": "public"
