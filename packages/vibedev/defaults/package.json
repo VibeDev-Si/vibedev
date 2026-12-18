@@ -23,8 +23,8 @@
   "dependencies": {
     "@deepseek-ai/dsh-experimental-translator": "workspace:*",
     "@vibedev-si/dsh-vibedev": "0.14.0",
-    "@vibedev-si/dsh-vibedev-messages": "0.2.4",
-    "@vibedev-si/dsh-vibedev-remote-access": "0.4.0",
+    "@vibedev-si/dsh-vibedev-messages": "0.2.5",
+    "@vibedev-si/dsh-vibedev-remote-access": "0.4.1",
     "@vibedev-si/dsh-vibedev-super": "0.1.10"
   },
   "peerDependencies": {
