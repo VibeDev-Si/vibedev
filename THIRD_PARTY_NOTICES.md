@@ -91,6 +91,7 @@ External packages installed for runtime use or embedded in distributed Host or b
 | [`@tanstack/react-virtual`](https://github.com/TanStack/virtual) | MIT |
 | [`@tencentcloud/tmeet`](https://github.com/TencentCloud/tencentmeeting-cli) | MIT |
 | [`@trycua/cua-driver`](https://github.com/trycua/cua) | MIT |
+| [`@vibedev-si/dsh-cc`](https://github.com/VibeDev-Si/fk-claude) | MIT |
 | [`@vibedev-si/dsh-vibedev`](https://github.com/VibeDev-Si/dsh-vibedev) | MIT |
 | [`@vibedev-si/dsh-vibedev-messages`](https://github.com/VibeDev-Si/dsh-vibedev-messages) | MIT |
 | [`@vibedev-si/dsh-vibedev-remote-access`](https://github.com/VibeDev-Si/vibedev-remote-access) | MIT |
