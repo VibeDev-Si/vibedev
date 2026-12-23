@@ -44,6 +44,21 @@
     provider: vibedev-gateway
     model: deepseek-v4.1-flash
 
+# Auxiliary requests (session titles, Timeline reports, translation and auto
+# review) keep upstream's two official candidates first. When neither has a
+# model in this account, take the VibeDev gateway's cheap DeepSeek V4.1 Flash
+# before the primary model: these are small tasks, and the user's chosen model
+# is the expensive one.
+- id: auxiliary-model
+  config:
+    candidates:
+      - provider: deepseek-account
+        model: deepseek-flash
+      - provider: deepseek-official
+        model: deepseek-flash
+      - provider: vibedev-gateway
+        model: deepseek-v4.1-flash
+
 # Web search goes through the gateway with the VibeDev sign-in (the plugin's
 # `vibedev-gateway` provider), like the models. The DeepSeek provider would need
 # a DeepSeek key or a DeepSeek account model; turning it off also removes its

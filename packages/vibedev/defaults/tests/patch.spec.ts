@@ -178,10 +178,21 @@ describe('VibeDev defaults bundle', () => {
   it('searches through the VibeDev plugin instead of DeepSeek, keeping the upstream fetch provider', () => {
     const parsed = loadPatch(resolve(root, 'cordis.patch.yml'))
     const upstream = rows(loadPatch(basePatch)).find(row => row.id === 'web')?.config
-    expect(targeted(parsed).slice(6)).toEqual([
+    expect(targeted(parsed).slice(7)).toEqual([
       { id: 'web-search-deepseek', disabled: true },
       { id: 'web', config: { ...upstream, searchProvider: 'vibedev-gateway' } },
     ])
+  })
+
+  it('falls back to the gateway DeepSeek V4.1 Flash for automatic auxiliary requests before the primary model', () => {
+    const parsed = loadPatch(resolve(root, 'cordis.patch.yml'))
+    expect(targeted(parsed).find(entry => entry.id === 'auxiliary-model')?.config).toEqual({
+      candidates: [
+        { provider: 'deepseek-account', model: 'deepseek-flash' },
+        { provider: 'deepseek-official', model: 'deepseek-flash' },
+        { provider: 'vibedev-gateway', model: 'deepseek-v4.1-flash' },
+      ],
+    })
   })
 
   it('changes only rows that dsh-base defines and inserts only new ones, so no patch is dropped with a warning', () => {
