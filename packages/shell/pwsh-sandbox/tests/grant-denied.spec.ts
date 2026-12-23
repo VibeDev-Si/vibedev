@@ -17,6 +17,7 @@ import { LocalSandboxProvider, SandboxGrantDeniedError } from '@deepseek-ai/dsh-
 import { SandboxPolicyService } from '@deepseek-ai/dsh-sandbox-policy'
 import { SessionId } from '@deepseek-ai/dsh-session'
 import SessionProjectionRegistry from '@deepseek-ai/dsh-session-projection'
+import PersistedSessionDataService from '@deepseek-ai/dsh-session-data-persisted'
 import LocalSubprocessRuntime from '@deepseek-ai/dsh-subprocess-local'
 import { SandboxPwshExecutor } from '../src/index.ts'
 
@@ -84,6 +85,7 @@ async function setup() {
   const workspace = realpathSync(mkdtempSync(join(tmpdir(), 'dsh-pwsh-grant-denied-')))
   scratch.push(workspace)
   const ctx = new Context()
+  await ctx.plugin(PersistedSessionDataService)
   await ctx.plugin(SessionProjectionRegistry)
   await ctx.plugin(LocalSandboxProvider, {})
   ;(ctx.sandbox as LocalSandboxProvider).internals = { platform: 'win32', windowsAclRunnerArgs: ['windows-acl-runner'] }

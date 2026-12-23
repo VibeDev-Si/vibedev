@@ -749,13 +749,13 @@ describe('ConversationRoot resident composer', () => {
   it('passes the main home headline text to headline layers and keeps the preview badge beside them', () => {
     const b = mount(sessionSnapshotOf({ blank: true }))
     const headline = b.view.getByTestId('hero-headline')
-    expect(headline.textContent).toBe('探索未至之境')
+    expect(headline.textContent).toBe('用 AI 编码与创作')
     expect(b.view.getByText('预览版').parentElement).toBe(headline.parentElement)
   })
 
   it('keeps an embedded home headline out of the headline slot', () => {
     const b = mount(sessionSnapshotOf({ blank: true }), undefined, undefined, { embedded: true })
-    expect(b.view.getByText('探索未至之境')).toBeTruthy()
+    expect(b.view.getByText('用 AI 编码与创作')).toBeTruthy()
     expect(b.view.queryByTestId('hero-headline')).toBeNull()
     expect(b.slotCalls).not.toContain('conversation.hero.headline')
   })

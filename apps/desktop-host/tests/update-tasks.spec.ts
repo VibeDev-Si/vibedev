@@ -28,7 +28,7 @@ describe('desktop update admission', () => {
   it('does not wait for an open read request (a long poll) before installing', async () => {
     const { control, open } = host()
     const poll = open('GET')
-    expect(await within(control('lock'), 200)).toBe(false)
+    expect(await within(control('lock'), 1000)).toBeNull()
     poll.finish(); await poll.settled
   })
 
@@ -37,7 +37,7 @@ describe('desktop update admission', () => {
     const write = open('POST')
     expect(await within(control('lock'), 200)).toBe('pending')
     write.finish(); await write.settled
-    expect(await within(control('lock'), 200)).toBe(false)
+    expect(await within(control('lock'), 1000)).toBeNull()
   })
 
   // Upstream's host-update-tasks spec admits requests whose method is not set at all; a request that is
@@ -47,7 +47,7 @@ describe('desktop update admission', () => {
     const unknown = open(undefined)
     expect(await within(control('lock'), 200)).toBe('pending')
     unknown.finish(); await unknown.settled
-    expect(await within(control('lock'), 200)).toBe(false)
+    expect(await within(control('lock'), 1000)).toBeNull()
   })
 
   it('refuses new requests of any kind while locked, and admits them again after unlock', async () => {

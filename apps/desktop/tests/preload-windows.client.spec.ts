@@ -36,7 +36,8 @@ it('shares the workspace menu on Linux without sending native overlay colors', a
   document.body.append(seat)
   document.documentElement.lang = 'en'
   installWorkspaceCaption()
-  const labels = (): string[] => Array.from(document.querySelector('[data-windows-menu]')!.shadowRoot!.querySelectorAll('button'), button => button.textContent)
+  // VibeDev: the caption's two entries are icon buttons, named by aria-label rather than by text.
+  const labels = (): string[] => Array.from(document.querySelector('[data-windows-menu]')!.shadowRoot!.querySelectorAll('button'), button => button.getAttribute('aria-label') ?? '')
   expect(labels()).toEqual(['Application', 'Edit'])
   expect(linuxControls).toHaveBeenCalledOnce()
   document.documentElement.lang = 'zh-CN'

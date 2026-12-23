@@ -524,7 +524,7 @@ export async function packageTarget(
     // VibeDev fork: the release workflow builds and verifies the helper itself and writes cua-helper.json beside it.
     // Rebuilding here would clear that metadata before electron-builder copies the directory.
     if (!existsSync(join(cuaOutput, 'cua-helper.json'))) await packagingStep(run?.directory, 'windows:cua-helper', async () => {
-      clearHelperOutput(cuaOutput, 'dsh-cua-windows.exe')
+      clearHelperOutput(join(REPOSITORY_ROOT, cuaProvider, 'native/bin'), 'dsh-cua-windows.exe')
       const script = `build:native:${target.arch}`
       await executePreparation(['--dir', cuaProvider, 'run', script], buildEnv, REPOSITORY_ROOT)
     })

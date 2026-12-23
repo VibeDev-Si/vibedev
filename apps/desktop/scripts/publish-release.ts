@@ -39,12 +39,11 @@ import { githubAssetDownloadUrl, githubRelease, quote, sshRemote, type GitHubAss
 const APP_ROOT = resolve(import.meta.dirname, '..')
 
 /** The targets a VibeDev release publishes: every packaging target, Linux x64 included since its first release. */
-export type PublishTarget = DesktopPackageTargetName
+export type PublishTarget = Exclude<DesktopPackageTargetName, 'win-arm64'>
 
 /** Platform and architecture of each publishable target. */
 const TARGET_PLATFORM: Readonly<Record<PublishTarget, { platform: 'darwin' | 'win32' | 'linux'; arch: string }>> = {
   'win-x64': { platform: 'win32', arch: 'x64' },
-  'win-arm64': { platform: 'win32', arch: 'arm64' },
   'mac-arm64': { platform: 'darwin', arch: 'arm64' },
   'mac-x64': { platform: 'darwin', arch: 'x64' },
   'linux-x64': { platform: 'linux', arch: 'x64' },
