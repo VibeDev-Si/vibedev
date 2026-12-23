@@ -652,8 +652,8 @@ importers:
         specifier: link:../../vendor/schemastery
         version: link:../../vendor/schemastery
       '@vibedev-si/dsh-cc':
-        specifier: 0.1.1
-        version: 0.1.1(@deepseek-ai/cordis@vendor+cordis)(@deepseek-ai/dsh-brand@packages+util+brand)(@deepseek-ai/dsh-llm@packages+llm+llm)(@deepseek-ai/schemastery@vendor+schemastery)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
+        specifier: 0.1.2
+        version: 0.1.2(@deepseek-ai/cordis@vendor+cordis)(@deepseek-ai/dsh-brand@packages+util+brand)(@deepseek-ai/dsh-llm@packages+llm+llm)(@deepseek-ai/schemastery@vendor+schemastery)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
       '@vibedev-si/dsh-vibedev':
         specifier: 0.14.0
         version: 0.14.0(@deepseek-ai/cordis@vendor+cordis)(@deepseek-ai/dsh-attachment@packages+attachment+attachment)(@deepseek-ai/dsh-brand@packages+util+brand)(@deepseek-ai/dsh-credentials@packages+credentials+credentials)(@deepseek-ai/dsh-llm@packages+llm+llm)(@deepseek-ai/dsh-timeout@packages+util+timeout)(@deepseek-ai/dsh-tools@packages+core+tools)(@deepseek-ai/dsh-web-fetch-http@packages+web+web-fetch-http)(@deepseek-ai/dsh-web@packages+web+web)(@deepseek-ai/schemastery@vendor+schemastery)
@@ -24285,8 +24285,8 @@ importers:
         specifier: workspace:*
         version: link:../../experimental/translator
       '@vibedev-si/dsh-cc':
-        specifier: 0.1.1
-        version: 0.1.1(@deepseek-ai/cordis@vendor+cordis)(@deepseek-ai/dsh-brand@packages+util+brand)(@deepseek-ai/dsh-llm@packages+llm+llm)(@deepseek-ai/schemastery@vendor+schemastery)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
+        specifier: 0.1.2
+        version: 0.1.2(@deepseek-ai/cordis@vendor+cordis)(@deepseek-ai/dsh-brand@packages+util+brand)(@deepseek-ai/dsh-llm@packages+llm+llm)(@deepseek-ai/schemastery@vendor+schemastery)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
       '@vibedev-si/dsh-vibedev':
         specifier: 0.14.0
         version: 0.14.0(@deepseek-ai/cordis@vendor+cordis)(@deepseek-ai/dsh-attachment@packages+attachment+attachment)(@deepseek-ai/dsh-brand@packages+util+brand)(@deepseek-ai/dsh-credentials@packages+credentials+credentials)(@deepseek-ai/dsh-llm@packages+llm+llm)(@deepseek-ai/dsh-timeout@packages+util+timeout)(@deepseek-ai/dsh-tools@packages+core+tools)(@deepseek-ai/dsh-web-fetch-http@packages+web+web-fetch-http)(@deepseek-ai/dsh-web@packages+web+web)(@deepseek-ai/schemastery@vendor+schemastery)
@@ -29210,8 +29210,8 @@ packages:
   '@upsetjs/venn.js@2.0.0':
     resolution: {integrity: sha512-WbBhLrooyePuQ1VZxrJjtLvTc4NVfpOyKx0sKqioq9bX1C1m7Jgykkn8gLrtwumBioXIqam8DLxp88Adbue6Hw==}
 
-  '@vibedev-si/dsh-cc@0.1.1':
-    resolution: {integrity: sha512-WPlmXzHZQLEIJ44C/nCaeB+yunNWd/DjDqiCj8t9z783gZkxczTVhYikCjIO74sBVxPujSopw4ehoXw9CmZz6g==}
+  '@vibedev-si/dsh-cc@0.1.2':
+    resolution: {integrity: sha512-+Jr5g3jCr3UzOHi0XtzFw0qgHYikxHz+9Z0w48/2KBg9Keg59rDqPc/m7N3BdbhhMR+9nEfW1d1DV7T7bgEuJg==}
     engines: {dsh: '>=0.3.0-alpha.1 <0.4.0', node: '>=24.9.0'}
     peerDependencies:
       '@deepseek-ai/cordis': ^4.0.2
@@ -37282,7 +37282,7 @@ snapshots:
       d3-selection: 3.0.0
       d3-transition: 3.0.1(d3-selection@3.0.0)
 
-  '@vibedev-si/dsh-cc@0.1.1(@deepseek-ai/cordis@vendor+cordis)(@deepseek-ai/dsh-brand@packages+util+brand)(@deepseek-ai/dsh-llm@packages+llm+llm)(@deepseek-ai/schemastery@vendor+schemastery)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)':
+  '@vibedev-si/dsh-cc@0.1.2(@deepseek-ai/cordis@vendor+cordis)(@deepseek-ai/dsh-brand@packages+util+brand)(@deepseek-ai/dsh-llm@packages+llm+llm)(@deepseek-ai/schemastery@vendor+schemastery)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)':
     optionalDependencies:
       '@deepseek-ai/cordis': link:vendor/cordis
       '@deepseek-ai/dsh-brand': link:packages/util/brand
