@@ -1,7 +1,7 @@
 {
   "name": "@vibedev/dsh-defaults",
   "description": "VibeDev product defaults over dsh-base: no data uploads to DeepSeek, the model is told it runs in VibeDev, the VibeDev account plugin leads beside the DeepSeek account, VibeDev Messages and the VibeDev guide are built in, and so are VibeDev remote access and FK Claude on the desktop",
-  "version": "0.3.0-rc.4",
+  "version": "0.3.0-rc.5",
   "type": "module",
   "main": "lib/index.js",
   "types": "lib/types/index.d.ts",
@@ -22,7 +22,7 @@
   "license": "UNLICENSED",
   "dependencies": {
     "@deepseek-ai/dsh-experimental-translator": "workspace:*",
-    "@vibedev-si/dsh-cc": "0.1.2",
+    "@vibedev-si/dsh-cc": "0.1.4",
     "@vibedev-si/dsh-vibedev": "0.14.0",
     "@vibedev-si/dsh-vibedev-messages": "0.2.5",
     "@vibedev-si/dsh-vibedev-remote-access": "0.4.1",

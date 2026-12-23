@@ -1,7 +1,7 @@
 {
   "name": "@deepseek-ai/dsh",
   "description": "dsh CLI: profile launch, plugin management, and configuration inspection",
-  "version": "0.3.0-rc.4",
+  "version": "0.3.0-rc.5",
   "publishConfig": {
     "access": "public"
   },
@@ -96,7 +96,7 @@
     "@deepseek-ai/dsh-workflow-ptc": "workspace:*",
     "@vibedev/dsh-defaults": "workspace:*",
     "@vibedev/dsh-web-defaults": "workspace:*",
-    "@vibedev-si/dsh-cc": "0.1.2",
+    "@vibedev-si/dsh-cc": "0.1.4",
     "@vibedev-si/dsh-vibedev": "0.14.0",
     "@vibedev-si/dsh-vibedev-messages": "0.2.5",
     "@vibedev-si/dsh-vibedev-remote-access": "0.4.1",
