@@ -109,6 +109,22 @@
         tunnel:
           relayUrl: wss://remote.vibedev.studio/v2/tunnel/host
           authority: https://vibedev.studio
+    # FK Claude, built in on the desktop (user decision, 2026-12-23): the
+    # official Claude Code as a model provider on the VibeDev account. Its
+    # models are listed for everyone; its own copy of Claude Code is downloaded
+    # only once a person picks one and agrees. Like remote access it runs in
+    # the Desktop profile, and in another profile only when that profile
+    # selected the plugin's bundle itself. It stays off in a profile that
+    # started with dsh-oh-my-claude, which it is a fork of: both register the
+    # provider `claude-code`, so whichever came second would fail at every
+    # start, and the plugin a person chose keeps it. Uninstalling that plugin
+    # and restarting runs this one. The row otherwise equals the one the
+    # package's own patch inserts, so a copy installed by hand composes no
+    # second row.
+    - id: dsh-cc
+      name: '@vibedev-si/dsh-cc'
+      disabled: !!js "(ctx.get('profileContext')?.name !== 'desktop' && !(ctx.get('profileContext')?.startedBundles ?? []).includes('@vibedev-si/dsh-cc')) || (ctx.get('profileContext')?.startedBundles ?? []).includes('dsh-oh-my-claude')"
+      config: {}
     # The translation service, on by default (user decision, 2026-11-23): chat
     # translation in Messages and the VibeDev island use it with no paid route,
     # Bing unless a profile chooses Google. Only the service: the 「思考过程机器

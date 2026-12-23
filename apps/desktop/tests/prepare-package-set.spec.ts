@@ -117,8 +117,9 @@ describe('desktop package-set selection', () => {
 })
 
 describe('locked built-in plugin archives', () => {
-  it('ships the account plugin, Messages, remote access and the guide, each from its own resources directory', () => {
+  it('ships FK Claude, the account plugin, Messages, remote access and the guide, each from its own resources directory', () => {
     expect(BUNDLED_PLUGIN_ARCHIVES).toEqual([
+      { name: '@vibedev-si/dsh-cc', directory: 'bundled-fk-claude' },
       { name: '@vibedev-si/dsh-vibedev', directory: 'bundled-account' },
       { name: '@vibedev-si/dsh-vibedev-messages', directory: 'bundled-messages' },
       { name: '@vibedev-si/dsh-vibedev-remote-access', directory: 'bundled-remote-access' },

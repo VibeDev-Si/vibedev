@@ -26,7 +26,8 @@ const built = ['apps/cli/lib/profile-boot.js', 'packages/boot/app-boot/lib/index
 const MARKET_BUNDLE = '@deepseek-ai/dsh-experimental-plugin-market-bundle'
 const TEST_BUNDLE = 'vibedev-discover-test-index'
 const INSTALLATION_PLUGINS = [
-  '@vibedev-si/dsh-vibedev', '@vibedev-si/dsh-vibedev-messages', '@vibedev-si/dsh-vibedev-remote-access', '@vibedev-si/dsh-vibedev-super',
+  '@vibedev-si/dsh-cc', '@vibedev-si/dsh-vibedev', '@vibedev-si/dsh-vibedev-messages', '@vibedev-si/dsh-vibedev-remote-access',
+  '@vibedev-si/dsh-vibedev-super',
 ]
 
 /** A format-1 index with two plugins. */

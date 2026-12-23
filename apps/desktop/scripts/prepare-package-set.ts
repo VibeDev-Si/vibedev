@@ -37,6 +37,7 @@ const REPOSITORY_ROOT = resolve(APP_ROOT, '..', '..')
  * the npm tarball of the exact version the CLI anchor pins, checked in under `resources/<directory>`.
  */
 export const BUNDLED_PLUGIN_ARCHIVES = [
+  { name: '@vibedev-si/dsh-cc', directory: 'bundled-fk-claude' },
   { name: '@vibedev-si/dsh-vibedev', directory: 'bundled-account' },
   { name: '@vibedev-si/dsh-vibedev-messages', directory: 'bundled-messages' },
   { name: '@vibedev-si/dsh-vibedev-remote-access', directory: 'bundled-remote-access' },
