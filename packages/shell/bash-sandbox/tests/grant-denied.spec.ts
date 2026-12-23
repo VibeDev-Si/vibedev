@@ -16,6 +16,7 @@ import { LocalSandboxProvider, SandboxGrantDeniedError } from '@deepseek-ai/dsh-
 import { SandboxPolicyService } from '@deepseek-ai/dsh-sandbox-policy'
 import { SessionId } from '@deepseek-ai/dsh-session'
 import SessionProjectionRegistry from '@deepseek-ai/dsh-session-projection'
+import PersistedSessionDataService from '@deepseek-ai/dsh-session-data-persisted'
 import LocalSubprocessRuntime from '@deepseek-ai/dsh-subprocess-local'
 
 /** The failure the workspace grant throws, built from the path it was asked to grant. */
@@ -40,6 +41,7 @@ async function failure(): Promise<{ workspace: string; error: unknown }> {
   scratch.push(workspace)
   const ctx = new Context()
   try {
+    await ctx.plugin(PersistedSessionDataService)
     await ctx.plugin(SessionProjectionRegistry)
     await ctx.plugin(LocalSandboxProvider, {})
     ;(ctx.sandbox as LocalSandboxProvider).internals = { platform: 'win32', windowsAclRunnerArgs: ['windows-acl-runner'] }

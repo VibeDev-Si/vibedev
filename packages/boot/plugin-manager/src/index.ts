@@ -634,7 +634,7 @@ export class PluginManager extends TypertRemoteService {
     const layers = this.selectedLayers()
     for (const name of names) {
       const installed = dependencies.includes(name)
-      const optional = OPTIONAL_BUNDLES.includes(name)
+      const optional = OPTIONAL_BUNDLES.some(bundle => bundle === name)
       // VibeDev fork: an optional bundle whose rows the application already runs reads as switched on and built in.
       const provided = optional && this.providedByOtherBundles(name, layers)
       const enabled = selected.includes(name) || provided
@@ -1666,7 +1666,7 @@ export class PluginManager extends TypertRemoteService {
    * nothing.
    */
   private providedByOtherBundles(name: string, layers: readonly ProfileLayer[]): boolean {
-    if (!OPTIONAL_BUNDLES.includes(name)) return false
+    if (!OPTIONAL_BUNDLES.some(bundle => bundle === name)) return false
     const index = layers.findIndex(layer => layer.packageName === name)
     const earlier = (index < 0 ? layers : layers.slice(0, index)).flatMap(layer => layer.patches)
     try {

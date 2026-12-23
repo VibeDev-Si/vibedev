@@ -44,6 +44,7 @@ export type PublishTarget = DesktopPackageTargetName
 /** Platform and architecture of each publishable target. */
 const TARGET_PLATFORM: Readonly<Record<PublishTarget, { platform: 'darwin' | 'win32' | 'linux'; arch: string }>> = {
   'win-x64': { platform: 'win32', arch: 'x64' },
+  'win-arm64': { platform: 'win32', arch: 'arm64' },
   'mac-arm64': { platform: 'darwin', arch: 'arm64' },
   'mac-x64': { platform: 'darwin', arch: 'x64' },
   'linux-x64': { platform: 'linux', arch: 'x64' },

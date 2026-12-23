@@ -8,6 +8,7 @@
   "include": [
     "src/client",
     "src/css-modules.d.ts",
+    "src/managed-handle.ts",
     "src/types.ts"
   ],
   "references": [
@@ -15,13 +16,11 @@
       "path": "../../../vendor/cordis"
     },
     {
+      "path": "../../api/gateway/tsconfig.client.json"
+    },
+    {
       "path": "../../api/remotes/tsconfig.client.json"
     },
-    { "path": "../../api/session-controller/tsconfig.client.json" },
-    { "path": "../../api/workspace-controller/tsconfig.client.json" },
-    { "path": "../../client/ui-settings/tsconfig.client.json" },
-    { "path": "../../client/ui-workspace/tsconfig.client.json" },
-    { "path": "../../util/text-search" },
     {
       "path": "../../client/locale/tsconfig.client.json"
     },
@@ -47,6 +46,9 @@
       "path": "../../client/ui-slots"
     },
     {
+      "path": "../../client/ui-workspace/tsconfig.client.json"
+    },
+    {
       "path": "../../core/session"
     },
     {
@@ -54,6 +56,18 @@
     },
     {
       "path": "../../typert/protocol"
+    },
+    {
+      "path": "../../util/values"
+    },
+    {
+      "path": "../../api/workspace-controller/tsconfig.client.json"
+    },
+    {
+      "path": "../../client/ui-settings/tsconfig.client.json"
+    },
+    {
+      "path": "../../util/text-search"
     }
   ]
 }

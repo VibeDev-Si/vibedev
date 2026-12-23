@@ -44,7 +44,7 @@ it('sends each declared Chat Completions wire spelling through a proxy even when
   ] }, '/gateway.ai.cloudflare.com/v1')
   expect(await request('custom', 'high')).toMatchObject({ reasoning_effort: 'ultra', model: 'custom' })
   expect(await request('custom', 'off')).toMatchObject({ reasoning_effort: 'none' })
-  expect(await request('custom')).not.toHaveProperty('reasoning_effort')
+  expect(await request('custom')).toMatchObject({ reasoning_effort: 'none' })
   expect(await request('absent-off', 'off')).not.toHaveProperty('reasoning_effort')
   expect(await request('disabled', 'high')).not.toHaveProperty('reasoning_effort')
   const bool = await request('boolean', 'high')
@@ -62,14 +62,14 @@ it('preserves static template arguments and removes only unselected reasoning pl
       honor_system: true, format: 'markdown', think: { $var: 'thinking.enabled' }, effort: { $var: 'thinking.effort' },
     } },
   }] })
-  expect(await request('template')).toHaveProperty('chat_template_kwargs', { honor_system: true, format: 'markdown' })
+  expect(await request('template')).toHaveProperty('chat_template_kwargs', { honor_system: true, format: 'markdown', think: false, effort: 'none' })
   expect(await request('template', 'off')).toHaveProperty('chat_template_kwargs', { honor_system: true, format: 'markdown', think: false, effort: 'none' })
   expect(await request('template', 'high')).toHaveProperty('chat_template_kwargs', { honor_system: true, format: 'markdown', think: true, effort: 'deep' })
 })
 
 it('distinguishes Responses provider-default omission, configured Off and an enabled alias', async () => {
   const { request, server } = await gateway({ api: 'openai-responses', models: [{ id: 'responses', reasoningEfforts: { off: null, high: 'deep' } }] })
-  expect(await request('responses')).not.toHaveProperty('reasoning')
+  expect(await request('responses')).toHaveProperty('reasoning', { effort: 'none' })
   expect(await request('responses', 'off')).toHaveProperty('reasoning', { effort: 'none' })
   expect(await request('responses', 'high')).toHaveProperty('reasoning', { effort: 'deep', summary: 'auto' })
   expect(new Set(server.paths)).toEqual(new Set(['/relay/responses']))
@@ -80,12 +80,12 @@ it('uses an Anthropic token budget in manual mode and mapped output effort in ad
     { id: 'manual', maxTokens: 10_000, reasoningEfforts: { off: null, high: 'high' } },
     { id: 'adaptive', reasoningEfforts: { off: null, high: 'max' }, compat: { forceAdaptiveThinking: true } },
   ] })
-  expect(await request('manual')).not.toHaveProperty('thinking')
+  expect(await request('manual')).toHaveProperty('thinking', { type: 'disabled' })
   expect(await request('manual', 'off')).toHaveProperty('thinking', { type: 'disabled' })
   const manual = await request('manual', 'high')
   expect(manual).toMatchObject({ thinking: { type: 'enabled', budget_tokens: 3000 } })
   expect(manual).not.toHaveProperty('output_config')
-  expect(await request('adaptive')).not.toHaveProperty('thinking')
+  expect(await request('adaptive')).toHaveProperty('thinking', { type: 'disabled' })
   expect(await request('adaptive', 'high')).toMatchObject({ thinking: { type: 'adaptive' }, output_config: { effort: 'max' } })
   expect(server.paths.every(path => path.startsWith('/relay/v1/messages'))).toBe(true)
 })
@@ -95,7 +95,7 @@ it('leaves Gemini provider defaults intact, or sends the mapped budget or native
     { id: 'gemini-2.5-flash', reasoningEfforts: { off: null, high: 'low' } },
     { id: 'gemini-3-flash-preview', reasoningEfforts: { xhigh: 'LoW' } },
   ] }, '/v1beta')
-  expect(await request('gemini-2.5-flash')).not.toHaveProperty('generationConfig.thinkingConfig')
+  expect(await request('gemini-2.5-flash')).toHaveProperty('generationConfig.thinkingConfig', { thinkingBudget: 0 })
   expect(await request('gemini-2.5-flash', 'off')).toHaveProperty('generationConfig.thinkingConfig', { thinkingBudget: 0 })
   expect(await request('gemini-2.5-flash', 'high')).toHaveProperty('generationConfig.thinkingConfig', { includeThoughts: true, thinkingBudget: 777 })
   // Without an Off entry, the SDK otherwise clamps its implied Off up to LOW.
@@ -136,9 +136,9 @@ it('validates declared defaults and Gemini mappings at the settings write; store
 it('validates a per-catalog-model default against the inherited levels without changing its siblings', async () => {
   const { request, ctx } = await gateway({ modelOverrides: { 'deepseek-flash': { defaultReasoningEffort: 'max' } } }, '/relay', 'deepseek')
   expect((await ctx.llm.resolveModelInfo('deepseek', 'deepseek-flash')).reasoning?.defaultEffort).toBe('max')
-  expect((await ctx.llm.resolveModelInfo('deepseek', 'deepseek-v4-pro')).reasoning?.defaultEffort).toBeUndefined()
+  expect((await ctx.llm.resolveModelInfo('deepseek', 'deepseek-v4-pro')).reasoning?.defaultEffort).toBe('off')
   expect(await request('deepseek-flash')).toMatchObject({ thinking: { type: 'enabled' }, reasoning_effort: 'max' })
-  expect(await request('deepseek-v4-pro')).not.toHaveProperty('thinking')
+  expect(await request('deepseek-v4-pro')).toHaveProperty('thinking', { type: 'disabled' })
 })
 
 it('does not carry reasoning mappings or dialects across a catalog model protocol change', async () => {

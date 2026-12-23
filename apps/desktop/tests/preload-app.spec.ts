@@ -3,7 +3,7 @@ import type { DesktopFileDrag, FileDragHandle, FileDragRequestId } from '@deepse
 import { JSDOM } from 'jsdom'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { installMandatoryUpdateOverlay } from '../src/preload-mandatory-overlay.ts'
-import { syncWindowsAppearance } from '../src/preload-windows.ts'
+import { installWorkspaceCaption } from '../src/preload-caption.ts'
 import { syncMacMachineCaption } from '../src/preload-macos.ts'
 import { DESKTOP_IPC, type DshDesktopProductApi } from '../src/ipc.ts'
 
@@ -16,7 +16,7 @@ const electron = vi.hoisted(() => ({
 vi.mock('electron', () => electron)
 vi.mock('../src/preload-platform.ts', () => ({ markDocumentPlatform: vi.fn(), syncWindowFullscreen: vi.fn() }))
 vi.mock('../src/preload-theme.ts', () => ({ syncNativeTheme: vi.fn() }))
-vi.mock('../src/preload-windows.ts', () => ({ syncWindowsAppearance: vi.fn() }))
+vi.mock('../src/preload-caption.ts', () => ({ installWorkspaceCaption: vi.fn() }))
 vi.mock('../src/preload-macos.ts', () => ({ syncMacMachineCaption: vi.fn() }))
 vi.mock('../src/preload-mandatory-overlay.ts', () => ({ installMandatoryUpdateOverlay: vi.fn() }))
 
@@ -160,7 +160,7 @@ it.each(['dsh-app://app/', 'dsh-app://shell/plugin-manager.html', 'https://examp
   'installs Windows appearance only for the application document (%s)', async (url) => {
     vi.stubGlobal('location', new URL(url))
     await import('../src/preload-app.ts')
-    expect(syncWindowsAppearance).toHaveBeenCalledTimes(url === 'dsh-app://app/' ? 1 : 0)
+    expect(installWorkspaceCaption).toHaveBeenCalledTimes(url === 'dsh-app://app/' ? 1 : 0)
   },
 )
 

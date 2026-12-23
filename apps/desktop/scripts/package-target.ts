@@ -78,6 +78,13 @@ const TARGETS: Record<DesktopBuildTarget, DesktopPackageTarget> = {
     builderPlatform: '--mac',
     builderArch: '--x64',
   },
+  'win-arm64': {
+    name: 'win-arm64',
+    platform: 'win32',
+    arch: 'arm64',
+    builderPlatform: '--win',
+    builderArch: '--arm64',
+  },
   'win-x64': {
     name: 'win-x64',
     platform: 'win32',
@@ -160,7 +167,7 @@ function writeReleaseRecord(
     environment: update.environment,
     channel: update.channel,
     publicUrl: update.publicUrl,
-    // Upload reads this to tag the commit a production release was packaged from.
+    // Production publication verifies that the package came from a clean commit.
     ...packaged === undefined ? {} : { commit: packaged.commit, dirty: packaged.dirty },
   }, null, 2)}\n`)
   renameSync(temporaryPath, recordPath)
@@ -185,8 +192,8 @@ export function resolveDesktopPackageTarget(
   if (target.platform === 'linux' && (hostPlatform !== 'linux' || hostArch !== 'x64')) {
     throw new Error('desktop package: linux-x64 requires a Linux x64 build host')
   }
-  if (target.platform === 'win32' && (hostPlatform !== 'win32' || hostArch !== 'x64')) {
-    throw new Error('desktop package: win-x64 requires a Windows x64 build host')
+  if (target.platform === 'win32' && hostPlatform !== 'win32') {
+    throw new Error(`desktop package: ${name} requires a Windows build host`)
   }
   if (target.platform === 'darwin' && hostPlatform !== 'darwin') {
     throw new Error(`desktop package: ${name} requires a macOS build host`)
@@ -362,6 +369,7 @@ async function main(): Promise<void> {
   // argument; the environment variable below only carries it to the child processes that build.
   const buildVersion = await resolveRequestedBuildVersion(invocation, productVersion, environment)
   environment[DESKTOP_BUILD_VERSION_ENV] = buildVersion
+  const toolchainEnv = { ...environment, DSH_DESKTOP_TARGET_ARCH: target.arch }
   // VibeDev fork: the Messages deployment passes the shell's own parser before anything is built.
   const validateConfiguration = (): void => {
     validateDesktopPackageEnvironment(environment, target, invocation)
@@ -370,7 +378,7 @@ async function main(): Promise<void> {
   }
   if (invocation.check) {
     validateConfiguration()
-    await requireDesktopToolchain(target.platform, environment)
+    await requireDesktopToolchain(target.platform, toolchainEnv)
     process.stdout.write(`desktop package: ${target.name} would build ${buildVersion}; local configuration and toolchain valid, signing and notarization were not attempted\n`)
     return
   }
@@ -391,7 +399,7 @@ async function main(): Promise<void> {
   let success = false
   try {
     await packagingStep(run.directory, 'configuration', async () => { validateConfiguration() }, secrets)
-    await packagingStep(run.directory, 'toolchain', () => requireDesktopToolchain(target.platform, environment), secrets)
+    await packagingStep(run.directory, 'toolchain', () => requireDesktopToolchain(target.platform, toolchainEnv), secrets)
     if (target.platform === 'darwin') {
       const settings = resolveMacOSPackageSettings(environment)
       recordPackagingEvent(run.directory, { type: 'macos-settings', packConcurrency: settings.packConcurrency, zipCompressionLevel: settings.zipCompressionLevel,

@@ -462,6 +462,31 @@ it('keeps an unchanged draft result on save and validates IP, path and name boun
   expect(page.save).toHaveBeenCalledWith(draft, host)
 })
 
+it('warns that a changed connection makes a saved host a different one, and not about its name or folder', async () => {
+  setup()
+  await screen.findByText(host.displayName)
+  click(en.actionFor.replace('{action}', en.edit).replace('{name}', host.displayName))
+  await dialog(en.editHost)
+  const warning = () => screen.queryByText(en.identityHint)
+  change(en.name, 'Renamed')
+  change(en.workdir, '/srv/other')
+  expect(warning()).toBeNull()
+  for (const [field, value, saved] of [[en.host, 'other.example.test', draft.hostname], [en.port, '22', '2222'],
+    [en.user, 'root', draft.user], [en.keyPath, '/local/keys/other', draft.identityFile]] as const) {
+    change(field, value)
+    expect(warning()).toBeTruthy()
+    change(field, saved)
+    expect(warning()).toBeNull()
+  }
+  fireEvent.click(screen.getByRole('tab', { name: en.byAgent }))
+  expect(warning()).toBeTruthy()
+  escape()
+  click(en.addHost)
+  await dialog(en.addHost)
+  change(en.host, 'new.example.test')
+  expect(warning()).toBeNull()
+})
+
 it('shows the same dynamic fields in every translation', () => {
   const parameters = (value: string) => (value.match(/\{\w+\}/g) ?? []).sort()
   for (const dictionary of [zh, ja, es, fr, de, pt, ru]) {

@@ -1,4 +1,5 @@
-/** Shared provider display order for the composer and command model pickers. */
+/** Display names and selectable model metadata shared by chat and settings. */
+import type { ModelProviderGroup } from '@deepseek-ai/dsh-api-settings-controller/types'
 
 /**
  * VibeDev: the VibeDev account plugin's route (`vibedev-gateway`) leads, then the DeepSeek account and official
@@ -23,4 +24,16 @@ export function providerRank(id: string): number {
  */
 export function orderModelProviders<T extends { readonly id: string }>(groups: readonly T[]): T[] {
   return groups.toSorted((left, right) => providerRank(left.id) - providerRank(right.id))
+}
+
+/**
+ * Group models for a picker without dropping provider-advertised effort choices.
+ * @param groups - Host catalog with each model's advertised reasoning levels.
+ * @param accountName - Localized account label in the current UI language.
+ * @returns the leading VibeDev, account and API-key models first, retaining other providers' order and each
+ * model's effort order; the DeepSeek account group carries its localized name.
+ */
+export function pickerGroups(groups: readonly ModelProviderGroup[], accountName: string): ModelProviderGroup[] {
+  return orderModelProviders(groups)
+    .map(group => group.id === 'deepseek-account' ? { ...group, name: accountName } : group)
 }

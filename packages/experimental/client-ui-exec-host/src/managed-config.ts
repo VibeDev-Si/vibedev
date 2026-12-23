@@ -5,10 +5,8 @@ import { homedir } from 'node:os'
 import { normalize } from 'node:path'
 import { HarnessError } from '@deepseek-ai/dsh-error'
 import { z } from 'zod'
+import { MANAGED_SSH_PREFIX } from './managed-handle.ts'
 import type { SshHostDraft, SshHostIssue } from './types.ts'
-
-/** A namespace, not proof of ownership: only a store-owned provider can be managed. */
-export const MANAGED_SSH_PREFIX = 'vd-ssh-'
 
 /** Management failures carry a localizable issue; file paths and input never enter the message. */
 export class ManagedSshError extends HarnessError {

@@ -113,6 +113,12 @@ export function Editor({ manager, previous, onClose, onSave, onTest, t }: EditPr
     ...fields, port: Number(fields.port), identityFile: fields.auth === 'key' ? fields.identityFile : '',
   }), [fields])
 
+  // The Host derives a managed host's identity from these fields, so an edit of one registers a different host.
+  const saved = previous?.draft
+  const next = draft()
+  const replaces = saved != null
+    && (['hostname', 'port', 'user', 'auth', 'identityFile'] as const).some(name => next[name] !== saved[name])
+
   const change = useCallback((data: Partial<Fields>) => {
     setFields(current => ({ ...current, ...data }))
     setReport(undefined)
@@ -199,6 +205,7 @@ export function Editor({ manager, previous, onClose, onSave, onTest, t }: EditPr
         </div>
       </div>
       <Field {...field('directory')} label={t('workdir')} hint={t('workdirHint')} />
+      {replaces && <p className={css.hint} role="status">{t('identityHint')}</p>}
       <p className={css.note}>{t('preparation')}</p>
     </form>
   </Modal>

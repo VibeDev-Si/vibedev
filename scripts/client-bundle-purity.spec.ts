@@ -2,7 +2,7 @@
  * Pins shared client-bundle preset rules: build modes, module-edge purity,
  * source-map chaining, and physical watch dependencies hidden behind virtual CSS Modules.
  */
-import { existsSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync, realpathSync} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, relative } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -477,8 +477,9 @@ describe('client bundle purity gate', () => {
     expect(() => resolveId('@deepseek-ai/dsh-host-open-in-app')).toThrow(/purity/)
     expect(resolveId('@deepseek-ai/dsh-plugin-manager/registry')).toBeNull()
     expect(resolveId('@deepseek-ai/dsh-plugin-manager/grammar')).toBeNull()
+    expect(resolveId('@deepseek-ai/dsh-plugin-manager/catalog')).toBeNull()
     expect(() => resolveId('@deepseek-ai/dsh-plugin-manager/grammar/internal')).toThrow(/purity/)
-    expect(resolveId('@deepseek-ai/dsh-api-session-controller/client/directories')).toBeNull()
+    expect(() => resolveId('@deepseek-ai/dsh-api-session-controller/client/directories')).toThrow(/purity/)
     expect(() => resolveId('@deepseek-ai/dsh-api-session-controller/client')).toThrow(/purity/)
     expect(() => resolveId('@deepseek-ai/dsh-plugin-manager')).toThrow(/purity/)
     expect(() => resolveId('@deepseek-ai/dsh-plugin-manager/registry/internal')).toThrow(/purity/)
@@ -595,7 +596,7 @@ describe('client bundle purity gate', () => {
   })
 
   it('compiles both spellings of a baseline Client package to module-table requires without inlining it', async () => {
-    const root = mkdtempSync(join(tmpdir(), 'dsh-client-subpath-bundle-'))
+    const root = realpathSync(mkdtempSync(join(tmpdir(), 'dsh-client-subpath-bundle-')))
     onTestFinished(() => { rmSync(root, { recursive: true, force: true }) })
     const entry = join(root, 'lib/types/client/index.js')
     mkdirSync(dirname(entry), { recursive: true })

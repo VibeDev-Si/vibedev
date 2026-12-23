@@ -207,7 +207,7 @@ export interface ScannedKey {
  * apply, and fingerprint it. ssh records the key in a scratch known-hosts file under `accept-new` and stops before
  * authenticating. Fetching is unauthenticated; a person or a pinned fingerprint must accept a key before it is trusted.
  * @param run - command runner.
- * @param tools - argv prefixes of ssh and ssh-keygen.
+ * @param tools - ssh and ssh-keygen argv prefixes and the SSH connection timeout.
  * @param host - destination or alias.
  * @param destination - effective settings.
  * @param scratch - scratch known-hosts file, removed afterwards.
@@ -216,7 +216,7 @@ export interface ScannedKey {
  */
 export async function fetchHostKeys(
   run: CommandRunner,
-  tools: { readonly ssh: ToolArgv; readonly sshKeygen: ToolArgv },
+  tools: { readonly ssh: ToolArgv; readonly sshKeygen: ToolArgv; readonly connectTimeoutMs: number },
   host: string,
   destination: SshDestination,
   scratch: string,
@@ -228,6 +228,7 @@ export async function fetchHostKeys(
   try {
     const probe = await run(tools.ssh, [
       '-T', '-o', 'BatchMode=yes', '-o', 'StrictHostKeyChecking=accept-new', '-o', 'HashKnownHosts=no',
+      '-o', connectTimeoutOption(tools.connectTimeoutMs),
       '-o', `UserKnownHostsFile=${sshOptionQuote(scratch)}`, '-o', 'GlobalKnownHostsFile=/dev/null',
       '-o', 'CheckHostIP=no', '-o', 'VerifyHostKeyDNS=no', '-o', 'UpdateHostKeys=no',
       '-o', 'ControlPath=none', '-o', 'PreferredAuthentications=none', '--', host, 'true',
@@ -360,6 +361,15 @@ export function sshOptionQuote(path: string): string {
 }
 
 /**
+ * Format the provider's connection timeout as OpenSSH's `ConnectTimeout` option.
+ * @param connectTimeoutMs - Timeout for one SSH connection; a partial second rounds up.
+ * @returns The `ConnectTimeout` option value.
+ */
+export function connectTimeoutOption(connectTimeoutMs: number): string {
+  return `ConnectTimeout=${Math.ceil(connectTimeoutMs / 1000)}`
+}
+
+/**
  * Describe how an ssh process ended, for runs that fail with the connection.
  * @param host - destination named in the message.
  * @param done - the process outcome, which rejects when the provider could not run it.
@@ -393,7 +403,7 @@ export interface RemoteDaemon {
   readonly digest: string
   /** Detected login shell family; Windows launches Node through Windows PowerShell. */
   readonly shell: 'posix' | 'windows'
-  /** Absolute path of the installed ripgrep executable; undefined when none is installed. */
+  /** Absolute path of the destination's ripgrep executable; undefined when it has none. */
   readonly ripgrep: string | undefined
 }
 

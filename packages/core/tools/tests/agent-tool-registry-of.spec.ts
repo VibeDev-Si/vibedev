@@ -1,5 +1,6 @@
 /** `AgentToolRegistry.registryOf()`: the registry a replacement of a per-Agent definition follows. */
 import SessionProjectionRegistry from '@deepseek-ai/dsh-session-projection'
+import PersistedSessionDataService from '@deepseek-ai/dsh-session-data-persisted'
 import * as NativeRoot from '@deepseek-ai/dsh-tool-registry-native'
 import { afterEach, describe, expect, it } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
@@ -59,8 +60,9 @@ describe('AgentToolRegistry.registryOf', () => {
   it('lets a replacement in an Agent scope follow the original\'s per-Agent offer', async () => {
     const ctx = new Context()
     contexts.push(ctx)
+    await ctx.plugin(PersistedSessionDataService)
     await ctx.plugin(SessionProjectionRegistry)
-    await ctx.plugin(SystemPrompt)
+    await ctx.plugin(SystemPrompt, {})
     await ctx.plugin(ToolRuntime)
     await ctx.plugin(NativeRoot)
     const offers = new AgentToolRegistry()

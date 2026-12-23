@@ -4,7 +4,7 @@ import { join } from 'node:path'
 import { expect, it } from 'vitest'
 import { readDesktopPublishConfig, readDesktopUploadCredentials, requireDesktopEdgeOneZoneId } from '@deepseek-ai/dsh-desktop-publisher/desktop-publish-config.ts'
 
-it('reads public settings without opening the absent credential file and requires production App settings', async () => {
+it('reads public settings without opening the absent credential file and checks the production origin without App credentials', async () => {
   const root = await mkdtemp(join(tmpdir(), 'publish-config-'))
   try {
     await mkdir(join(root, 'publishing'))
@@ -13,8 +13,10 @@ it('reads public settings without opening the absent credential file and require
     const selected = await readDesktopPublishConfig(root, 'test')
     expect(selected).toEqual(config)
     await expect(readDesktopUploadCredentials(selected)).rejects.toThrow(/cannot read valid upload credentials/u)
-    await writeFile(join(root, 'publishing/production.json'), JSON.stringify({ ...config, origin: 'https://download.deepseek.com' }))
-    await expect(readDesktopPublishConfig(root, 'production')).rejects.toThrow(/GitHub App configuration/u)
+    await writeFile(join(root, 'publishing/production.json'), JSON.stringify({ ...config, origin: 'https://download.vibedev.studio' }))
+    await expect(readDesktopPublishConfig(root, 'production')).resolves.toMatchObject({ origin: 'https://download.vibedev.studio' })
+    await writeFile(join(root, 'publishing/production.json'), JSON.stringify(config))
+    await expect(readDesktopPublishConfig(root, 'production')).rejects.toThrow(/fixed origin/u)
     await writeFile(config.credentialsFile, JSON.stringify({ secretId: 'fixture', secretKey: 'fixture-only' }))
     await expect(readDesktopUploadCredentials(selected)).resolves.toEqual({ secretId: 'fixture', secretKey: 'fixture-only' })
   } finally { await rm(root, { recursive: true, force: true }) }
@@ -30,11 +32,11 @@ it('does not include malformed credential contents in errors', async () => {
   } finally { await rm(root, { recursive: true, force: true }) }
 })
 
-it('rejects multiline App outputs before writing Actions output fields', async () => {
+it('validates legacy App fields when present', async () => {
   const root = await mkdtemp(join(tmpdir(), 'publish-config-'))
   try {
     await mkdir(join(root, 'publishing'))
-    const config = { bucket: 'test-1', origin: 'https://download.deepseek.com', credentialsFile: join(root, 'absent.json'),
+    const config = { bucket: 'test-1', origin: 'https://download.vibedev.studio', credentialsFile: join(root, 'absent.json'),
       githubApp: { clientId: 'app-id', privateKeyFile: join(root, 'key.pem') } }
     for (const githubApp of [
       { ...config.githubApp, clientId: 'app-id\nother=value' },

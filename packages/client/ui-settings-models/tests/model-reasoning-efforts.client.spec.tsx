@@ -183,6 +183,17 @@ describe('ModelReasoningEfforts', () => {
     expect(writes).toEqual([])
   })
 
+  it('edits the Off value, storing no value for a cleared field', () => {
+    const { efforts } = renderGroup({ id: 'gateway', reasoningEfforts: { off: null, high: 'high' } })
+    fireEvent.change(value('off'), { target: { value: ' none ' } })
+    expect(efforts()).toEqual({ off: 'none', high: 'high' })
+    fireEvent.change(value('off'), { target: { value: '' } })
+    expect(efforts()).toEqual({ off: null, high: 'high' })
+    fireEvent.blur(value('off'))
+    expect(value('off').value).toBe('')
+    expect(value('off').getAttribute('aria-invalid')).toBe('false')
+  })
+
   it.each([
     ['a level besides off without a value', { off: null, high: null }, 'high'],
     ['an empty value', { off: null, high: '' }, 'high'],
@@ -200,6 +211,14 @@ describe('ModelReasoningEfforts', () => {
     fireEvent.blur(value('high'))
     expect(efforts()).toEqual({ off: null, high: 'high' })
     expect(value('high').getAttribute('aria-invalid')).toBe('false')
+    expect(screen.queryByText(en.modelReasoningValueRequired)).toBeNull()
+  })
+
+  it('repairs an empty Off value by removing it once its field is left', () => {
+    const { efforts } = renderGroup({ id: 'chat', reasoningEfforts: { off: '', high: 'high' } })
+    fireEvent.focus(value('off'))
+    fireEvent.blur(value('off'))
+    expect(efforts()).toEqual({ off: null, high: 'high' })
     expect(screen.queryByText(en.modelReasoningValueRequired)).toBeNull()
   })
 

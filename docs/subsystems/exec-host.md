@@ -8,17 +8,19 @@ The [`dsh-exec-host`](../../packages/experimental/exec-host/README.md) service e
 
 `ExecHostInfo` contains a provider-owned `ExecHostHandle` and a user-facing `displayName`. Handles are non-empty opaque strings and must be unique in one registry; display names may repeat. Providers register metadata together with an `ExecHostTransport`, retaining connection configuration privately. `list()` returns metadata snapshots; `get(handle)` reads the current registration. The payload-free `exec-hosts/change` event fires after each registration and each effective unregistration, so consumers re-read `list()`. Removing a provider withdraws its execution hosts and closes their connections.
 
+A call that waits for a connection can pass `capabilities()` a progress reporter. The registry delivers what the open reports to every call waiting for it: a stage when the open enters `connect`, `platform`, `node`, `daemon`, `ripgrep` or `start`, and diagnostic log lines, each clipped to 2000 UTF-16 code units, the last of which states why a failed open failed. A transport reports its stages and lines through `ExecHostOpenContext.progress`, and the registry reports `start`. The [execution-host option](../../packages/experimental/client-ui-exec-host/README.md) streams these reports to its connection dialog.
+
 The [single SSH](../../packages/experimental/exec-host-ssh/README.md), [SSH configuration](../../packages/experimental/exec-host-ssh-config/README.md) and [local](../../packages/experimental/exec-host-local/README.md) providers use the same function-execution protocol. SSH configuration discovery composes the single-SSH provider for concrete aliases and follows changes to the configuration files while it is loaded. Both SSH and local transports start a fresh `daemon.js serve --stdio` process for each new connection; reusing a live channel keeps that process.
 
 ## Desktop SSH profiles
 
-The [execution host option](../../packages/experimental/client-ui-exec-host/README.md) exposes `ctx.sshManager` only to the originating Desktop peer. An `SshHostDraft` names the endpoint, user, authentication method and optional working directory. It can refer to a local identity file but contains no key material. An `SshHostRow` identifies the registration, source and revision. System aliases have no editable draft. `SshHostCheckTarget` selects a saved registration or a draft; an unpublished draft runs in an isolated registry.
+The [Execution Host bundle](../../packages/experimental/client-ui-exec-host/README.md) exposes `ctx.sshManager` only to the originating Desktop peer. An `SshHostDraft` names the endpoint, user, authentication method and optional working directory. It can refer to a local identity file but contains no key material. An `SshHostRow` identifies the registration, source and revision. System aliases have no editable draft. `SshHostCheckTarget` selects a saved registration or a draft; an unpublished draft runs in an isolated registry.
 
-An `SshHostCheck` reports a verified directory and its capabilities, a fingerprint question or a classified failure. `ExecHostOpenContext` provides cancellation, the shutdown grace period and an optional `confirm` callback. A remote probe never grants trust by itself. Approval applies once to the same destination and key; changes fail closed. Successful checks read the directory and test access without creating a file in it. The SSH provider can still provision its runtime in the remote user's cache.
+An `SshHostCheck` reports a verified directory and its capabilities, a fingerprint question or a classified failure. `ExecHostOpenContext` provides cancellation, the shutdown grace period, the open's progress reporter and an optional `confirm` callback. A remote probe never grants trust by itself. Approval applies once to the same destination and key; changes fail closed. Successful checks read the directory and test access without creating a file in it. The SSH provider can still provision its runtime in the remote user's cache.
 
 ## Definitions and runs
 
-`define(fn, options)` binds a self-contained function, its result validation and its origin handlers and returns an `ExecHostRunner`. Each call of the runner with an execution host handle, arguments and a signal runs the function at most once: it resolves the handle's current registration, sends the arguments with the hash of the definition's function source and origin method names, adding the definition itself until the connection's daemon holds it, and validates the returned value through the definition's `result`. Defining contacts no execution host. The registry and origin handlers run in dsh. Each run occupies a worker thread of the target execution process, so a function that blocks delays no other run. `ExecHostContext` belongs to that process and supplies its `fs`, `FileSystem`-aligned `files` (`ExecHostContextFiles`), paths, working directory, platform, process execution, signal, limits and typed `origin` methods, and the path of the ripgrep executable its provider installed, when there is one. Origin calls are restricted to the active run and its owning connection.
+`define(fn, options)` binds a self-contained function, its result validation and its origin handlers and returns an `ExecHostRunner`. Each call of the runner with an execution host handle, arguments and a signal runs the function at most once: it resolves the handle's current registration, sends the arguments with the hash of the definition's function source and origin method names, adding the definition itself until the connection's daemon holds it, and validates the returned value through the definition's `result`. Defining contacts no execution host. The registry and origin handlers run in dsh. Each run occupies a worker thread of the target execution process, so a function that blocks delays no other run. `ExecHostContext` belongs to that process and supplies its `fs`, `FileSystem`-aligned `files` (`ExecHostContextFiles`), paths, working directory, platform, process execution, signal, limits and typed `origin` methods, and the path of the ripgrep executable its provider supplies, when there is one. Origin calls are restricted to the active run and its owning connection.
 
 Arguments, results and origin values are `ExecHostValue`s copied by structured clone, so they may carry binary data as `Uint8Array`, `undefined`, dates, maps and sets. `limits.maxMessageBytes`, on the registry and in `ExecHostContext`, bounds each encoded message; the registry splits messages larger than a frame automatically. A run whose function throws fails with `EXEC_HOST_RUN_FAILED`, and its `ExecHostError.remote` holds the thrown error's name, message and string code.
 
@@ -100,13 +102,16 @@ async copy(handle: ExecHostHandle, request: ExecHostCopyRequest, options: ExecHo
  * directory, and its sandbox capability. Opens or reuses the execution host's connection, so the facts are those of
  * the daemon serving this registration; a daemon that goes idle and restarts reports the facts of its replacement.
  * @param handle - provider-owned execution host identifier.
- * @param options - cancellation while opening, and an optional transport trust decision. Without a waiting caller
- * that can confirm, the transport must refuse untrusted hosts.
+ * @param options - cancellation while the connection opens; an optional trust decision by a person, without which the
+ * transport refuses a host it does not trust yet; and an optional reporter that receives the open's progress while
+ * this call waits for it: first the stage an open already in flight is in, then every stage and diagnostic line. A
+ * call that reconnects after the daemon hung up reports the second open as well, and a reporter that throws is logged
+ * without affecting the open.
  * @returns the daemon's platform, working directory, canonical home directory, and sandbox capability.
  * @throws {ExecHostError} `EXEC_HOST_UNREACHABLE` when the daemon cannot be reached, `EXEC_HOST_WIRE_INCOMPATIBLE`
  * for an unreadable handshake, `EXEC_HOST_DISPOSED` after disposal, and a transport's own `HarnessError`.
  */
-async capabilities(handle: ExecHostHandle, options: Pick<ExecHostOpenContext, 'signal' | 'confirm'>): Promise<ExecHostCapabilities>
+async capabilities( handle: ExecHostHandle, options: Pick<ExecHostOpenContext, 'signal' | 'confirm'> & Partial<Pick<ExecHostOpenContext, 'progress'>>, ): Promise<ExecHostCapabilities>
 
 /**
  * Define `fn` for execution processes; each run names its execution host. Only its source text and the names of its origin
@@ -181,7 +186,7 @@ Profiles are bound to one local desktop, not to other callers who also hold an o
 
 ```ts cordis-catalog
 /**
- * Supply only the start paths to the local picker. Called internally after matching the local peer.
+ * Supply only the starting directories to the host list. Called internally after matching the local peer.
  * @returns per-host defaults, leaving system aliases available if local profile storage fails.
  */
 async directories(): Promise<ReadonlyMap<string, string>>

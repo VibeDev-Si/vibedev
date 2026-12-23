@@ -25,9 +25,9 @@ kind: "package-bundle"
 <a id="use-this-package"></a>
 ## 使用此包
 
-打开 Web 侧栏的插件管理页并启用带蓝色声波图标的“语音输入”。“自动”选中的识别服务已就绪时不弹提示。“自动”退到需要准备的本地模型时，如果 VibeDev 云端 Provider 正在等待登录，弹窗提供“登录 VibeDev”、“下载本地模型”和“稍后”；没有该 Provider 时提供“前往安装”和“稍后”；两个按钮都打开 Bundle 详情。缓存完整时不会提示安装。在详情中选择“下载并准备”；默认折叠的当前步骤摘要可展开为完整步骤列表。下载报告真实字节，校验和加载显示等待时间。就绪后点击模型选择器与发送按钮之间的麦克风，再点击停止以插入转写文字。Bundle 详情通过 Settings 服务保存识别器和语言。禁用 Bundle 会取消当前任务；缓存资源保留在磁盘上。
+打开 Web 侧栏的插件管理页并启用带蓝色声波图标的“语音输入”。“自动”选中的识别服务已就绪时不弹提示。Windows ARM64 仅支持云端识别。“自动”在其他受支持的平台上退到需要准备的本地模型时，如果 VibeDev 云端 Provider 正在等待登录，弹窗提供“登录 VibeDev”、“下载本地模型”和“稍后”；没有该 Provider 时提供“前往安装”和“稍后”；两个按钮都打开 Bundle 详情。缓存完整时不会提示安装。在详情中选择“下载并准备”；默认折叠的当前步骤摘要可展开为完整步骤列表。下载报告真实字节，校验和加载显示等待时间。就绪后点击模型选择器与发送按钮之间的麦克风，再点击停止以插入转写文字。Bundle 详情通过 Settings 服务保存识别器和语言。禁用 Bundle 会取消当前任务；缓存资源保留在磁盘上。
 
-识别服务默认为“自动”。在 VibeDev 中，它使用 VibeDev 云端 Provider（由 VibeDev 账号插件注册，需要登录 VibeDev），否则使用本地 SenseVoice Provider。DeepSeek 云端 Provider 不参与“自动”：只有在 Bundle 详情中选择它后才会录音，此时需要登录 DeepSeek 账号或配置 DeepSeek API Key，由该凭据付费，并按其 [README](../speech-to-text-deepseek/README.zh.md) 所述把录音发送到 DeepSeek 服务。在 Bundle 详情中选择的识别服务取代“自动”。
+识别服务默认为“自动”。在 VibeDev 中，它使用 VibeDev 云端 Provider（由 VibeDev 账号插件注册，需要登录 VibeDev），否则在支持本地识别的平台上使用本地 SenseVoice Provider。DeepSeek 云端 Provider 不参与“自动”：只有在 Bundle 详情中选择它后才会录音，此时需要登录 DeepSeek 账号或配置 DeepSeek API Key，由该凭据付费，并按其 [README](../speech-to-text-deepseek/README.zh.md) 所述把录音发送到 DeepSeek 服务。在 Bundle 详情中选择的识别服务取代“自动”。
 
 -----
 

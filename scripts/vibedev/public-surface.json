@@ -1,5 +1,5 @@
 {
-  "upstream": "upstream/dsh-v0.3.0-rc.4",
+  "upstream": "upstream/dsh-v0.4.0-alpha.1",
   "reviewed": {
     "packages/boot/plugin-manager/src/types.ts#PluginInfo": {
       "kind": "compatible",
@@ -16,14 +16,14 @@
     "packages/client/ui-model-selection/src/client/ModelSelect.tsx#ModelSelect": {
       "kind": "internal",
       "reason": "The model picker component's props gain the optional `pins` and `collapsed` lists; the package's own slot registrations render it, plugins do not. FORK-DELTA: model favorites, families and collapsible groups.",
-      "fork": "a08a4bcc645d",
-      "upstream": "92f6ef39cd32"
+      "fork": "91ad2c56d226",
+      "upstream": "7a15aa4a081d"
     },
     "packages/client/ui-plugin-manager/src/client/index.ts#declare module '@deepseek-ai/cordis' Context": {
       "kind": "compatible",
       "reason": "Adds `openTab(tab)` to the `pluginNavigation` service the Plugins page provides alongside upstream's `openItem(id)`; every upstream member is unchanged. FORK-DELTA: Plugins page tabs.",
-      "fork": "76034cd3c8c6",
-      "upstream": "29c6b09a45fc"
+      "fork": "69a0485c641b",
+      "upstream": "5f1696c6573e"
     },
     "packages/client/ui-plugin-manager/src/client/manager-store.ts#ConfirmState": {
       "kind": "internal",
@@ -58,8 +58,8 @@
     "packages/client/ui-plugin-manager/src/client/presentation.ts#managementText": {
       "kind": "internal",
       "reason": "Plugins page helper; takes `applicationOwned` to choose the built-in text. FORK-DELTA: Plugins page built-in packages.",
-      "fork": "247e95338180",
-      "upstream": "61728f47e355"
+      "fork": "d6565ddae842",
+      "upstream": "f9e7991c5d5e"
     },
     "packages/client/ui-plugin-manager/src/client/versions.tsx#UpdateDialog": {
       "kind": "internal",
@@ -139,23 +139,35 @@
       "fork": "26af81483609",
       "upstream": "ae1e2c3a7c34"
     },
-    "packages/experimental/client-ui-exec-host/src/client/ExecHostOption.tsx#ExecHostOption": {
+    "packages/experimental/client-ui-exec-host/src/client/ExecHostMark.tsx#ExecHostMark": {
       "kind": "internal",
-      "reason": "Bundle-owned New Session renderer receives optional management controls and reads the selection through the standard Session projection. FORK-DELTA: SSH execution hosts.",
-      "fork": "c892be12b550",
-      "upstream": "355cd2c4f898"
+      "reason": "Bundle-owned component. Its own slot registration alone supplies the added `ownsManagedHosts` flag, which hides a managed host's handle and folder from pages that do not own it. FORK-DELTA: SSH execution hosts.",
+      "fork": "5810d961623a",
+      "upstream": "ac5795098f92"
     },
-    "packages/experimental/client-ui-exec-host/src/client/ExecHostOption.tsx#ExecHostOptionProps": {
+    "packages/experimental/client-ui-exec-host/src/client/ExecHostMark.tsx#ExecHostMarkProps": {
       "kind": "internal",
-      "reason": "Only the internal conversation slot supplies these component props, including its runtime projection hook. Not a plugin-facing slot definition. FORK-DELTA: SSH execution hosts.",
-      "fork": "719db5b5d78a",
-      "upstream": "0849c583e808"
+      "reason": "Bundle-owned component. Its own slot registration alone supplies the added `ownsManagedHosts` flag, which hides a managed host's handle and folder from pages that do not own it. FORK-DELTA: SSH execution hosts.",
+      "fork": "d3d60ca4bb5c",
+      "upstream": "8de0c1228c40"
+    },
+    "packages/experimental/client-ui-exec-host/src/client/ExecHostRow.tsx#ExecHostRow": {
+      "kind": "internal",
+      "reason": "Bundle-owned component. Its own slot registration alone supplies the added `ownsManagedHosts` flag, which hides a managed host's handle and folder from pages that do not own it. FORK-DELTA: SSH execution hosts.",
+      "fork": "cccb4ba67edd",
+      "upstream": "8ec40bb65976"
+    },
+    "packages/experimental/client-ui-exec-host/src/client/ExecHostRow.tsx#ExecHostRowProps": {
+      "kind": "internal",
+      "reason": "Bundle-owned component. Its own slot registration alone supplies the added `ownsManagedHosts` flag, which hides a managed host's handle and folder from pages that do not own it. FORK-DELTA: SSH execution hosts.",
+      "fork": "b3c4466db23b",
+      "upstream": "f3e06f82d4bf"
     },
     "packages/experimental/client-ui-exec-host/src/types.ts#declare module '@deepseek-ai/dsh-typert-protocol' RemoteErrorDetailsMap": {
       "kind": "compatible",
-      "reason": "Adds a dedicated typed error for SSH management without removing or narrowing any existing Remote error detail. FORK-DELTA: SSH execution hosts.",
-      "fork": "0c655c1d4889",
-      "upstream": "4348c41a205f"
+      "reason": "Adds a dedicated typed error for SSH management beside upstream's four `execHostOption` errors, none of which changes. FORK-DELTA: SSH execution hosts.",
+      "fork": "488a50f79adf",
+      "upstream": "ad287fa43757"
     },
     "packages/experimental/client-ui-exec-host/src/types.ts#ExecHostOptionUnavailableReason": {
       "kind": "compatible",
@@ -225,9 +237,9 @@
     },
     "packages/experimental/exec-host-ssh/src/bootstrap/runtime-platform.ts#probeRuntimeTarget": {
       "kind": "internal",
-      "reason": "Private bootstrap helper can piggyback validated cache information on the POSIX runtime probe. Existing callers may omit it. FORK-DELTA: SSH execution hosts.",
-      "fork": "eee92f9be5dd",
-      "upstream": "ec605e417fb6"
+      "reason": "Private bootstrap helper takes an optional managed-cache lookup. Omitting it gives upstream's probe. FORK-DELTA: SSH execution hosts.",
+      "fork": "7aedf78b68e9",
+      "upstream": "cc55f35a91e1"
     },
     "packages/experimental/exec-host-ssh/src/errors.ts#SshExecHostErrorCode": {
       "kind": "compatible",
@@ -250,8 +262,8 @@
     "packages/experimental/exec-host-ssh/src/openssh.ts#fetchHostKeys": {
       "kind": "internal",
       "reason": "The private key probe yields the one validated key, never an unconfirmed collection. Its only production caller checks the same fingerprint. FORK-DELTA: SSH execution hosts.",
-      "fork": "4914d240dc29",
-      "upstream": "81d14b5db508"
+      "fork": "2426aba98c37",
+      "upstream": "61ef7a35ee7a"
     },
     "packages/experimental/exec-host/src/errors.ts#ExecHostErrorCode": {
       "kind": "compatible",
@@ -261,21 +273,9 @@
     },
     "packages/experimental/exec-host/src/index.ts#ExecHostRegistry": {
       "kind": "compatible",
-      "reason": "Capabilities accepts an optional confirmation callback in addition to the existing required abort signal. Signal-only calls never imply consent. FORK-DELTA: SSH execution hosts.",
-      "fork": "6a19ab1ac611",
-      "upstream": "a0ddad38c7bf"
-    },
-    "packages/experimental/tool-exec-host/src/change-host.ts#resolveDirectory": {
-      "kind": "internal",
-      "reason": "A private shipped resolver can require an absolute path in the target syntax. Omission retains model-directed relative path support. FORK-DELTA: SSH execution hosts.",
-      "fork": "969fca1f14fc",
-      "upstream": "fecf34fde378"
-    },
-    "packages/experimental/tool-exec-host/src/service.ts#ToolExecHostService": {
-      "kind": "compatible",
-      "reason": "The set method retains its two arguments and optional third options add caller cancellation and a synchronous commit guard. A superseded request cannot replace a newer target. FORK-DELTA: SSH execution hosts.",
-      "fork": "8d68fe268b41",
-      "upstream": "1a58bc92ffaf"
+      "reason": "`capabilities` accepts an optional confirmation callback beside upstream's signal and progress reporter. A call without it never implies consent. FORK-DELTA: SSH execution hosts.",
+      "fork": "696937e0d249",
+      "upstream": "29c4b349271b"
     },
     "packages/fs/tool-fs/src/index.ts#Config": {
       "kind": "compatible",
@@ -358,8 +358,8 @@
     "packages/subagent/subagent/src/error.ts#SubagentErrorCode": {
       "kind": "compatible",
       "reason": "Adds `FORK_CONTEXT_TOO_LARGE` to the closed code union dsh 0.2.3-alpha.2 introduced; code that reads or produces the other codes is unchanged, and only an exhaustive switch sees one more member. FORK-DELTA: fork seed admission.",
-      "fork": "d15cfd8d7fe2",
-      "upstream": "0e2aba0dd1a4"
+      "fork": "1091d88c8ffc",
+      "upstream": "65c2e2f8ec71"
     },
     "packages/test-support/session-snapshot/src/normalize.ts#tokenizeSessionFixtureCwd": {
       "kind": "internal",
