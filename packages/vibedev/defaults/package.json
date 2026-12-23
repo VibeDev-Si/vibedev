@@ -22,8 +22,8 @@
   "license": "UNLICENSED",
   "dependencies": {
     "@deepseek-ai/dsh-experimental-translator": "workspace:*",
-    "@vibedev-si/dsh-cc": "0.1.4",
-    "@vibedev-si/dsh-vibedev": "0.14.1",
+    "@vibedev-si/dsh-cc": "0.1.5",
+    "@vibedev-si/dsh-vibedev": "0.14.2",
     "@vibedev-si/dsh-vibedev-messages": "0.2.6",
     "@vibedev-si/dsh-vibedev-remote-access": "0.4.2",
     "@vibedev-si/dsh-vibedev-super": "0.1.11"
