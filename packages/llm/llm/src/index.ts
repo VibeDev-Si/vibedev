@@ -40,6 +40,14 @@ import type { BuiltinLlmFailureCode } from './error.ts'
 import { normalizeLlmFailure } from './adapter-failure.ts'
 import { contentHasImage, fileHandleText, projectImagesForTextModel, projectToolUpdates } from './content.ts'
 import { NATIVE_FILE_POLICY_VERSION, projectNativeFiles } from './native-files.ts'
+
+/**
+ * VibeDev fork: a Responses `input_audio` WAV may be up to 25 MiB (the adapter's own file target enforces that
+ * limit). The route's per-file target still caps native video and Chat Completions files at 14 MiB.
+ */
+const FORK_NATIVE_FILE_MAX_BYTES = 25 * 1024 * 1024
+/** VibeDev fork: base64 of a 25 MiB audio (33.3 MiB) plus headroom for the request's other media. */
+const FORK_NATIVE_FILE_MAX_REQUEST_BASE64_BYTES = 40 * 1024 * 1024
 import type { NativeFilePolicy } from './native-files.ts'
 import type {
   FileAttachmentRef, FileRequestTarget, ImageAttachmentRef, ImageRequestTarget,
@@ -1177,6 +1185,8 @@ export class LlmRuntime extends TypertRemoteService {
         modalities: auxiliary || !fileTarget ? [] : modelInfo.inputModalities ?? [],
         target: ref => fileTarget?.(resolvedOptions.provider, resolvedOptions.model, ref),
         ...resolvedOptions.turnStartMessageId === undefined ? {} : { turnStartMessageId: resolvedOptions.turnStartMessageId },
+        maxFileBytes: FORK_NATIVE_FILE_MAX_BYTES,
+        maxRequestBase64Bytes: FORK_NATIVE_FILE_MAX_REQUEST_BASE64_BYTES,
       })
       let projectedMessages = files.messages
       if (modelInfo.inputModalities !== undefined
