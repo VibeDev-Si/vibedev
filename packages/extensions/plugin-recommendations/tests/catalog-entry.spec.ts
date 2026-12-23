@@ -7,9 +7,9 @@ import { fixture } from './fixture.ts'
 const SKILL = 'official-plugins'
 const FEISHU = '@deepseek-ai/dsh-feishu'
 const LINEAR = '@deepseek-ai/dsh-linear'
-const ALL_APPS = 'Check VibeDev’s plugins when users ask how to do something in this app, whether it can, or say a capability is missing or should change: input, thinking or title display, session search, terminals, worktrees, desktop control, automation, access, approvals, badges or signatures, plugin sources; or a task needs Feishu, WeCom, DingTalk, Tencent Meeting, Notion, Tencent Docs or Linear. Not a request to develop DSH, even in its repo: load before reading files. Not for other tasks or quoted wishes.'
-const LINEAR_ONLY = 'Check VibeDev’s plugins when users ask how to do something in this app, whether it can, or say a capability is missing or should change: input, thinking or title display, session search, terminals, worktrees, desktop control, automation, access, approvals, badges or signatures, plugin sources; or a task needs Linear. Not a request to develop DSH, even in its repo: load before reading files. Not for other tasks or quoted wishes.'
-const NO_APP = 'Check VibeDev’s plugins when users ask how to do something in this app, whether it can, or say a capability is missing or should change: input, thinking or title display, session search, terminals, worktrees, desktop control, automation, access, approvals, badges or signatures, plugin sources. Not a request to develop DSH, even in its repo: load before reading files. Not for other tasks or quoted wishes.'
+const ALL_APPS = 'Check VibeDev’s plugins when users ask how to do something in this app, whether it can, or say a capability is missing or should change: input, thinking or title display, terminals, worktrees, desktop control, automation, access, approvals, badges or signatures, plugin sources; or a task needs Feishu, WeCom, DingTalk, Tencent Meeting, Notion, Tencent Docs or Linear. Not a request to develop DSH, even in its repo: load before reading files. Not for other tasks or quoted wishes.'
+const LINEAR_ONLY = 'Check VibeDev’s plugins when users ask how to do something in this app, whether it can, or say a capability is missing or should change: input, thinking or title display, terminals, worktrees, desktop control, automation, access, approvals, badges or signatures, plugin sources; or a task needs Linear. Not a request to develop DSH, even in its repo: load before reading files. Not for other tasks or quoted wishes.'
+const NO_APP = 'Check VibeDev’s plugins when users ask how to do something in this app, whether it can, or say a capability is missing or should change: input, thinking or title display, terminals, worktrees, desktop control, automation, access, approvals, badges or signatures, plugin sources. Not a request to develop DSH, even in its repo: load before reading files. Not for other tasks or quoted wishes.'
 const WITHOUT_FEISHU = ALL_APPS.replace('Feishu, ', '')
 const CONNECTORS = [FEISHU, '@deepseek-ai/dsh-wecom', '@deepseek-ai/dsh-dingtalk', '@deepseek-ai/dsh-tencent-meeting',
   '@deepseek-ai/dsh-notion', '@deepseek-ai/dsh-tencent-docs', LINEAR]
@@ -32,8 +32,8 @@ describe('the official-plugins catalog entry', () => {
     // tool-skill's default `catalogDescriptionMaxLength` is 500; a longer entry would lose the exclusions at its end.
     expect(ALL_APPS.length).toBeLessThanOrEqual(500)
     // VibeDev: the product name costs four characters more than DSH; "users ask … or say" wins five back.
-    expect(ALL_APPS).toHaveLength(497)
-    expect(NO_APP).toHaveLength(407)
+    expect(ALL_APPS).toHaveLength(481)
+    expect(NO_APP).toHaveLength(391)
     // Only the connectors' records compose the entry, so the lookup reads no other bundle.
     expect(f.manager.listBundles).toHaveBeenCalledExactlyOnceWith({ names: CONNECTORS })
   })

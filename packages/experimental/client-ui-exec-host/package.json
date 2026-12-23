@@ -1,7 +1,7 @@
 {
   "name": "@deepseek-ai/dsh-client-ui-exec-host",
-  "description": "New Session option that chooses the execution host and directory the Session's tool calls run on",
-  "version": "0.3.0-rc.5",
+  "description": "Workspaces of folders on registered execution hosts, whose Sessions run their tool calls there",
+  "version": "0.4.0-alpha.1",
   "icon": "./icon.svg",
   "publishConfig": {
     "access": "public"
@@ -67,8 +67,9 @@
     "@deepseek-ai/dsh-exec-host-ssh": "workspace:*",
     "@deepseek-ai/dsh-exec-host-ssh-config": "workspace:*",
     "@deepseek-ai/dsh-fs-exec-host": "workspace:*",
-    "@deepseek-ai/dsh-tool-exec-host": "workspace:*",
+    "@deepseek-ai/dsh-exec-host-policy": "workspace:*",
     "@deepseek-ai/dsh-typert-protocol": "workspace:*",
+    "@deepseek-ai/schemastery": "workspace:~",
     "zod": "4.6.6"
   },
   "peerDependencies": {
@@ -77,9 +78,10 @@
   },
   "devDependencies": {
     "@deepseek-ai/cordis": "workspace:~",
-    "@deepseek-ai/dsh-api-remotes": "workspace:*",
+    "@deepseek-ai/dsh-agent": "workspace:*",
     "@deepseek-ai/dsh-agent-loop-testkit": "workspace:*",
-    "@deepseek-ai/dsh-api-session-controller": "workspace:*",
+    "@deepseek-ai/dsh-api-gateway": "workspace:*",
+    "@deepseek-ai/dsh-api-remotes": "workspace:*",
     "@deepseek-ai/dsh-api-workspace-controller": "workspace:*",
     "@deepseek-ai/dsh-client-connection": "workspace:*",
     "@deepseek-ai/dsh-client-locale": "workspace:*",
@@ -100,7 +102,9 @@
     "@deepseek-ai/dsh-session": "workspace:*",
     "@deepseek-ai/dsh-session-data-persisted": "workspace:*",
     "@deepseek-ai/dsh-util-text-search": "workspace:*",
+    "@deepseek-ai/dsh-util-values": "workspace:*",
     "@deepseek-ai/dsh-working-directory": "workspace:*",
+    "@deepseek-ai/dsh-workspace": "workspace:*",
     "@testing-library/react": "^16.3.3",
     "react": "^19.3.1",
     "react-dom": "^19.3.1"
@@ -115,7 +119,8 @@
         "@deepseek-ai/dsh-client-locale",
         "@deepseek-ai/dsh-client-ui-conversation",
         "@deepseek-ai/dsh-client-ui-primitives",
-        "@deepseek-ai/dsh-client-ui-session-panel"
+        "@deepseek-ai/dsh-client-ui-session-panel",
+        "@deepseek-ai/dsh-client-ui-workspace"
       ],
       "platform": "web"
     }

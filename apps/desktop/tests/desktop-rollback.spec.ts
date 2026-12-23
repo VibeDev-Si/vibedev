@@ -32,7 +32,6 @@ function fixture() {
       },
     },
     async record() {},
-    async tag() { throw new Error('must not create a tag') },
   }
   return { plan, operations, writes, objects }
 }
@@ -95,7 +94,7 @@ it('reconstructs a nightly rollback plan from a stable-marked retained package',
     await writeFile(join(app, 'package.json'), JSON.stringify({ version: '1.0.0' }))
     await writeFile(join(configRoot, 'presets/production.env'), 'DSH_DESKTOP_AUTO_UPDATE_ENV=production\n')
     await writeFile(join(configRoot, 'publishing/production.json'), JSON.stringify({
-      bucket: 'prod-1250000000', origin: 'https://download.deepseek.com', credentialsFile: join(root, 'absent.json'),
+      bucket: 'prod-1250000000', origin: 'https://download.vibedev.studio', credentialsFile: join(root, 'absent.json'),
       githubApp: { clientId: 'app', privateKeyFile: join(root, 'absent-app.pem') },
     }))
     const commit = 'b'.repeat(40)

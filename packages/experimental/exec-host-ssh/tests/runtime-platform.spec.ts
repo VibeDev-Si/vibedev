@@ -2,12 +2,15 @@ import { spawnSync, type SpawnSyncReturns } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { chmod, mkdir, mkdtemp, readFile, readdir, realpath, rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { inflateRawSync } from 'node:zlib'
+import { satisfies } from 'semver'
 import { describe, expect, it, onTestFinished, vi } from 'vitest'
 import {
   probeRuntimeTarget, runtimeCommand, type RuntimeCommandRunner, type RuntimeOperation, type RuntimeTarget,
 } from '../src/bootstrap/runtime-platform.ts'
+import { shellQuote, type SshCommandResult } from '../src/openssh.ts'
+import { destinationPath } from './fixtures/destination-path.ts'
 import { installerArguments } from './fixtures/installer.ts'
 
 const linux: RuntimeTarget = { platform: 'linux', arch: 'x64', distribution: 'linux-x64' }
@@ -42,6 +45,49 @@ describe('SSH runtime destination detection', () => {
   it('uses the Windows probe when the login shell reports a Unix compatibility layer', async () => {
     const run = runWith(result('MINGW64_NT-10.0\nx86_64\n'), result('arm64\r\n'))
     await expect(probeRuntimeTarget(run, signal())).resolves.toEqual({ platform: 'win32', arch: 'arm64', distribution: 'win-arm64' })
+  })
+
+  it('reports the Node on PATH with the target, and does not look for one beside a configured Node executable', async () => {
+    const posix = runWith(result('Linux\nx86_64\nmusl\nnode 24.22.3 /opt/node dir/bin/node\n'))
+    await expect(probeRuntimeTarget(posix, signal())).resolves.toEqual({
+      platform: 'linux', arch: 'x64', distribution: 'linux-x64-musl', node: { path: '/opt/node dir/bin/node', version: '24.22.3' },
+    })
+    expect(posix.mock.calls[0]?.[0]).toContain('command -v node')
+    const windows = runWith(result('', 1), result('arm64\r\nnode 26.14.0 C:\\Program Files\\nodejs\\node.exe\r\n'))
+    await expect(probeRuntimeTarget(windows, signal())).resolves.toEqual({
+      platform: 'win32', arch: 'arm64', distribution: 'win-arm64', node: { path: 'C:\\Program Files\\nodejs\\node.exe', version: '26.14.0' },
+    })
+    const script = (command: string) => Buffer.from(command.split(' ').at(-1)!, 'base64').toString('utf16le')
+    expect(script(windows.mock.calls[1]![0])).toContain('Get-Command -Name node.exe')
+    // A name that is not an absolute path on the destination is not an executable to start.
+    for (const stdout of ['Darwin\narm64\nnode 24.22.3 node\n', 'Linux\nx86_64\nnode 24.22.3 C:\\node.exe\n']) {
+      await expect(probeRuntimeTarget(runWith(result(stdout)), signal())).resolves.not.toHaveProperty('node')
+    }
+    // A node that prints no version, or several lines, leaves the target as detected and without a Node.
+    for (const lookup of ['node  /usr/bin/node\n', 'node a banner\n24.22.3 /usr/bin/node\n']) {
+      await expect(probeRuntimeTarget(runWith(result(`Linux\nx86_64\n${lookup}`)), signal())).resolves
+        .toEqual({ platform: 'linux', arch: 'x64', distribution: 'linux-x64' })
+      const windows = runWith(result('', 1), result(`x64\r\n${lookup.replaceAll('\n', '\r\n')}`))
+      await expect(probeRuntimeTarget(windows, signal())).resolves.toEqual({ platform: 'win32', arch: 'x64', distribution: 'win-x64' })
+    }
+    const configured = runWith(result('Linux\nx86_64\n'), result('', 1), result('x64\r\n'))
+    await probeRuntimeTarget(configured, signal(), true)
+    await probeRuntimeTarget(configured, signal(), true)
+    expect(configured.mock.calls[0]?.[0]).not.toContain('command -v node')
+    expect(script(configured.mock.calls[2]![0])).not.toContain('Get-Command')
+  })
+
+  it('admits a target without a managed Node build when its PATH has a Node', async () => {
+    const node = { path: '/usr/local/bin/node', version: '24.22.3' }
+    await expect(probeRuntimeTarget(runWith(result('FreeBSD\namd64\nnode 24.22.3 /usr/local/bin/node\n')), signal()))
+      .resolves.toEqual({ platform: 'posix', arch: 'amd64', distribution: '', node })
+    await expect(probeRuntimeTarget(runWith(result('DSH_POSIX_UNAME_UNAVAILABLE\nnode 24.22.3 /usr/local/bin/node\n', 1)), signal()))
+      .resolves.toEqual({ platform: 'posix', arch: '', distribution: '', node })
+    await expect(probeRuntimeTarget(runWith(result('', 1), result('x86\r\nnode 24.22.3 C:\\nodejs\\node.exe\r\n')), signal()))
+      .resolves.toEqual({ platform: 'win32', arch: 'x86', distribution: '', node: { path: 'C:\\nodejs\\node.exe', version: '24.22.3' } })
+    // A lookup line whose path cannot be started leaves the target without a Node.
+    await expect(probeRuntimeTarget(runWith(result('FreeBSD\namd64\nnode 24.22.3 node\n')), signal()))
+      .rejects.toMatchObject({ code: 'EXEC_HOST_SSH_NODE_UNSUPPORTED', message: expect.stringContaining('FreeBSD amd64') as string })
   })
 
   it('allows an explicit Node executable on an unmanaged SSH shell only by request', async () => {
@@ -114,30 +160,76 @@ async function temporaryProfile(): Promise<string> {
   return realpath(dir)
 }
 
+const engine = '^24.22.3 || >=26.13.1'
+
+/** Run one probe command in a real POSIX shell. */
+function shell(command: string, input: string | Uint8Array | undefined, env: Record<string, string>): SshCommandResult {
+  const child = spawnSync('/bin/sh', ['-c', command], { input, encoding: 'utf8', timeout: 10_000, env: { ...process.env, ...env } })
+  expect(child.error).toBeUndefined()
+  return { exitCode: child.status, stdout: child.stdout, stderr: child.stderr }
+}
+
+/** A real POSIX shell that reports a Linux x64 destination with its own home directory and `PATH`. */
+function linuxShell(home: string, path: string): RuntimeCommandRunner {
+  const target = 'uname() { if [ "$1" = -s ]; then echo Linux; else echo x86_64; fi; }; ldd() { echo glibc; };'
+  return async (command, input) => shell(`${target}\n${command}`, input, { HOME: home, PATH: path })
+}
+
 describe.skipIf(process.platform === 'win32')('POSIX pre-Node commands', () => {
   it('runs a read-only probe only with the verified cached executable on a POSIX shell', async () => {
     const root = await temporaryProfile()
     const directory = join(root, '.cache', 'dsh', 'daemon', 'node', key)
     const node = join(directory, 'node')
     const script = '#!/bin/sh\n[ "$1" = --input-type=commonjs ] && [ "$2" = - ] || exit 99\ncat\n'
-    const keys = new Map([['linux-x64', key]])
-    const run: RuntimeCommandRunner = async (command, input) => {
-      const fixture = 'uname() { if [ "$1" = -s ]; then echo Linux; else echo x86_64; fi; }; ldd() { echo glibc; };'
-      const child = spawnSync('/bin/sh', ['-c', `${fixture}\n${command}`], {
-        input, encoding: 'utf8', timeout: 10_000, env: { ...process.env, HOME: root },
-      })
-      expect(child.error).toBeUndefined()
-      return { exitCode: child.status, stdout: child.stdout, stderr: child.stderr }
-    }
-    const inspect = () => probeRuntimeTarget(run, signal(), false, keys, 'inspected')
+    const bin = join(root, 'bin')
+    const inspect = (scripts: Parameters<typeof destinationPath>[1] = {}) => probeRuntimeTarget(
+      linuxShell(root, destinationPath(bin, scripts)), signal(), false, { keys: new Map([['linux-x64', key]]), engine, daemonProbe: 'inspected' },
+    )
     const miss = { ...linux, cache: { key, path: '' } }
     await expect(inspect()).resolves.toEqual(miss)
     await mkdir(directory, { recursive: true })
     await writeFile(node, script, { mode: 0o700 })
     await writeFile(`${node}.sha256`, hash(Buffer.from(script)))
-    await expect(inspect()).resolves.toEqual({ ...linux, cache: { key, path: node, daemon: result('inspected') } })
+    const hit = { ...linux, cache: { key, path: node, daemon: result('inspected') } }
+    await expect(inspect()).resolves.toEqual(hit)
+    // A Node on PATH that reads standard input must not take the daemon probe with it.
+    const older = 'cat >/dev/null; if [ "$1" = -p ]; then echo 18.19.0; else exit 1; fi'
+    await expect(inspect({ node: older })).resolves.toEqual({ ...hit, node: { path: join(bin, 'node'), version: '18.19.0' } })
     await writeFile(node, `${script}# corrupted`)
     await expect(inspect()).resolves.toEqual(miss)
+  })
+
+  it('reads the managed cache only when the version of the node on PATH lies outside the engine range', async () => {
+    const root = await temporaryProfile()
+    const bin = join(root, 'bin')
+    const preload = join(root, 'version.cjs')
+    const node = `exec ${shellQuote(process.execPath)} -r ${shellQuote(preload)} "$@"`
+    const readsCache = async (reported: string, range: string): Promise<boolean> => {
+      await writeFile(preload, `Object.defineProperty(process.versions, 'node', { value: ${JSON.stringify(reported)} })\n`)
+      const run = linuxShell(root, destinationPath(bin, { node }))
+      const found = await probeRuntimeTarget(run, signal(), false, { keys: new Map([['linux-x64', key]]), engine: range, daemonProbe: undefined })
+      expect(found.node).toEqual({ path: join(bin, 'node'), version: reported })
+      return found.cache !== undefined
+    }
+    for (const [range, versions] of [
+      [engine, ['18.19.0', '24.22.2', '24.22.3', '24.30.0', '25.9.9', '26.13.0', '26.13.1', '27.0.0']],
+      ['22.1.0 || >25.0.0 <=26.1.0', ['22.1.0', '22.1.1', '25.0.0', '25.0.1', '26.1.0', '26.1.1']],
+    ] as const) {
+      for (const reported of versions) {
+        expect([reported, await readsCache(reported, range)]).toEqual([reported, !satisfies(reported, range)])
+      }
+    }
+  }, 30_000)
+
+  it('leaves a missing uname to the node on PATH without reading the managed cache', async () => {
+    const root = await temporaryProfile()
+    const bin = join(root, 'bin')
+    const path = destinationPath(bin, { node: 'if [ "$1" = -p ]; then echo 18.19.0; else exit 1; fi' })
+    await writeFile(join(bin, 'uname'), '#!/bin/sh\nexit 1\n', { mode: 0o700 })
+    const run: RuntimeCommandRunner = async (command, input) => shell(command, input, { HOME: root, PATH: path })
+    const cache = { keys: new Map([['linux-x64', key]]), engine, daemonProbe: 'inspected' }
+    await expect(probeRuntimeTarget(run, signal(), false, cache)).resolves
+      .toEqual({ platform: 'posix', arch: '', distribution: '', node: { path: join(bin, 'node'), version: '18.19.0' } })
   })
 
   it('recognizes a real POSIX shell whose PATH has no uname', async () => {
@@ -150,6 +242,26 @@ describe.skipIf(process.platform === 'win32')('POSIX pre-Node commands', () => {
     })
     await expect(probeRuntimeTarget(run, signal(), true)).resolves.toEqual({ platform: 'posix', arch: '', distribution: '' })
     expect(run).toHaveBeenCalledTimes(1)
+  })
+
+  it('finds the node a real POSIX shell starts from PATH, and none when that node does not run', async () => {
+    const bin = join(await temporaryProfile(), "destination's bin")
+    const probe = async (path: string): Promise<RuntimeTarget> => await probeRuntimeTarget(async (command) => {
+      const child = spawnSync('/bin/sh', ['-c', command], { env: { ...process.env, PATH: path }, encoding: 'utf8', timeout: 10_000 })
+      expect(child.error).toBeUndefined()
+      return { exitCode: child.status, stdout: child.stdout, stderr: child.stderr }
+    }, signal())
+    const node = '[ "$*" = "-p process.versions.node" ] && echo 26.14.0'
+    const found = await probe(destinationPath(bin, { node }))
+    expect(found.node).toEqual({ path: join(bin, 'node'), version: '26.14.0' })
+    // A node that fails, prints no version or prints several lines leaves the same target without a Node.
+    const { node: _node, ...target } = found
+    for (const script of [undefined, 'exit 0', 'echo "a banner"; echo 26.14.0']) {
+      expect(await probe(destinationPath(bin, script === undefined ? {} : { node: script }))).toEqual(target)
+    }
+    // Without uname the shell still reports its Node, which is all such a target can start.
+    await writeFile(join(bin, 'uname'), '#!/bin/sh\nexit 1\n', { mode: 0o700 })
+    expect(await probe(destinationPath(bin, { node }))).toEqual({ platform: 'posix', arch: '', distribution: '', node: { path: join(bin, 'node'), version: '26.14.0' } })
   })
 
   it('publishes verified executable bytes and disregards an incomplete or corrupted cache', async () => {
@@ -297,6 +409,28 @@ describe('installer commands', () => {
 })
 
 describe('Windows pre-Node commands', () => {
+  it.skipIf(process.platform !== 'win32')('finds the node.exe Windows PowerShell starts from PATH, and none when it is absent or fails', async () => {
+    const system = join(process.env.SystemRoot ?? 'C:\\Windows', 'System32')
+    const withoutNode = `${system};${join(system, 'WindowsPowerShell', 'v1.0')}`
+    const probe = async (env: NodeJS.ProcessEnv): Promise<RuntimeTarget> => await probeRuntimeTarget(async (command) => {
+      // The Windows OpenSSH command shell does not run the POSIX probe.
+      if (!command.startsWith('powershell.exe ')) return result('', 1)
+      const [bin, ...argv] = command.split(' ')
+      const child = spawnSync(bin!, argv, { env: { ...process.env, ...env }, encoding: 'utf8', timeout: 20_000 })
+      expect(child.error).toBeUndefined()
+      return { exitCode: child.status, stdout: child.stdout, stderr: child.stderr }
+    }, signal())
+    const withNode = `${dirname(process.execPath)};${withoutNode}`
+    const target = await probe({ PATH: withNode })
+    expect(target).toMatchObject({ platform: 'win32', node: { version: process.versions.node } })
+    expect(target.node?.path.toLowerCase()).toBe(process.execPath.toLowerCase())
+    expect(await probe({ PATH: withoutNode })).not.toHaveProperty('node')
+    // Node exits with a failure before it evaluates anything when a preloaded module is missing.
+    const failing = await probe({ PATH: withNode, NODE_OPTIONS: '--require ./dsh-absent-preload.cjs' })
+    expect(failing).toMatchObject({ platform: 'win32' })
+    expect(failing).not.toHaveProperty('node')
+  })
+
   it.skipIf(process.platform !== 'win32')('reports unreachable probe and manifest sources and removes the staging directory', async () => {
     const temp = await temporaryProfile()
     const env = { ...process.env, TEMP: temp, TMP: temp }

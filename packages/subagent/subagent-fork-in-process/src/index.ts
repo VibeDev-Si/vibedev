@@ -12,10 +12,6 @@ import { assertSeedWithinBudget } from './seed-budget.ts'
 import type { SeedBudget } from './seed-budget.ts'
 
 export const name = 'subagent-fork-in-process'
-// `tools` is deliberately NOT injected — same rationale as subagent-spawn-in-process: the
-// per-run structured runtime gates its capture-tool registration on `tools`
-// itself, so this backend's apply timing (and the delegation tool's position
-// in the model-visible tool list) is unchanged by structured output.
 export const inject = ['subagents']
 
 /** Config: the provider name and the admission limits of the inherited seed. */
@@ -52,16 +48,11 @@ export const Config: z<Config> = z.object({
   maxSeedNodes: z.natural().min(1).default(DEFAULT_MAX_SEED_NODES),
 })
 
-/**
- * The fork provider. Supports `depthLimit` and `outputSchema` (via the shared
- * in-process structured runtime), `agentOptions` (merged over the parent
- * route). The child inherits its parent's preset composition.
- */
+/** A fork inherits the parent preset and can override the model route. */
 class ForkInProcessProvider implements SubagentProvider {
   readonly capabilities: SubagentCapabilities = {
     agentOptions: true,
     agentPreset: false,
-    outputSchema: true,
     depthLimit: true,
   }
   readonly inheritsParentContext = true

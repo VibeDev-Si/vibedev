@@ -1,12 +1,14 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import { installWindowsMenu } from '../src/preload-menu.ts'
+import { installCaptionMenu } from '../src/preload-menu.ts'
 import { DESKTOP_IPC } from '../src/ipc.ts'
 import { en, zh } from '../src/locale.ts'
 
 const invoke = vi.hoisted(() => vi.fn<(...args: unknown[]) => Promise<void>>())
-vi.mock('electron', () => ({ ipcRenderer: { invoke } }))
-let menu: ReturnType<typeof installWindowsMenu> | undefined
+const on = vi.hoisted(() => vi.fn<(channel: string, listener: () => void) => void>())
+const off = vi.hoisted(() => vi.fn())
+vi.mock('electron', () => ({ ipcRenderer: { invoke, on, off } }))
+let menu: ReturnType<typeof installCaptionMenu> | undefined
 
 beforeEach(() => {
   const appSeat = document.createElement('div')
@@ -18,7 +20,7 @@ beforeEach(() => {
 
 it('keeps caption menus absent until the application frame replaces loading', async () => {
   document.body.replaceChildren()
-  menu = installWindowsMenu()
+  menu = installCaptionMenu()
   const loading = document.createElement('div')
   loading.dataset.dshBoot = ''
   document.body.append(loading)
@@ -32,7 +34,7 @@ it('keeps caption menus absent until the application frame replaces loading', as
 
 it('does not mount menus after a loading document is disposed', async () => {
   document.body.replaceChildren()
-  menu = installWindowsMenu()
+  menu = installCaptionMenu()
   menu.dispose()
   const appSeat = document.createElement('div')
   appSeat.dataset.shellOverlay = ''
@@ -51,7 +53,7 @@ afterEach(() => {
 })
 
 it('localizes the single icon entry and removes the menu on disposal', () => {
-  menu = installWindowsMenu()
+  menu = installCaptionMenu()
   const host = document.querySelector('[data-windows-menu]')!
   const bar = host.shadowRoot!.querySelector('[role=menubar]')!
   expect(bar.querySelectorAll('button')).toHaveLength(1)
@@ -65,7 +67,7 @@ it('localizes the single icon entry and removes the menu on disposal', () => {
 })
 
 it('draws the VibeDev mark in a 32 by 28 px button named after the application menu', () => {
-  menu = installWindowsMenu()
+  menu = installCaptionMenu()
   const shadow = document.querySelector('[data-windows-menu]')!.shadowRoot!
   const bar = shadow.querySelector('[role=menubar]')!
   const button = shadow.querySelector('button')!
@@ -91,7 +93,7 @@ it('draws the VibeDev mark in a 32 by 28 px button named after the application m
 it('opens the native menu without stealing pointer focus and resets popup state when closed', async () => {
   let close!: () => void
   invoke.mockImplementation(() => new Promise<void>((resolve) => { close = resolve }))
-  menu = installWindowsMenu()
+  menu = installCaptionMenu()
   const button = document.querySelector('[data-windows-menu]')!.shadowRoot!.querySelector('button')!
   vi.spyOn(button, 'getBoundingClientRect').mockReturnValue(new DOMRect(48, 6, 32, 28))
   const pointer = new MouseEvent('pointerdown', { cancelable: true })
@@ -111,7 +113,7 @@ it('opens the native menu without stealing pointer focus and resets popup state 
 })
 
 it('opens the menu with ArrowDown and keeps arrow keys sideways for the page', () => {
-  menu = installWindowsMenu()
+  menu = installCaptionMenu()
   const button = document.querySelector('[data-windows-menu]')!.shadowRoot!.querySelector('button')!
   for (const key of ['ArrowLeft', 'ArrowRight']) {
     const sideways = new KeyboardEvent('keydown', { key, cancelable: true })
@@ -130,7 +132,7 @@ it('restores a text input and its selection before opening a keyboard menu', asy
   const input = document.createElement('input')
   input.value = 'editor text'
   document.body.append(input)
-  menu = installWindowsMenu()
+  menu = installCaptionMenu()
   const button = document.querySelector('[data-windows-menu]')!.shadowRoot!.querySelector('button')!
   input.focus()
   input.setSelectionRange(2, 6, 'backward')
@@ -146,7 +148,7 @@ it('reports a failed popup request and clears the active menu', async () => {
   const error = new Error('popup rejected')
   const log = vi.spyOn(console, 'error').mockImplementation(() => {})
   invoke.mockRejectedValue(error)
-  menu = installWindowsMenu()
+  menu = installCaptionMenu()
   const button = document.querySelector('[data-windows-menu]')!.shadowRoot!.querySelector('button')!
   button.click()
   await vi.waitFor(() => { expect(log).toHaveBeenCalledWith('Desktop caption menu failed', error) })
@@ -160,7 +162,7 @@ it('restores a contenteditable selection before opening the menu with the keyboa
   editor.tabIndex = 0
   editor.textContent = 'editable text'
   document.body.append(editor)
-  menu = installWindowsMenu()
+  menu = installCaptionMenu()
   const button = document.querySelector('[data-windows-menu]')!.shadowRoot!.querySelector('button')!
   editor.focus()
   const range = document.createRange()
@@ -177,7 +179,28 @@ it('restores a contenteditable selection before opening the menu with the keyboa
 })
 
 it('hides the caption menu when the document enters native fullscreen', () => {
-  menu = installWindowsMenu()
+  menu = installCaptionMenu()
   const style = document.querySelector('[data-windows-menu]')!.shadowRoot!.querySelector('style')!
   expect(style.textContent).toContain(':host-context(html[data-fullscreen]) { display: none; }')
+})
+
+it('targets only the focused Linux terminal and drops selection requests after focus leaves', () => {
+  vi.stubGlobal('process', { ...process, platform: 'linux' })
+  menu = installCaptionMenu()
+  const input = document.createElement('textarea')
+  input.dataset.terminalInput = ''
+  document.body.append(input)
+  const select = vi.fn()
+  input.addEventListener('dsh-terminal-select-all', select)
+  input.focus()
+  document.querySelector('[data-windows-menu]')!.shadowRoot!.querySelectorAll('button')[1]!.click()
+  expect(invoke).toHaveBeenCalledWith(DESKTOP_IPC.windowsMenu, 'terminal', 0, 0)
+  const listener = on.mock.calls[0]![1]
+  listener()
+  input.blur()
+  listener()
+  expect(select).toHaveBeenCalledOnce()
+  menu.dispose()
+  menu = undefined
+  expect(off).toHaveBeenCalledWith(DESKTOP_IPC.terminalSelectAll, listener)
 })

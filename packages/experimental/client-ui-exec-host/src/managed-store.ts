@@ -7,7 +7,7 @@ import { managedHandle, ManagedSshError, parseDraft, revise, type ManagedRecord 
 import { ManagedSshFiles, type ManagedSshLease } from './managed-files.ts'
 import type { SshHostDraft, SshHostRow } from './types.ts'
 
-export { MANAGED_SSH_PREFIX, ManagedSshError } from './managed-config.ts'
+export { ManagedSshError } from './managed-config.ts'
 
 type Probe = ManagedSshLease
 interface Registration {
@@ -43,12 +43,13 @@ export class ManagedSshStore {
   /**
    * @param ctx - static Host context injecting the execution registry and SSH providers.
    * @param root - absolute, private application state directory, never the user's SSH configuration directory.
-   * @param isSelected - check for sessions using a handle before a change that would close its connection.
+   * @param isBusy - whether a Session has work running that a closed connection of a handle would break. Idle Sessions
+   *   do not keep a host from being changed or removed.
    */
   constructor(
     private readonly ctx: Context,
     root: string,
-    private readonly isSelected: (handle: string) => boolean | Promise<boolean>,
+    private readonly isBusy: (handle: string) => boolean | Promise<boolean>,
   ) {
     this.files = new ManagedSshFiles(ctx, root)
     this.release = ctx.effect(() => async () => {
@@ -218,13 +219,13 @@ export class ManagedSshStore {
     previous: ManagedRecord[], next: ManagedRecord[], disconnect: string | null,
     saved: ManagedRecord | undefined, signal?: AbortSignal,
   ): Promise<void> {
-    if (disconnect !== null && await this.isSelected(disconnect)) throw new ManagedSshError('conflict')
+    if (disconnect !== null && await this.isBusy(disconnect)) throw new ManagedSshError('conflict')
     this.lifetime.signal.throwIfAborted()
     signal?.throwIfAborted()
     await this.files.write(next)
     try {
-      // A session may have selected the old registration while the atomic write was in flight.
-      if (disconnect !== null && await this.isSelected(disconnect)) throw new ManagedSshError('conflict')
+      // A Session may have started work on the old registration while the atomic write was in flight.
+      if (disconnect !== null && await this.isBusy(disconnect)) throw new ManagedSshError('conflict')
       await this.reconcile(next)
       if (saved && !this.registrations.has(managedHandle(saved))) throw new ManagedSshError('key')
     } catch (cause) {

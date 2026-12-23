@@ -186,7 +186,7 @@ export function ModelReasoningEfforts(props: ModelReasoningEffortsProps): ReactN
 
   const leaveValue = (current: Entries, index: number, level: string, wire: unknown): void => {
     setTyping(undefined)
-    // Leaving a field whose stored value the adapter refuses repairs it with the level name.
+    // Leaving a field whose stored value the adapter refuses repairs it with the level's default value.
     if (!acceptedValue(level, wire)) write(replaceAt(current, index, [level, defaultValue(level, wires)]))
   }
 

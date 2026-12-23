@@ -69,6 +69,7 @@ async function standInAgent(id: SessionId, cwd: string): Promise<Omit<Agent, 'ct
     status: 'idle',
     send: () => {},
     followup: () => {},
+    wake: () => {},
     steer: () => {},
     inject: () => {},
     cancel: () => {},
@@ -103,7 +104,6 @@ function installLimit(): (() => void) | undefined {
     cwd: root,
     resolvePolicy: () => ({ mode: 'workspace-write', workspaceRoot: root, sessionId: child.session.id }),
     fs: ctx.fs,
-    tools: ctx.tools,
     forks,
     describe: describeTool,
   })
@@ -197,7 +197,7 @@ describe('fork child tool execution', () => {
     const dispose = installForkEnforcement({
       childSessionId, childContext: scope.ctx, childScope: child, grantedRoot: granted, cwd: root,
       resolvePolicy: () => ({ mode: 'workspace-write', workspaceRoot: root, sessionId: child.session.id }),
-      fs: ctx.fs, tools: ctx.tools, forks, describe: describeTool, write: true,
+      fs: ctx.fs, forks, describe: describeTool, write: true,
     })
     expect(dispose).toBeDefined()
     const path = join(root, 'inside.ts')
@@ -212,7 +212,7 @@ describe('fork child tool execution', () => {
     const dispose = installForkEnforcement({
       childSessionId, childContext: scope.ctx, childScope: child, grantedRoot: granted, cwd: root,
       resolvePolicy: () => ({ mode: 'workspace-write', workspaceRoot: root, sessionId: child.session.id }),
-      fs: ctx.fs, tools: ctx.tools, forks, describe: describeTool, write: true,
+      fs: ctx.fs, forks, describe: describeTool, write: true,
       authorized: tool => tool !== 'write' || writable,
     })
     expect(dispose).toBeDefined()
@@ -553,12 +553,11 @@ describe('fork child tool execution', () => {
       cwd: root,
       resolvePolicy: () => ({ mode: 'workspace-write', workspaceRoot: root, sessionId: shared.session.id }),
       fs: ctx.fs,
-      tools: ctx.tools,
       describe: describeTool,
       write: { mayWrite: () => true },
       confinedExecution: () => true,
     })
-    expect(access.readConfined).toBe(true)
+    expect(access.tier).toBe('write')
     const run = (name: string, args: unknown) => executeOneTool(ctx, {
       signal: testToolSignal,
       callId: brandString<ToolCallId>(`shared-${name}`),
@@ -650,12 +649,11 @@ describe('fork child tool execution', () => {
       cwd: root,
       resolvePolicy: () => ({ mode: 'workspace-write', workspaceRoot: root, sessionId: shared.session.id }),
       fs: ctx.fs,
-      tools: ctx.tools,
       describe: describeTool,
       write: { mayWrite: () => true },
       confinedExecution: () => viewerTurn,
     })
-    expect(access.readConfined).toBe(true)
+    expect(access.tier).toBe('write')
     let calls = 0
     const run = (name: string, args: unknown) => executeOneTool(ctx, {
       signal: testToolSignal,
@@ -718,10 +716,9 @@ describe('fork child tool execution', () => {
       cwd: root,
       resolvePolicy: () => ({ mode: 'workspace-write', workspaceRoot: root, sessionId: view.session.id }),
       fs: ctx.fs,
-      tools: ctx.tools,
       describe: describeTool,
     })
-    expect(access).toMatchObject({ readConfined: true, writeConfined: false })
+    expect(access.tier).toBe('view')
     const run = (name: string, args: unknown) => executeOneTool(ctx, {
       signal: testToolSignal,
       callId: brandString<ToolCallId>(`view-${name}`),
@@ -766,11 +763,10 @@ describe('fork child tool execution', () => {
       cwd: root,
       resolvePolicy: () => ({ mode: 'workspace-write', workspaceRoot: root, sessionId: source.session.id }),
       fs: ctx.fs,
-      tools: ctx.tools,
       describe: describeTool,
       confinedExecution: () => true,
     })
-    expect(access.readConfined).toBe(true)
+    expect(access.tier).toBe('view')
     expect(ctx.tools.get('read_media', source)).toBeUndefined()
     offers.set(source, ['read_media'])
     const replacement = ctx.tools.get('read_media', source)
@@ -809,7 +805,6 @@ describe('fork child tool execution', () => {
       cwd: root,
       resolvePolicy: () => ({ mode: 'workspace-write', workspaceRoot: root, sessionId: brandString<SessionId>(writer.id) }),
       fs: ctx.fs,
-      tools: ctx.tools,
       forks,
       describe: describeTool,
       write: true,
@@ -858,7 +853,6 @@ describe('fork child tool execution', () => {
       cwd: root,
       resolvePolicy: () => ({ mode: 'workspace-write', workspaceRoot: root, sessionId: brandString<SessionId>('child-editor') }),
       fs: ctx.fs,
-      tools: ctx.tools,
       forks,
       describe: describeTool,
       write: true,
@@ -929,7 +923,6 @@ describe('fork child tool execution', () => {
       cwd: root,
       resolvePolicy: () => ({ mode: 'workspace-write', workspaceRoot: root, sessionId: brandString<SessionId>(layeredChild.id) }),
       fs: ctx.fs,
-      tools: ctx.tools,
       forks,
       describe: describeTool,
     })

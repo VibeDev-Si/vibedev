@@ -9,7 +9,8 @@ import * as SshExecHost from '@deepseek-ai/dsh-exec-host-ssh'
 import * as SshDiscovery from '@deepseek-ai/dsh-exec-host-ssh-config'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ManagedSshFiles } from '../src/managed-files.ts'
-import { MANAGED_SSH_PREFIX, ManagedSshError, ManagedSshStore } from '../src/managed-store.ts'
+import { MANAGED_SSH_PREFIX } from '../src/managed-handle.ts'
+import { ManagedSshError, ManagedSshStore } from '../src/managed-store.ts'
 import type { SshHostDraft } from '../src/types.ts'
 
 const fixture = vi.hoisted(() => ({ home: '' }))
@@ -60,10 +61,10 @@ async function host(path = root) {
     create: (config: Partial<SshExecHost.Config>) => SshExecHost.Config(config),
     mount,
   })
-  const selected = vi.fn((_handle: string): boolean | Promise<boolean> => false)
-  const store = new ManagedSshStore(ctx, path, selected)
+  const busy = vi.fn((_handle: string): boolean | Promise<boolean> => false)
+  const store = new ManagedSshStore(ctx, path, busy)
   const registry = ctx.execHosts
-  return { ctx, registry, selected, store, mount, aliases }
+  return { ctx, registry, busy, store, mount, aliases }
 }
 
 function expectFailure(operation: Promise<unknown>, issue: string) {
@@ -105,7 +106,7 @@ describe('managed providers and isolated draft probes', () => {
   })
 
   it('restores stable handles across restart and never reads or rewrites the user configuration', async () => {
-    const { ctx, registry, store, selected, mount } = await host()
+    const { ctx, registry, store, busy, mount } = await host()
     const userDirectory = join(fixture.home, '.ssh')
     await mkdir(userDirectory)
     const userConfig = join(userDirectory, 'config')
@@ -141,7 +142,7 @@ describe('managed providers and isolated draft probes', () => {
     await expectFailure(store.list(), 'cancelled')
     expect(registry.list()).toEqual([])
     expect(await generated()).toEqual([])
-    const restored = new ManagedSshStore(ctx, root, selected)
+    const restored = new ManagedSshStore(ctx, root, busy)
     await restored.start()
     expect(await restored.list()).toEqual([saved])
     expect((await restored.config(saved.handle)).configFile).not.toBe(config.configFile)
@@ -243,14 +244,14 @@ describe('managed providers and isolated draft probes', () => {
     expect(await generated()).toHaveLength(1)
   })
 
-  it('refuses changes that disconnect a session, including selection during publication', async () => {
-    const { store, registry, selected } = await host()
+  it('refuses changes that would disconnect running work, including work that starts during publication', async () => {
+    const { store, registry, busy } = await host()
     const saved = await store.save(agent, null, '')
-    selected.mockReturnValue(true)
+    busy.mockReturnValue(true)
     await expectFailure(store.remove(saved.handle, saved.revision), 'conflict')
     await expectFailure(store.save(key, saved.handle, saved.revision), 'conflict')
     await expectFailure(store.save({ ...agent, name: 'new' }, saved.handle, saved.revision), 'conflict')
-    selected.mockReturnValueOnce(false)
+    busy.mockReturnValueOnce(false)
     await expectFailure(store.remove(saved.handle, saved.revision), 'conflict')
     expect(await store.list()).toEqual([saved])
     expect(registry.list()).toEqual([{ handle: saved.handle, displayName: agent.name }])
@@ -398,9 +399,9 @@ describe('managed serialization, cancellation and recovery', () => {
   })
 
   it('refuses the edit when its selected identity vanishes between validation and registration', async () => {
-    const { store, selected } = await host()
+    const { store, busy } = await host()
     const saved = await store.save(agent, null, '')
-    selected.mockReturnValueOnce(false).mockImplementationOnce(async () => {
+    busy.mockReturnValueOnce(false).mockImplementationOnce(async () => {
       await rename(key.identityFile, join(fixture.home, 'moved'))
       return false
     })
@@ -468,11 +469,11 @@ describe('managed serialization, cancellation and recovery', () => {
   })
 
   it('cancels a queued mutation and waits for an admitted change to settle on disposal', async () => {
-    const { store, selected } = await host()
+    const { store, busy } = await host()
     const saved = await store.save(agent, null, '')
     const entered = Promise.withResolvers<undefined>()
     const proceed = Promise.withResolvers<boolean>()
-    selected.mockImplementationOnce(() => {
+    busy.mockImplementationOnce(() => {
       entered.resolve(undefined)
       return proceed.promise
     })

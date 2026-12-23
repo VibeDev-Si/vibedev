@@ -27,7 +27,7 @@ kind: "package-reference"
 
 在 VibeDev 的**插件 → 更多 → SSH 执行主机**中启用插件。[组合包](../client-ui-exec-host/README.zh.md#use-this-package)会挂载注册表和这个实验性提供方，默认读取 `~/.ssh/config`。例如，`Host build` 在本机桌面端的**设置 → SSH 主机 → 本机 OpenSSH** 分组中显示为 **build**。可以在这里测试和使用该别名。修改或移除别名请编辑原始 OpenSSH 配置。也可以直接在 VibeDev 中另加主机，无需创建这个配置文件。
 
-每台目标主机都需要 SSH 服务端和受支持的登录 shell。[SSH 提供方](../exec-host-ssh/README.zh.md#node-runtime)可按需在远程用户缓存中安装 Node.js、执行服务和当前平台支持的 ripgrep。要使用远程 `PATH` 上已有的 Node，请将 `ssh.node` 设为 `node`。守护进程的默认路径是 `~/.cache/dsh/daemon/daemon-<protocol major>.js`，可通过 `ssh.daemonPath` 将其覆盖为共用绝对路径。
+每台目标主机都需要 SSH 服务端和受支持的登录 shell。[SSH 提供方](../exec-host-ssh/README.zh.md#node-runtime)使用目标主机 `PATH` 上兼容的 Node，没有时为可识别的目标平台安装 Node.js。它还会按需在远程用户缓存中安装执行服务；`PATH` 上没有可用的 ripgrep 时，也会安装当前平台支持的版本。请用 `ssh.node` 指定目标主机上的其他 Node 可执行文件。守护进程的默认路径是 `~/.cache/dsh/daemon/daemon-<protocol major>.js`，可通过 `ssh.daemonPath` 将其覆盖为共用绝对路径。
 
 单独配置发现功能时，请挂载以下两行。使用组合包时，请改用 profile patch 修改 `exec-host-ssh-config` 行。其 `hosts` 允许列表和 `ssh` 设置仅适用于发现的别名，不影响桌面端管理的主机。
 

@@ -2,10 +2,11 @@
 import { createHash } from 'node:crypto'
 import { isAbsolute, join } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
+import type {} from '@deepseek-ai/dsh-agent'
+import type {} from '@deepseek-ai/dsh-exec-host-policy'
 import type {} from '@deepseek-ai/dsh-host-authentication-desktop'
 import type {} from '@deepseek-ai/dsh-exec-host-ssh-config'
-import type {} from '@deepseek-ai/dsh-session'
-import type {} from '@deepseek-ai/dsh-tool-exec-host'
+import type {} from '@deepseek-ai/dsh-workspace'
 import { Remote, RemoteError, TypertRemoteService } from '@deepseek-ai/dsh-typert-protocol'
 import { ManagedSshError, ManagedSshStore } from './managed-store.ts'
 import { parseDraft } from './managed-config.ts'
@@ -14,7 +15,7 @@ import type { SshHostCheck, SshHostCheckTarget, SshHostDraft, SshHostIssue, SshH
 
 declare module '@deepseek-ai/cordis' {
   interface Context {
-    /** Available while the execution host option is installed. Calls require the shell's exact peer. */
+    /** Available while the Execution Host bundle is enabled. Calls require the shell's exact peer. */
     sshManager: SshManagerService
   }
 }
@@ -31,22 +32,39 @@ interface Management {
   checking: boolean
 }
 
+/** Kinds of `workspace/session-activity` that run now. A schedule waits, and a running subagent is a Session of its own. */
+const RUNNING: ReadonlySet<string> = new Set(['turn', 'job'])
+
+/**
+ * Whether a Session that may use a host has a turn or a background job running, which would lose the connection. A
+ * Session that may use several machines counts whichever of them its work runs on.
+ */
+async function hasRunningWork(ctx: Context, handle: string): Promise<boolean> {
+  for (const agent of ctx.get('agents')?.list() ?? []) {
+    const allowed = ctx.execHostPolicy.allowedHosts(agent.session)
+    if (!allowed.some(host => host.kind === 'exec-host' && host.id === handle)) continue
+    const activity = await ctx.waterfall('workspace/session-activity', { sessionId: agent.id }, () => Promise.resolve([]))
+    if (activity.some(({ kind }) => RUNNING.has(kind))) return true
+  }
+  return false
+}
+
 /** Profiles are bound to one local desktop, not to other callers who also hold an owner role. */
 export class SshManagerService extends TypertRemoteService {
   private readonly host: Context
   private current: Management | undefined
 
-  /** @param ctx - plugin owner; the Desktop authority may arrive after ordinary profile startup. */
-  constructor(ctx: Context) {
+  /**
+   * @param ctx - plugin owner; the Desktop authority may arrive after ordinary profile startup.
+   * @param changed - called after each committed edit of the profiles.
+   */
+  constructor(ctx: Context, private readonly changed: () => void) {
     super(ctx, 'sshManager')
     this.host = ctx
-    ctx.inject(['desktopAuthority', 'execHosts', 'sshHostProviders', 'toolExecHosts', 'subprocess'], (scope) => {
+    ctx.inject(['desktopAuthority', 'execHosts', 'sshHostProviders', 'execHostPolicy', 'subprocess'], (scope) => {
       const home = scope.desktopAuthority.home
       if (!home || !isAbsolute(home)) return
-      const store = new ManagedSshStore(scope, join(home, 'state', 'ssh-profiles'), (handle) => {
-        const sessions = scope.get('sessions')
-        return sessions?.list().some(session => scope.toolExecHosts.selectionOf(session)?.host === handle) ?? false
-      })
+      const store = new ManagedSshStore(scope, join(home, 'state', 'ssh-profiles'), handle => hasRunningWork(scope, handle))
       const management: Management = { ctx: scope, store, stop: new AbortController(), trust: new SshTrustDecision(), checking: false }
       this.current = management
       scope.effect(() => () => {
@@ -69,7 +87,7 @@ export class SshManagerService extends TypertRemoteService {
   }
 
   /**
-   * Supply only the start paths to the local picker. Called internally after matching the local peer.
+   * Supply only the starting directories to the host list. Called internally after matching the local peer.
    * @returns per-host defaults, leaving system aliases available if local profile storage fails.
    */
   async directories(): Promise<ReadonlyMap<string, string>> {
@@ -81,7 +99,7 @@ export class SshManagerService extends TypertRemoteService {
         if (row.draft?.directory) directories.set(row.handle, row.draft.directory)
       }
     } catch (_error) {
-      // The management page reports the failure and offers retry. The picker can still list OpenSSH hosts.
+      // The settings page reports the failure and offers retry. The list still holds the OpenSSH hosts.
     }
     return directories
   }
@@ -116,6 +134,7 @@ export class SshManagerService extends TypertRemoteService {
     management.trust.clear()
     const stop = AbortSignal.any([signal, management.stop.signal, peer.signal])
     const saved = await management.store.save(draft, handle, revision, stop).catch((error: unknown) => { throw failure(issueFor(error)) })
+    this.changed()
     if (management !== this.authorized().management) throw failure('denied')
     return saved
   }
@@ -133,6 +152,7 @@ export class SshManagerService extends TypertRemoteService {
     management.trust.clear()
     const stop = AbortSignal.any([signal, management.stop.signal, peer.signal])
     await management.store.remove(handle, revision, stop).catch((error: unknown) => { throw failure(issueFor(error)) })
+    this.changed()
   }
 
   /**

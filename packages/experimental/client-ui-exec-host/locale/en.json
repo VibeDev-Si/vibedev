@@ -1,7 +1,7 @@
 {
   "meta": {
     "title": "SSH execution host",
-    "description": "Manage and test SSH hosts in the desktop app. Choose a remote directory for supported tools in a new session.",
+    "description": "Manage and test SSH hosts in the desktop app, and add a folder on a host as a workspace whose Sessions run their tool calls there.",
     "detail": "docs/DETAIL.md"
   }
 }

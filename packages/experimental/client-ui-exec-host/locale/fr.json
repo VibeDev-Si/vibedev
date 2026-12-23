@@ -1,7 +1,7 @@
 {
   "meta": {
     "title": "Hôte d’exécution SSH",
-    "description": "Gérez et testez vos hôtes SSH dans l’application de bureau. Choisissez un dossier distant pour les outils compatibles dans une nouvelle session.",
+    "description": "Gère et teste les hôtes SSH dans l’application de bureau, et ajoute comme espace de travail un dossier d’un hôte, afin que ses sessions y exécutent leurs appels d’outils.",
     "detail": "docs/DETAIL.md"
   }
 }

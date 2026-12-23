@@ -28,16 +28,17 @@ const active = () => new AbortController().signal
 afterEach(() => { vi.unstubAllGlobals() })
 
 const pinned = { ...config, version: pinnedNode.version }
+const lookup = (daemonProbe?: string) => ({ keys: pinnedArchiveKeys(pinned)!, engine, daemonProbe })
 
 it.each([
   ['Linux\nx86_64', 'linux-x64'], ['Linux\nx86_64\nmusl', 'linux-x64-musl'], ['Linux\naarch64', 'linux-arm64'],
   ['Darwin\narm64', 'darwin-arm64'], ['Darwin\nx86_64', 'darwin-x64'], ['Linux\nppc64le', 'linux-ppc64le'], ['Linux\ns390x', 'linux-s390x'],
 ])('combines the %s platform and pinned Node cache verification', async (platform, targetName) => {
-  const keys = pinnedArchiveKeys(pinned)!
-  const key = keys.get(targetName)!
+  const cache = lookup()
+  const key = cache.keys.get(targetName)!
   const checked = `/home/test account/.cache/dsh/daemon/node/${key}/node`
   const run = vi.fn<RuntimeCommandRunner>().mockResolvedValue(success(`${platform}\nDSH_NODE_CACHE ${key}\n${checked}\n`))
-  const runtime = await probeRuntimeTarget(run, active(), false, keys)
+  const runtime = await probeRuntimeTarget(run, active(), false, cache)
   await expect(provisionNode(run, runtime, pinned, engine, active())).resolves.toBe(checked)
   expect(run).toHaveBeenCalledTimes(1)
   const command = run.mock.calls[0]![0]
@@ -48,65 +49,85 @@ it.each([
 })
 
 it('does not repeat a combined cache miss and still checks the install digest', async () => {
-  const keys = pinnedArchiveKeys(pinned)!
-  const key = keys.get('linux-x64')!
+  const cache = lookup('read-only daemon probe')
+  const key = cache.keys.get('linux-x64')!
   const run = vi.fn<RuntimeCommandRunner>().mockResolvedValueOnce(success(`Linux\nx86_64\nDSH_NODE_CACHE ${key}\n`)).mockResolvedValueOnce(success(path))
-  const runtime = await probeRuntimeTarget(run, active(), false, keys, 'read-only daemon probe')
+  const runtime = await probeRuntimeTarget(run, active(), false, cache)
   expect(runtime.cache?.daemon).toBeUndefined()
   await expect(provisionNode(run, runtime, pinned, engine, active())).resolves.toBe(path)
   expect(run).toHaveBeenCalledTimes(2)
   expect(installerRequest(run.mock.calls[1]![0])).toMatchObject({ operation: 'install', digest: '061ec3e3062115705b56b51fa9cc330ab50d34b6969387d4e4b1a50c6809acc2' })
 })
 
+it('keeps a compatible Node on PATH ahead of a verified managed one, and reads the cache of an incompatible one', async () => {
+  const cache = lookup('read-only daemon probe')
+  const key = cache.keys.get('linux-x64')!
+  const checked = `/home/box/.cache/dsh/daemon/node/${key}/node`
+  const managed = `DSH_NODE_CACHE ${key}\n${checked}\nDSH_DAEMON_PROBE\n{"status":"ready"}\n`
+  const run = vi.fn<RuntimeCommandRunner>()
+    .mockResolvedValueOnce(success('Linux\nx86_64\nnode 24.30.0 /usr/bin/node\n'))
+    .mockResolvedValueOnce(success(`Linux\nx86_64\nmusl\nnode 18.19.0 /usr/bin/node\n${managed.replaceAll(key, cache.keys.get('linux-x64-musl')!)}`))
+    .mockResolvedValueOnce(success(`Linux\nx86_64\nnode 24.30.0 /usr/bin/node\n${managed}`))
+  const compatible = await probeRuntimeTarget(run, active(), false, cache)
+  expect(compatible).toEqual({ ...target, node: { path: '/usr/bin/node', version: '24.30.0' } })
+  await expect(provisionNode(run, compatible, pinned, engine, active())).resolves.toBe('/usr/bin/node')
+  const older = await probeRuntimeTarget(run, active(), false, cache)
+  expect(older).toMatchObject({ distribution: 'linux-x64-musl', node: { version: '18.19.0' }, cache: { daemon: { stdout: '{"status":"ready"}' } } })
+  await expect(provisionNode(run, older, pinned, engine, active())).resolves.toBe(older.cache!.path)
+  // The host's own check decides, also when the destination went on to the cache.
+  await expect(provisionNode(run, await probeRuntimeTarget(run, active(), false, cache), pinned, engine, active())).resolves.toBe('/usr/bin/node')
+  expect(run).toHaveBeenCalledTimes(3)
+})
+
 it('keeps a failed daemon probe distinct from cache failure and never retries another shell', async () => {
-  const keys = pinnedArchiveKeys(pinned)!
-  const key = keys.get('linux-x64')!
+  const cache = lookup('read-only daemon probe')
+  const key = cache.keys.get('linux-x64')!
   const checked = `/home/box/.cache/dsh/daemon/node/${key}/node`
   const stdout = `Linux\nx86_64\nDSH_NODE_CACHE ${key}\n${checked}\nDSH_DAEMON_PROBE\n`
   const run = vi.fn<RuntimeCommandRunner>().mockResolvedValue({ stdout, exitCode: 127, stderr: 'DSH_NODE_NOT_FOUND' })
-  const target = await probeRuntimeTarget(run, active(), false, keys, 'probe')
+  const target = await probeRuntimeTarget(run, active(), false, cache)
   expect(target.cache?.daemon).toEqual({ exitCode: 127, stdout: '', stderr: 'DSH_NODE_NOT_FOUND' })
   expect(run).toHaveBeenCalledTimes(1)
   run.mockResolvedValue({ stdout, exitCode: 255, stderr: 'Connection refused' })
-  await expect(probeRuntimeTarget(run, active(), false, keys, 'probe')).rejects.toMatchObject({ code: 'EXEC_HOST_SSH_CONNECTION_REFUSED' })
+  await expect(probeRuntimeTarget(run, active(), false, cache)).rejects.toMatchObject({ code: 'EXEC_HOST_SSH_CONNECTION_REFUSED' })
   run.mockResolvedValue(success(stdout.replace(checked, '')))
-  await expect(probeRuntimeTarget(run, active(), false, keys, 'probe')).rejects.toMatchObject({ code: 'EXEC_HOST_SSH_NODE_BOOTSTRAP_FAILED' })
+  await expect(probeRuntimeTarget(run, active(), false, cache)).rejects.toMatchObject({ code: 'EXEC_HOST_SSH_NODE_BOOTSTRAP_FAILED' })
   run.mockResolvedValue(success(stdout.replace('DSH_DAEMON_PROBE', '')))
-  await expect(probeRuntimeTarget(run, active(), false, keys, 'probe')).rejects.toMatchObject({ code: 'EXEC_HOST_SSH_NODE_BOOTSTRAP_FAILED' })
+  await expect(probeRuntimeTarget(run, active(), false, cache)).rejects.toMatchObject({ code: 'EXEC_HOST_SSH_NODE_BOOTSTRAP_FAILED' })
   expect(run).toHaveBeenCalledTimes(4)
 })
 
 it('passes no daemon payload to the native Windows probe after a POSIX shell miss', async () => {
   const run = vi.fn<RuntimeCommandRunner>().mockResolvedValueOnce(failure).mockResolvedValueOnce(success('arm64\r\n'))
-  await expect(probeRuntimeTarget(run, active(), false, pinnedArchiveKeys(pinned), 'probe')).resolves.toEqual({
+  await expect(probeRuntimeTarget(run, active(), false, lookup('probe'))).resolves.toEqual({
     platform: 'win32', arch: 'arm64', distribution: 'win-arm64',
   })
   expect(run.mock.calls.map(call => call[1])).toEqual(['probe', undefined])
 })
 
 it('observes cancellation during and after a successful combined probe before selecting Node', async () => {
-  const keys = pinnedArchiveKeys(pinned)!
-  const key = keys.get('linux-x64')!
+  const cache = lookup('read-only daemon probe')
+  const key = cache.keys.get('linux-x64')!
   const stop = new AbortController()
   const reason = new DOMException('cancel combined probe', 'AbortError')
   const run = vi.fn<RuntimeCommandRunner>(async () => {
     stop.abort(reason)
     return success(`Linux\nx86_64\nDSH_NODE_CACHE ${key}\n`)
   })
-  await expect(probeRuntimeTarget(run, stop.signal, false, keys, 'probe')).rejects.toBe(reason)
+  await expect(probeRuntimeTarget(run, stop.signal, false, cache)).rejects.toBe(reason)
   await expect(provisionNode(run, { ...target, cache: { key, path } }, pinned, engine, stop.signal)).rejects.toBe(reason)
   expect(run).toHaveBeenCalledTimes(1)
 })
 
 it('does not trust a cache marked for the wrong target, malformed output or a failed hash', async () => {
-  const keys = pinnedArchiveKeys(pinned)!
-  const key = keys.get('linux-x64')!
+  const cache = lookup('read-only daemon probe')
+  const key = cache.keys.get('linux-x64')!
   for (const result of [
     success('Linux\nx86_64\nDSH_NODE_CACHE wrong\n'), success(`Linux\nx86_64\nDSH_NODE_CACHE ${key}\n/not/checked\n`),
     success(`Linux\nx86_64\nDSH_NODE_CACHE ${key}\n/foo\n/bar\n`), { ...failure, stdout: `Linux\nx86_64\nDSH_NODE_CACHE ${key}\n` },
   ]) {
     const run = vi.fn<RuntimeCommandRunner>().mockResolvedValue(result)
-    await expect(probeRuntimeTarget(run, active(), false, keys)).rejects.toMatchObject({ code: 'EXEC_HOST_SSH_NODE_BOOTSTRAP_FAILED' })
+    await expect(probeRuntimeTarget(run, active(), false, lookup())).rejects.toMatchObject({ code: 'EXEC_HOST_SSH_NODE_BOOTSTRAP_FAILED' })
     expect(run).toHaveBeenCalledTimes(1)
   }
 })
@@ -127,6 +148,39 @@ it('reuses a verified remote cache without probing a distribution', async () => 
   await expect(provisionNode(run, target, config, engine, active())).resolves.toBe(path)
   expect(run).toHaveBeenCalledTimes(1)
   expect(fetch).not.toHaveBeenCalled()
+})
+
+it('uses a compatible Node on the destination PATH without a cache lookup, download or upload', async () => {
+  const run = vi.fn<RuntimeCommandRunner>()
+  const fetch = vi.fn()
+  vi.stubGlobal('fetch', fetch)
+  const found = { ...target, node: { path: '/usr/local/bin/node', version: '26.13.1' } }
+  await expect(provisionNode(run, found, config, engine, active())).resolves.toBe(found.node.path)
+  // Neither a configured local executable nor a pinned release without a build for the target is needed.
+  await expect(provisionNode(run, found, { ...config, file: '/nonexistent/node' }, engine, active())).resolves.toBe(found.node.path)
+  await expect(provisionNode(run, { ...found, distribution: 'linux-riscv64' }, { ...config, version: pinnedNode.version }, engine, active()))
+    .resolves.toBe(found.node.path)
+  expect(run).not.toHaveBeenCalled()
+  expect(fetch).not.toHaveBeenCalled()
+})
+
+it.each(['24.22.2', '25.9.0', 'v26.14.0-nightly', ''])('provisions managed Node when the Node on PATH reports %j', async (version) => {
+  const run = vi.fn<RuntimeCommandRunner>().mockResolvedValue(success(`${path}\n`))
+  await expect(provisionNode(run, { ...target, node: { path: '/usr/bin/node', version } }, config, engine, active())).resolves.toBe(path)
+  expect(run).toHaveBeenCalledTimes(1)
+})
+
+it('starts only a compatible Node on a target without a managed Node build', async () => {
+  const run = vi.fn<RuntimeCommandRunner>()
+  const unmanaged = { platform: 'posix', arch: 'amd64', distribution: '' } as const
+  await expect(provisionNode(run, { ...unmanaged, node: { path: '/usr/local/bin/node', version: '24.22.3' } }, config, engine, active()))
+    .resolves.toBe('/usr/local/bin/node')
+  await expect(provisionNode(run, { ...unmanaged, node: { path: '/usr/local/bin/node', version: '22.11.0' } }, config, engine, active())).rejects.toMatchObject({
+    code: 'EXEC_HOST_SSH_NODE_UNSUPPORTED',
+    message: 'Node 22.11.0 at /usr/local/bin/node on build does not satisfy ^24.22.3 || >=26.13.1, and build has no managed Node target. '
+      + 'Install a compatible Node there or configure a supported Node executable.',
+  })
+  expect(run).not.toHaveBeenCalled()
 })
 
 it('probes the remote networks and downloads the pinned build there first', async () => {

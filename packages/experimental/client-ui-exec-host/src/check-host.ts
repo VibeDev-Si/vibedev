@@ -95,7 +95,7 @@ interface CheckOptions {
 }
 
 /**
- * Check the same capability and file operations as the New Session picker. Test W_OK without touching a remote file.
+ * Check the same capability and file operations as the add-folder dialog. Test W_OK without touching a remote file.
  * @param options - admitted destination and cancellation of this check.
  * @returns a fingerprint question, a verified directory with capability observations, or a safe issue.
  */

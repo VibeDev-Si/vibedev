@@ -5,11 +5,21 @@
     "outDir": "lib/types",
     "tsBuildInfoFile": "lib/tsconfig.host.tsbuildinfo"
   },
-  "include": ["src/*.ts"],
-  "exclude": ["src/css-modules.d.ts"],
+  "include": [
+    "src/*.ts"
+  ],
+  "exclude": [
+    "src/css-modules.d.ts"
+  ],
   "references": [
     {
       "path": "../../../vendor/cordis"
+    },
+    {
+      "path": "../../../vendor/schemastery"
+    },
+    {
+      "path": "../../core/agent"
     },
     {
       "path": "../../core/session"
@@ -17,12 +27,8 @@
     {
       "path": "../../experimental/exec-host"
     },
-    { "path": "../../experimental/exec-host-ssh" },
-    { "path": "../../experimental/exec-host-ssh-config" },
-    { "path": "../../host/authentication-desktop" },
-    { "path": "../../util/atomic-write" },
     {
-      "path": "../../experimental/tool-exec-host"
+      "path": "../../experimental/exec-host-policy"
     },
     {
       "path": "../../fs/fs-exec-host"
@@ -31,7 +37,22 @@
       "path": "../../typert/protocol"
     },
     {
+      "path": "../../util/atomic-write"
+    },
+    {
       "path": "../../util/error"
+    },
+    {
+      "path": "../../experimental/exec-host-ssh"
+    },
+    {
+      "path": "../../experimental/exec-host-ssh-config"
+    },
+    {
+      "path": "../../host/authentication-desktop"
+    },
+    {
+      "path": "../../workspace/workspace"
     }
   ]
 }

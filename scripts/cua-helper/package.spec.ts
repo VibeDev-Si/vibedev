@@ -59,7 +59,12 @@ vi.mock('./payload.ts', async importOriginal => ({
   verifyCuaHelperPayload: () => {},
 }))
 
-it.each([false, true])('retains helper packaging outcome and restores the inherited journal when Apple rejects=%s', async (reject) => {
+it.each([
+  { arch: undefined, reject: true },
+  { arch: undefined, reject: false },
+  { arch: 'arm64', reject: false },
+  { arch: 'x64', reject: false },
+])('records the selected helpers and restores the journal for arch=$arch, Apple rejection=$reject', async ({ arch, reject }) => {
   state.root = await mkdtemp(join(tmpdir(), 'cua-package-log-'))
   state.directory = ''
   state.reject = reject
@@ -73,6 +78,7 @@ it.each([false, true])('retains helper packaging outcome and restores the inheri
   const inherited = reject ? join(state.root, 'outer-record') : undefined
   const listeners = ['SIGINT', 'SIGTERM'].map(signal => process.listenerCount(signal))
   try {
+    vi.stubEnv('CUA_DESKTOP_ARCH', arch)
     Object.defineProperty(process, 'platform', { ...savedPlatform, value: 'darwin' })
     process.argv = [process.execPath, resolve('scripts/cua-helper/package.ts'), '--out', output]
     if (inherited === undefined) delete process.env.DSH_DESKTOP_PACKAGING_RUN_DIR
@@ -115,10 +121,14 @@ it.each([false, true])('retains helper packaging outcome and restores the inheri
         expect(args[0]).toMatch(/Contents[\\/](?:MacOS[\\/]dsh-cua-native|Helpers[\\/]dsh-app-cast-helper)$/u)
         expect(args.slice(1)).toEqual(['-verify_arch', architecture])
       }
+      const manifest: unknown = JSON.parse(await readFile(join(output, 'cua-helper.json'), 'utf8'))
+      const targets = arch === undefined ? ['arm64', 'x64'] : [arch]
+      expect(manifest).toMatchObject({ applications: targets.map(architecture => ({ architecture, bundle: 'fixture' })) })
     }
     expect(process.env.DSH_DESKTOP_PACKAGING_RUN_DIR).toBe(inherited)
     expect(['SIGINT', 'SIGTERM'].map(signal => process.listenerCount(signal))).toEqual(listeners)
   } finally {
+    vi.unstubAllEnvs()
     Object.defineProperty(process, 'platform', savedPlatform)
     process.argv = savedArgv
     if (savedDirectory === undefined) delete process.env.DSH_DESKTOP_PACKAGING_RUN_DIR

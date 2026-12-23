@@ -15,8 +15,11 @@
   en: d152484eb41ac6b4
   zh: ce40cab8e7534137
 /deepseek-ai-dsh-exec-host-ssh/use-this-package:
-  en: 228e4253a13ca733
-  zh: ed3da52c49164bf3
+  en: 207af1abf3f6a9d7
+  zh: 7baa30107a7ad7e6
+/deepseek-ai-dsh-exec-host-ssh/use-this-package/connection-progress:
+  en: 924f9c734d662b5b
+  zh: 3b42e19ab294912d
 /deepseek-ai-dsh-exec-host-ssh/use-this-package/host-keys:
   en: a307603edeead8f8
   zh: 2622e5eba91729c6
@@ -24,23 +27,23 @@
   en: e8614e8772dff510
   zh: 35735494dd7e8181
 /deepseek-ai-dsh-exec-host-ssh/use-this-package/binary-bootstrap:
-  en: ae693048d3fa44b8
-  zh: 1ffa071077236a82
+  en: b9c2d829ee86ee11
+  zh: 46e8ecbf3ba2f6cd
 /deepseek-ai-dsh-exec-host-ssh/use-this-package/node-runtime:
-  en: 9ea6948c7d0c0cbe
-  zh: c56eb8738ede121e
+  en: 68c9d286ec4f4a6c
+  zh: d5cfc12f53b1a033
 /deepseek-ai-dsh-exec-host-ssh/use-this-package/daemon-bootstrap:
   en: 26de91b8e3c72949
   zh: 784b629adb5317c6
 /deepseek-ai-dsh-exec-host-ssh/use-this-package/ripgrep:
-  en: 59ee1ab6f76522aa
-  zh: 5a3fd9d66ad7f18a
+  en: 13ba1ed00296a9e0
+  zh: 198333c14c6df6bb
 /deepseek-ai-dsh-exec-host-ssh/use-this-package/independent-execution-hosts:
   en: 8caf152a74a4699a
   zh: 2b524acf41535450
 /deepseek-ai-dsh-exec-host-ssh/understand-the-implementation:
-  en: 7d28ef4c1acceeae
-  zh: a664e92800c410e4
+  en: c01a08d676d0cdc7
+  zh: 9bd676d30271b6e8
 /deepseek-ai-dsh-exec-host-ssh/further-exploration:
   en: 5fdd853400dcb479
   zh: a010f191fd155b23
@@ -51,8 +54,8 @@
   en: 4f912e6f343086de
   zh: 9ddc299362df3aba
 /deepseek-ai-dsh-exec-host-ssh/known-limitations-and-deferred-work:
-  en: 44ebd590300df0c8
-  zh: b913d57aeddf5add
+  en: 5b5a677b8e0f1fcf
+  zh: d546f37a56cfc610
 /deepseek-ai-dsh-exec-host-ssh/known-limitations-and-deferred-work/dev-note:
   en: 63438812d561e19e
   zh: 325c51d89110cbf4

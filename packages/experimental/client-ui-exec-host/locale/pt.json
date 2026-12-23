@@ -1,7 +1,7 @@
 {
   "meta": {
     "title": "Host de execução SSH",
-    "description": "Gerencie e teste hosts SSH no aplicativo para desktop. Em uma nova sessão, escolha um diretório remoto para executar as ferramentas compatíveis.",
+    "description": "Gerencia e testa hosts SSH no aplicativo para desktop e adiciona como espaço de trabalho uma pasta de um host, para que as suas sessões executem ali as chamadas de ferramentas.",
     "detail": "docs/DETAIL.md"
   }
 }

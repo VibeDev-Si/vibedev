@@ -63,6 +63,7 @@ const installFixture = installDesktopShortcuts as (
   getWindow: () => WindowFixture | undefined, userData: string,
   platform: Parameters<typeof installDesktopShortcuts>[2], updateMenu: () => void,
   overlayInput: (window: WindowFixture) => { readonly revision: number; readonly blocked: boolean },
+  closeWindow?: (window: WindowFixture) => void,
   editTarget?: (contents: ContentsFixture) => Pick<WebContents, 'sendInputEvent'>,
   frontMachine?: () => ViewFixture | undefined,
 ) => KeyboardFixture
@@ -101,7 +102,7 @@ async function fixture(platform: 'macos' | 'windows' | 'linux' = 'macos',
   const updateOverlays = new DesktopUpdateOverlays()
   const frontMachine = vi.fn<() => ViewFixture | undefined>()
   const keyboard = installFixture(() => current, root, platform, updateMenu,
-    window => updateOverlays.input(window), editTarget, frontMachine)
+    window => updateOverlays.input(window), undefined, editTarget, frontMachine)
   keyboard.attach(current)
   onTestFinished(() => { keyboard.dispose() })
   const handlers = new Map<string, (event: InvokeFixture, ...args: unknown[]) => unknown>(

@@ -2,25 +2,26 @@
 import { mkdir, mkdtemp, readFile, readdir, realpath, rm, unlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { isDeepStrictEqual } from 'node:util'
 import { Context } from '@deepseek-ai/cordis'
-import { createLiveSession, createUnpublishedSession, MemorySessionDataService } from '@deepseek-ai/dsh-agent-loop-testkit'
+import AgentRegistry, { type Agent } from '@deepseek-ai/dsh-agent'
+import { createUnpublishedSession, MemorySessionDataService, registerScopedAgent } from '@deepseek-ai/dsh-agent-loop-testkit'
 import * as Connection from '@deepseek-ai/dsh-client-connection'
 import { HarnessError } from '@deepseek-ai/dsh-error'
 import ExecHostRegistry, { type ExecHostConfirmation } from '@deepseek-ai/dsh-exec-host'
 import { SshHostKeyUntrustedError } from '@deepseek-ai/dsh-exec-host-ssh'
+import * as ExecHostPolicy from '@deepseek-ai/dsh-exec-host-policy'
 import * as SshDiscovery from '@deepseek-ai/dsh-exec-host-ssh-config'
 import LocalFileSystem from '@deepseek-ai/dsh-fs-local'
 import * as DesktopAuthentication from '@deepseek-ai/dsh-host-authentication-desktop'
 import { SessionId } from '@deepseek-ai/dsh-session'
 import SessionProjectionRegistry from '@deepseek-ai/dsh-session-projection'
-import SessionStore from '@deepseek-ai/dsh-session-store'
 import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
-import * as ToolExecHost from '@deepseek-ai/dsh-tool-exec-host'
 import ToolRuntime from '@deepseek-ai/dsh-tools'
 import type { PeerScope, RemoteInvocation } from '@deepseek-ai/dsh-typert-protocol'
 import WorkingDirectory from '@deepseek-ai/dsh-working-directory'
 import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest'
-import ExecHostOptionService, { type SshHostDraft, type SshHostIssue } from '../src/index.ts'
+import ExecHostOptionService, { type ExecHostOptionHost, type SshHostDraft, type SshHostIssue } from '../src/index.ts'
 import { ManagedSshStore } from '../src/managed-store.ts'
 import { inProcessRegistry } from './fixtures/in-process-registry.ts'
 
@@ -44,8 +45,35 @@ function caller(ctx: Context, peer: PeerScope) {
   }
   return {
     sshManager: invoke('sshManager', 'list').sshManager,
-    execHostOption: invoke('execHostOption', 'state').execHostOption,
+    execHostOption: invoke('execHostOption', 'watchHosts').execHostOption,
   }
+}
+
+/** The list a caller receives first when it follows the hosts. */
+async function hostsOf({ execHostOption }: Pick<Context, 'execHostOption'>): Promise<readonly ExecHostOptionHost[]> {
+  const stop = new AbortController()
+  try {
+    for await (const hosts of execHostOption.watchHosts(stop.signal)) return hosts
+  } finally {
+    stop.abort()
+  }
+  throw new Error('the host list ended')
+}
+
+/** Read one caller's lists until it receives `expected`; a list that never comes runs into the test's timeout. */
+async function reads(lists: AsyncIterator<readonly ExecHostOptionHost[]>, expected: readonly ExecHostOptionHost[]): Promise<void> {
+  for (;;) {
+    const next = await lists.next()
+    if (next.done === true) throw new Error('the host list ended')
+    if (isDeepStrictEqual(next.value, expected)) return
+  }
+}
+
+let sessions = 0
+
+/** Start a Session in one directory, as a new Session of a workspace does, and leave its Agent idle. */
+async function open(ctx: Context, cwd: string): Promise<Agent> {
+  return await registerScopedAgent(ctx, await createUnpublishedSession(ctx, { id: SessionId(`ssh-manager-${++sessions}`), meta: { cwd } }))
 }
 
 afterEach(() => {
@@ -53,8 +81,8 @@ afterEach(() => {
   vi.unstubAllEnvs()
 })
 
-/** Keep provider registration, discovery, the Desktop credential check and Session selection real. No process may start. */
-async function boot(options: { home?: 'relative' | 'absent'; corrupt?: boolean; sessions?: boolean } = {}) {
+/** Keep provider registration, discovery, the Desktop credential check and the Session's hosts real. No process may start. */
+async function boot(options: { home?: 'relative' | 'absent'; corrupt?: boolean; agents?: boolean } = {}) {
   const home = await realpath(await mkdtemp(join(tmpdir(), 'vd-manager-')))
   const ctx = new Context()
   const forbidden = vi.fn(() => { throw new Error('SSH must never be started by this fixture') })
@@ -83,25 +111,32 @@ async function boot(options: { home?: 'relative' | 'absent'; corrupt?: boolean; 
     directory: folder, auth: 'agent', identityFile: '',
   }
   const offline = inProcessRegistry([], { cwd: folder, home })
-  vi.spyOn(ExecHostRegistry.prototype, 'define').mockImplementation(offline.define)
+  /** Runs before each remote function while set, as an event between a request and the host's answer. */
+  const checks: { before: (() => Promise<void>) | undefined } = { before: undefined }
+  vi.spyOn(ExecHostRegistry.prototype, 'define').mockImplementation((fn, settings) => {
+    const run = offline.define(fn, settings)
+    return async (...call) => {
+      await checks.before?.()
+      return await run(...call)
+    }
+  })
   const capabilities = vi.spyOn(ExecHostRegistry.prototype, 'capabilities').mockImplementation(offline.capabilities.bind(offline))
   await ctx.plugin(Connection)
   await ctx.plugin(MemorySessionDataService)
-  if (options.sessions !== false) await ctx.plugin(SessionStore)
   await ctx.plugin(SessionProjectionRegistry)
   await ctx.plugin(SystemPrompt, { personaPrefix: '' })
   await ctx.plugin(ToolRuntime)
+  if (options.agents !== false) await ctx.plugin(AgentRegistry)
   await ctx.plugin(LocalFileSystem, { cwd: home })
   await ctx.plugin(WorkingDirectory, { defaultDirectory: home })
   await ctx.plugin(ExecHostRegistry)
   ctx.provide('subprocess', { resolveExecutable: forbidden, spawn: forbidden })
   const discovery = ctx.plugin(SshDiscovery, { file, hosts: [], debounceMs: 100, ssh: { knownHostsFile: join(home, 'external-trust') } })
   await discovery
-  await ctx.plugin(ToolExecHost, ToolExecHost.Config({}))
-  const option = ctx.plugin(ExecHostOptionService)
+  await ctx.plugin(ExecHostPolicy, ExecHostPolicy.Config({}))
+  const store = join(home, 'workspaces')
+  const option = ctx.plugin(ExecHostOptionService, { workspaces: store })
   await option
-  const create = options.sessions === false ? createUnpublishedSession : createLiveSession
-  const session = await create(ctx, { id: SessionId('ssh-manager-session'), meta: { cwd: home } })
   const owner = ctx.connection.createPeer({ principal: { kind: 'owner' } })
   const remote = caller(ctx, owner)
   if (options.home === 'relative') vi.stubEnv('DSH_HOME', 'relative')
@@ -116,8 +151,8 @@ async function boot(options: { home?: 'relative' | 'absent'; corrupt?: boolean; 
   const signal = new AbortController().signal
   const profiles = async () => (await readdir(root)).filter(name => name.endsWith('.conf')).sort()
   return {
-    ctx, desktop, discovery, option, session, local, remote, peer, signal,
-    draft, folder, home, file, manifest, profiles, capabilities, offline,
+    ctx, desktop, discovery, option, local, remote, peer, signal,
+    draft, folder, home, file, manifest, store, profiles, capabilities, offline, checks,
   }
 }
 
@@ -149,86 +184,87 @@ describe('Desktop authority and picker isolation', () => {
     expect(capabilities).not.toHaveBeenCalled()
   })
 
-  it('exposes the managed folder only to Desktop and keeps remote changes out of the live Session', async () => {
-    const { ctx, local, remote, session, draft, folder, signal, capabilities } = await boot()
-    const { handle, displayName, revision } = await local.sshManager.save(draft, null, '', signal)
-    const managed = { handle, displayName, directory: folder }
-    const picker = local.execHostOption
-    const outsider = remote.execHostOption
-    expect(await picker.state(session, signal)).toEqual({ hosts: [alias, managed], selection: null })
-    for (const other of [ctx.execHostOption, outsider]) {
-      expect(await other.state(session, signal)).toEqual({ hosts: [alias], selection: null })
-      await hidden(other.listDirectories(handle, folder, signal), handle)
-      await hidden(other.setSelection(session, handle, folder, signal), handle)
+  it('lists a managed host with its starting folder to Desktop alone and refuses its handle from every other caller', async () => {
+    const { ctx, local, remote, draft, folder, store, signal, capabilities } = await boot()
+    const { handle, displayName } = await local.sshManager.save(draft, null, '', signal)
+    expect(await hostsOf(local)).toEqual([alias, { handle, displayName, directory: folder }])
+    for (const other of [ctx, caller(ctx, ctx.connection.browserPeer), remote]) {
+      expect(await hostsOf(other)).toEqual([alias])
+      const { execHostOption } = other
+      await hidden(execHostOption.listDirectories(handle, folder, signal), handle)
+      await hidden(execHostOption.createWorkspace(handle, folder, signal), handle)
+      await hidden(execHostOption.connect(handle, signal)[Symbol.asyncIterator]().next(), handle)
     }
     expect(capabilities).not.toHaveBeenCalled()
-    expect(ctx.toolExecHosts.selectionOf(session)).toBeUndefined()
-    expect(await picker.listDirectories(handle, folder, signal)).toMatchObject({ path: folder, directories: [] })
-    const selection = { host: handle, cwd: folder }
-    expect(await picker.setSelection(session, handle, folder, signal)).toEqual(selection)
-    expect(await picker.state(session, signal)).toEqual({ hosts: [alias, managed], selection })
-    const events = session.snapshotEvents()
-    expect(await outsider.state(session, signal)).toEqual({ hosts: [alias], selection: null, restricted: true })
-    await hidden(outsider.clearSelection(session, signal), '')
-    await hidden(outsider.setSelection(session, alias.handle, folder, signal), '')
-    expect(session.snapshotEvents()).toEqual(events)
-    expect(ctx.toolExecHosts.selectionOf(session)).toEqual(selection)
-    await rejected(local.sshManager.removeHost(handle, revision, signal), 'conflict')
-    await rejected(local.sshManager.save({ ...draft, port: 22 }, handle, revision, signal), 'conflict')
-    await picker.clearSelection(session, signal)
-    await local.sshManager.removeHost(handle, revision, signal)
-    await outsider.setSelection(session, alias.handle, folder, signal)
-    expect(await outsider.state(session, signal)).toEqual({ hosts: [alias], selection: { host: alias.handle, cwd: folder } })
-    await outsider.clearSelection(session, signal)
-    expect(ctx.toolExecHosts.selectionOf(session)).toBeUndefined()
+    await expect(readdir(store)).rejects.toMatchObject({ code: 'ENOENT' })
+    expect(await local.execHostOption.listDirectories(handle, folder, signal)).toMatchObject({ path: folder, directories: [] })
   })
 
-  it('does not let an earlier alias check overwrite the next Desktop selection', async () => {
-    const { ctx, local, remote, signal, session, draft, folder } = await boot()
-    const saved = await local.sshManager.save(draft, null, '', signal)
-    const late = remote.execHostOption.setSelection(session, alias.handle, folder, signal)
-    const refused = expect(late).rejects.toMatchObject({ code: 'execHostOption/refused' })
-    const changed = local.execHostOption.setSelection(session, saved.handle, folder, signal)
-    await Promise.all([refused, changed])
-    expect(ctx.toolExecHosts.selectionOf(session)).toEqual({ host: saved.handle, cwd: folder })
-    expect(session.snapshotEvents().filter(event => event.type === 'workspace-root/change')).toHaveLength(1)
+  it('runs a Session of a workspace Desktop added on its managed host, whichever device starts it', async () => {
+    const { ctx, local, draft, folder, signal } = await boot()
+    const { handle } = await local.sshManager.save(draft, null, '', signal)
+    const { path } = await local.execHostOption.createWorkspace(handle, folder, signal)
+    const { session } = await open(ctx, path)
+    const host = { kind: 'exec-host', id: handle, cwd: folder }
+    expect(ctx.execHostPolicy.allowedHosts(session)).toEqual([host])
+    expect(ctx.execHostPolicy.currentHost(session)).toEqual(host)
   })
 
-  it('refuses changed directories, cancelled selections and disconnected peers before recording a host', async () => {
-    const { ctx, local, peer, signal, session, draft, folder } = await boot()
-    const saved = await local.sshManager.save(draft, null, '', signal)
-    const picker = local.execHostOption
+  it('sends Desktop a new list after each edit, also of the starting folder alone, and withdraws the hosts with its settings', async () => {
+    const { local, remote, draft, folder, signal, discovery } = await boot()
     const stop = new AbortController()
-    const selection = picker.setSelection(session, saved.handle, folder, stop.signal)
-    stop.abort(new Error('cancelled by picker'))
-    await expect(selection).rejects.toBe(stop.signal.reason)
-    await expect(picker.setSelection(session, saved.handle, `${folder}/.`, signal)).rejects.toMatchObject({ code: 'execHostOption/refused' })
-    const pending = picker.setSelection(session, saved.handle, folder, signal)
-    const refused = expect(pending).rejects.toBeDefined()
-    await peer.dispose()
-    await refused
-    expect(ctx.toolExecHosts.selectionOf(session)).toBeUndefined()
-    expect(session.snapshotEvents().filter(event => event.type === 'workspace-root/change')).toEqual([])
+    const mine = local.execHostOption.watchHosts(stop.signal)[Symbol.asyncIterator]()
+    const other = remote.execHostOption.watchHosts(stop.signal)[Symbol.asyncIterator]()
+    await reads(mine, [alias])
+    await reads(other, [alias])
+    const saved = await local.sshManager.save(draft, null, '', signal)
+    const listed = { handle: saved.handle, displayName: saved.displayName }
+    await reads(mine, [alias, { ...listed, directory: folder }])
+    const edited = await local.sshManager.save({ ...draft, directory: '' }, saved.handle, saved.revision, signal)
+    expect(edited.handle).toBe(saved.handle)
+    await reads(mine, [alias, listed])
+    await local.sshManager.removeHost(edited.handle, edited.revision, signal)
+    await reads(mine, [alias])
+    // Discovery owns the aliases and mounts the managed hosts.
+    await local.sshManager.save(draft, null, '', signal)
+    await discovery.dispose()
+    await reads(mine, [])
+    stop.abort()
+    // No list another device received ever held the managed host.
+    for (let next = await other.next(); !next.done; next = await other.next()) {
+      expect(next.value.every(({ handle }) => handle === alias.handle)).toBe(true)
+    }
+  })
+
+  it.each(['the Desktop closes', 'the host is deleted'])('adds no workspace when %s while the host checks the folder', async (event) => {
+    const { local, peer, draft, folder, store, signal, checks } = await boot()
+    const saved = await local.sshManager.save(draft, null, '', signal)
+    checks.before = async () => {
+      checks.before = undefined
+      if (event === 'the Desktop closes') await peer.dispose()
+      else await local.sshManager.removeHost(saved.handle, saved.revision, signal)
+    }
+    await hidden(local.execHostOption.createWorkspace(saved.handle, folder, signal), saved.handle)
+    await expect(readdir(store)).rejects.toMatchObject({ code: 'ENOENT' })
   })
 
   it.each(['absent', 'relative'] as const)('does not use an ambient fallback when the Desktop home is %s', async (home) => {
-    const { local, session, draft, signal } = await boot({ home })
+    const { local, draft, signal } = await boot({ home })
     await rejected(local.sshManager.list(signal), 'storage')
     await rejected(local.sshManager.save(draft, null, '', signal), 'storage')
-    expect(await local.execHostOption.state(session, signal)).toEqual({ hosts: [alias], selection: null })
+    expect(await hostsOf(local)).toEqual([alias])
   })
 
-  it.each(['list', 'state'])('does not disclose a managed profile if its Peer closes during %s', async (operation) => {
-    const { local, session, draft, signal, peer } = await boot()
-    const saved = await local.sshManager.save(draft, null, '', signal)
-    await local.execHostOption.setSelection(session, saved.handle, draft.directory, signal)
+  it.each(['list', 'watchHosts'])('does not disclose a managed profile if its Peer closes during %s', async (operation) => {
+    const { local, draft, signal, peer } = await boot()
+    await local.sshManager.save(draft, null, '', signal)
     const snapshot = await local.sshManager.list(signal)
     vi.spyOn(ManagedSshStore.prototype, 'list').mockImplementationOnce(async () => {
       await peer.dispose()
       return snapshot
     })
-    if (operation === 'state') {
-      expect(await local.execHostOption.state(session, signal)).toEqual({ hosts: [alias], selection: null, restricted: true })
+    if (operation === 'watchHosts') {
+      expect(await hostsOf(local)).toEqual([alias])
     } else {
       await rejected(local.sshManager.list(signal), 'denied')
     }
@@ -276,9 +312,9 @@ describe('Desktop authority and picker isolation', () => {
   })
 
   it('reports unreadable settings without removing system aliases or replacing the damaged manifest', async () => {
-    const { local, session, signal, manifest } = await boot({ corrupt: true })
+    const { local, signal, manifest } = await boot({ corrupt: true })
     await rejected(local.sshManager.list(signal), 'storage')
-    expect(await local.execHostOption.state(session, signal)).toEqual({ hosts: [alias], selection: null })
+    expect(await hostsOf(local)).toEqual([alias])
     expect(await readFile(manifest, 'utf8')).toBe('not a valid manifest')
     await unlink(manifest)
     expect(await local.sshManager.list(signal)).toEqual([external])
@@ -300,16 +336,57 @@ describe('Desktop authority and picker isolation', () => {
 })
 
 describe('managed profiles and system aliases', () => {
-  it('allows removing an unused profile on a Host without a Session store', async () => {
-    const { ctx, local, draft, signal } = await boot({ sessions: false })
-    expect(ctx.get('sessions')).toBeUndefined()
+  it('refuses a rename, another connection and a deletion only while a Session on the host has a turn or a job running', async () => {
+    const { ctx, local, draft, folder, home, signal } = await boot()
+    const manager = local.sshManager
+    const saved = await manager.save(draft, null, '', signal)
+    const { path } = await local.execHostOption.createWorkspace(saved.handle, folder, signal)
+    const owner = await open(ctx, path)
+    const elsewhere = await open(ctx, home)
+    Object.assign(elsewhere, { status: 'running' })
+    let job = false
+    ctx.on('workspace/session-activity', async ({ sessionId }, next) => {
+      const rest = await next()
+      // A follow-up scheduled for later is no running work.
+      const scheduled = { kind: 'schedule', items: [{ id: 'later' }] } as never
+      return sessionId === owner.id && job ? [scheduled, { kind: 'job', items: [{ id: 'job-1' }] }, ...rest] : [scheduled, ...rest]
+    })
+    const renamed = { ...draft, name: 'Renamed' }
+    const moved = { ...renamed, port: 22 }
+    for (const work of ['turn', 'job']) {
+      Object.assign(owner, { status: work === 'turn' ? 'running' : 'idle' })
+      job = work === 'job'
+      await rejected(manager.save(renamed, saved.handle, saved.revision, signal), 'conflict')
+      await rejected(manager.save(moved, saved.handle, saved.revision, signal), 'conflict')
+      await rejected(manager.removeHost(saved.handle, saved.revision, signal), 'conflict')
+    }
+    // An edit that keeps the connection is accepted while the work runs.
+    const kept = await manager.save({ ...draft, directory: '' }, saved.handle, saved.revision, signal)
+    job = false
+
+    // The Session is still loaded, and idle.
+    expect(ctx.agents.get(owner.id)).toBe(owner)
+    const named = await manager.save(renamed, kept.handle, kept.revision, signal)
+    expect(named.handle).toBe(saved.handle)
+    const replaced = await manager.save(moved, named.handle, named.revision, signal)
+    expect(replaced.handle).not.toBe(saved.handle)
+    expect(ctx.execHosts.list().map(({ handle }) => handle)).toEqual([alias.handle, replaced.handle])
+    // The Session is not moved to the new connection: its host is gone.
+    expect(ctx.execHostPolicy.currentHost(owner.session)).toEqual({ kind: 'exec-host', id: saved.handle, cwd: folder })
+    await manager.removeHost(replaced.handle, replaced.revision, signal)
+    expect(await manager.list(signal)).toEqual([external])
+  })
+
+  it('allows removing a profile on a Host without an Agent registry', async () => {
+    const { ctx, local, draft, signal } = await boot({ agents: false })
+    expect(ctx.get('agents')).toBeUndefined()
     const saved = await local.sshManager.save(draft, null, '', signal)
     await local.sshManager.removeHost(saved.handle, saved.revision, signal)
     expect(await local.sshManager.list(signal)).toEqual([external])
   })
 
   it('publishes only committed revisions, checks saved targets and never modifies the external file', async () => {
-    const { ctx, local, draft, folder, home, file, signal, capabilities, session } = await boot()
+    const { ctx, local, draft, folder, home, file, signal, capabilities } = await boot()
     const manager = local.sshManager
     expect(await manager.list(signal)).toEqual([external])
     await rejected(manager.save(draft, alias.handle, '', signal), 'denied')
@@ -326,9 +403,7 @@ describe('managed profiles and system aliases', () => {
     expect(await manager.test({ ...target, revision: saved.revision }, null, signal)).toEqual({ kind: 'failed', issue: 'conflict' })
     expect(await manager.test({ ...target, revision: updated.revision }, null, signal)).toMatchObject({ kind: 'verified', directory: home })
     await rejected(manager.removeHost(saved.handle, saved.revision, signal), 'conflict')
-    expect(await local.execHostOption.state(session, signal)).toEqual({
-      hosts: [alias, { handle: updated.handle, displayName: updated.displayName }], selection: null,
-    })
+    expect(await hostsOf(local)).toEqual([alias, { handle: updated.handle, displayName: updated.displayName }])
     await manager.removeHost(updated.handle, updated.revision, signal)
     expect(await manager.list(signal)).toEqual([external])
     expect(ctx.execHosts.list()).toEqual([alias])
@@ -512,9 +587,10 @@ describe('isolated draft checks and explicit trust', () => {
   })
 })
 
-describe('picker error hints', () => {
-  it('prefers the specific SSH or wire reason behind wrappers without returning provider diagnostics', async () => {
-    const { local, signal, capabilities } = await boot()
+describe('failures of the add-folder flow', () => {
+  it('prefers the specific SSH or wire reason behind wrappers, and returns no provider diagnostics of a managed host', async () => {
+    const { local, draft, signal, capabilities } = await boot()
+    const { handle } = await local.sshManager.save(draft, null, '', signal)
     for (const [code, reason] of [
       ['EXEC_HOST_WIRE_INCOMPATIBLE', 'wireIncompatible'], ['EXEC_HOST_SSH_NETWORK_TIMEOUT', 'sshTimeout'],
       ['EXEC_HOST_SSH_CONNECTION_FAILED', 'sshNetwork'], ['EXEC_HOST_SSH_CONNECTION_REFUSED', 'sshNetwork'],
@@ -524,10 +600,12 @@ describe('picker error hints', () => {
     ] as const) {
       const cause = new HarnessError('private key location', code)
       const failure = new HarnessError('private transcript', 'EXEC_HOST_UNREACHABLE', { cause })
-      capabilities.mockRejectedValueOnce(new Error('private filesystem wrapper', { cause: failure }))
-      const listing = local.execHostOption.listDirectories(alias.handle, undefined, signal)
-      await expect(listing).rejects.toMatchObject({ code: 'execHostOption/unavailable', details: { host: alias.handle, reason } })
-      await expect(listing).rejects.not.toThrow('private')
+      for (const host of [alias.handle, handle]) {
+        capabilities.mockRejectedValueOnce(new Error('private filesystem wrapper', { cause: failure }))
+        const listing = local.execHostOption.listDirectories(host, undefined, signal)
+        await expect(listing).rejects.toMatchObject({ code: 'execHostOption/unavailable', details: { host, reason } })
+        if (host === handle) await expect(listing).rejects.not.toThrow('private')
+      }
     }
   })
 

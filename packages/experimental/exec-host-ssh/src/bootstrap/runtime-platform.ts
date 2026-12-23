@@ -1,9 +1,11 @@
 /**
- * Destination detection before Node is available, and installer commands for downloading and installing Node there.
+ * Destination detection before a Node executable is chosen, and installer commands for downloading and installing Node there.
  * Each shell has one static installer body; an operation reaches it only as argument strings, so standard input stays
  * free for executable bytes.
  */
+import { posix as posixPath, win32 as windowsPath, type PlatformPath } from 'node:path'
 import { deflateRawSync } from 'node:zlib'
+import { Range } from 'semver'
 import { connectionFailure, SshExecHostError } from '../errors.ts'
 import { powershellCommand, powershellLiteral, shellQuote, type SshCommandResult } from '../openssh.ts'
 import { POSIX_NODE_CACHE, POSIX_NODE_INSTALLER } from './node-installer-posix.ts'
@@ -14,13 +16,28 @@ export type RuntimeCommandRunner = (
   command: string, input: string | Uint8Array | undefined, signal: AbortSignal,
 ) => Promise<SshCommandResult>
 
-/** Destination platform, Node process architecture, and Node distribution suffix. */
+/** Destination platform, Node process architecture, Node distribution suffix, and the Node already on its `PATH`. */
 export interface RuntimeTarget {
   readonly platform: 'darwin' | 'linux' | 'win32' | 'posix'
   readonly arch: string
   readonly distribution: string
-  /** Present only when this probe checked the named cache. An empty path means a miss. */
+  /**
+   * Absolute path of the `node` the destination's shell starts from `PATH`, and the version it reports. Absent when
+   * none runs there or the probe did not look.
+   */
+  readonly node?: { readonly path: string; readonly version: string }
+  /** Present only when this probe checked the named managed cache. An empty path means a miss. */
   readonly cache?: { readonly key: string; readonly path: string; readonly daemon?: SshCommandResult }
+}
+
+/** The managed cache lookup one POSIX probe adds when the destination's `PATH` supplies no usable Node. */
+export interface ManagedCacheLookup {
+  /** Pinned archive cache keys by Node distribution. */
+  readonly keys: ReadonlyMap<string, string>
+  /** Node engine range of the daemon; a `PATH` Node inside it ends the probe before the cache is read. */
+  readonly engine: string
+  /** Read-only daemon probe a verified cached Node runs from standard input; undefined leaves it to a separate command. */
+  readonly daemonProbe: string | undefined
 }
 
 const posixWithoutUname = 'DSH_POSIX_UNAME_UNAVAILABLE'
@@ -37,21 +54,74 @@ if [ "$system" = Linux ]; then
   fi
   if [ -n "$libc" ]; then printf '%s\\n' musl; fi
 fi`
+const windowsProbe = '[Runtime.InteropServices.RuntimeInformation]::OSArchitecture.ToString().ToLowerInvariant()'
+// Each lookup adds the line `node <version> <path>` for the node on PATH after the target's own lines, so whatever that
+// node prints cannot displace them, and adds nothing when none is there or it does not run. The POSIX probe runs in a
+// subshell, so a shell without uname still reports its Node before exiting with the probe's status.
+const posixNodeLookup = `(
+${posixProbe}
+)
+code=$?
+if node=$(command -v node 2>/dev/null) && version=$("$node" -p process.versions.node 2>/dev/null); then
+  printf 'node %s %s\\n' "$version" "$node"
+fi`
+// Console writes keep the two lines in order and a path outside ASCII in UTF-8. The explicit status keeps a failing
+// node.exe from failing the probe.
+const windowsNodeLookup = `[Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
+[Console]::WriteLine(${windowsProbe})
+$node = (Get-Command -Name node.exe -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1).Path
+if ($node) {
+  $version = & $node -p process.versions.node
+  if ($LASTEXITCODE -eq 0) { [Console]::WriteLine("node $version $node") }
+}
+exit 0`
+const nodeLine = /^node (\S+) (.+)$/
+
+/** A probe's lines, and the Node its lookup line reports when that line is well formed and its path is absolute there. */
+function readProbe(stdout: string, paths: PlatformPath): { lines: string[]; found: Pick<RuntimeTarget, 'node'> } {
+  const lines = stdout.trim().split(/\r?\n/)
+  const [, version, path] = lines.map(line => nodeLine.exec(line)).find(match => match !== null) ?? []
+  return { lines, found: version !== undefined && path !== undefined && paths.isAbsolute(path) ? { node: { path, version } } : {} }
+}
 
 const cacheMarker = 'DSH_NODE_CACHE '
 const daemonMarker = 'DSH_DAEMON_PROBE'
 
-// The selected key is a local constant. Only a verified regular executable can read the daemon probe from stdin.
-// No daemon code or user request runs until the separate launch has rechecked the approved daemon digest.
-function probeWithCache(keys: ReadonlyMap<string, string>, probeDaemon: boolean): string {
+/**
+ * A program that exits 0 when the version of the Node running it lies in `engine`. The destination's shell has no
+ * semver; the host repeats the check with it before choosing a Node, so a wrong answer costs one SSH command.
+ */
+function engineCheck(engine: string): string {
+  const ranges = new Range(engine).set.map(range => range.map(
+    ({ operator, semver }) => [operator, semver.major, semver.minor, semver.patch],
+  ))
+  return `const own = process.versions.node.split('.').map(Number);
+const holds = ([operator, ...bound]) => {
+  const at = bound.findIndex((part, index) => part !== own[index]);
+  const order = at < 0 ? 0 : own[at] - bound[at];
+  return { '': order === 0, '<': order < 0, '<=': order <= 0, '>': order > 0, '>=': order >= 0 }[operator];
+};
+process.exit(${JSON.stringify(ranges)}.some((range) => range.every(holds)) ? 0 : 1);`
+}
+
+// The selected key is a local constant. Only a verified regular executable can read the daemon probe from stdin, so the
+// lookup on PATH reads none of it. No daemon code or user request runs until the separate launch has rechecked the
+// approved daemon digest. The lookup ran the target probe in a subshell; its silent repetition sets the variables here.
+function probeWithCache({ keys, engine, daemonProbe }: ManagedCacheLookup): string {
   const cases = Array.from(keys, ([target, key]) => `${shellQuote(target)}) key=${shellQuote(key)} ;;`)
   const check = ['sh', '-c', POSIX_NODE_CACHE, 'dsh-node-cache'].map(shellQuote).join(' ')
   let launch = ''
-  if (probeDaemon) launch = `
+  if (daemonProbe !== undefined) launch = `
 printf '%s\\n' '${daemonMarker}'
 command -v "$node" >/dev/null 2>&1 || { printf '%s\\n' 'DSH_NODE_NOT_FOUND' >&2; exit 127; }
 exec "$node" --input-type=commonjs -`
-  return `${posixProbe}
+  return `{
+${posixNodeLookup}
+if [ "$code" -ne 0 ] || "$node" -e ${shellQuote(engineCheck(engine))} >/dev/null 2>&1; then exit "$code"; fi
+} </dev/null
+{
+${posixProbe}
+} >/dev/null
 case "$system" in Linux) os=linux ;; Darwin) os=darwin ;; *) exit 0 ;; esac
 case "$machine" in x86_64) machine=x64 ;; aarch64) machine=arm64 ;; esac
 case "$os-$machine$libc" in
@@ -66,19 +136,20 @@ printf '%s\\n' "$node"${launch}`
 }
 
 /**
- * Detect the SSH destination target without requiring a preinstalled Node. On a managed POSIX cache hit,
- * the verified executable can also inspect the daemon in this same session.
+ * Detect the SSH destination target and, unless the caller names its own Node executable, the Node on its `PATH`.
+ * A target without a managed Node build is admitted only with a configured Node or a Node on `PATH`, either of which
+ * needs the shell family alone. With a cache lookup, a POSIX destination whose `PATH` supplies no Node in the engine
+ * range also reports its verified managed Node, which can inspect the daemon in the same session.
  * @param run - runner using the verified connection's SSH options.
  * @param signal - bounds both probes and propagates cancellation.
- * @param allowUnmanaged - admit other Unix or Windows targets when the caller only needs the shell family.
- * @param keys - optional pinned POSIX archive cache keys by distribution; omitted for a separate runtime lookup.
- * @param daemonInput - read-only daemon probe source for a compatible managed runtime; omitted to probe separately.
- * @returns the destination platform, reported CPU architecture if known, and distribution suffix (empty for an unmanaged target).
+ * @param nodeConfigured - the caller starts a configured Node executable, so the probe does not look for one on `PATH`.
+ * @param cache - managed cache lookup for a POSIX destination without a configured Node; omitted for a separate lookup.
+ * @returns the destination platform, reported CPU architecture if known, distribution suffix (empty for a target
+ * without a managed Node build), and the Node found on `PATH`.
  * @throws SshExecHostError when SSH fails or the target cannot be determined.
  */
 export async function probeRuntimeTarget(
-  run: RuntimeCommandRunner, signal: AbortSignal, allowUnmanaged = false, keys?: ReadonlyMap<string, string>,
-  daemonInput?: string,
+  run: RuntimeCommandRunner, signal: AbortSignal, nodeConfigured = false, cache?: ManagedCacheLookup,
 ): Promise<RuntimeTarget> {
   const probe = async (command: string, input?: string): Promise<SshCommandResult> => {
     signal.throwIfAborted()
@@ -90,34 +161,35 @@ export async function probeRuntimeTarget(
     }
     return result
   }
-  let posix: SshCommandResult
-  if (keys === undefined) posix = await probe(posixProbe)
-  else posix = await probe(probeWithCache(keys, daemonInput !== undefined), daemonInput)
-  if (posix.exitCode === 1 && posix.stdout.trim() === posixWithoutUname) {
-    if (allowUnmanaged) return { platform: 'posix', arch: '', distribution: '' }
+  let script = nodeConfigured ? posixProbe : `${posixNodeLookup}\nexit $code`
+  if (cache !== undefined) script = probeWithCache(cache)
+  const posix = await probe(script, cache?.daemonProbe)
+  const { lines, found } = readProbe(posix.stdout, posixPath)
+  const [system, machine, libc] = lines
+  const startsNode = nodeConfigured || found.node !== undefined
+  if (posix.exitCode === 1 && system === posixWithoutUname) {
+    if (startsNode) return { platform: 'posix', arch: '', distribution: '', ...found }
     throw new SshExecHostError('EXEC_HOST_SSH_NODE_UNSUPPORTED', 'Cannot detect a managed Node target without uname. Install uname or configure a supported Node executable.')
   }
-  const lines = posix.stdout.trimEnd().split(/\r?\n/)
-  const marker = lines[2] === 'musl' ? 3 : 2
-  const checked = keys !== undefined && lines[marker]?.startsWith(cacheMarker) === true
-  const probed = checked && daemonInput !== undefined && lines[marker + 2] === daemonMarker
+  const marker = cache === undefined ? -1 : lines.findIndex(line => line.startsWith(cacheMarker))
+  const probed = marker >= 0 && cache?.daemonProbe !== undefined && lines[marker + 2] === daemonMarker
   const cacheFailure = () => new SshExecHostError('EXEC_HOST_SSH_NODE_BOOTSTRAP_FAILED', 'Cannot verify the cached Node runtime. Check its permissions and SHA-256 tools.')
-  if (checked && !probed && posix.exitCode !== 0) throw cacheFailure()
+  if (marker >= 0 && !probed && posix.exitCode !== 0) throw cacheFailure()
   if ((posix.exitCode === 0 || probed) && !/^(?:MINGW|MSYS|CYGWIN)/.test(posix.stdout)) {
-    const [system, machine, libc] = lines
     const managed = (platform: 'linux' | 'darwin', arch: string, distribution: string): RuntimeTarget => {
-      if (!checked) return { platform, arch, distribution }
-      const key = keys.get(distribution)
+      const target = { platform, arch, distribution, ...found }
+      if (cache === undefined || marker < 0) return target
+      const key = cache.keys.get(distribution)
       const path = lines[marker + 1] ?? ''
       if (key === undefined || lines[marker] !== cacheMarker + key || (!probed && lines.length > marker + 2)
-        || (!probed && daemonInput !== undefined && path !== '')
+        || (!probed && cache.daemonProbe !== undefined && path !== '')
         || (path !== '' && !path.endsWith(`/.cache/dsh/daemon/node/${key}/node`))) throw cacheFailure()
       if (probed) {
         if (path === '') throw cacheFailure()
         const daemon = { ...posix, stdout: lines.slice(marker + 3).join('\n') }
-        return { platform, arch, distribution, cache: { key, path, daemon } }
+        return { ...target, cache: { key, path, daemon } }
       }
-      return { platform, arch, distribution, cache: { key, path } }
+      return { ...target, cache: { key, path } }
     }
     let arch = machine
     if (arch === 'x86_64') arch = 'x64'
@@ -132,14 +204,14 @@ export async function probeRuntimeTarget(
         default: break
       }
     }
-    if (allowUnmanaged && system && machine) return { platform: 'posix', arch: machine, distribution: '' }
+    if (startsNode && system && machine) return { platform: 'posix', arch: machine, distribution: '', ...found }
     throw new SshExecHostError('EXEC_HOST_SSH_NODE_UNSUPPORTED', `No managed Node target for ${system || 'unknown OS'} ${machine ?? 'unknown architecture'}. Configure a supported Node executable.`)
   }
-  const windows = await probe(powershellCommand('[Runtime.InteropServices.RuntimeInformation]::OSArchitecture.ToString().ToLowerInvariant()'))
-  const arch = windows.stdout.trim()
+  const windows = await probe(powershellCommand(nodeConfigured ? windowsProbe : windowsNodeLookup))
+  const { lines: [arch], found: windowsFound } = readProbe(windows.stdout, windowsPath)
   if (windows.exitCode === 0) {
-    if (arch === 'x64' || arch === 'arm64') return { platform: 'win32', arch, distribution: `win-${arch}` }
-    if (allowUnmanaged && arch) return { platform: 'win32', arch, distribution: '' }
+    if (arch === 'x64' || arch === 'arm64') return { platform: 'win32', arch, distribution: `win-${arch}`, ...windowsFound }
+    if ((nodeConfigured || windowsFound.node !== undefined) && arch) return { platform: 'win32', arch, distribution: '', ...windowsFound }
   }
   throw new SshExecHostError('EXEC_HOST_SSH_NODE_UNSUPPORTED', 'Cannot detect a supported Node target with uname or Windows PowerShell. Configure a supported Node executable.')
 }

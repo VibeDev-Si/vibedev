@@ -25,7 +25,7 @@ declare module '@deepseek-ai/cordis' {
 /** Stable plugin name. */
 export const name = 'host-authentication-desktop'
 /** Connection creates Peers; ConnectionAuthentication owns credential verifiers. */
-export const inject = ['connection', 'connection.authentication']
+export const inject = ['connection', 'connection:authentication']
 
 /** In-memory startup input supplied by the Desktop process owner. */
 export interface Config {

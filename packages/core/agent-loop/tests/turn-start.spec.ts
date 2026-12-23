@@ -89,7 +89,7 @@ describe('turnStartMessageId', () => {
       textResponse('third turn'),
     ])
     const ctx = await harness(adapter)
-    ctx.on('agent/request-error', () => Promise.resolve({ kind: 'retry' as const }))
+    ctx.on('agent/request-finish', () => Promise.resolve({ kind: 'retry' as const }))
     const agent = await ctx.agentLoop.create(brandString<SessionId>('turn-start'), { provider: 'mock', model: 'mock' })
     const steer = said('also check the audio')
     ctx.tools.register(defineContentToolFixture({

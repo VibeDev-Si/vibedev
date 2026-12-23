@@ -1,7 +1,7 @@
 {
   "meta": {
     "title": "SSH-Ausführungshost",
-    "description": "Verwalten und testen Sie SSH-Hosts in der Desktop-App. Wählen Sie in einer neuen Sitzung ein Remote-Verzeichnis für unterstützte Werkzeuge.",
+    "description": "Verwaltet und testet SSH-Hosts in der Desktop-App und fügt einen Ordner auf einem Host als Arbeitsbereich hinzu, dessen Sitzungen ihre Werkzeugaufrufe dort ausführen.",
     "detail": "docs/DETAIL.md"
   }
 }

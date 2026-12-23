@@ -8,6 +8,7 @@
         # when chosen in the bundle details; upstream orders [deepseek-asr, sensevoice-local].
         autoOrder: [vibedev-asr, sensevoice-local]
     - id: speech-to-text-sensevoice
+      disabled: !!js process.platform === 'win32' && process.arch === 'arm64'
       name: '@deepseek-ai/dsh-experimental-speech-to-text-sensevoice'
       config:
         dataRoot: !!js dshHomePath('speech-to-text', 'sensevoice')

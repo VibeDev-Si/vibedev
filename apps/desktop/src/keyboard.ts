@@ -31,6 +31,7 @@ export function viewKeyCode(code: string): string | undefined {
  * @param platform - local device platform.
  * @param updateMenu - rebuild the application menu when a menu shortcut accelerator or availability changes.
  * @param overlayInput - Current shell-owned input blocking state for the product window.
+ * @param closeWindow - Window action after the renderer finds no page to close.
  * @param editTarget - VibeDev: what receives Edit keys for a contents; a guest that refuses `sendInputEvent` to its
  * `<webview>` element (Messages) answers the method the shell kept. Defaults to the contents itself.
  * @param frontMachine - macOS native menu and caption actions follow the machine in front.
@@ -39,6 +40,7 @@ export function viewKeyCode(code: string): string | undefined {
 export function installDesktopShortcuts(
   getWindow: () => BrowserWindow | undefined, userData: string, platform: ShortcutPlatform, updateMenu: () => void,
   overlayInput: (window: BrowserWindow) => { readonly revision: number; readonly blocked: boolean },
+  closeWindow: (window: BrowserWindow) => void = (window) => { window.close() },
   editTarget: (contents: WebContents) => Pick<WebContents, 'sendInputEvent'> = contents => contents,
   frontMachine: () => WebContents | undefined = () => undefined,
 ): {
@@ -196,7 +198,7 @@ export function installDesktopShortcuts(
     const window = assertSender(event)
     if (expected !== revision || revision === undefined || recording || !window.isFocused() || !window.isEnabled()
       || overlayInput(window).blocked) return
-    window.close()
+    closeWindow(window)
   })
   function attachInput(window: BrowserWindow, contents: WebContents, guestName?: DesktopBrowserLeaseId): () => void {
     let deadKey = false

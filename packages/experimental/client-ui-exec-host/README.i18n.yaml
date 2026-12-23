@@ -3,47 +3,47 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/experimental/client-ui-exec-host/README.md
 /:
-  en: d1ce77d3bd8b565a
-  zh: 9d4f833a38638181
+  en: f233a98a53c91c0a
+  zh: 304f214035eefe7a
 /deepseek-ai-dsh-client-ui-exec-host:
   en: 076934ddde26f984
   zh: aeefc55bdf7c3f4f
 /deepseek-ai-dsh-client-ui-exec-host/summary:
-  en: 1ed8c466717411d2
-  zh: 1162d4dcf3d0f557
+  en: 519d8dcfec8d74c9
+  zh: df78a9dbbaa19083
 /deepseek-ai-dsh-client-ui-exec-host/table-of-contents:
   en: d152484eb41ac6b4
   zh: 87d6b45405bb805b
 /deepseek-ai-dsh-client-ui-exec-host/use-this-package:
-  en: 84d60c2ed6f5066c
-  zh: 42f11b3c5ce23046
+  en: ca8d24cd31f6ec90
+  zh: 4765ac123b12e2cc
 /deepseek-ai-dsh-client-ui-exec-host/use-this-package/add-and-test-a-host:
-  en: 4a9805e76be3d2c0
-  zh: 40733240cf7a8e64
-/deepseek-ai-dsh-client-ui-exec-host/use-this-package/choose-where-tools-run:
-  en: 451f63e638c42556
-  zh: 9d247c87121e6ba4
+  en: db5b647394116e21
+  zh: b46cfff0395279fa
 /deepseek-ai-dsh-client-ui-exec-host/use-this-package/edit-or-remove-a-saved-host:
-  en: b2fc1c7f0179db3e
-  zh: 8f726bfc04d43732
+  en: a91c55f0f724ca1f
+  zh: 9d4d46711721a1e6
+/deepseek-ai-dsh-client-ui-exec-host/use-this-package/add-a-folder-on-a-host:
+  en: 6114699c346d470e
+  zh: 918c0976fa78ffa7
 /deepseek-ai-dsh-client-ui-exec-host/use-this-package/configure-the-bundle:
-  en: 346979dbe3dd867e
-  zh: ff17f8ab2b15e116
+  en: 0a51c828bba7a530
+  zh: c38f6fe093f0708d
 /deepseek-ai-dsh-client-ui-exec-host/understand-the-implementation:
-  en: 2ad1ef20701b2485
-  zh: 14cffd98e1e46b68
+  en: 830e0aff31536d5c
+  zh: 952862fdc2f619b3
 /deepseek-ai-dsh-client-ui-exec-host/further-exploration:
-  en: d53427939a53c454
-  zh: 1b3344a7dc19f58b
+  en: f74b679b7f72e663
+  zh: f07f0e2c9059aa3c
 /deepseek-ai-dsh-client-ui-exec-host/model-experience:
-  en: ac7a8efe910f6650
-  zh: 1a053d3db0c4fa43
+  en: b2ddb6db54b688b1
+  zh: fbb6b2f3147e68bc
 /deepseek-ai-dsh-client-ui-exec-host/model-experience/kv-cache-effect:
-  en: 4b12c5971e2f2f5d
-  zh: 9e8f95dda703e93d
+  en: 69f46a70668bac94
+  zh: f67398d60bc33bcc
 /deepseek-ai-dsh-client-ui-exec-host/known-limitations-and-deferred-work:
-  en: b2ae8f0d9e5bf281
-  zh: 7415d2cab956fb18
+  en: 3271f62f4081220f
+  zh: 93e9156523b74232
 /deepseek-ai-dsh-client-ui-exec-host/known-limitations-and-deferred-work/dev-note:
   en: e67f633dc6fe7773
   zh: e88aeb617ffb74ea
