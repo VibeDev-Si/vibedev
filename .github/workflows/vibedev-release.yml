@@ -636,7 +636,7 @@ jobs:
           PACKAGE_VERSION: ${{ needs.prepare.outputs.version }}
         run: pnpm --dir apps/desktop run package:mac:arm64 --build-version "$PACKAGE_VERSION"
 
-      # 草稿里的更新 ZIP 必须带着两个架构的已签名 helper（Developer ID 签名在 _CodeSignature 里）；DMG 用的是同一份 App。
+      # 草稿里的更新 ZIP 必须带着本架构的已签名 helper（Developer ID 签名在 _CodeSignature 里）；DMG 用的是同一份 App。0.4 的 runtime-file-policy 会过滤掉另一个架构。
       - name: 核对安装包里带了 Computer Use helper
         env:
           PACKAGE_VERSION: ${{ needs.prepare.outputs.version }}
@@ -646,7 +646,7 @@ jobs:
           zips=(apps/desktop/.desktop-build/targets/mac-arm64/artifacts/vibedev-"$PACKAGE_VERSION"-mac-arm64*.zip)
           if [ ${#zips[@]} -ne 1 ]; then echo "::error::应当正好有一个 mac-arm64 ZIP，找到 ${#zips[@]} 个"; exit 1; fi
           listing="$(zipinfo -1 "${zips[0]}")"
-          for helper in arm64 x64; do
+          for helper in arm64; do
             pattern="app\.asar\.unpacked/dsh/node_modules/@deepseek-ai/dsh-cua-macos/native/bin/darwin-$helper/[0-9a-f]{64}/VibeDev Computer Use\.app/Contents/(_CodeSignature/CodeResources|MacOS/dsh-cua-native|Helpers/dsh-app-cast-helper|CodeResources)$"
             found="$(grep -Ec "$pattern" <<<"$listing" || true)"
             if [ "$found" -lt 4 ]; then
@@ -865,7 +865,7 @@ jobs:
           PACKAGE_VERSION: ${{ needs.prepare.outputs.version }}
         run: pnpm --dir apps/desktop run package:mac:x64 --build-version "$PACKAGE_VERSION"
 
-      # 草稿里的更新 ZIP 必须带着两个架构的已签名 helper（Developer ID 签名在 _CodeSignature 里）；DMG 用的是同一份 App。
+      # 草稿里的更新 ZIP 必须带着本架构的已签名 helper（Developer ID 签名在 _CodeSignature 里）；DMG 用的是同一份 App。0.4 的 runtime-file-policy 会过滤掉另一个架构。
       - name: 核对安装包里带了 Computer Use helper
         env:
           PACKAGE_VERSION: ${{ needs.prepare.outputs.version }}
@@ -875,7 +875,7 @@ jobs:
           zips=(apps/desktop/.desktop-build/targets/mac-x64/artifacts/vibedev-"$PACKAGE_VERSION"-mac-x64*.zip)
           if [ ${#zips[@]} -ne 1 ]; then echo "::error::应当正好有一个 mac-x64 ZIP，找到 ${#zips[@]} 个"; exit 1; fi
           listing="$(zipinfo -1 "${zips[0]}")"
-          for helper in arm64 x64; do
+          for helper in x64; do
             pattern="app\.asar\.unpacked/dsh/node_modules/@deepseek-ai/dsh-cua-macos/native/bin/darwin-$helper/[0-9a-f]{64}/VibeDev Computer Use\.app/Contents/(_CodeSignature/CodeResources|MacOS/dsh-cua-native|Helpers/dsh-app-cast-helper|CodeResources)$"
             found="$(grep -Ec "$pattern" <<<"$listing" || true)"
             if [ "$found" -lt 4 ]; then

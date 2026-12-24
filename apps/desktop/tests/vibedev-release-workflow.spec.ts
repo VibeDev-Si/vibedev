@@ -172,10 +172,10 @@ describe.each([['macos', 'arm64'], ['macos-x64', 'x64']] as const)('the %s job (
     }
   })
 
-  it('requires the signed, stapled helper of both architectures in the shipped ZIP', () => {
+  it('requires the signed, stapled helper of the package architecture in the shipped ZIP', () => {
     const script = run(steps(job)[index(job, step => run(step).includes('zipinfo -1'), 'ZIP check')]!)
     expect(script).toContain(`targets/mac-${arch}/artifacts/vibedev-"$PACKAGE_VERSION"-mac-${arch}*.zip`)
-    expect(script).toContain('for helper in arm64 x64; do')
+    expect(script).toContain(`for helper in ${arch}; do`)
     // dsh 0.3.0 ships the application cast helper inside the same bundle.
     expect(script).toContain('VibeDev Computer Use\\.app/Contents/(_CodeSignature/CodeResources|MacOS/dsh-cua-native|Helpers/dsh-app-cast-helper|CodeResources)$')
     expect(script).toContain('-lt 4')
