@@ -45,7 +45,7 @@ export type SubagentErrorCode =
   | 'INVALID_CWD'
   /** A local child cannot start because the working-directory service is absent. */
   | 'WORKING_DIRECTORY_UNAVAILABLE'
-  /** VibeDev fork: the parent's completed-turn prefix exceeds a fork seed limit; start a fresh subagent with a self-contained task. */
+  /** VibeDev fork: the parent's inherited event prefix exceeds a fork seed limit; start a fresh subagent with a self-contained task. */
   | 'FORK_CONTEXT_TOO_LARGE'
   /** A local child cannot inherit its parent's execution hosts because its tool calls can run only on the local machine. */
   | 'EXEC_HOSTS_UNAVAILABLE'

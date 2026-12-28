@@ -10,8 +10,8 @@ import type {} from '@deepseek-ai/dsh-client-ui-renderer/client'
 import { createClientTest, type TestClient, webApp } from '@deepseek-ai/dsh-client-test-runtime/src/assembly/index.ts'
 import { inject } from '../src/client/index.ts'
 import type { SettingsRootInjected } from '../src/client/shell-contract.ts'
+import { createSettingsShellStore } from '../src/client/shell-store.ts'
 import { SettingsRoot } from '../src/client/SettingsRoot.tsx'
-import type { createSettingsShellStore } from '../src/client/shell-store.ts'
 import type { DesktopUpdatePresentation } from '../src/types.ts'
 
 const SELF = '@deepseek-ai/dsh-client-ui-settings-general'
@@ -126,6 +126,16 @@ describe('ui-settings-general shell', () => {
       // No modal DOM is mounted here. Closing that layer is a renderer action; do not navigate to another page.
       expect(shell.getSnapshot().activeId).toBe('models')
     } finally { register.mockRestore() }
+  }, COLD_BOOT_TIMEOUT_MS)
+
+  it('opens the shared settings dialog on a section through settingsNavigation and withdraws it with the shell', async ({ start }) => {
+    const c = await start()
+    const store = c.ctx.slots.entries('sidebar.settings')[0]!.store as ReturnType<typeof createSettingsShellStore>
+    c.ctx.settingsNavigation.open({ section: 'models' })
+    expect(store.create().getSnapshot()).toMatchObject({ open: true, activeId: 'models' })
+    await c.unload(SELF)
+    await c.flush()
+    expect(c.ctx.get('settingsNavigation')).toBeUndefined()
   }, COLD_BOOT_TIMEOUT_MS)
 
   withoutSettingsAccess('leaves sidebar.settings unoccupied while the current Peer may not read the settings description', async ({ start }) => {

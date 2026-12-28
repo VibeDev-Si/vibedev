@@ -8,7 +8,7 @@ import LlmRuntime, { createUserMessage } from '@deepseek-ai/dsh-llm'
 import type { ContextFormed, StreamChunk, UserMessage } from '@deepseek-ai/dsh-llm'
 import { type SessionEvent, type SessionId } from '@deepseek-ai/dsh-session'
 import SessionStore from '@deepseek-ai/dsh-session-store'
-import { MemorySessionDataService, createUnpublishedSession } from '@deepseek-ai/dsh-agent-loop-testkit'
+import { MemorySessionDataService, createTestAgent, createUnpublishedSession } from '@deepseek-ai/dsh-agent-loop-testkit'
 import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
 import ToolRuntime from '@deepseek-ai/dsh-tools'
 import { defineContentToolFixture } from '@deepseek-ai/dsh-tool-testkit'
@@ -89,8 +89,11 @@ describe('turnStartMessageId', () => {
       textResponse('third turn'),
     ])
     const ctx = await harness(adapter)
-    ctx.on('agent/request-finish', () => Promise.resolve({ kind: 'retry' as const }))
-    const agent = await ctx.agentLoop.create(brandString<SessionId>('turn-start'), { provider: 'mock', model: 'mock' })
+    ctx.on('agent/request-finish', async ({ reason }, next) => {
+      if (reason.kind !== 'error' || adapter.requests.length !== 1) return next()
+      return { kind: 'retry' }
+    })
+    const agent = await createTestAgent(ctx, brandString<SessionId>('turn-start'), { provider: 'mock', model: 'mock' })
     const steer = said('also check the audio')
     ctx.tools.register(defineContentToolFixture({
       name: 'look',
@@ -132,7 +135,7 @@ describe('turnStartMessageId', () => {
   it('keeps the marker when compaction summarizes the turn\'s first message, leaving the runtime to fall back', async () => {
     const adapter = new MockAdapter([toolCallResponse('c1', 'compact', {}), textResponse('done')])
     const ctx = await harness(adapter)
-    const agent = await ctx.agentLoop.create(brandString<SessionId>('turn-start-compaction'), { provider: 'mock', model: 'mock' })
+    const agent = await createTestAgent(ctx, brandString<SessionId>('turn-start-compaction'), { provider: 'mock', model: 'mock' })
     const first = said('watch this')
     const summary = said('summary of the request', 'turn-start-test')
     ctx.tools.register(defineContentToolFixture({

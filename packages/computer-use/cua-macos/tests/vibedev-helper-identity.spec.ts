@@ -7,7 +7,7 @@ import { readFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { expect, it, onTestFinished } from 'vitest'
-import { nativeExecutablePath } from '../src/native-build.ts'
+import { resolveNativeExecutable } from '../src/native-build.ts'
 
 const read = (path: string): string => readFileSync(new URL(path, import.meta.url), 'utf8')
 
@@ -41,11 +41,14 @@ it.each([['release', `${RELEASE_NAME}.app`], ['dev', `${RELEASE_NAME} Dev.app`]]
     const root = await mkdtemp(join(tmpdir(), 'cua-identity-'))
     onTestFinished(() => rm(root, { recursive: true, force: true }))
     const bundle = 'a'.repeat(64)
-    const executable = join(root, bundle, application, 'Contents', 'MacOS', 'dsh-cua-native')
+    const packageRoot = join(root, 'packages/computer-use/cua-macos')
+    const directory = join(packageRoot, 'native/.build/prepared/arm64')
+    await writeFile(join(root, 'package.json'), '{"name":"@deepseek-ai/dsh-root"}')
+    const executable = join(directory, bundle, application, 'Contents', 'MacOS', 'dsh-cua-native')
     await mkdir(join(executable, '..'), { recursive: true })
     await writeFile(executable, 'helper', { mode: 0o755 })
-    await writeFile(join(root, 'current.json'), JSON.stringify({ bundle }))
-    expect(await nativeExecutablePath(root, variant)).toBe(executable)
+    await writeFile(join(directory, 'selection.json'), JSON.stringify({ variant, generation: bundle }))
+    expect(await resolveNativeExecutable({ packageRoot, architecture: 'arm64', logger: { warn() {} } })).toBe(executable)
   },
 )
 

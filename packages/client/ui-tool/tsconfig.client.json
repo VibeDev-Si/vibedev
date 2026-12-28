@@ -64,6 +64,9 @@
       "path": "../../util/workspace-path"
     },
     {
+      "path": "../../session/working-directory"
+    },
+    {
       "path": "../../core/tool-registry-ptc"
     }
   ],

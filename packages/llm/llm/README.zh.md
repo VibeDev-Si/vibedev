@@ -140,7 +140,7 @@ const configure = (maxTokens: number): ConfigureCall =>
 
 文件检测在每次请求时读取当前内容，包括 tool-role 结果内容，不缓存消息身份或冻结状态。[已归档的文件扫描决策](../../../.agents/notes/archived/simplification/2026-09-07-file-content-scan.md)记录了实测遍历成本。
 
-适配器通过 `@deepseek-ai/dsh-llm/message` 的 `uniqueRequestImageRefs()` 取得保留的附件，每个附件只读一次。适配器将模型要求的宽高和字节限制传给 `AttachmentStore.readImageRequest()`。确定发送方式后，`requestImageBudgetFailure()` 按实际编码大小检查每次出现的图片，重复引用也分别计入预算。
+适配器通过 `@deepseek-ai/dsh-llm/message` 的 `uniqueRequestImageRefs()` 取得保留的附件，每个附件只读一次。适配器将模型要求的宽高和字节限制传给 `AttachmentStore.readImageRequest()`。确定发送方式后，`requestImageBudgetFailure()` 按实际编码大小检查每次出现的图片，重复引用也分别计入预算。若图片引用指定的 `coordinateSpace` 与最终预览图尺寸不同，`requestImageHandleText()` 会附上横纵坐标各自的换算公式。
 
 每个媒体出现位置都有文件句柄和本次请求内的标签（如 `m1`），同一附件的多处引用共用标签。入选文件先标为预选，等待适配器核验字节。同组的合格引用若存在字节数或音视频类别冲突，整组仅保留引用。其余略过的句柄会说明原因。`read_media` 的结果或 PTC 延后消息里，文件与准备摘要匹配时，片段标签可注明原片区间。早先轮次的文件只说明本次请求保留引用。已保存的会话保留原始事实和原文。
 

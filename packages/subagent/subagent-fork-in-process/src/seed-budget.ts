@@ -1,5 +1,5 @@
 /**
- * Bounded admission for a fork seed. Every event of the completed-turn prefix is
+ * Bounded admission for a fork seed. Every event of the inherited event prefix is
  * deep-copied into the child session, and the whole prefix is encoded as one
  * JSONL frame, so the prefix is measured before any copy exists. The measured
  * value is a proxy: it counts text bytes and JSON values, not the structural
@@ -11,7 +11,7 @@
 import { Buffer } from 'node:buffer'
 import { SubagentError } from '@deepseek-ai/dsh-subagent'
 
-/** The largest completed-turn prefix a fork may copy into a child. */
+/** The largest inherited event prefix a fork may copy into a child. */
 export interface SeedBudget {
   /** Most events in the prefix. */
   readonly maxEvents: number
@@ -55,7 +55,7 @@ function* enumerableKeys(record: Readonly<Record<string, unknown>>): Generator<s
  * recursion, strings are measured only after a length check proves they fit the
  * remaining budget, and an exceeded budget stops the traversal immediately.
  * @param events - the parent's frozen event snapshot.
- * @param eventCount - the completed-turn prefix length; `events[0, eventCount)` is measured.
+ * @param eventCount - the inherited event prefix length; `events[0, eventCount)` is measured.
  * @param budget - the configured limits.
  * @throws {@link SubagentError} `FORK_CONTEXT_TOO_LARGE` when a limit is exceeded.
  */
