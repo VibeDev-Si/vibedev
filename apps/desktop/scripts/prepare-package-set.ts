@@ -151,13 +151,13 @@ function record(value: unknown): Record<string, unknown> | undefined {
 export interface DesktopPluginPins {
   /** The CLI anchor's `dependencies`, where each built-in plugin's exact npm version is read. */
   readonly dependencies: Readonly<Record<string, unknown>>
-  /** Repository lockfile text containing the SHA-512 integrity of each pinned version. */
+  /** Repository lockfile text containing the registry SHA-512 integrity of each pinned version. */
   readonly lockfile: string
 }
 
 /**
  * Verify each checked-in built-in plugin archive against the CLI anchor's exact npm version and the lockfile's
- * registry or workspace-pinned archive integrity for that version before adding it to the local runtime.
+ * registry integrity for that version before adding it to the local runtime.
  * @param available - Prepared archives indexed by package name.
  * @param pins - The CLI anchor's dependencies and the repository lockfile.
  * @param plugins - Built-in plugin package names; defaults to every {@link BUNDLED_PLUGIN_ARCHIVES} entry.
@@ -167,26 +167,14 @@ export function assertPinnedDesktopPluginPackages(
   pins: DesktopPluginPins,
   plugins: readonly string[] = BUNDLED_PLUGIN_ARCHIVES.map(archive => archive.name),
 ): void {
-  const lock = record(yaml.load(pins.lockfile))
-  const locked = record(lock?.packages)
-  const overrides = record(lock?.overrides)
+  const locked = record(record(yaml.load(pins.lockfile))?.packages)
   for (const name of plugins) {
     const specifier = pins.dependencies[name]
     if (typeof specifier !== 'string') throw new Error(`desktop package set: the CLI anchor omits the built-in ${name} pin`)
     if (!EXACT_VERSION.test(specifier)) throw new Error(`desktop package set: the ${name} pin must be an exact npm version`)
     const packed = available.get(name)
     if (packed === undefined) throw new Error(`desktop package set: missing built-in ${name} archive`)
-    const key = `${name}@${specifier}`
-    const override = overrides?.[key]
-    const directory = BUNDLED_PLUGIN_ARCHIVES.find(archive => archive.name === name)?.directory
-    const expected = `file:apps/desktop/resources/${directory}/${basename(packed.tarball)}`
-    if (override !== undefined && (directory === undefined || override !== expected)) {
-      throw new Error(`desktop package set: unexpected ${name} lockfile override`)
-    }
-    const resolution = record(record(locked?.[override === undefined ? key : `${name}@${expected}`])?.resolution)
-    if (override !== undefined && resolution?.tarball !== expected) {
-      throw new Error(`desktop package set: unexpected ${name} lockfile tarball`)
-    }
+    const resolution = record(record(locked?.[`${name}@${specifier}`])?.resolution)
     if (typeof resolution?.integrity !== 'string') {
       throw new Error(`desktop package set: the ${name} lockfile pin is missing or mismatched`)
     }

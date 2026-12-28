@@ -144,15 +144,6 @@ describe('locked built-in plugin archives', () => {
           assertPinnedDesktopPluginPackages(map, pins(specifier, lockfile), [name])
         }
         expect(() => { check(available, version) }).not.toThrow()
-        const directory = BUNDLED_PLUGIN_ARCHIVES.find(entry => entry.name === name)!.directory
-        const source = `file:apps/desktop/resources/${directory}/plugin.tgz`
-        const local = (path: string, sum: string) => JSON.stringify({
-          overrides: { [`${name}@${version}`]: path },
-          packages: { [`${name}@${path}`]: { resolution: { tarball: path, integrity: sum } } },
-        })
-        expect(() => { check(available, version, local(source, integrity)) }).not.toThrow()
-        expect(() => { check(available, version, local('file:other/plugin.tgz', integrity)) }).toThrow(/override/u)
-        expect(() => { check(available, version, local(source, 'sha512-invalid')) }).toThrow(/integrity/u)
         expect(() => { check(new Map(), version) }).toThrow(/missing/u)
         expect(() => { check(available, undefined) }).toThrow(/omits the built-in/u)
         for (const pin of [
