@@ -247,7 +247,7 @@ jobs:
           pnpm --dir apps/desktop run package:win:x64 --build-version "$env:PACKAGE_VERSION"
           exit $LASTEXITCODE
 
-      # 安装包由 win-unpacked 生成：helper 的每个文件都必须解包在 app.asar.unpacked 里、和 cua-helper.json 记录的一致，
+      # 安装包由 win-unpacked 生成：电脑操作助手须与 cua-helper.json 一致，投屏助手的三个文件须与构建产物一致，
       # 并且能从那里只读启动；缺任何一个就不上传。
       - name: 核对安装包里带了 Windows Computer Use helper
         env:
@@ -259,7 +259,7 @@ jobs:
           if (-not (Test-Path -LiteralPath "$helper/dsh-cua-windows.exe" -PathType Leaf)) { throw "安装包里没有 Windows Computer Use helper：$helper" }
           $commit = "$(git rev-parse HEAD)".Trim()
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          $summary = pnpm exec tsx scripts/vibedev/windows-cua-helper.ts check $helper --commit $commit --probe
+          $summary = pnpm exec tsx scripts/vibedev/windows-cua-helper.ts check $helper --commit $commit --probe --app-cast-from packages/computer-use/cua-windows/native/bin/win-x64
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $summary
           $installers = @(Get-ChildItem -LiteralPath $artifacts -File -Filter "vibedev-$env:PACKAGE_VERSION-win-x64*.exe")
