@@ -95,7 +95,7 @@ it('forks the live log before the open step of the next turn', async () => {
   const opening = vi.spyOn(ctx.sessionPersistence, 'open')
   const run = await startTestActivation(ctx, 'fork', { parent, prompt: [{ type: 'text', text: 'child task' }] })
   try {
-    expect(reading).not.toHaveBeenCalled()
+    expect(reading).toHaveBeenCalledExactlyOnceWith(0, selected.length)
     expect(flushing).not.toHaveBeenCalledWith(parent.session)
     expect(opening).not.toHaveBeenCalledWith(parent.id, expect.anything(), expect.anything())
     expect((await run.result).stopReason).toBe('completed')

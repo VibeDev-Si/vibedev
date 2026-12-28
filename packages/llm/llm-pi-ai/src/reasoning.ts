@@ -1,6 +1,6 @@
 /** Distinguish an omitted request effort from pi-ai's explicit Off serialization. */
 
-import type { Api, Model, ModelThinkingLevel, OpenAICompletionsCompat } from '@earendil-works/pi-ai'
+import type { Api, Model, ModelThinkingLevel } from '@earendil-works/pi-ai'
 
 function record(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
@@ -14,6 +14,10 @@ function omitControls(parent: Record<string, unknown>, key: string, keys: string
   for (const field of keys) Reflect.deleteProperty(retained, field)
   if (Object.keys(retained).length) parent[key] = retained
   else Reflect.deleteProperty(parent, key)
+}
+
+function isChatCompletions(model: Model<Api>): model is Model<'openai-completions'> {
+  return model.api === 'openai-completions'
 }
 
 function withProviderDefault(model: Model<Api>, payload: Record<string, unknown>): unknown {
@@ -37,12 +41,12 @@ function withProviderDefault(model: Model<Api>, payload: Record<string, unknown>
       if (next.reasoning.enabled === false) fields.push('enabled')
       if (fields.length) omitControls(next, 'reasoning', fields)
     }
-    if (api === 'openai-completions') {
+    if (isChatCompletions(model)) {
       if (typeof off === 'string' && next.reasoning_effort === off) delete next.reasoning_effort
       if (next.thinking === (off ?? 'none')) delete next.thinking
       else if (record(next.thinking) && next.thinking.type === 'disabled') omitControls(next, 'thinking', ['type'])
       if (next.enable_thinking === false) delete next.enable_thinking
-      const compat = model.compat as OpenAICompletionsCompat | undefined
+      const compat = model.compat
       if (compat?.thinkingFormat === 'qwen-chat-template') {
         omitControls(next, 'chat_template_kwargs', ['enable_thinking', 'preserve_thinking'])
       } else if (compat?.thinkingFormat === 'chat-template' || compat?.thinkingFormat === 'baseten') {
@@ -74,8 +78,8 @@ export function reasoningPayload(
     if (api !== 'openai-completions' && api !== 'openai-responses' && api !== 'anthropic-messages' && api !== 'google-generative-ai') return undefined
     return payload => record(payload) ? withProviderDefault(model, payload) : payload
   }
-  if (api !== 'openai-completions' || !declared) return undefined
-  const compat = model.compat as OpenAICompletionsCompat | undefined
+  if (!isChatCompletions(model) || !declared) return undefined
+  const compat = model.compat
   if (compat?.supportsReasoningEffort === false || (compat?.thinkingFormat !== undefined && compat.thinkingFormat !== 'openai')) return undefined
   const wire = model.thinkingLevelMap?.[effort]
   if (typeof wire !== 'string') return undefined

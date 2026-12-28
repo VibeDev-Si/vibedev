@@ -438,7 +438,7 @@ describe('native file projection', () => {
     }
   }
   const handle = (block: Extract<ContentBlock, { type: 'file' }>, note?: FileHandleNote): unknown => ({
-    type: 'text', text: expect.stringContaining(fileHandleText(block.attachment, path(block.attachment), note)),
+    type: 'text', text: expect.stringContaining(fileHandleText(block.attachment, path(block.attachment), note)) as unknown,
   })
   const policy = (
     modalities: readonly ModelModality[],

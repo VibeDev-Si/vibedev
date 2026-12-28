@@ -1,5 +1,5 @@
 /** The read-family row for original files, prepared clips and recorded Film availability errors. */
-import { useState } from 'react'
+import { useCallback, useState } from 'react'
 import type { Context } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-client-ui-plugin-manager/client'
 import type { HostObservable, InjectFace } from '@deepseek-ai/dsh-client-ui-slots/client'
@@ -21,9 +21,10 @@ type ReadMediaProps = ReadFamilyRowProps & InjectFace<DiscoveryInjected>
 function FilmDiscovery({ t, useFilmDiscovery, openDiscover }: Pick<ReadMediaProps, 't' | 'useFilmDiscovery' | 'openDiscover'>) {
   const navigable = useFilmDiscovery(available => available)
   const [showPath, setShowPath] = useState(false)
+  const browse = useCallback(() => { setShowPath(!openDiscover()) }, [openDiscover])
   return <div className={css.filmDiscovery}>
     {navigable && <Button variant="outline" size="sm" icon={<IconPluginPinwheelOutlineRegular size={16} />}
-      onClick={() => { setShowPath(!openDiscover()) }}>{t('row.mediaBrowseFilm')}</Button>}
+      onClick={browse}>{t('row.mediaBrowseFilm')}</Button>}
     {(!navigable || showPath) && <div role="status">{t('row.mediaFindFilm')}</div>}
   </div>
 }

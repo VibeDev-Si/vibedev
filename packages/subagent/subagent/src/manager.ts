@@ -1054,7 +1054,7 @@ export class SubagentManager {
     } else {
       const { create, childId } = inputs
       if (create && create.forkAt !== null && create.admitSeed) {
-        const events = create.parent.session.snapshotEvents(SessionLogOffset(0), SessionLogOffset(create.forkAt + 1))
+        const events = await create.parent.session.readEvents(SessionLogOffset(0), SessionLogOffset(create.forkAt + 1))
         inputs.signal.throwIfAborted()
         create.admitSeed(events, create.forkAt + 1)
       }

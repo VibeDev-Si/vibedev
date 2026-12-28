@@ -363,10 +363,10 @@ describe('tool-result media on Chat Completions routes', () => {
     const { adapter, store } = await harness(server.url)
     const read = vi.spyOn(store, 'readFileRequest')
 
-    expect(adapter.fileRequestTarget('anthropic', 'claude-sonnet-4-5', VIDEO)).toBeUndefined()
+    expect(adapter.fileRequestTarget('anthropic', 'claude-sonnet-4-6', VIDEO)).toBeUndefined()
     await drain(adapter, {
       provider: 'anthropic',
-      model: 'claude-sonnet-4-5',
+      model: 'claude-sonnet-4-6',
       messages: [ASK, callsTo('media', 'gem', CALL_A), mediaResult(CALL_A, VIDEO)],
     })
 

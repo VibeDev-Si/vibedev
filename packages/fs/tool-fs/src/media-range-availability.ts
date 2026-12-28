@@ -44,7 +44,7 @@ function unavailable(message: string): MediaInputError {
 export async function unavailableMediaRangeError(ctx: Context, signal?: AbortSignal): Promise<MediaInputError> {
   signal?.throwIfAborted()
   const fallback = unavailable('Local video clipping is unavailable in this environment. You can provide a pre-cut clip.')
-  const inventory: Inventory | undefined = ctx.get('pluginManager')
+  const inventory = ctx.get('pluginManager') as Inventory | undefined
   if (inventory === undefined) return fallback
   try {
     const installed = (await inventory.listBundles()).find(bundle => bundle.name === FILM)
@@ -62,7 +62,7 @@ export async function unavailableMediaRangeError(ctx: Context, signal?: AbortSig
     if (present && offersPreview(installed.version)) {
       return unavailable('VibeDev Film is installed but its local range service is not ready. Check its status in Plugins and restart if the installation requested it.')
     }
-    const catalog: Catalog | undefined = ctx.get('pluginMarket')
+    const catalog = ctx.get('pluginMarket') as Catalog | undefined
     if (catalog === undefined) return fallback
     for (const index of catalog.listIndexes()) {
       if (index.error !== undefined) continue

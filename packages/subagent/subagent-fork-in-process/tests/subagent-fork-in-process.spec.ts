@@ -350,7 +350,7 @@ describe('dsh-subagent-fork-in-process', () => {
     const run = await start(ctx, 'fork', { prompt: [{ type: 'text', text: 'child q' }], parent })
     onTestFinished(() => run.dispose())
     await run.result
-    expect(reading).not.toHaveBeenCalled()
+    expect(reading).toHaveBeenCalledExactlyOnceWith(0, prefix.length)
     const child = run.localAgent.session
     expect(child.inheritedEventCount).toBe(prefix.length)
     expect(await child.readEvents(undefined, child.inheritedEventCount)).toEqual(prefix)

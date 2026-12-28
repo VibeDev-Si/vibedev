@@ -805,7 +805,7 @@ describe('provider profile lifecycle', () => {
     expect(alwaysThinks).not.toHaveProperty(field)
   })
 
-  it('sends the off field of a vendor thinking format that has no absent form, with or without a declared off', async () => {
+  it('preserves explicit Qwen Off and omits the SDK off flag for the provider default', async () => {
     vi.stubEnv('PI_TEST_KEY', 'test-key')
     const rejected = { status: 401, body: JSON.stringify({ error: { message: 'expected mock failure' } }) }
     const server = await mockServer([rejected, rejected])
@@ -829,10 +829,10 @@ describe('provider profile lifecycle', () => {
     await assemble(ctx, { ...request, model: 'can-stop' })
     await assemble(ctx, { ...request, model: 'always-thinks' })
 
-    // Removing `off` from such a model does not restore the endpoint's own default.
+    // A model without Off must keep the endpoint default, even when the SDK emits false.
     const [canStop, alwaysThinks] = server.requests
     expect(canStop).toHaveProperty('enable_thinking', false)
-    expect(alwaysThinks).toHaveProperty('enable_thinking', false)
+    expect(alwaysThinks).not.toHaveProperty('enable_thinking')
   })
 
   it('uses a supported profile reasoning value as the model default and rejects an unsupported one', async () => {
