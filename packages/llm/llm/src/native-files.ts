@@ -20,6 +20,9 @@ export type FileMediaKind = 'audio' | 'video'
 /** Default raw-byte ceiling for one natively delivered file (14 MiB). */
 export const NATIVE_FILE_MAX_BYTES = 14 * 1024 * 1024
 
+/** Raw bytes per request for routes that upload video separately and send only file references. */
+export const NATIVE_VIDEO_UPLOAD_BYTES = 32 * 1024 * 1024
+
 /** Default ceiling on the base64 total of every natively delivered file in one request (20 MiB). */
 export const NATIVE_FILE_MAX_REQUEST_BASE64_BYTES = 20 * 1024 * 1024
 
@@ -122,6 +125,7 @@ function currentTurnStart(messages: readonly RequestMessage[], turnStartMessageI
 }
 
 interface FileCandidate {
+  readonly upload: boolean
   readonly key: string
   readonly ref: FileAttachmentRef
   readonly kind: FileMediaKind
@@ -173,7 +177,9 @@ export function fileOccurrenceProjections(
       if (current && target === undefined) continue
       const bytes = block.attachment.bytes
       const sized = Number.isSafeInteger(bytes) && bytes >= 0
-      if (sized && (bytes > maxFileBytes || (target !== undefined && bytes > target.maxBytes))) {
+      const upload = kind === 'video' && target?.transport === 'upload'
+      const limit = upload ? NATIVE_VIDEO_UPLOAD_BYTES : maxFileBytes
+      if (sized && (bytes > limit || (target !== undefined && bytes > target.maxBytes))) {
         decided.set(key, 'too-large')
         continue
       }
@@ -185,7 +191,7 @@ export function fileOccurrenceProjections(
         decided.set(key, 'invalid-ref')
         continue
       }
-      candidates.push({ key, ref: block.attachment, kind })
+      candidates.push({ key, ref: block.attachment, kind, upload })
     }
   }
   const unique = policy.nativeFilePolicy !== 'legacy'
@@ -201,6 +207,7 @@ export function fileOccurrenceProjections(
   }
   // Walk from the latest position so duplicates inherit the representative's final decision.
   let remaining = maxTotal
+  let uploadRemaining = NATIVE_VIDEO_UPLOAD_BYTES
   for (let index = candidates.length - 1; index >= 0; index--) {
     const candidate = candidates[index]
     if (candidate === undefined) continue
@@ -211,6 +218,11 @@ export function fileOccurrenceProjections(
     } else if (rep && candidate !== rep) {
       decided.set(candidate.key, decided.get(rep.key) === 'selected' ? 'duplicate' : 'over-budget')
     } else {
+      if (candidate.upload) {
+        uploadRemaining -= candidate.ref.bytes
+        decided.set(candidate.key, uploadRemaining < 0 ? 'over-budget' : 'selected')
+        continue
+      }
       remaining -= base64Length(candidate.ref.bytes)
       decided.set(candidate.key, remaining < 0 ? 'over-budget' : 'selected')
     }

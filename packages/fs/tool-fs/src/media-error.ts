@@ -9,7 +9,7 @@ import { HarnessError } from '@deepseek-ai/dsh-error'
  *   switch to a model that does.
  * - `MEDIA_UNSUPPORTED_FORMAT`: the extension or the identified container is not audio/video the model can be shown;
  *   convert the file to MP4 or MP3.
- * - `MEDIA_TOO_LARGE`: the file exceeds the 14 MiB limit for audio/video shown to the model; use a shorter or more
+ * - `MEDIA_TOO_LARGE`: the file exceeds the route limit for audio/video shown to the model; use a shorter or more
  *   compressed clip.
  * - `MEDIA_RANGE_UNAVAILABLE`: the host, route or configured processor cannot prepare or deliver a range.
  * - `MEDIA_RANGE_FILM_NOT_INSTALLED`: an available compatible Film installation can provide the missing processor.

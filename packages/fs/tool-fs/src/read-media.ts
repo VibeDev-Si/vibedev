@@ -8,8 +8,10 @@ import { basename, extname } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
 import type { Agent, ModelSelection } from '@deepseek-ai/dsh-agent'
 import { fileMediaTypeFromName, sniffFileMediaType } from '@deepseek-ai/dsh-attachment'
+import type { AttachmentId } from '@deepseek-ai/dsh-attachment'
+import { brandString } from '@deepseek-ai/dsh-brand'
 import type { ContentBlock, ModelModality } from '@deepseek-ai/dsh-llm'
-import { NATIVE_FILE_MAX_BYTES } from '@deepseek-ai/dsh-llm/native-files'
+import { NATIVE_FILE_MAX_BYTES, NATIVE_VIDEO_UPLOAD_BYTES } from '@deepseek-ai/dsh-llm/native-files'
 import { defineTool, ToolArgsError, ToolContextUnavailableError } from '@deepseek-ai/dsh-tools'
 import type { GenericCallView, ToolDefinition, ToolExecution } from '@deepseek-ai/dsh-tools'
 import { AgentToolRegistry } from '@deepseek-ai/dsh-tools/pipeline'
@@ -27,13 +29,13 @@ export { mediaRefFromValue, type MediaReadValue } from './read-media-output.ts'
 /** Media kind `read_media` delivers. */
 export type MediaKind = 'audio' | 'video'
 
-/** Raw-byte ceiling for one file shown to the model (14 MiB), matching the native file route. */
+/** Default raw-byte ceiling when the route has no separate upload or workspace read target. */
 export const READ_MEDIA_MAX_BYTES = NATIVE_FILE_MAX_BYTES
 
 /**
  * Media types the model may be shown inline, as `sniffFileMediaType` spells
  * them, with the extension a saved copy gets when its name does not already
- * declare the same kind. Formats outside this table (Matroska, M4A, Opus, AMR,
+ * declare the same kind. Formats outside this table (Matroska, AMR,
  * WMA, …) are refused with a conversion hint.
  */
 export const READ_MEDIA_TYPES: Readonly<Record<string, string>> = Object.freeze({
@@ -46,6 +48,8 @@ export const READ_MEDIA_TYPES: Readonly<Record<string, string>> = Object.freeze(
   'video/x-ms-wmv': 'wmv',
   'video/3gpp': '3gp',
   'audio/mpeg': 'mp3',
+  'audio/mp4': 'm4a',
+  'audio/opus': 'opus',
   'audio/wav': 'wav',
   'audio/aiff': 'aiff',
   'audio/aac': 'aac',
@@ -53,7 +57,7 @@ export const READ_MEDIA_TYPES: Readonly<Record<string, string>> = Object.freeze(
   'audio/flac': 'flac',
 })
 
-const SUPPORTED_FORMATS = 'MP4, MOV, WebM, MPEG, AVI, FLV, WMV, 3GP; MP3, WAV, AAC, OGG, FLAC, AIFF'
+const SUPPORTED_FORMATS = 'MP4, MOV, WebM, MPEG, AVI, FLV, WMV, 3GP; MP3, WAV, AAC, OGG, FLAC, AIFF, M4A, Opus'
 
 const MIB = 1024 * 1024
 
@@ -127,11 +131,29 @@ function unsupportedRoute(displayPath: string, model: string, kind: MediaKind | 
   )
 }
 
-/** Refusal text for a file above the 14 MiB limit; `bytes` is undefined when only the read cap noticed. */
-function tooLarge(displayPath: string, bytes: number | undefined, cause?: unknown): MediaInputError {
-  const size = bytes === undefined ? 'larger than 14 MiB' : `${(bytes / MIB).toFixed(1)} MiB`
+const probeId = brandString<AttachmentId>(`sha256:${'0'.repeat(64)}`)
+
+/** Resolve the byte limit before reading. The real media type and target are checked again after sniffing. */
+function mediaReadTarget(ctx: Context, route: ModelSelection, name: string, bytes: number) {
+  const target = ctx.get('llm')?.fileRequestTarget(route.provider, route.model, { attachmentId: probeId, name, bytes })
+  let limit = READ_MEDIA_MAX_BYTES
+  if (target !== undefined && Number.isSafeInteger(target.maxBytes) && target.maxBytes > 0) {
+    if (target.transport === 'upload' && mediaKindOf(fileMediaTypeFromName(name)) === 'video') {
+      limit = NATIVE_VIDEO_UPLOAD_BYTES
+    } else if (target.toolMaxBytes !== undefined && Number.isSafeInteger(target.toolMaxBytes) && target.toolMaxBytes > 0) {
+      limit = Math.min(target.toolMaxBytes, 20 * MIB)
+    }
+    limit = Math.min(limit, target.maxBytes)
+  }
+  return { limit, types: target?.mediaTypes }
+}
+
+/** Refusal text for a file above the route limit; `bytes` is undefined when only the read cap noticed. */
+function tooLarge(displayPath: string, limit: number, bytes: number | undefined, cause?: unknown): MediaInputError {
+  const maximum = limit % MIB === 0 ? `${limit / MIB} MiB` : formatMediaBytes(limit)
+  const size = bytes === undefined ? `larger than ${maximum}` : `${(bytes / MIB).toFixed(1)} MiB`
   return new MediaInputError(
-    `"${displayPath}" is ${size}; audio/video shown to the model is limited to 14 MiB — use a shorter or more compressed clip`,
+    `"${displayPath}" is ${size}; audio/video shown to the model is limited to ${maximum} — use a shorter or more compressed clip`,
     'MEDIA_TOO_LARGE',
     cause === undefined ? undefined : { cause },
   )
@@ -270,7 +292,7 @@ function mediaDefinition(
 ): ToolDefinition {
   return defineTool({
     name: READ_MEDIA,
-    description: `Read a workspace or saved audio/video file (${SUPPORTED_FORMATS}) up to 14 MiB for inspection.`
+    description: `Read a workspace or saved audio/video file (${SUPPORTED_FORMATS}) for inspection. Limits depend on the model and format.`
       + (offerRanges ? ' To inspect part of a workspace video, including larger originals, request intervals from that one source.' : '')
       + ' Use an earlier attachment’s saved path when you need to examine it again.',
     parameters: {
@@ -319,19 +341,26 @@ function mediaDefinition(
       const route = await assertMediaCapableRoute(ctx, exec, args.file_path, declaredKind)
 
       const { target, info } = await resolveRegularReadTarget(ctx, files, exec, args.file_path)
-      if (info.size !== undefined && info.size > READ_MEDIA_MAX_BYTES) throw tooLarge(target.displayPath, info.size)
+      const sourceName = basename(target.displayPath)
+      const { limit } = mediaReadTarget(ctx, route, sourceName, info.size ?? 0)
+      if (info.size !== undefined && info.size > limit) throw tooLarge(target.displayPath, limit, info.size)
 
       let data: Uint8Array
       try {
-        data = await files.fs.readBytes(target, exec.signal, READ_MEDIA_MAX_BYTES)
+        data = await files.fs.readBytes(target, exec.signal, limit)
       } catch (error: unknown) {
         // A backend without a stat size (or a file that grew) trips the read cap instead.
-        if (error instanceof FsError && error.code === 'FS_TOO_LARGE') throw tooLarge(target.displayPath, undefined, error)
+        if (error instanceof FsError && error.code === 'FS_TOO_LARGE') throw tooLarge(target.displayPath, limit, undefined, error)
         throw error
       }
-      const sourceName = basename(target.displayPath)
       const mediaType = sniffFileMediaType(data, sourceName)
-      if (!Object.hasOwn(READ_MEDIA_TYPES, mediaType)) {
+      const name = Object.hasOwn(READ_MEDIA_TYPES, mediaType)
+        ? storedName(sourceName, mediaType, mediaKindOf(mediaType) as MediaKind)
+        : sourceName
+      const actual = mediaReadTarget(ctx, route, name, data.byteLength)
+      const optIn = mediaType === 'audio/mp4' || mediaType === 'audio/opus'
+      if (!Object.hasOwn(READ_MEDIA_TYPES, mediaType) || (optIn && !actual.types?.includes(mediaType))
+        || (actual.types !== undefined && !actual.types.includes(mediaType))) {
         const identified = mediaKindOf(mediaType) === undefined ? 'is not an audio/video format' : `is ${mediaType}`
         throw new MediaInputError(
           `cannot read "${target.displayPath}": the file content ${identified}, which the model cannot be shown; convert it to MP4 (video) or MP3 (audio) and read the converted copy`,
@@ -343,7 +372,8 @@ function mediaDefinition(
 
       // Persist before returning: the file block must reference a durably
       // committed object by the time the tool/result event is appended.
-      const ref = await attachments.saveFile({ data, name: storedName(sourceName, mediaType, kind) })
+      if (data.byteLength > actual.limit) throw tooLarge(target.displayPath, actual.limit, data.byteLength)
+      const ref = await attachments.saveFile({ data, name })
       ctx.emit('fs/observed', target, { kind: 'present', version: info.version }, exec)
       const value: MediaReadValue = {
         path: files.fs.processPath(target),

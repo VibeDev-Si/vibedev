@@ -241,9 +241,9 @@ describe('helpers', () => {
       .toEqual({ attachmentId: 'sha256:00', name: 'a.mp4', bytes: 3 })
   })
 
-  it('allows exactly the fourteen inline media types', () => {
+  it('recognizes the default formats and two route-specific audio formats', () => {
     expect(Object.keys(READ_MEDIA_TYPES).sort()).toEqual([
-      'audio/aac', 'audio/aiff', 'audio/flac', 'audio/mpeg', 'audio/ogg', 'audio/wav',
+      'audio/aac', 'audio/aiff', 'audio/flac', 'audio/mp4', 'audio/mpeg', 'audio/ogg', 'audio/opus', 'audio/wav',
       'video/3gpp', 'video/mp4', 'video/mpeg', 'video/quicktime', 'video/webm', 'video/x-flv', 'video/x-ms-wmv', 'video/x-msvideo',
     ])
     expect(READ_MEDIA_MAX_BYTES).toBe(14 * MIB)
@@ -445,7 +445,7 @@ describe('registration surface', () => {
   it('describes the formats, the limit, and when to call it', async () => {
     const ctx = await setup()
     const description = ctx.tools.getAll().find(tool => tool.name === 'read_media')?.description
-    expect(description).toBe('Read a workspace or saved audio/video file (MP4, MOV, WebM, MPEG, AVI, FLV, WMV, 3GP; MP3, WAV, AAC, OGG, FLAC, AIFF) up to 14 MiB for inspection. '
+    expect(description).toBe('Read a workspace or saved audio/video file (MP4, MOV, WebM, MPEG, AVI, FLV, WMV, 3GP; MP3, WAV, AAC, OGG, FLAC, AIFF, M4A, Opus) for inspection. Limits depend on the model and format. '
       + 'To inspect part of a workspace video, including larger originals, request intervals from that one source. '
       + 'Use an earlier attachment’s saved path when you need to examine it again.')
   })
@@ -521,6 +521,32 @@ describe('read_media happy path', () => {
     expect(kept.value).toMatchObject({ file: { name: 'actually-mp4.mkv', mediaType: 'video/mp4', kind: 'video' } })
   })
 
+  it('accepts opt-in M4A and Ogg Opus without changing their bytes', async () => {
+    const ctx = await setup()
+    vi.spyOn(ctx.llm, 'fileRequestTarget').mockReturnValue({ maxBytes: 25 * MIB, toolMaxBytes: 20 * MIB, mediaTypes: ['audio/mp4', 'audio/opus'] })
+    for (const [name, data, mediaType] of [['test.m4a', M4A, 'audio/mp4'], ['test.opus', bytes('OggS', 1024), 'audio/opus']] as const) {
+      await writeFile(join(dir, name), data)
+      const result = await readMedia(ctx, { file_path: name })
+      expect(result.value).toMatchObject({ file: { mediaType, bytes: data.byteLength } })
+    }
+  })
+
+  it('uses the workspace audio cap and separate video upload cap, including the last byte', async () => {
+    const ctx = await setup()
+    const spy = vi.spyOn(ctx.llm, 'fileRequestTarget')
+    for (const [name, prefix, limit, target] of [
+      ['edge.mp3', 'ID3', 20, { maxBytes: 25 * MIB, toolMaxBytes: 20 * MIB, mediaTypes: ['audio/mpeg'] }],
+      ['edge.mp4', '\0\0\0\x18ftypisom', 32, { maxBytes: 32 * MIB, transport: 'upload', mediaTypes: ['video/mp4'] }],
+    ] as const) {
+      spy.mockReturnValue(target)
+      await writeFile(join(dir, name), bytes(prefix, limit * MIB))
+      const result = await readMedia(ctx, { file_path: name })
+      expect(result.value).toMatchObject({ file: { bytes: limit * MIB } })
+      await truncate(join(dir, name), limit * MIB + 1)
+      expect(text(await readMedia(ctx, { file_path: name }))).toContain(`limited to ${limit} MiB`)
+    }
+  })
+
   it('accepts a file of exactly 14 MiB', async () => {
     await writeFile(join(dir, 'edge.mp3'), bytes('ID3\x04\0\0\0\0\0\0', READ_MEDIA_MAX_BYTES))
     const ctx = await setup()
@@ -544,7 +570,7 @@ describe('refusals, in order', () => {
     const result = await readMedia(ctx, { file_path: name })
     expect(result.error?.info).toEqual({ name: 'MediaInputError', code: 'MEDIA_UNSUPPORTED_FORMAT' })
     expect(text(result)).toContain(`cannot read "${name}": the `)
-    expect(text(result)).toContain('extension does not declare an audio/video format; read_media accepts MP4, MOV, WebM, MPEG, AVI, FLV, WMV, 3GP; MP3, WAV, AAC, OGG, FLAC, AIFF files')
+    expect(text(result)).toContain('extension does not declare an audio/video format; read_media accepts MP4, MOV, WebM, MPEG, AVI, FLV, WMV, 3GP; MP3, WAV, AAC, OGG, FLAC, AIFF, M4A, Opus files')
     expect(stat).not.toHaveBeenCalled()
   })
 

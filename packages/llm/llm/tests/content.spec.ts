@@ -584,6 +584,20 @@ describe('native file projection', () => {
       .toEqual([handle(video, 'unsupported')])
   })
 
+  it('budgets separate MP4 uploads by raw bytes without raising inline limits', () => {
+    const target: FileRouteProjectionPolicy = {
+      modalities: ['video', 'audio'],
+      target: () => ({ maxBytes: 32 * MiB, transport: 'upload' }),
+    }
+    const file = media('video.mp4', 32 * MiB)
+    const over = media('other.mp4', 32 * MiB + 1)
+    const audio = media('sample.mp3', 15 * MiB)
+    const history = [user([media('older.mp4', MiB), file, over, audio])]
+    expect(projectNativeFiles(history, path, target).occurrences.map(row => row.status))
+      .toEqual(['over-budget', 'selected', 'too-large', 'too-large'])
+    expect(projectNativeFiles([user([file])], path, policy(['video'], 32 * MiB)).occurrences[0]?.status).toBe('too-large')
+  })
+
   it('notes a current-turn file above 14 MiB or above the route target as too large', () => {
     const limit = media('limit.mp4', 14 * MiB)
     const over = media('over.mp4', 14 * MiB + 1)

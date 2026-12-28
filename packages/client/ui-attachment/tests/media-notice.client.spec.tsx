@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 // The composer's advisory notice for attached audio/video files the model will
-// see only as a name and path: an oversized file (over 14 MiB) or a format off
+// see only as a name and path: an oversized file or a format off
 // the inline media allowlist. It reads only the file's name and size, never the
 // model, and it never blocks sending.
 
@@ -30,7 +30,7 @@ afterEach(() => {
 const MIB = 1024 * 1024
 
 describe('mediaAttachmentNotice', () => {
-  it('pins the 14 MiB ceiling', () => {
+  it('pins the 14 MiB default', () => {
     expect(MEDIA_ATTACHMENT_MAX_BYTES).toBe(14 * MIB)
   })
 
@@ -42,16 +42,17 @@ describe('mediaAttachmentNotice', () => {
     expect(mediaAttachmentNotice(name, 14 * MIB)).toBe('whole-video')
   })
 
-  it.each(['song.mp3', 'song.wav', 'song.aac', 'song.flac', 'song.ogg', 'song.oga', 'song.aiff', 'song.aif'])('accepts %s at and under the ceiling', (name) => {
+  it.each(['voice.m4a', 'voice.opus', 'song.mp3', 'song.wav', 'song.aac', 'song.flac', 'song.ogg', 'song.oga', 'song.aiff', 'song.aif'])('accepts %s at and under the ceiling', (name) => {
     expect(mediaAttachmentNotice(name, 1)).toBeNull()
     expect(mediaAttachmentNotice(name, 14 * MIB)).toBeNull()
   })
 
-  it.each(['clip.mp4', 'song.MP3', 'take.mov'])('flags %s one byte over the ceiling as too large', (name) => {
-    expect(mediaAttachmentNotice(name, 14 * MIB + 1)).toBe('too-large')
+  it.each([['clip.mp4', 32], ['song.MP3', 25], ['take.mov', 14], ['a.opus', 25]] as const)('uses the format ceiling for %s', (name, limit) => {
+    expect(mediaAttachmentNotice(name, limit * MIB)).not.toBe('too-large')
+    expect(mediaAttachmentNotice(name, limit * MIB + 1)).toBe('too-large')
   })
 
-  it.each(['clip.mkv', 'voice.m4a', 'voice.opus', 'voice.amr', 'song.WMA'])('flags %s as a format the model cannot view', (name) => {
+  it.each(['clip.mkv', 'voice.amr', 'song.WMA'])('flags %s as a format the model cannot view', (name) => {
     expect(mediaAttachmentNotice(name, 1)).toBe('unsupported-format')
     // Format first: converting to MP4/MP3 is the way out for both.
     expect(mediaAttachmentNotice(name, 20 * MIB)).toBe('unsupported-format')
@@ -101,7 +102,7 @@ function renderRail(attachments: readonly ComposerAttachment[], t = translator(z
 describe('ComposerAttachments media notice', () => {
   it('names each affected file with its reason, in draft order', () => {
     const view = renderRail([
-      mediaDraft('a', 'big.mp4', 16 * MIB),
+      mediaDraft('a', 'big.mp4', 33 * MIB),
       mediaDraft('b', 'small.mp4', 2 * MIB),
       mediaDraft('c', 'talk.mkv', 3 * MIB),
       mediaDraft('d', 'report.pdf', 30 * MIB),
@@ -109,16 +110,16 @@ describe('ComposerAttachments media notice', () => {
     const items = [...view.container.querySelectorAll('[data-media-notice]')]
     expect(items.map(item => item.getAttribute('data-media-notice'))).toEqual(['too-large', 'unsupported-format'])
     expect(items.map(item => item.textContent)).toEqual([
-      'big.mp4：这个文件超过 14 MiB，模型只能看到文件名和路径',
+      'big.mp4：这个文件超过 32 MiB，模型只能看到文件名和路径',
       'talk.mkv：这种格式模型无法直接查看，可转成 MP4 或 MP3',
     ])
   })
 
   it('renders the English copy from the same keys', () => {
-    const view = renderRail([mediaDraft('a', 'big.mov', 15 * MIB), mediaDraft('b', 'voice.opus', 1)], translator(en))
+    const view = renderRail([mediaDraft('a', 'big.mov', 15 * MIB), mediaDraft('b', 'voice.amr', 1)], translator(en))
     expect([...view.container.querySelectorAll('[data-media-notice]')].map(item => item.textContent)).toEqual([
       'big.mov: This file is over 14 MiB, so the model sees only its name and path',
-      "voice.opus: The model can't view this format directly; convert it to MP4 or MP3",
+      "voice.amr: The model can't view this format directly; convert it to MP4 or MP3",
     ])
   })
 
@@ -135,7 +136,7 @@ describe('ComposerAttachments media notice', () => {
   })
 
   it('keeps the file card itself unchanged, so sending is not blocked', () => {
-    const view = renderRail([mediaDraft('a', 'big.mp4', 16 * MIB)])
+    const view = renderRail([mediaDraft('a', 'big.mp4', 33 * MIB)])
     // The card still shows the ordinary uploading state; the notice is a separate line.
     expect(view.container.querySelector('[title="big.mp4"]')).not.toBeNull()
     expect(view.container.querySelector('[data-media-notices]')).not.toBeNull()

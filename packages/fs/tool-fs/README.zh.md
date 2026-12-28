@@ -47,7 +47,7 @@ kind: "package-reference"
 |---|---|---|
 | `read` | `file_path`、`offset?`、`limit?` | 带行号的 UTF-8 内容与分页 footer；`offset` 从 1 开始，`limit` 默认为配置的 `readLimit`，上限也为该值 |
 | `read_image` | `file_path` | 读取并持久保存 PNG/JPEG/WebP/GIF 源图；无扩展名路径（包括规范化附件对象路径）按文件签名识别格式；规范化可在下一次模型请求前缩小图片，因此模型无需先创建缩略图 |
-| `read_media` | `file_path`、`ranges?`、`expected_source_version?` | 准备不超过 14 MiB 的完整音视频文件，或从一个工作区视频准备带时间标签的片段。每次模型请求独立计算原生媒体预算。 |
+| `read_media` | `file_path`、`ranges?`、`expected_source_version?` | 按当前路由上限准备完整音视频文件，或从一个工作区视频准备带时间标签的片段。每次模型请求独立计算原生媒体预算。 |
 | `write` | `file_path`、`content` | 创建或完整替换文件；有策略插件时，覆盖要求先在未变版本上执行 `read`，创建不需要 |
 | `edit` | `file_path`、`old_string`、`new_string`、`replace_all?` | 字面量替换，除非 `replace_all` 为 true 否则要求唯一匹配；有策略插件时，要求先执行 `read` 且文件未变 |
 | `apply_patch` | `input`，以及可用时的沙箱提权字段 | 新增/更新/删除/移动，整份预检后顺序执行并保留已知部分效果 |
@@ -105,7 +105,7 @@ kind: "package-reference"
 
 `read_image` 在存储图像前自行作出的拒绝抛出 `ImageInputError extends HarnessError`，错误码为 `ImageInputErrorCode`：`MODEL_DOES_NOT_SUPPORT_IMAGES`（切换到支持图像的模型）或 `IMAGE_UNSUPPORTED_FORMAT`（扩展名、文件签名或部署接受的媒体类型排除了该格式；转换文件）。附件存储作出的拒绝保留其 `AttachmentError` 的 `name` 与 `code`，例如 `INVALID_IMAGE`、`IMAGE_TYPE_MISMATCH` 或 `IMAGE_DIMENSION_TOO_LARGE`；对有明确补救办法的错误码，消息会写明文件与下一步，存储错误作为 `cause`。空 `file_path` 抛出 `ToolArgsError`（`INVALID_ARGS`）；缺少附件服务或无法解析模型路由时抛出 `ToolContextUnavailableError`（`TOOL_CONTEXT_UNAVAILABLE`）；文件系统失败保留其 `FsError` 错误码；存储抛出的其他失败（例如 `AbortError`、其他 `HarnessError` 或缺陷）原样传递。
 
-`read_media` 在存储文件前自行作出的拒绝抛出 `MediaInputError extends HarnessError`，错误码为 `MediaInputErrorCode`：`MODEL_DOES_NOT_SUPPORT_MEDIA`（切换到声明了所需音频或视频输入的模型）、`MEDIA_UNSUPPORTED_FORMAT`（扩展名或识别出的容器不在 14 种内联类型之内；转成 MP4 或 MP3）或 `MEDIA_TOO_LARGE`（超过 14 MiB，按 `stat` 大小拒绝，不读取任何字节）。空路径检查之后依次检查扩展名、路由、大小，再对无扩展名文件嗅探容器并核对路由的媒体种类；全部通过前不存储任何内容。空 `file_path`、缺少附件服务、无法解析路由、文件系统失败与存储拒绝的处理与 `read_image` 相同。
+`read_media` 在存储文件前自行作出的拒绝抛出 `MediaInputError extends HarnessError`，错误码为 `MediaInputErrorCode`：`MODEL_DOES_NOT_SUPPORT_MEDIA`（切换到声明了所需音频或视频输入的模型）、`MEDIA_UNSUPPORTED_FORMAT`（扩展名或识别出的容器不在 14 种内联类型之内；转成 MP4 或 MP3）或 `MEDIA_TOO_LARGE`（超过当前路由上限，按 `stat` 大小拒绝，不读取任何字节）。空路径检查之后依次检查扩展名、路由、大小，再对无扩展名文件嗅探容器并核对路由的媒体种类；全部通过前不存储任何内容。空 `file_path`、缺少附件服务、无法解析路由、文件系统失败与存储拒绝的处理与 `read_image` 相同。
 
 失败被规范化为 `Error: <message>`，并为调用方保留结构化错误码。稳定消息包括 `ToolArgsError`（`INVALID_ARGS`）消息 `invalid arguments: file_path must be a non-empty string` 与 `invalid arguments: limit must be less than or equal to <max>`、`cannot read "<path>": not found`、`cannot read "<path>": not a regular file`，以及图像路由拒绝 `cannot read "<path>" as an image: model "<model>" does not declare image input; switch to an image-capable model to read images`。无论拒绝来自策略还是提供方，`FS_NOT_OBSERVED` 都规范化为 `cannot modify "<path>": file has not been read — read the file, then retry`；`FS_STALE_VERSION` 保留提供方原因并追加 `— re-read the file, then retry`。该次重新读取确认缺失后，`edit` 报告 `FS_NOT_FOUND` 而不会重复陈旧恢复指令，`write` 则使用防护创建。
 
@@ -351,7 +351,7 @@ Patch rejected before any change (1 problems):
 - **未交付面向模型的目录列表工具**：`ctx.fs.listDir` 服务于 skill（技能）发现等提供方代码，同级 `dsh-tool-fs-search` 包则提供基于 ripgrep 的 `glob` 与 `grep`，而不是扩展文件系统 seam。
 - **`read` 只处理 UTF-8 文本文件**：图像使用独立的 `read_image` 工具，音视频使用独立的 `read_media` 工具；PDF 仍延期处理。目录目标为 `FS_NOT_REGULAR_FILE`。
 - **在 `run_code` 程序中，`read_media` 只返回结构化值**：媒体在程序结束后，以紧随 `run_code` 结果的 `ptc-mode` 消息进入模型（见 [`dsh-tool-registry-ptc`](../../core/tool-registry-ptc/README.zh.md)）。
-- **整片读取限制**：整片读取支持 14 种内联音视频格式，最大 14 MiB。本地选段支持带主画面的视频，音轨可选。可处理的容器与时标由 Film 决定。
+- **整片读取限制**：整片读取默认上限为 14 MiB。适配器可声明工作区音频最高 20 MiB、单独上传的视频最高 32 MiB。M4A 和 Ogg Opus 需要路由明确支持。本地选段支持带主画面的视频，音轨可选。可处理的容器与时标由 Film 决定。
 - **媒体类型按扩展名声明**：扩展名选择声明类型，附件存储的魔数校验保持权威；扩展名错误但格式正确的图像会得到改名修复提示，而不是被嗅探接受。只有没有扩展名的路径按文件签名识别格式。
 - **对象路径重新走源准入**：对规范化附件对象调用 `read_image` 会把其字节作为新来源重新准入，因此把 `maxImageBytes`/`maxMessageImageBytes` 配置得低于规范化图片字节预算的部署可能拒绝 `ctx.attachments.readImage` 仍可读取的对象路径；默认配置下规范化预算（4 MiB）远低于源上限（50 MiB）。
 - **内嵌图像预览依赖 UI 组合**：工具结果卡片经由浏览器的 `tool.call.images` 槽位渲染图像，由附件呈现插件填充；未组合该插件的 UI 改为显示结果的信封文本。

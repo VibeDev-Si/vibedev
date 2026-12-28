@@ -37,7 +37,7 @@ Attach one or more images to a user prompt in the client UI. Each source is chec
 
 ### Attach any other file to a prompt
 
-Any non-image file attaches to a prompt as a generic file: the exact bytes are saved read-only under the harness home, the message records the file name, byte size, and content digest, and the model receives one line naming the saved path so it can read the content with its file tools only when needed. There is no file-type whitelist and no size limit; what you attach is stored verbatim. When you attach an audio or video file and the selected model declares that input, the model also receives the file itself with the message you attached it to — up to 14 MiB per file and 20 MiB of encoded media per request; larger files, files in earlier messages, and models without that input get the saved-path line alone.
+Any non-image file attaches to a prompt as a generic file: the exact bytes are saved read-only under the harness home, the message records the file name, byte size, and content digest, and the model receives one line naming the saved path so it can read the content with its file tools only when needed. There is no file-type whitelist and no size limit; what you attach is stored verbatim. When you attach an audio or video file and the selected model declares that input, the model also receives the file itself with the message you attached it to — subject to the adapter’s per-file limit and the host’s separate inline and video upload budgets; larger files, files in earlier messages, and models without that input get the saved-path line alone.
 
 ### Pass attachments to commands
 
