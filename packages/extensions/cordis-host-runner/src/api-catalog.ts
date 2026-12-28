@@ -9682,7 +9682,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'FileRequestTarget',
-    declaration: 'export interface FileRequestTarget {\n    maxBytes: number;\n    mediaTypes?: readonly string[];\n    supportsRangeLabels?: boolean;\n}',
+    declaration: 'export interface FileRequestTarget {\n    transport?: \'upload\';\n    toolMaxBytes?: number;\n    maxBytes: number;\n    mediaTypes?: readonly string[];\n    supportsRangeLabels?: boolean;\n}',
   },
   {
     name: 'FileSystem',

@@ -158,6 +158,10 @@ interface ProjectedDimensions {
 ```ts type-equiv
 /** Route-chosen limit for delivering one verbatim file to a model request natively. */
 interface FileRequestTarget {
+  /** A separately uploaded video uses the raw upload budget. Other files count toward inline Base64. */
+  transport?: 'upload'
+  /** Optional workspace read limit in raw bytes, further bounded by maxBytes. */
+  toolMaxBytes?: number
   /** Hard raw-byte limit before base64 expansion; a larger file is refused before any byte is read. */
   maxBytes: number
   /**

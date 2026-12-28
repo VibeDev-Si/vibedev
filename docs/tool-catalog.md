@@ -1477,7 +1477,7 @@ Source: [`packages/fs/tool-fs/src/index.ts`](../packages/fs/tool-fs/src/index.ts
 
 ### `read_media`
 
-Read a workspace or saved audio/video file (MP4, MOV, WebM, MPEG, AVI, FLV, WMV, 3GP; MP3, WAV, AAC, OGG, FLAC, AIFF) up to 14 MiB for inspection. To inspect part of a workspace video, including larger originals, request intervals from that one source. Use an earlier attachment’s saved path when you need to examine it again.
+Read a workspace or saved audio/video file (MP4, MOV, WebM, MPEG, AVI, FLV, WMV, 3GP; MP3, WAV, AAC, OGG, FLAC, AIFF, M4A, Opus) for inspection. Limits depend on the model and format. To inspect part of a workspace video, including larger originals, request intervals from that one source. Use an earlier attachment’s saved path when you need to examine it again.
 
 ```json
 {

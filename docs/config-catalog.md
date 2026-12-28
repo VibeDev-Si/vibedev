@@ -5444,7 +5444,7 @@ export interface Config {
   /** Provider name on `ctx.subagents` (default `fork`). */
   providerName: string
   /**
-   * Most events a fork may copy from the parent's completed turns (default
+   * Most events a fork may copy from the parent's inherited history (default
    * 10,000). A larger prefix is rejected before any child session exists, with
    * `FORK_CONTEXT_TOO_LARGE`: start a fresh subagent with a self-contained task.
    */
