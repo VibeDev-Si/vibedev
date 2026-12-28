@@ -70,7 +70,7 @@ try {
     })
     try {
       presetTools[id] = {
-        registered: ctx.tools.schemas(handle.agent).map(tool => tool.name).sort(),
+        registered: ctx.tools.getAll(handle.agent).map(tool => tool.name).sort(),
         requested: (await ctx.systemPrompt.assemble({ scope: handle.agent })).tools.map(tool => tool.name).sort(),
       }
     } finally {
