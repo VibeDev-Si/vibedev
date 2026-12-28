@@ -1003,8 +1003,8 @@ declare abstract class LlmAdapter {
    * the occurrence is in a user or tool message of the current turn
     * (`GenerateOptions.turnStartMessageId`), the call has no `purpose`, and the
    * occurrence is selected under the request's native file policy and the
-    * size limits hold (`maxBytes` here, 14 MiB per file, 20 MiB of base64 per
-   * request). The adapter then reads the bytes with
+   * size limits hold (`maxBytes` and the host budget for inline files or
+   * separately uploaded video). The adapter then reads the bytes with
    * `ctx.attachments.readFileRequest(file, target, signal)` during request
    * conversion, which also refuses a sniffed media type outside the target's
    * `mediaTypes`, and serializes them in its provider's file format; on any

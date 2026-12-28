@@ -1,7 +1,5 @@
 /**
- * The in-process fork provider: a continuable provider whose children start
- * with the parent's completed turns. The subagent
- * manager selects and forks that history.
+ * In-process provider whose children inherit the parent's completed steps.
  * @module @deepseek-ai/dsh-subagent-fork-in-process
  */
 
@@ -19,7 +17,7 @@ export interface Config {
   /** Provider name on `ctx.subagents` (default `fork`). */
   providerName: string
   /**
-   * Most events a fork may copy from the parent's completed turns (default
+   * Most events a fork may copy from the parent's inherited history (default
    * 10,000). A larger prefix is rejected before any child session exists, with
    * `FORK_CONTEXT_TOO_LARGE`: start a fresh subagent with a self-contained task.
    */
@@ -61,10 +59,10 @@ class ForkInProcessProvider implements SubagentProvider {
   constructor(readonly name: string, private readonly budget: SeedBudget) {}
 
   /**
-   * VibeDev fork: the manager forks the parent's completed turns; this admits that prefix against the
+   * VibeDev fork: the manager forks the parent's inherited history; this admits that prefix against the
    * configured limits, as read and before it is copied, so an oversized one fails before any child exists.
    * @param events - the parent's events as read at admission.
-   * @param eventCount - the completed-turn prefix length; `events[0, eventCount)` is measured.
+   * @param eventCount - the inherited event prefix length; `events[0, eventCount)` is measured.
    * @throws {@link SubagentError} `FORK_CONTEXT_TOO_LARGE` when the prefix exceeds a limit.
    */
   admitSeed(events: readonly unknown[], eventCount: number): void {

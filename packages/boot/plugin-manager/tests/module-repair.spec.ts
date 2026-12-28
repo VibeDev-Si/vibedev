@@ -79,11 +79,16 @@ it('reads which pnpm commands may rewrite node_modules', () => {
 })
 
 it('reads the package a failed run was importing from pnpm output, inside node_modules only', () => {
+  // Parse the same EPERM diagnostics with the current host's separators.
+  const modules = join(tmpdir(), 'vibedev-test-profile', 'node_modules')
+  const film = join(modules, 'dsh-film')
+  const other = join(tmpdir(), 'elsewhere', 'node_modules', 'x')
   const output = [
-    `[ERR_PNPM_EPERM] [importPackage ${MODULES}\\dsh-film] EPERM: operation not permitted, rename '${MODULES}\\dsh-film_tmp_82708_4' -> '${MODULES}\\dsh-film'`,
-    '[importPackage C:\\elsewhere\\node_modules\\x] EPERM',
+    `[ERR_PNPM_EPERM] [importPackage ${film}] EPERM: operation not permitted, rename '${film}_tmp_82708_4' -> '${film}'`,
+    `[importPackage ${other}] EPERM`,
+    `[importPackage ${film}] EPERM`,
   ].join('\n')
-  expect(importedPackageDirs(output, MODULES).map(dir => dir.toLowerCase())).toEqual([`${MODULES}\\dsh-film`.toLowerCase()])
+  expect(importedPackageDirs(output, modules)).toEqual([film])
 })
 
 /** A dsh-film-shaped package directory as its tarball installs it. */

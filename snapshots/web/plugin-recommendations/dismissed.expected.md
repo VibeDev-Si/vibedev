@@ -1,6 +1,4 @@
 - region "Voice input":
-  - text: Recommended plugin Official
   - 'button "View details: Voice input"':
     - strong: Voice input
-    - text: Dictate with VibeDev cloud recognition after signing in to VibeDev, or with the local SenseVoice model otherwise; DeepSeek cloud recognition can be chosen in the details.
-  - status: Dismissed
+    - text: Official plugin Dictate with VibeDev cloud recognition after signing in to VibeDev, or with the local SenseVoice model otherwise; DeepSeek cloud recognition can be chosen in the details.

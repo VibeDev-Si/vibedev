@@ -12,7 +12,7 @@ import { FileCard } from '../FileCard.tsx'
 import { ImageLightbox } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import { attachmentRailLabels, dropOverlayLabels, fileCardLabels, lightboxLabels } from './labels.ts'
 import { installDocumentDropEvents } from './drop-events.ts'
-import { mediaAttachmentNotice } from './media-notice.ts'
+import { mediaAttachmentLimit, mediaAttachmentNotice } from './media-notice.ts'
 import type { InjectFace } from '@deepseek-ai/dsh-client-ui-slots/client'
 import css from './ComposerAttachments.module.css'
 
@@ -171,7 +171,7 @@ export function ComposerAttachments({
       const notice = mediaAttachmentNotice(attachment.file.name, attachment.file.size)
       if (notice === 'whole-video') wholeVideo = true
       if (notice === null || notice === 'whole-video') return []
-      return [{ id: attachment.id, name: attachment.file.name || t('file.label'), notice }]
+      return [{ id: attachment.id, name: attachment.file.name || t('file.label'), notice, limit: mediaAttachmentLimit(attachment.file.name) / 1024 ** 2 }]
     })
     return { mediaNotices, wholeVideo }
   }, [attachments, t])
@@ -197,13 +197,13 @@ export function ComposerAttachments({
       {(wholeVideo || mediaNotices.length > 0) && (
         <ul className={css.mediaNotices} data-media-notices>
           {wholeVideo && <li className={css.wholeVideoNotice} data-whole-video-notice>{t('file.fullVideoNotice')}</li>}
-          {mediaNotices.map(({ id, name, notice }) => (
+          {mediaNotices.map(({ id, name, notice, limit }) => (
             <li key={id} className={css.mediaNotice} data-media-notice={notice}>
               <IconWarningOutlineRegular size={14} className={css.mediaNoticeIcon} aria-hidden />
               <span className={css.mediaNoticeText}>
                 {t('file.mediaNotice', {
                   name,
-                  reason: t(notice === 'too-large' ? 'file.mediaTooLarge' : 'file.mediaUnsupported'),
+                  reason: notice === 'too-large' ? t('file.mediaTooLarge', { limit }) : t('file.mediaUnsupported'),
                 })}
               </span>
             </li>

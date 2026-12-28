@@ -699,8 +699,8 @@ function PackageMoreMenu({ t, busy, onUninstall }: {
 
 /**
  * One package's unified workspace detail pane: hero header with actions, segmented Settings/Overview tabs,
- * and responsive Version/Source rail (or Information tab at narrow widths). Configuration stays mounted across tab switches. A built-in package
- * has no switch and no uninstall: one the profile left off offers only switching it back on, and one whose newer copy
+ * and responsive Version/Source rail (or Information tab at narrow widths). Configuration stays mounted across tab switches.
+ * A built-in package has no switch and no uninstall: one the profile left off offers only switching it back on, and one whose newer copy
  * the profile holds offers restoring the built-in version.
  */
 function PackageDetail({

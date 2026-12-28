@@ -3388,9 +3388,14 @@ describe('PluginManagerPage', () => {
   it('offers only switching back on a built-in bundle or row the profile left off', () => {
     const { actions } = renderTab({
       packages: [
-        // A shipped bundle running a built-in plugin that an earlier profile deselected: listed only while it is off.
+        // Profile defaults are hidden even when disabled. A visible built-in can be re-enabled.
         pkg({
           name: '@vibedev/dsh-defaults', availability: 'installation', installed: false, removable: false, enabled: false,
+          readOnlyReason: 'management-required', applicationOwned: true,
+        }),
+        // A shipped bundle running a built-in plugin that an earlier profile deselected: listed only while it is off.
+        pkg({
+          name: '@vibedev/dsh-visible-builtin', availability: 'installation', installed: false, removable: false, enabled: false,
           readOnlyReason: 'management-required', applicationOwned: true,
         }),
         pkg({
@@ -3405,13 +3410,13 @@ describe('PluginManagerPage', () => {
       ],
     })
     expect([...document.querySelectorAll('[data-plugin-package]')].map(card => card.getAttribute('data-plugin-package')).sort())
-      .toEqual(['@vibedev-si/dsh-ecosystem', '@vibedev/dsh-defaults'])
-    const defaults = document.querySelector('[data-plugin-package="@vibedev/dsh-defaults"]') as HTMLElement
+      .toEqual(['@vibedev-si/dsh-ecosystem', '@vibedev/dsh-visible-builtin'])
+    const defaults = document.querySelector('[data-plugin-package="@vibedev/dsh-visible-builtin"]') as HTMLElement
     expect(within(defaults).queryByRole('switch')).toBeNull()
-    fireEvent.click(screen.getByRole('button', { name: '@vibedev/dsh-defaults' }))
+    fireEvent.click(screen.getByRole('button', { name: '@vibedev/dsh-visible-builtin' }))
     const defaultsDetail = document.querySelector('[data-plugin-detail]') as HTMLElement
-    fireEvent.click(within(defaultsDetail).getByRole('button', { name: en.enableBuiltInLabel.replace('{name}', '@vibedev/dsh-defaults') }))
-    expect(actions.enableBuiltIn).toHaveBeenCalledExactlyOnceWith('@vibedev/dsh-defaults')
+    fireEvent.click(within(defaultsDetail).getByRole('button', { name: en.enableBuiltInLabel.replace('{name}', '@vibedev/dsh-visible-builtin') }))
+    expect(actions.enableBuiltIn).toHaveBeenCalledExactlyOnceWith('@vibedev/dsh-visible-builtin')
     fireEvent.click(screen.getByRole('button', { name: '@vibedev-si/dsh-ecosystem' }))
     const detail = document.querySelector('[data-plugin-detail]') as HTMLElement
     // The package and its row read as off; each offers only switching on.

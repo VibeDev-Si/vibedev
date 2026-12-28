@@ -144,6 +144,20 @@ describe('requiredImageOffload', () => {
 })
 
 describe('model-facing image access', () => {
+  it('maps final preview pixels to the coordinate space of each image reference', () => {
+    const ref = image(1).attachment
+    const coordinateSpace = { width: 1440, height: 900 }
+    const screenshot = { ...ref, coordinateSpace }
+    const preview = { width: 1610, height: 1006 }
+    expect(requestImageHandleText(screenshot, preview)).toContain(
+      '<image_resize_notice>Coordinate space 1440x900. Convert preview pixels once using '
+      + 'x = imageX * 1440 / 1610, y = imageY * 900 / 1006.</image_resize_notice>',
+    )
+    expect(requestImageHandleText(screenshot, { width: 960, height: 600 })).toContain('x = imageX * 1440 / 960, y = imageY * 900 / 600')
+    expect(requestImageHandleText(screenshot, coordinateSpace)).toBe(requestImageHandleText(ref, coordinateSpace))
+    expect(requestImageHandleText(ref, preview)).not.toContain('image_resize_notice')
+  })
+
   it('describes the request preview, immutable normalized path, and source uncertainty', () => {
     const attachment = {
       attachmentId: brandString<AttachmentId>(`sha256:${'b'.repeat(64)}`),
@@ -424,7 +438,7 @@ describe('native file projection', () => {
     }
   }
   const handle = (block: Extract<ContentBlock, { type: 'file' }>, note?: FileHandleNote): unknown => ({
-    type: 'text', text: expect.stringContaining(fileHandleText(block.attachment, path(block.attachment), note)),
+    type: 'text', text: expect.stringContaining(fileHandleText(block.attachment, path(block.attachment), note)) as unknown,
   })
   const policy = (
     modalities: readonly ModelModality[],
@@ -568,6 +582,20 @@ describe('native file projection', () => {
     const messages = [asked, createAssistantMessage({ content: [video], source: { provider: 'test', model: 'test' } })]
     expect(projectFilesForRoute(messages, path, policy(['video'], 14 * MiB, asked.id))[1]!.content)
       .toEqual([handle(video, 'unsupported')])
+  })
+
+  it('budgets separate MP4 uploads by raw bytes without raising inline limits', () => {
+    const target: FileRouteProjectionPolicy = {
+      modalities: ['video', 'audio'],
+      target: () => ({ maxBytes: 32 * MiB, transport: 'upload' }),
+    }
+    const file = media('video.mp4', 32 * MiB)
+    const over = media('other.mp4', 32 * MiB + 1)
+    const audio = media('sample.mp3', 15 * MiB)
+    const history = [user([media('older.mp4', MiB), file, over, audio])]
+    expect(projectNativeFiles(history, path, target).occurrences.map(row => row.status))
+      .toEqual(['over-budget', 'selected', 'too-large', 'too-large'])
+    expect(projectNativeFiles([user([file])], path, policy(['video'], 32 * MiB)).occurrences[0]?.status).toBe('too-large')
   })
 
   it('notes a current-turn file above 14 MiB or above the route target as too large', () => {

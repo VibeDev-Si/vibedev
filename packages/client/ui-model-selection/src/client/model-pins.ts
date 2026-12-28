@@ -41,7 +41,7 @@ function toggleKey(keys: readonly string[], key: string): readonly string[] {
  * @param storage - Optional accessor for the browser’s preference storage.
  * @returns Observable preferences and the operations that persist them.
  */
-export function createModelPins(storage = (): StorageAccess | undefined => globalThis.window?.localStorage): ModelPins {
+export function createModelPins(storage = (): StorageAccess | undefined => typeof window === 'undefined' ? undefined : window.localStorage): ModelPins {
   const store = createSnapshotStore(readKeys(storage, PINS))
   const collapsed = createSnapshotStore(readKeys(storage, COLLAPSED) ?? [])
   function save(key: string, keys: readonly string[]): void {

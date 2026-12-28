@@ -33,7 +33,7 @@ describe('range preparation when Film provides no local decoder', () => {
   })
 
   it('advises updating an older installed version and does not recommend an incompatible install', async () => {
-    await expect(unavailableMediaRangeError(setup([{ ...film, version: '0.10.6' }]).ctx)).resolves.toMatchObject({ message: expect.stringContaining('Update') })
+    await expect(unavailableMediaRangeError(setup([{ ...film, version: '0.10.6' }]).ctx)).resolves.toMatchObject({ message: expect.stringContaining('Update') as unknown })
     for (const [version, compatible] of [['0.10.6', true], ['0.11.0', false], ['0.11.0-alpha.1', true]] as const) {
       await expect(unavailableMediaRangeError(setup([], version, compatible).ctx)).resolves.toMatchObject({ code: 'MEDIA_RANGE_UNAVAILABLE' })
     }

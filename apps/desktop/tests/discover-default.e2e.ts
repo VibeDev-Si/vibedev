@@ -138,8 +138,8 @@ describe.skipIf(!built)('Discover in the Desktop profile', { retry: 0, timeout: 
     expect(proof.savedPatch).toBe(true)
     // The service is mounted, yet no preset, Creator included, offers the model the plugin_market tool.
     expect(proof.brokenPresets).toEqual({})
-    expect(Object.keys(proof.presetTools)).toEqual(expect.arrayContaining(['standard', 'ptc', 'minimal']))
-    expect(Object.keys(proof.presetTools)).toHaveLength(4)
+    expect(Object.keys(proof.presetTools)).toEqual(expect.arrayContaining(['standard', 'chat', 'ptc', 'minimal', 'cordis']))
+    expect(Object.keys(proof.presetTools)).toHaveLength(5)
     for (const tools of Object.values(proof.presetTools)) {
       expect(tools.registered.length).toBeGreaterThan(0)
       expect(tools.registered).not.toContain('plugin_market')

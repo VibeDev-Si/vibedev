@@ -42,8 +42,7 @@ import { contentHasImage, fileHandleText, projectImagesForTextModel, projectTool
 import { NATIVE_FILE_POLICY_VERSION, projectNativeFiles } from './native-files.ts'
 
 /**
- * VibeDev fork: a Responses `input_audio` WAV may be up to 25 MiB (the adapter's own file target enforces that
- * limit). The route's per-file target still caps native video and Chat Completions files at 14 MiB.
+ * Inline files also respect the adapter's per-file limit. Uploaded videos have a separate raw-byte budget.
  */
 const FORK_NATIVE_FILE_MAX_BYTES = 25 * 1024 * 1024
 /** VibeDev fork: base64 of a 25 MiB audio (33.3 MiB) plus headroom for the request's other media. */
@@ -262,8 +261,8 @@ export abstract class LlmAdapter {
    * the occurrence is in a user or tool message of the current turn
    * (`GenerateOptions.turnStartMessageId`), the call has no `purpose`, and the
    * occurrence is selected under the request's native file policy and the
-   * size limits hold (`maxBytes` here, 14 MiB per file, 20 MiB of base64 per
-   * request). The adapter then reads the bytes with
+   * size limits hold (`maxBytes` and the host budget for inline files or
+   * separately uploaded video). The adapter then reads the bytes with
    * `ctx.attachments.readFileRequest(file, target, signal)` during request
    * conversion, which also refuses a sniffed media type outside the target's
    * `mediaTypes`, and serializes them in its provider's file format; on any

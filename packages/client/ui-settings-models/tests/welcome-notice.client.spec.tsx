@@ -19,7 +19,7 @@ import { WelcomeNotice } from '../src/client/WelcomeNotice.tsx'
 import type { WelcomeNoticeProps } from '../src/client/WelcomeNotice.tsx'
 import { decodeWelcomeSection, WelcomeNoticeStore } from '../src/client/welcome-store.ts'
 import type { WelcomeSection } from '../src/client/welcome-store.ts'
-import { en, zh } from '../src/client/locales.ts'
+import { de, en, es, fr, ja, pt, ru, zh } from '../src/client/locales.ts'
 import {
   WELCOME_NOTICE_ACK_FIELD, WELCOME_NOTICE_SETTINGS_NAMESPACE,
   WELCOME_NOTICE_VERSION,
@@ -107,14 +107,22 @@ function mount(
 }
 
 describe('WelcomeNotice', () => {
-  it('uses the exact owner copy in both GUI locales', () => {
+  it('uses the exact owner copy across shipped GUI locales without a hardcoded version', () => {
     expect(WELCOME_NOTICE_COPY.en).toEqual({
       title: 'Preview Notice',
       body: 'The new VibeDev is in preview. Features and plugin APIs will keep changing quickly, and your feedback and suggestions help us improve it.\n\nThank you for trying it early.',
       continueLabel: 'Continue',
     })
+    expect(WELCOME_NOTICE_COPY.zh).toEqual({
+      title: '预览版说明',
+      body: '新版 VibeDev 目前处于预览阶段，功能和插件接口还会快速迭代，欢迎反馈问题和建议，帮助我们把它做得更好。\n\n感谢你抢先体验。',
+      continueLabel: '继续',
+    })
     expect(en.welcomeBody).toBe(WELCOME_NOTICE_COPY.en.body)
     expect(zh.welcomeBody).toBe(WELCOME_NOTICE_COPY.zh.body)
+    for (const locale of [en, zh, ja, es, fr, de, ru, pt]) {
+      expect(locale.welcomeBody).not.toContain('0.2')
+    }
   })
 
   it('renders one blocking modal action and focuses the title', async () => {

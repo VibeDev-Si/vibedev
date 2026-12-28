@@ -41,12 +41,13 @@ it('ignores a late catalog response after the provider changes', async () => {
 
 it('previews exact catalog presets but only writes them when the user chooses custom levels', async () => {
   const exact = { off: 'none', low: 'low', medium: 'medium', high: 'high', xhigh: 'xhigh' }
-  const actions = operations(vi.fn<ModelsOperations['discoverModels']>().mockResolvedValue({
+  const discover = vi.fn<ModelsOperations['discoverModels']>().mockResolvedValue({
     kind: 'found', models: [
       { id: 'gpt-5.4', reasoningPreset: { source: 'catalog', efforts: exact } },
       { id: 'gpt-4o', reasoningPreset: { source: 'catalog', efforts: false } },
     ],
-  }))
+  })
+  const actions = operations(discover)
   const onChange = vi.fn()
   render(<ModelListEditor
     models={[{ id: 'gpt-5.4' }, { id: 'gpt-4o' }]} onChange={onChange} catalogProvider="openai"
@@ -57,7 +58,7 @@ it('previews exact catalog presets but only writes them when the user chooses cu
   for (const position of [1, 2]) fireEvent.click(screen.getByRole('button', { name: `${en.modelAdvanced} ${position}` }))
   await screen.findByText(en.modelReasoningCatalogLevels.replace('{levels}', Object.keys(exact).join(', ')))
   expect(screen.getByText(en.modelReasoningCatalogNone)).toBeTruthy()
-  expect(actions.discoverModels).toHaveBeenCalledWith('llm-pi-ai', { provider: 'openai', api: 'openai-responses' })
+  expect(discover).toHaveBeenCalledWith('llm-pi-ai', { provider: 'openai', api: 'openai-responses' })
   expect(onChange).not.toHaveBeenCalled()
   fireEvent.change(screen.getByRole('combobox', { name: `${en.modelReasoning} 1` }), { target: { value: 'custom' } })
   expect(onChange).toHaveBeenCalledExactlyOnceWith([{ id: 'gpt-5.4', reasoningEfforts: exact }, { id: 'gpt-4o' }])

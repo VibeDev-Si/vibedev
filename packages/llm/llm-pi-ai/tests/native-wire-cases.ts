@@ -214,7 +214,7 @@ export function nativeWireCases(send: Driver): void {
         if (damage === 'across a text part') [parts[i], parts[i + 1]] = [parts[i + 1]!, parts[i]!]
         else {
           const [joined] = parts.splice(i + 1, 1)
-          parts[i - 1]!.text += joined!.text!
+          parts[i - 1]!.text = parts[i - 1]!.text! + joined!.text!
         }
       }, (event) => { events.push(event) })
       expect(dataIds(body)).toEqual([b.ref.attachmentId])

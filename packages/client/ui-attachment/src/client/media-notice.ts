@@ -7,29 +7,27 @@
 /** What a sender needs to know before sharing the file. */
 export type MediaAttachmentNotice = 'unsupported-format' | 'too-large' | 'whole-video'
 
-/**
- * Raw-byte ceiling for one audio or video file shown to the model (14 MiB).
- * Hand-written mirror of `NATIVE_FILE_MAX_BYTES` in `@deepseek-ai/dsh-llm`:
- * client feature plugins must not import Host values.
- */
+/** Default route ceiling. The selected adapter may support larger uploads. */
 export const MEDIA_ATTACHMENT_MAX_BYTES = 14 * 1024 * 1024
 
-/**
- * Extensions the model route classifies as audio or video, mapped to whether
- * the format is on the inline media allowlist (plan `native-media-p1` §5,
- * `GEMINI_INLINE_MEDIA_TYPES`). Hand-written mirror of `fileMediaKind` in
- * `@deepseek-ai/dsh-llm` and of the extension media types in
- * `@deepseek-ai/dsh-attachment/file-media-type`; a change there must be made
- * here too. `false` marks a recognized container the model is never sent
- * (mkv, m4a, opus, amr, wma).
+/** Largest file eligible for any bundled route. Smaller per-route limits still apply.
+ * @param name - attachment display name.
+ * @returns raw-byte ceiling for the display name's extension.
  */
+export function mediaAttachmentLimit(name: string): number {
+  if (/\.(?:mp4|m4v)$/iu.test(name)) return 32 * 1024 * 1024
+  if (/\.(?:mp3|wav|m4a|ogg|oga|opus)$/iu.test(name)) return 25 * 1024 * 1024
+  return MEDIA_ATTACHMENT_MAX_BYTES
+}
+
+/** Known extensions. A false entry always receives a conversion hint. */
 const MEDIA_EXTENSIONS = new Map<string, 'video' | 'audio' | false>([
   // Video: mp4/m4v → video/mp4, mov → video/quicktime, webm, avi, mpeg/mpg, 3gp, flv, wmv.
   ['mp4', 'video'], ['m4v', 'video'], ['mov', 'video'], ['webm', 'video'], ['avi', 'video'], ['mpeg', 'video'], ['mpg', 'video'],
   ['3gp', 'video'], ['flv', 'video'], ['wmv', 'video'], ['mkv', false],
   // Audio: mp3 → audio/mpeg, wav, aac, flac, ogg/oga, aiff/aif.
   ['mp3', 'audio'], ['wav', 'audio'], ['aac', 'audio'], ['flac', 'audio'], ['ogg', 'audio'], ['oga', 'audio'], ['aiff', 'audio'],
-  ['aif', 'audio'], ['m4a', false], ['opus', false], ['amr', false], ['wma', false],
+  ['aif', 'audio'], ['m4a', 'audio'], ['opus', 'audio'], ['amr', false], ['wma', false],
 ])
 
 /**
@@ -48,6 +46,6 @@ export function mediaAttachmentNotice(name: string, bytes: number): MediaAttachm
   const allowed = MEDIA_EXTENSIONS.get(extension)
   if (allowed === undefined) return null
   if (!allowed) return 'unsupported-format'
-  if (bytes > MEDIA_ATTACHMENT_MAX_BYTES) return 'too-large'
+  if (bytes > mediaAttachmentLimit(name)) return 'too-large'
   return allowed === 'video' ? 'whole-video' : null
 }

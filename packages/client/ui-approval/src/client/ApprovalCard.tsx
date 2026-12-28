@@ -50,6 +50,8 @@ function ApprovalFlow(props: FactoryComponentPropsOf<'conversation.approval.card
     if (event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return
     event.preventDefault()
     event.stopPropagation()
+    // Some IMEs report only legacy 229 on the Enter key that ends composition.
+    // oxlint-disable-next-line typescript/no-deprecated
     if (event.repeat || composing.current || compositionEnded.current || event.nativeEvent.isComposing || event.keyCode === 229) return
     answer(event.key === 'Enter' ? currentAllow : currentReject)
   }
