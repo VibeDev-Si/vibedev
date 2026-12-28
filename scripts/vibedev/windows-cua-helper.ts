@@ -8,7 +8,7 @@
  *
  * Usage:
  *   tsx scripts/vibedev/windows-cua-helper.ts write <directory> --commit <sha> --sdk <dotnet --version>
- *   tsx scripts/vibedev/windows-cua-helper.ts check <directory> [--commit <sha>] [--probe]
+ *   tsx scripts/vibedev/windows-cua-helper.ts check <directory> [--commit <sha>] [--probe] [--app-cast-from <directory>]
  */
 import { execFile } from 'node:child_process'
 import { createHash } from 'node:crypto'
@@ -150,13 +150,13 @@ export function writeWindowsCuaHelperManifest(
 }
 
 /**
- * Check a published or packaged helper against its record: every recorded file present with its digest, no other file.
+ * Check every file against the standalone CUA record and, for Desktop, the separate app-cast build.
  * @param directory - Directory holding the record, such as the staged or packaged `native/bin/win-x64`.
- * @param expected - Commit the record must name, when known.
+ * @param expected - Expected commit and, for the unpacked installer, the directory where Desktop built app-cast.
  * @returns The record with the file count and total bytes.
  */
 export function verifyWindowsCuaHelper(
-  directory: string, expected: { commit?: string } = {},
+  directory: string, expected: { commit?: string; appCastFrom?: string } = {},
 ): { manifest: WindowsCuaHelperManifest; files: number; bytes: number } {
   const raw: unknown = JSON.parse(readFileSync(join(directory, WINDOWS_CUA_MANIFEST), 'utf8'))
   if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) throw new Error('Windows CUA helper: record is not an object')
@@ -184,15 +184,27 @@ export function verifyWindowsCuaHelper(
   }
   if (expected.commit !== undefined && manifest.commit !== expected.commit) throw new Error(`Windows CUA helper: built from ${manifest.commit}, expected ${expected.commit}`)
   const files = publishedFiles(directory)
-  const recorded = Object.keys(manifest.files)
+  // Desktop adds app-cast after dotnet publish. Its three files must match the build output byte for byte.
+  const expectedDigests = { ...manifest.files }
+  if (expected.appCastFrom !== undefined) {
+    if (resolve(expected.appCastFrom) === resolve(directory)) throw new Error('Windows CUA helper: app-cast requires a separate build directory')
+    for (const name of ['dsh-app-cast-helper.exe', 'dsh-app-cast-helper.json', 'dsh-app-cast-helper.LICENSE']) {
+      const source = join(expected.appCastFrom, name)
+      if (Object.hasOwn(manifest.files, name) || !lstatSync(source).isFile()) {
+        throw new Error(`Windows CUA helper: invalid app-cast build output ${name}`)
+      }
+      expectedDigests[name] = hex(readFileSync(source))
+    }
+  }
+  const recorded = Object.keys(expectedDigests)
   const missing = recorded.filter(file => !files.includes(file))
-  const extra = files.filter(file => !Object.hasOwn(manifest.files, file))
+  const extra = files.filter(file => !Object.hasOwn(expectedDigests, file))
   if (missing.length > 0 || extra.length > 0) throw new Error(`Windows CUA helper: files differ from the record; missing ${JSON.stringify(missing.slice(0, 10))}, extra ${JSON.stringify(extra.slice(0, 10))}`)
   let bytes = 0
   for (const file of files) {
     const content = readFileSync(join(directory, file))
     bytes += content.length
-    if (hex(content) !== manifest.files[file]) throw new Error(`Windows CUA helper: ${file} differs from its recorded SHA-256`)
+    if (hex(content) !== expectedDigests[file]) throw new Error(`Windows CUA helper: ${file} differs from its recorded SHA-256`)
   }
   if (manifest.sha256 !== manifest.files[WINDOWS_CUA_EXECUTABLE]) throw new Error('Windows CUA helper: sha256 is not the executable entry')
   if (windowsCetCompatible(readFileSync(join(directory, WINDOWS_CUA_EXECUTABLE)))) {
@@ -246,7 +258,7 @@ export async function probeWindowsCuaHelper(directory: string): Promise<void> {
 
 if (isEntry(import.meta.url)) {
   const { positionals, values } = parseArgs({ allowPositionals: true,
-    options: { commit: { type: 'string' }, sdk: { type: 'string' }, probe: { type: 'boolean', default: false } } })
+    options: { commit: { type: 'string' }, sdk: { type: 'string' }, 'app-cast-from': { type: 'string' }, probe: { type: 'boolean', default: false } } })
   const [command, target] = positionals
   if (target === undefined || positionals.length !== 2) throw new Error('Usage: windows-cua-helper.ts write|check <directory> [options]')
   const directory = resolve(target)
@@ -255,7 +267,10 @@ if (isEntry(import.meta.url)) {
     const manifest = writeWindowsCuaHelperManifest(directory, { commit: values.commit, sdk: values.sdk })
     console.log(`Windows CUA helper record: ${Object.keys(manifest.files).length} files, build key ${manifest.buildKey}`)
   } else if (command === 'check') {
-    const { manifest, files, bytes } = verifyWindowsCuaHelper(directory, values.commit === undefined ? {} : { commit: values.commit })
+    const { manifest, files, bytes } = verifyWindowsCuaHelper(directory, {
+      ...values.commit === undefined ? {} : { commit: values.commit },
+      ...values['app-cast-from'] === undefined ? {} : { appCastFrom: values['app-cast-from'] },
+    })
     if (values.probe) await probeWindowsCuaHelper(directory)
     console.log(`Windows CUA helper ${directory}: ${files} files, ${bytes} bytes (${(bytes / 1024 / 1024).toFixed(1)} MiB), commit ${manifest.commit}, executable ${manifest.sha256}${values.probe ? ', both read-only starts as expected' : ''}`)
   } else throw new Error(`Unknown command ${String(command)}`)

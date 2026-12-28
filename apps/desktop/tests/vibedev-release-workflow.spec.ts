@@ -256,7 +256,7 @@ describe('the windows job', () => {
   it('checks the unpacked helper in win-unpacked, with the read-only starts, before uploading', () => {
     const script = run(at(isCheck, 'package check'))
     expect(script).toContain('$helper = "$artifacts/win-unpacked/resources/app.asar.unpacked/dsh/node_modules/@deepseek-ai/dsh-cua-windows/native/bin/win-x64"')
-    expect(script).toContain('pnpm exec tsx scripts/vibedev/windows-cua-helper.ts check $helper --commit $commit --probe')
+    expect(script).toContain('pnpm exec tsx scripts/vibedev/windows-cua-helper.ts check $helper --commit $commit --probe --app-cast-from packages/computer-use/cua-windows/native/bin/win-x64')
     expect(script).toContain("$ErrorActionPreference = 'Stop'")
   })
 

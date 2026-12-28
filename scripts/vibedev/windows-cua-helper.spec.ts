@@ -118,6 +118,61 @@ it.each([
   expect(() => verifyWindowsCuaHelper(directory, { commit: message === 'expected bbbb' ? 'b'.repeat(40) : commit })).toThrow(message)
 })
 
+async function packagedHelpers() {
+  const { directory, files } = await published()
+  const source = await mkdtemp(join(tmpdir(), 'app-cast-build-'))
+  onTestFinished(() => rm(source, { recursive: true, force: true }))
+  const manifest = writeWindowsCuaHelperManifest(directory, { commit, sdk: '10.0.100' })
+  const cast: Record<string, string> = {
+    'dsh-app-cast-helper.exe': 'capture',
+    'dsh-app-cast-helper.json': JSON.stringify({ platform: 'win32-x64', sha256: sha('capture'), sdk: '1.0.0' }),
+    'dsh-app-cast-helper.LICENSE': 'license',
+  }
+  for (const [file, content] of Object.entries(cast)) {
+    await writeFile(join(source, file), content)
+    await writeFile(join(directory, file), content)
+  }
+  return { directory, source, files, manifest }
+}
+
+it('checks the three app-cast outputs against the build without changing the standalone CUA record', async () => {
+  const { directory, source, files, manifest } = await packagedHelpers()
+  expect(() => verifyWindowsCuaHelper(directory, { commit })).toThrow('extra [')
+  const checked = verifyWindowsCuaHelper(directory, { commit, appCastFrom: source })
+  expect(checked.files).toBe(Object.keys(files).length + 3)
+  expect(checked.manifest).toEqual(manifest)
+})
+
+it.each(['dsh-app-cast-helper.exe', 'dsh-app-cast-helper.json', 'dsh-app-cast-helper.LICENSE'])(
+  'rejects a changed or missing packaged %s', async (file) => {
+    const { directory, source } = await packagedHelpers()
+    const check = () => verifyWindowsCuaHelper(directory, { commit, appCastFrom: source })
+    await writeFile(join(directory, file), 'changed')
+    expect(check).toThrow('differs from its recorded SHA-256')
+    await rm(join(directory, file))
+    expect(check).toThrow('missing ["' + file + '"]')
+  },
+)
+
+it('requires an independent app-cast build and its complete outputs', async () => {
+  const { directory, source } = await packagedHelpers()
+  expect(() => verifyWindowsCuaHelper(directory, { appCastFrom: directory })).toThrow('separate build directory')
+  await rm(join(source, 'dsh-app-cast-helper.LICENSE'))
+  expect(() => verifyWindowsCuaHelper(directory, { appCastFrom: source })).toThrow('dsh-app-cast-helper.LICENSE')
+})
+
+it('rejects unrecognized siblings even if they exist in both the build and the packaged directory', async () => {
+  const { directory, source } = await packagedHelpers()
+  for (const path of [directory, source]) await writeFile(join(path, 'dsh-app-cast-helper.extra'), 'extra')
+  expect(() => verifyWindowsCuaHelper(directory, { appCastFrom: source })).toThrow('extra ["dsh-app-cast-helper.extra"]')
+})
+
+it('rejects a package that differs from the original CUA record even with app-cast files present', async () => {
+  const { directory, source } = await packagedHelpers()
+  await writeFile(join(directory, 'dsh-cua-windows.dll'), 'changed')
+  expect(() => verifyWindowsCuaHelper(directory, { appCastFrom: source })).toThrow('dsh-cua-windows.dll differs')
+})
+
 it('reads the CET_COMPAT bit of the extended DLL characteristics, and nothing else', () => {
   expect(windowsCetCompatible(pe(0x1))).toBe(true)
   expect(windowsCetCompatible(pe(0x41))).toBe(true)
