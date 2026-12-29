@@ -88,6 +88,7 @@ import type {} from '@deepseek-ai/dsh-web-app'
 import type {} from '@deepseek-ai/dsh-agent'
 import { provideCmdline } from '@deepseek-ai/dsh-cmdline'
 import { startPrefixProxy, type PrefixProxy } from './prefix-proxy.ts'
+import { tokenizeWebRuntime } from './vibedev-runtime.ts'
 import { expandProgramCalls, REPO_ROOT, requireBuilt, requireDist } from './support.ts'
 import { brandString } from '@deepseek-ai/dsh-brand'
 
@@ -1236,7 +1237,9 @@ export function normalizeWebSessionVolatiles(log: string, workspaceCwd?: string,
     }))].sort((left, right) => right.length - left.length)
   return log.split(/\r?\n/).map((line) => {
     if (line.trim() === '') return line
-    let record = normalizeClientTimeZones(mapJsonStringValues(JSON.parse(line), (value) => {
+    const parsed: unknown = JSON.parse(line)
+    tokenizeWebRuntime(parsed)
+    let record = normalizeClientTimeZones(mapJsonStringValues(parsed, (value) => {
       let normalized = value
         .replace(/Anonymous user: [0-9a-f-]{36}(?=\.$)/gi, 'Anonymous user: {{anonymousUserId}}')
         // The checkout path and listener port differ per machine and run.

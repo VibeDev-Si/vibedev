@@ -861,7 +861,7 @@ describe('web e2e: persisted subagent conversation and human continuation', () =
       const input = page.getByRole('textbox', { name: 'Message or run a task, / commands, @ files or sessions' })
       await input.fill('/')
       await page.getByRole('option', { name: /^Model/ }).click()
-      await page.getByRole('option', { name: 'DeepSeek-V4-Flash', exact: true }).click()
+      await page.getByRole('menuitemradio', { name: 'DeepSeek-V4-Flash', exact: true }).click()
       await expect.poll(() => trigger.getAttribute('aria-label')).toBe('Select model, current DeepSeek-V4-Flash')
       await expect.poll(() => observerTrigger.getAttribute('aria-label')).toBe('Select model, current DeepSeek-V4-Flash')
       await expect.poll(() => scaffold.ctx.agents.get(childId), { timeout: 10_000 }).toBeUndefined()
