@@ -1,0 +1,13 @@
+# Reconstruct the upstream corpus toolset in isolated jsonrpc replay processes.
+# Product SDK/Web comparisons live under apps/cli/tests/profiles/sdk.
+- id: dsh-vibedev
+  disabled: true
+- id: system-prompt
+  config:
+    includeHarnessIdentity: true
+    personaPrefix: 'You are a coding agent powered by the {{model}} model.'
+- id: web
+  config:
+    fetchProvider: http
+- id: web-search-deepseek
+  disabled: false

@@ -530,8 +530,15 @@ tools.web_fetch: (args: {
   /** The HTTP(S) URL to fetch. */
   url: string;
 }) => Promise<{
+  /** The final URL after redirects. When contentSource is "extracted", the requested URL; the final URL was not observed. */
   url: string;
+  /** The target HTTP status. When contentSource is "extracted", 200 for usable content; the target status was not observed. */
   statusCode: number;
+  requestedUrl?: string;
+  title?: string;
+  contentSource?: "http" | "extracted";
+  sourceCompleteness?: "unknown" | "complete";
+  bodyFormat?: "markdown";
   body: {
     kind: "html";
     content: string;

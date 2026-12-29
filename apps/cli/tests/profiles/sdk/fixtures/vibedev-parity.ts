@@ -47,6 +47,10 @@ export function assertHostPolicy(sdk: readonly Row[], web: readonly Row[]): void
   const host = leaves(web)
   const api = leaves(sdk)
   for (const rows of [api, host]) {
+    expect(rows.get('dsh-vibedev')).toMatchObject({ name: '@vibedev-si/dsh-vibedev', disabled: false })
+    expect(rows.get('session-log-deepseek')).toMatchObject({ disabled: true })
+    expect(rows.get('web-search-deepseek')).toMatchObject({ disabled: true })
+    expect(rows.get('web')).toMatchObject({ config: { searchProvider: 'vibedev-gateway', fetchProvider: 'http' } })
     expect(rows.get('llm-deepseek')).toMatchObject({ disabled: true })
     expect(rows.get('llm-deepseek-account')).toMatchObject({ disabled: false })
     expect(rows.get('agent-default-model')).toMatchObject({ config: { provider: 'vibedev-gateway' } })
