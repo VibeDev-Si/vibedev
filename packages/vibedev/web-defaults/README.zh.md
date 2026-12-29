@@ -23,7 +23,7 @@ kind: "package-bundle"
 <a id="configuration-and-ownership"></a>
 ## 配置与职责
 
-完整行配置以 [cordis.patch.yml](cordis.patch.yml) 为准，其中包含 Web 身份与当前 profile 的插件安装指引。
+完整行配置见 [cordis.patch.yml](cordis.patch.yml)。[plugin-guidance.ts](src/plugin-guidance.ts) 提供插件安装指引。
 
 本 bundle 不为 VibeDev 生态（`@vibedev-si/dsh-ecosystem`）插入任何行，VibeDev 不再随附它；插件通过「发现」查找和安装。自己安装并在运行生态的 profile 把它作为普通插件保留，带它自己的行和侧栏入口，可以在「插件」页卸载。profile 里装着但没有运行的副本（内置生态更新后留下的那份）只清理一次：在不再随附生态的版本第一次启动桌面应用时卸载；之后自己安装再关掉的副本会保留。Desktop Host 只把一个插件声明为应用内置，即 `@vibedev/dsh-defaults` 带来的账号插件：不能关闭或卸载，但兼容的较新 profile 副本可以更新它，移除副本后重启即可恢复应用附带的版本。它只运行一份副本。
 
@@ -42,14 +42,14 @@ Creator 预设行 `preset-cordis` 被完整重述，只把其中的 `tool-plugin
 
 #### 模型看到什么
 
-系统提示词消费者把选定模型渲染到 `personaPrefix`；`personaSuffix` 是本包拥有的插件指引。自 `dsh-v0.2.1-alpha.2` 起工作目录不再是提示词变量，由 `working_directory` 工具告知。
+当前预设决定身份。Web 默认配置提供备用的 `personaPrefix`，并为 Standard、PTC 和创作模式的顶层会话独立注册 `vibedev:plugin-guidance`。开启团队的 Standard 会话和没有预设信息的旧会话也能获得指引。工作目录由 `working_directory` 工具报告。
 
 ##### 所属提示词文字
 
 ```markdown
 You are a coding agent running in VibeDev, powered by the {{model}} model.
 
-Plugins in VibeDev are installed, enabled, and removed on the Plugins page (Plugins → Add plugin), which installs into the profile this app runs. When the user asks to install a plugin, send them there with the package name. The command-line equivalent, when `vibedev-app` is on PATH, is `vibedev-app plugin --profile desktop add <package>` for the desktop app, which must be fully quit first. Plugin READMEs written for DeepSeek Harness say `dsh plugin --profile web add <package>`: never run that for VibeDev. A `dsh` command on PATH belongs to the separate DeepSeek Harness app, and a `web` profile is not the one the VibeDev desktop app loads.
+You are working in VibeDev. To install a plugin, give its package name and direct the user to Plugins → Add plugin in this app. For a desktop CLI installation, fully quit VibeDev first and use `vibedev-app plugin --profile desktop add <package>` if `vibedev-app` is on PATH. The `dsh` command belongs to DeepSeek Harness and its web profile is separate from VibeDev desktop.
 ```
 
 #### Token 影响

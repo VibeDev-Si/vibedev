@@ -58,7 +58,6 @@ export function assertHostPolicy(sdk: readonly Row[], web: readonly Row[]): void
   expect(api.get('system-prompt')).toMatchObject({ config: { personaPrefix: sdkIdentity, includeHarnessIdentity: false } })
   expect(host.get('system-prompt')).toMatchObject({ config: {
     personaPrefix: desktop, includeHarnessIdentity: false,
-    personaSuffix: expect.stringContaining('vibedev-app plugin --profile desktop add <package>'),
   } })
   for (const id of ['desktop-product-telemetry', 'product-analytics']) expect(host.get(id)).toMatchObject({ disabled: true })
   expect(host.get('plugin-market')).toEqual({
