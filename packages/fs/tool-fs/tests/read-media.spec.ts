@@ -445,7 +445,7 @@ describe('registration surface', () => {
   it('describes the formats, the limit, and when to call it', async () => {
     const ctx = await setup()
     const description = ctx.tools.getAll().find(tool => tool.name === 'read_media')?.description
-    expect(description).toBe('Read a workspace or saved audio/video file (MP4, MOV, WebM, MKV, MPEG, AVI, FLV, WMV, 3GP; MP3, WAV, AAC, OGG, FLAC, AIFF, M4A, Opus) for inspection. Limits depend on the model and format. '
+    expect(description).toBe('Read a workspace or saved audio/video file (MP4, MOV, WebM, MKV, MPEG, AVI, FLV, WMV, 3GP; MP3, WAV, AAC, OGG, FLAC, AIFF, M4A, Opus) for inspection. Limits depend on the model and format. When asked to inspect a video and a separate audio file together, request both named files in the same step with one read_media call per path. '
       + 'To inspect part of a workspace video, including larger originals, request intervals from that one source. '
       + 'Use an earlier attachment’s saved path when you need to examine it again.')
   })

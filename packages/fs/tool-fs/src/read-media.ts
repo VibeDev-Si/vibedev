@@ -293,7 +293,7 @@ function mediaDefinition(
 ): ToolDefinition {
   return defineTool({
     name: READ_MEDIA,
-    description: `Read a workspace or saved audio/video file (${SUPPORTED_FORMATS}) for inspection. Limits depend on the model and format.`
+    description: `Read a workspace or saved audio/video file (${SUPPORTED_FORMATS}) for inspection. Limits depend on the model and format. When asked to inspect a video and a separate audio file together, request both named files in the same step with one read_media call per path.`
       + (offerRanges ? ' To inspect part of a workspace video, including larger originals, request intervals from that one source.' : '')
       + ' Use an earlier attachment’s saved path when you need to examine it again.',
     parameters: {
