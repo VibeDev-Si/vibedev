@@ -35,7 +35,7 @@ export const READ_MEDIA_MAX_BYTES = NATIVE_FILE_MAX_BYTES
 /**
  * Media types the model may be shown inline, as `sniffFileMediaType` spells
  * them, with the extension a saved copy gets when its name does not already
- * declare the same kind. Formats outside this table (Matroska, AMR,
+ * declare the same kind. Formats outside this table (AMR,
  * WMA, …) are refused with a conversion hint.
  */
 export const READ_MEDIA_TYPES: Readonly<Record<string, string>> = Object.freeze({
@@ -45,6 +45,7 @@ export const READ_MEDIA_TYPES: Readonly<Record<string, string>> = Object.freeze(
   'video/x-msvideo': 'avi',
   'video/x-flv': 'flv',
   'video/webm': 'webm',
+  'video/x-matroska': 'mkv',
   'video/x-ms-wmv': 'wmv',
   'video/3gpp': '3gp',
   'audio/mpeg': 'mp3',
@@ -57,7 +58,7 @@ export const READ_MEDIA_TYPES: Readonly<Record<string, string>> = Object.freeze(
   'audio/flac': 'flac',
 })
 
-const SUPPORTED_FORMATS = 'MP4, MOV, WebM, MPEG, AVI, FLV, WMV, 3GP; MP3, WAV, AAC, OGG, FLAC, AIFF, M4A, Opus'
+const SUPPORTED_FORMATS = 'MP4, MOV, WebM, MKV, MPEG, AVI, FLV, WMV, 3GP; MP3, WAV, AAC, OGG, FLAC, AIFF, M4A, Opus'
 
 const MIB = 1024 * 1024
 
@@ -358,7 +359,7 @@ function mediaDefinition(
         ? storedName(sourceName, mediaType, mediaKindOf(mediaType) as MediaKind)
         : sourceName
       const actual = mediaReadTarget(ctx, route, name, data.byteLength)
-      const optIn = mediaType === 'audio/mp4' || mediaType === 'audio/opus'
+      const optIn = mediaType === 'video/x-matroska' || mediaType === 'audio/mp4' || mediaType === 'audio/opus'
       if (!Object.hasOwn(READ_MEDIA_TYPES, mediaType) || (optIn && !actual.types?.includes(mediaType))
         || (actual.types !== undefined && !actual.types.includes(mediaType))) {
         const identified = mediaKindOf(mediaType) === undefined ? 'is not an audio/video format' : `is ${mediaType}`

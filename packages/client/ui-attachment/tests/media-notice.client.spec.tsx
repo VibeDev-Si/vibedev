@@ -36,7 +36,7 @@ describe('mediaAttachmentNotice', () => {
 
   it.each([
     'clip.mp4', 'clip.M4V', 'clip.mov', 'clip.webm', 'clip.avi', 'clip.mpeg', 'clip.mpg', 'clip.3gp', 'clip.flv',
-    'clip.wmv',
+    'clip.wmv', 'clip.mkv',
   ])('describes whole-video delivery for %s at and under the ceiling', (name) => {
     expect(mediaAttachmentNotice(name, 1)).toBe('whole-video')
     expect(mediaAttachmentNotice(name, 14 * MIB)).toBe('whole-video')
@@ -47,12 +47,12 @@ describe('mediaAttachmentNotice', () => {
     expect(mediaAttachmentNotice(name, 14 * MIB)).toBeNull()
   })
 
-  it.each([['clip.mp4', 32], ['song.MP3', 25], ['take.mov', 14], ['a.opus', 25]] as const)('uses the format ceiling for %s', (name, limit) => {
+  it.each([['clip.mp4', 32], ['song.MP3', 25], ['take.mov', 32], ['take.WEBM', 32], ['take.mkv', 32], ['a.flac', 25], ['a.aac', 25], ['a.opus', 25]] as const)('uses the format ceiling for %s', (name, limit) => {
     expect(mediaAttachmentNotice(name, limit * MIB)).not.toBe('too-large')
     expect(mediaAttachmentNotice(name, limit * MIB + 1)).toBe('too-large')
   })
 
-  it.each(['clip.mkv', 'voice.amr', 'song.WMA'])('flags %s as a format the model cannot view', (name) => {
+  it.each(['voice.amr', 'song.WMA'])('flags %s as a format the model cannot view', (name) => {
     expect(mediaAttachmentNotice(name, 1)).toBe('unsupported-format')
     // Format first: converting to MP4/MP3 is the way out for both.
     expect(mediaAttachmentNotice(name, 20 * MIB)).toBe('unsupported-format')
@@ -104,21 +104,21 @@ describe('ComposerAttachments media notice', () => {
     const view = renderRail([
       mediaDraft('a', 'big.mp4', 33 * MIB),
       mediaDraft('b', 'small.mp4', 2 * MIB),
-      mediaDraft('c', 'talk.mkv', 3 * MIB),
+      mediaDraft('c', 'talk.wma', 3 * MIB),
       mediaDraft('d', 'report.pdf', 30 * MIB),
     ])
     const items = [...view.container.querySelectorAll('[data-media-notice]')]
     expect(items.map(item => item.getAttribute('data-media-notice'))).toEqual(['too-large', 'unsupported-format'])
     expect(items.map(item => item.textContent)).toEqual([
       'big.mp4：这个文件超过 32 MiB，模型只能看到文件名和路径',
-      'talk.mkv：这种格式模型无法直接查看，可转成 MP4 或 MP3',
+      'talk.wma：这种格式模型无法直接查看，可转成 MP4 或 MP3',
     ])
   })
 
   it('renders the English copy from the same keys', () => {
-    const view = renderRail([mediaDraft('a', 'big.mov', 15 * MIB), mediaDraft('b', 'voice.amr', 1)], translator(en))
+    const view = renderRail([mediaDraft('a', 'big.mov', 33 * MIB), mediaDraft('b', 'voice.amr', 1)], translator(en))
     expect([...view.container.querySelectorAll('[data-media-notice]')].map(item => item.textContent)).toEqual([
-      'big.mov: This file is over 14 MiB, so the model sees only its name and path',
+      'big.mov: This file is over 32 MiB, so the model sees only its name and path',
       "voice.amr: The model can't view this format directly; convert it to MP4 or MP3",
     ])
   })

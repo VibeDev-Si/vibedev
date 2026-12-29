@@ -241,10 +241,10 @@ describe('helpers', () => {
       .toEqual({ attachmentId: 'sha256:00', name: 'a.mp4', bytes: 3 })
   })
 
-  it('recognizes the default formats and two route-specific audio formats', () => {
+  it('recognizes the default formats and the route-specific formats', () => {
     expect(Object.keys(READ_MEDIA_TYPES).sort()).toEqual([
       'audio/aac', 'audio/aiff', 'audio/flac', 'audio/mp4', 'audio/mpeg', 'audio/ogg', 'audio/opus', 'audio/wav',
-      'video/3gpp', 'video/mp4', 'video/mpeg', 'video/quicktime', 'video/webm', 'video/x-flv', 'video/x-ms-wmv', 'video/x-msvideo',
+      'video/3gpp', 'video/mp4', 'video/mpeg', 'video/quicktime', 'video/webm', 'video/x-flv', 'video/x-matroska', 'video/x-ms-wmv', 'video/x-msvideo',
     ])
     expect(READ_MEDIA_MAX_BYTES).toBe(14 * MIB)
   })
@@ -445,7 +445,7 @@ describe('registration surface', () => {
   it('describes the formats, the limit, and when to call it', async () => {
     const ctx = await setup()
     const description = ctx.tools.getAll().find(tool => tool.name === 'read_media')?.description
-    expect(description).toBe('Read a workspace or saved audio/video file (MP4, MOV, WebM, MPEG, AVI, FLV, WMV, 3GP; MP3, WAV, AAC, OGG, FLAC, AIFF, M4A, Opus) for inspection. Limits depend on the model and format. '
+    expect(description).toBe('Read a workspace or saved audio/video file (MP4, MOV, WebM, MKV, MPEG, AVI, FLV, WMV, 3GP; MP3, WAV, AAC, OGG, FLAC, AIFF, M4A, Opus) for inspection. Limits depend on the model and format. '
       + 'To inspect part of a workspace video, including larger originals, request intervals from that one source. '
       + 'Use an earlier attachment’s saved path when you need to examine it again.')
   })
@@ -521,6 +521,15 @@ describe('read_media happy path', () => {
     expect(kept.value).toMatchObject({ file: { name: 'actually-mp4.mkv', mediaType: 'video/mp4', kind: 'video' } })
   })
 
+  it('keeps Matroska for upload routes that explicitly accept it', async () => {
+    const ctx = await setup()
+    const mediaTypes = ['video/mp4', 'video/quicktime', 'video/webm', 'video/x-matroska']
+    vi.spyOn(ctx.llm, 'fileRequestTarget').mockReturnValue({ maxBytes: 32 * MIB, transport: 'upload', mediaTypes })
+    await writeFile(join(dir, 'clip.mkv'), MKV)
+    const result = await readMedia(ctx, { file_path: 'clip.mkv' })
+    expect(result.value).toMatchObject({ file: { name: 'clip.mkv', mediaType: 'video/x-matroska', bytes: MKV.byteLength } })
+  })
+
   it('accepts opt-in M4A and Ogg Opus without changing their bytes', async () => {
     const ctx = await setup()
     vi.spyOn(ctx.llm, 'fileRequestTarget').mockReturnValue({ maxBytes: 25 * MIB, toolMaxBytes: 20 * MIB, mediaTypes: ['audio/mp4', 'audio/opus'] })
@@ -570,7 +579,7 @@ describe('refusals, in order', () => {
     const result = await readMedia(ctx, { file_path: name })
     expect(result.error?.info).toEqual({ name: 'MediaInputError', code: 'MEDIA_UNSUPPORTED_FORMAT' })
     expect(text(result)).toContain(`cannot read "${name}": the `)
-    expect(text(result)).toContain('extension does not declare an audio/video format; read_media accepts MP4, MOV, WebM, MPEG, AVI, FLV, WMV, 3GP; MP3, WAV, AAC, OGG, FLAC, AIFF, M4A, Opus files')
+    expect(text(result)).toContain('extension does not declare an audio/video format; read_media accepts MP4, MOV, WebM, MKV, MPEG, AVI, FLV, WMV, 3GP; MP3, WAV, AAC, OGG, FLAC, AIFF, M4A, Opus files')
     expect(stat).not.toHaveBeenCalled()
   })
 
