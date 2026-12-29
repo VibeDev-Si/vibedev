@@ -153,3 +153,41 @@ describe('Web sidecar resolution', () => {
     })
   })
 })
+
+describe('Web runtime values in VibeDev Session replays', () => {
+  const checkout = 'Current VibeDev implementation checkout: "C:\\\\dev\\\\路径".'
+  const url = 'Current VibeDev Web GUI URL: "http://127.0.0.1:45321".'
+  const sections = [{ name: 'harness:source', text: checkout }, { name: 'app:web-surface', text: url }]
+  const content = [{ type: 'text', text: [checkout, url, 'Quoted ' + url].join('\n') }]
+  const source = { kind: 'runtime-context', form: 'snapshot', sections }
+
+  it('keeps both rendered lines and section metadata aligned while retaining the product identity', () => {
+    const log = JSON.stringify({ type: 'user/message', data: { content, source } })
+    const root = 'Current VibeDev implementation checkout: "{{sourceRoot}}".'
+    const gui = 'Current VibeDev Web GUI URL: "{{webUrl}}".'
+    expect(JSON.parse(normalizeWebSessionVolatiles(log))).toEqual({
+      type: 'user/message',
+      data: {
+        content: [{ type: 'text', text: [root, gui, 'Quoted ' + url].join('\n') }],
+        source: { ...source, sections: [{ name: 'harness:source', text: root }, { name: 'app:web-surface', text: gui }] },
+      },
+    })
+  })
+
+  it('preserves ordinary messages, unexpected brands, unrelated fields and non-local URLs', () => {
+    for (const [name, text] of [
+      ['app:web-surface', url.replace('127.0.0.1:45321', 'example.org:443')],
+      ['app:web-surface', url.replace('VibeDev', 'Other App')],
+      ['app:web-surface', url.replace('45321', '45321/path?query=value')],
+      ['unrelated', checkout],
+    ]) {
+      const data = { source: { ...source, sections: [{ name, text }] }, content: [{ type: 'text', text }] }
+      const log = JSON.stringify({ type: 'user/message', data })
+      expect(JSON.parse(normalizeWebSessionVolatiles(log))).toEqual({ type: 'user/message', data })
+    }
+    for (const origin of [{ kind: 'user' }, { ...source, form: 'delta' }]) {
+      const message = { type: 'user/message', data: { source: origin, content } }
+      expect(JSON.parse(normalizeWebSessionVolatiles(JSON.stringify(message)))).toEqual(message)
+    }
+  })
+})

@@ -1,0 +1,3 @@
+# Exercise the generic fallback even on hosts where Computer Use installs a custom composer.
+- id: ui-cua
+  disabled: true
