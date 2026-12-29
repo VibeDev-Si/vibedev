@@ -25,8 +25,20 @@ const computerUseBinding: readonly ParityException[] = nativeDesktop
   ? [{ kind: 'section', key: 'tools:sdk/cua', side: 'desktop', reason: computerUse }]
   : []
 
+// The exact product text and schema are checked in fixtures/vibedev-parity.ts.
+const persona: ParityException = { kind: 'section', key: 'deployment:persona-prefix', reason: 'VibeDev selects its own Desktop identity.' }
+const sessionControl: ParityException = {
+  kind: 'tool', key: 'session_send_message', side: 'desktop', reason: 'Only the Desktop Host exposes the Session controller.',
+}
+const hostPersona: readonly ParityException[] = [
+  { kind: 'config', key: 'system-prompt:/config/personaPrefix', reason: persona.reason },
+  { kind: 'config', key: 'system-prompt:/config/personaSuffix', reason: 'Desktop documents its own plugin installation flow.' },
+]
+
 /** Every accepted difference; an entry that no longer matches an observed difference fails the comparison. */
 export const parityExceptions: readonly ParityException[] = [
+  sessionControl, persona, ...hostPersona,
+  { kind: 'config', key: 'persona:/config/prefix', reason: persona.reason },
   ...computerUseTool,
   ...computerUseGuidance,
   { kind: 'tool', key: 'list_subagent_models', side: 'desktop', reason: modelSelection },
@@ -68,21 +80,24 @@ const graphicalContext: readonly ParityException[] = [
 
 /**
  * Every accepted difference between an Agent of the `sdk-preset` profile and the Desktop Agent of the same agent
- * preset, by preset id. Both sides mount the same declaration, so only Host rows of one side can differ. A preset
+ * preset, by preset id. Host rows and the checked Chat and Creator personas can differ. A preset
  * whose persona is the complete system prompt renders no Host section. A preset the Web bundle declares needs an
  * entry here.
  */
 export const presetParityExceptions: Readonly<Record<string, readonly ParityException[]>> = {
-  standard: [...graphicalContext, ...computerUseTool, ...computerUseGuidance],
-  chat: [],
-  ptc: [...graphicalContext, ...computerUseBinding, ...computerUseGuidance],
-  minimal: computerUseTool,
-  cordis: [...graphicalContext, ...computerUseTool, ...computerUseGuidance],
+  standard: [sessionControl, ...graphicalContext, ...computerUseTool, ...computerUseGuidance],
+  chat: [persona],
+  ptc: [
+    ...graphicalContext, ...computerUseBinding, ...computerUseGuidance,
+    { kind: 'section', key: 'tools:sdk/session_send_message', side: 'desktop', reason: sessionControl.reason },
+  ],
+  minimal: [sessionControl, ...computerUseTool],
+  cordis: [sessionControl, persona, ...graphicalContext, ...computerUseTool, ...computerUseGuidance],
 }
 
 const browserTransport = 'Desktop serves a browser client over its Web server; the row carries that transport, the client module roster, or the client runtime. The SDK serves JSON-RPC over stdio.'
 const browserApi = 'The row serves the browser client: a Remote API, a GUI action, or a Session projection the GUI renders. The SDK protocol exposes none of them.'
-const desktopOnly = 'Product telemetry and analytics of the desktop application; the row is switched off outside the desktop profile.'
+const desktopOnly = 'VibeDev mounts its brand, runtime, reviewed plugin market and session controls in Desktop.'
 
 /** Desktop Host rows that `sdk-preset` lacks, with the reason each has no counterpart. */
 function desktopOnlyRows(reason: string, ids: readonly string[]): ParityException[] {
@@ -90,8 +105,8 @@ function desktopOnlyRows(reason: string, ids: readonly string[]): ParityExceptio
 }
 
 /**
- * Every accepted difference between the Host rows of the `sdk-preset` profile and the Desktop composition; the agent
- * preset declarations must be equal and take no exception. Desktop rows of browser UI plugins are not compared.
+ * Every accepted difference between the Host rows of the `sdk-preset` profile and the Desktop composition; agent preset
+ * declarations are compared separately, including the checked Desktop overrides. Desktop rows of browser UI plugins are not compared.
  */
 export const presetConfigParityExceptions: readonly ParityException[] = [
   { kind: 'config', key: 'sdk-app-startup', side: 'sdk', reason: sdkTransport },
@@ -107,7 +122,8 @@ export const presetConfigParityExceptions: readonly ParityException[] = [
   ]),
   { kind: 'config', key: 'device-hub', side: 'desktop',
     reason: 'Device Hub tracks browser logins and presence for the Web client. The SDK has no browser login.' },
-  ...desktopOnlyRows(desktopOnly, ['desktop-product-telemetry', 'product-analytics']),
+  ...hostPersona,
+  ...desktopOnlyRows(desktopOnly, ['plugin-market', 'vibedev-web-runtime', 'tool-session-control', 'vibedev-brand']),
   { kind: 'config', key: 'web-runtime', side: 'desktop', reason: webSurface },
   { kind: 'config', key: 'harness-dev-context', side: 'desktop', reason: harnessSource },
   { kind: 'config', key: 'session-reference', side: 'desktop',

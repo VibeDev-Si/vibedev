@@ -206,6 +206,8 @@ describe('Python SDK dsh profile keyless smoke', () => {
       }
       expect(requestText).not.toContain('Current DeepSeek Harness implementation checkout:')
       expect(requestText).not.toContain('Current DeepSeek Harness Web GUI URL:')
+      expect(requestText).not.toContain('Current VibeDev implementation checkout:')
+      expect(requestText).not.toContain('Current VibeDev Web GUI URL:')
 
       child.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', id: 3, method: 'shutdown' })}\n`)
       const shutdown = await waitForLine(lines, value => value.id === 3, () => stderr)
