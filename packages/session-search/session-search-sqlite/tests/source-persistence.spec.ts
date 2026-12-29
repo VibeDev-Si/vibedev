@@ -138,6 +138,30 @@ describe('persistence source', () => {
     expect(await source.update(stopped)).toEqual({ idle: true, complete: false, progress: { state: 'failed' } })
   })
 
+  it('bounds cold reads, keeps other Sessions searchable and retries a declined log after a change', async () => {
+    const s = await jsonlStore()
+    await s.store('large', turns(0, 'before'))
+    await s.store('small', turns(0, 'visible'))
+    const persistence = s.ctx.sessionPersistence
+    const { source, sessions } = await indexed(persistence, 5)
+    const open = persistence.open.bind(persistence)
+    const spy = vi.spyOn(persistence, 'open').mockImplementation((id, access, options) => {
+      if (id === 'large' && access === 'read') return open(id, access, { ...options, maxDecodedBytes: 1 })
+      return open(id, access, options)
+    })
+    expect(await source.update(stopped)).toMatchObject({ idle: true, complete: false, progress: { state: 'failed' } })
+    expect(spy).toHaveBeenCalledWith('large', 'read', { maxDecodedBytes: 64 * 1024 * 1024 })
+    expect(sessions()).toEqual(['small'])
+    await source.update(stopped)
+    expect(spy.mock.calls.filter(([id]) => id === 'large')).toHaveLength(1)
+    await expect(source.ensure('large')).rejects.toMatchObject({ code: 'SESSION_SEARCH_SOURCE_UNAVAILABLE' })
+    spy.mockRestore()
+    await s.append('large', turns(6, 'changed'))
+    source.flushed([SessionId('large')])
+    expect(await source.update(stopped)).toEqual({ idle: true, complete: true })
+    expect(sessions()).toEqual(['large', 'small'])
+  })
+
   it('waits idle with incomplete coverage for unreadable revisions and missing live events', async () => {
     const s = await jsonlStore()
     await s.store('a', turns(0, 'alpha'))

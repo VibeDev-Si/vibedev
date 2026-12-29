@@ -136,6 +136,7 @@ None; indexing and queries do not change model requests.
 
 These limits apply to the current provider:
 
+- **Large logs** — Indexing requests a 64 MiB read budget per stored log. When JSONL declines a log, background indexing continues with other sessions and reports incomplete coverage. It retries a changed revision. A direct search of that session can return `SESSION_SEARCH_SOURCE_UNAVAILABLE`.
 - **Partial results during a build** — a query answers from the part of the index built so far and reports `complete: false`; a caller that needs every stored Session asks again until it reports `true`.
 - **Index shared across hosts** — a process that indexed live events is checked by process id on the local host. Processes on different hosts or in different PID namespaces that share one index file may drop each other's live events before persistence writes them, until the next read of the Session; events a crashed process never persisted stay while another process reuses its id.
 - **Memory while reading** — the provider reads each changed Session whole and keeps a Session it indexes in slices until its last slice, so building holds the largest Session in memory for that time.

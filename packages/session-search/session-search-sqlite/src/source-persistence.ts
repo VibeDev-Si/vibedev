@@ -24,6 +24,9 @@ import type { IndexWriter, IndexPath } from './writer.ts'
 /** Exclusive end of a Session's own history. */
 const OPEN_END = Number.MAX_SAFE_INTEGER
 
+// The index can report incomplete coverage and continue with other Sessions.
+const INDEX_READ_BYTES = 64 * 1024 * 1024
+
 const STATE_ROW = {
   session_key: 'int', revision: 'text?', stored_count: 'int', prefix_hash: 'text',
   header_hash: 'text', indexed_count: 'int', inherited: 'int', live_writer: 'text?',
@@ -621,7 +624,7 @@ export class PersistenceSource {
   private async read(header: SessionHeader, revision: string, budget: SliceBudget): Promise<boolean> {
     const kept = this.partial?.id === header.id && this.partial.revision === revision ? this.partial : undefined
     const { inherited, events } = kept ?? await this.fromStore(async (persistence) => {
-      const handle = await persistence.open(header.id, 'read')
+      const handle = await persistence.open(header.id, 'read', { maxDecodedBytes: INDEX_READ_BYTES })
       let log: { readonly inherited: number; readonly events: readonly SessionEvent[] }
       try {
         log = { inherited: handle.inheritedEventCount, events: (await handle.read()).events }

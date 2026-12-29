@@ -13070,7 +13070,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'SessionPersistenceOpenOptions',
-    declaration: 'export interface SessionPersistenceOpenOptions {\n    readonly signal?: AbortSignal;\n}',
+    declaration: 'export interface SessionPersistenceOpenOptions {\n    readonly maxDecodedBytes?: number;\n    readonly signal?: AbortSignal;\n}',
   },
   {
     name: 'SessionPersistenceReserveDeletionOptions',

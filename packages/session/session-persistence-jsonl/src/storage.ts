@@ -53,7 +53,7 @@ export interface JsonlHandleStorage {
   /** Resolve the current-generation artifact path, or `undefined` when absent. */
   resolveCurrentLog(id: SessionId, signal?: AbortSignal): Promise<string | undefined>
   /** Read and validate the stored log at `path`, including its established event aliasing state. */
-  readStoredLog(path: string, expectedId: SessionId, signal?: AbortSignal): Promise<SessionHandleReadResult>
+  readStoredLog(path: string, expectedId: SessionId, signal?: AbortSignal, maxDecodedBytes?: number): Promise<SessionHandleReadResult>
   /** Whether the id is still a created-but-unmaterialized session here. */
   hasPendingSession(id: SessionId): boolean
   /** Acquire the session's cross-process write lock in its artifact directory. */
@@ -64,6 +64,8 @@ export interface JsonlHandleStorage {
 
 /** Mutable per-handle log state; a write handle is its session's single mutator. */
 export interface StorageHandleState {
+  /** Background readers keep their ceiling when a different revision appears after open. */
+  readonly maxDecodedBytes?: number | undefined
   /** The stored next-seq (the logical end this handle knows). */
   cursor: number
   /** Whether the session has a durable artifact yet. */
@@ -173,7 +175,7 @@ export class JsonlSessionHandle implements SessionHandle {
     length: number,
     signal?: AbortSignal,
   ): Promise<SessionHandleReadResult> {
-    const source = await this.storage.readStoredLog(path, this.id, signal)
+    const source = await this.storage.readStoredLog(path, this.id, signal, this.state.maxDecodedBytes)
     if (source.events.length < this.observedLength) {
       throw new Error(`session "${this.id}": stored log shrank below a previously observed prefix (${source.events.length} < ${this.observedLength})`)
     }
