@@ -120,6 +120,9 @@ export interface SessionInspection extends SessionStorageMetadata {
 
 /** Options for {@link SessionPersistence.open}. */
 export interface SessionPersistenceOpenOptions {
+  /** Optional physical and decoded byte ceiling for opportunistic JSONL reads, including later handle reads.
+   *  Write opens and providers without file-backed JSONL ignore it. Omit for ordinary foreground access. */
+  readonly maxDecodedBytes?: number
   /** Optional cancellation observed before backend work starts. */
   readonly signal?: AbortSignal
 }

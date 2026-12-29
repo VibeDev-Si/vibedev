@@ -154,6 +154,7 @@ Persistence does not mutate live request prefixes. A resumed loop can reuse prov
 
 These limits define where the seam's guarantees stop. They are current package constraints, not a task backlog.
 
+- **Optional read budget** — JSONL readers can request `maxDecodedBytes` on read-only opens. Other providers may ignore it. Leave it unset for ordinary session access.
 - **The seam guarantees write ownership only within one backend instance** — cross-process exclusion is provider-specific. The shipped JSONL provider adds a kernel-backed lease across instances and processes; another provider must document an equivalent guarantee or require deployments to prevent concurrent writers.
 - **A backend plugin reload under live sessions fails their writers loudly** — a reloaded backend cannot serve handles the old instance issued; writes fail until the sessions restart, and nothing silently re-adopts the logs.
 - **Only handle-acquired sessions persist** — a Session's data must own a backend write handle; detached construction and `session/flush` alone store nothing, and agent-loop is the production acquisition point, while tests seed storage through `create`/`append`/`close`.

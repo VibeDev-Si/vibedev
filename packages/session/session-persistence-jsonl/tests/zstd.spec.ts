@@ -394,6 +394,50 @@ describe('JsonlSessionPersistence: default Zstandard encoding', () => {
     await expect(readAll(ctx.sessionPersistence, m.id)).resolves.toMatchObject({ events: [] })
   })
 
+  it.each(['zstd', 'none'] as const)('bounds background %s opens and later reads without changing foreground access', async (compression) => {
+    const root = await freshRoot()
+    const ctx = await mount(root, compression)
+    const persistence = ctx.sessionPersistence
+    const header = meta('bounded', '/work')
+    const path = logPath(root, header.cwd, header.id, compression)
+    const writer = await persistence.create(header)
+    await writer.flush()
+    await writer.close()
+    const empty = await readFile(path)
+    const limit = Math.max(empty.length, compression === 'zstd' ? (await decodeCompleteFrames(empty)).length : 0)
+    const reader = await persistence.open(header.id, 'read', { maxDecodedBytes: limit })
+    try {
+      expect((await reader.read()).events).toHaveLength(0)
+      await appendBatch(persistence, header.id, oneTurnLog())
+      const before = await readFile(path)
+      await expect(reader.read()).rejects.toThrow(/budget/)
+      await expect(persistence.open(header.id, 'read', { maxDecodedBytes: limit })).rejects.toThrow(/budget/)
+      expect((await readAll(persistence, header.id)).events).toHaveLength(oneTurnLog().length)
+      expect(await readFile(path)).toEqual(before)
+    } finally {
+      await reader.close()
+    }
+  })
+
+  it('counts decoded bytes across Zstandard frames before creating a searchable event graph', async () => {
+    const root = await freshRoot()
+    const ctx = await mount(root)
+    const header = meta('budget-zstd', '/work')
+    const persistence = ctx.sessionPersistence
+    await writeLog(persistence, header, oneTurnLog())
+    const path = logPath(root, header.cwd, header.id, 'zstd')
+    const original = await readFile(path)
+    const exact = (await decodeCompleteFrames(original)).length
+    expect(original.length).toBeLessThan(exact)
+    const reader = await persistence.open(header.id, 'read', { maxDecodedBytes: exact })
+    await reader.close()
+    await expect(persistence.open(header.id, 'read', { maxDecodedBytes: exact - 1 })).rejects.toThrow()
+    await appendFile(path, await compressZstdFrame('x'.repeat(1024 * 1024)))
+    const before = await readFile(path)
+    await expect(persistence.open(header.id, 'read', { maxDecodedBytes: exact + 4096 })).rejects.toThrow()
+    expect(await readFile(path)).toEqual(before)
+  })
+
   it('writes .jsonl.zstd by default with one header frame and one first-batch frame', async () => {
     const root = await freshRoot()
     const ctx = await mount(root)

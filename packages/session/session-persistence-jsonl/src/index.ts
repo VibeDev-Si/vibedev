@@ -37,6 +37,7 @@ import {
   type SessionPersistenceReserveDeletionOptions,
 } from '@deepseek-ai/dsh-session-persistence'
 import { JsonlBackendTracker, JsonlSessionHandle, type StorageHandleState } from './storage.ts'
+import { readBudgetedFile } from './read-budget.ts'
 import { SessionWriteLease } from './lease.ts'
 import { isDeletionResidue, JsonlSessionDeletionReservation, type JsonlDeletionOwner } from './deletion.ts'
 import { brandString } from '@deepseek-ai/dsh-brand'
@@ -153,6 +154,10 @@ interface StoredLogBase extends FrozenStoredEvents {
 
 /** A decoded current generation that is already durable. */
 interface CurrentStoredLog extends StoredLogBase {
+  /** Plaintext bytes measured by the scanner, absent on an already prepared migration. */
+  readonly decodedBytes?: number
+  /** Admission already proved for this physical revision, including the record count. */
+  readonly checkedLimit?: number | undefined
   readonly status: 'current'
 }
 
@@ -565,14 +570,14 @@ export class JsonlSessionPersistence extends SessionPersistence {
     const pending = this.tracker.pendingOf(id)
     if (access === 'read') {
       if (pending !== undefined) {
-        return this.tracker.adopt(new JsonlSessionHandle(this, id, pending.header, 'read', { cursor: 0, materialized: false, inheritedEventCount: pending.inheritedEventCount }))
+        return this.tracker.adopt(new JsonlSessionHandle(this, id, pending.header, 'read', { maxDecodedBytes: options?.maxDecodedBytes, cursor: 0, materialized: false, inheritedEventCount: pending.inheritedEventCount }))
       }
       let stored: StoredLog
       try {
-        stored = await this.requireStoredLog(id, options?.signal)
+        stored = await this.requireStoredLog(id, options?.signal, options?.maxDecodedBytes)
       } catch (error: unknown) {
         if (!(error instanceof JsonlGenerationSourceChangedError)) throw error
-        stored = await this.requireStoredLog(id, options?.signal)
+        stored = await this.requireStoredLog(id, options?.signal, options?.maxDecodedBytes)
       }
       let state: StorageHandleState
       if (stored.status === 'prepared') {
@@ -589,7 +594,7 @@ export class JsonlSessionPersistence extends SessionPersistence {
           inheritedEventCount: stored.inheritedEventCount,
         }
       }
-      return this.tracker.adopt(new JsonlSessionHandle(this, id, stored.meta, 'read', state))
+      return this.tracker.adopt(new JsonlSessionHandle(this, id, stored.meta, 'read', { ...state, maxDecodedBytes: options?.maxDecodedBytes }))
     }
     // A pending entry always belongs to an ACTIVE creator handle (close erases
     // it), so the claim below rejects that case as already owned.
@@ -805,12 +810,21 @@ export class JsonlSessionPersistence extends SessionPersistence {
   // --- handle-facing storage internals (package-private via the handle class below) ---
 
   /** Resolve and read one stored log, refusing loudly when the artifact is absent. */
-  private async requireStoredLog(id: SessionId, signal?: AbortSignal): Promise<StoredLog> {
+  private async requireStoredLog(id: SessionId, signal?: AbortSignal, maxDecodedBytes?: number): Promise<StoredLog> {
     await this.tracker.closeCompletion(id)
     signal?.throwIfAborted()
     const selected = await this.findLog(id, signal)
     if (selected === undefined) throw new SessionPersistenceNotFoundError(id)
     if (selected.sourceVersion < SESSION_FORMAT_VERSION) {
+      if (maxDecodedBytes !== undefined) {
+        // Historical preparation also decodes direct children for migration facts.
+        await readBudgetedFile(selected.sourcePath, this.compression, maxDecodedBytes, signal)
+        for (const child of (await this.listArtifacts(signal)).artifacts) {
+          if (child.header.origin === 'subagent' && child.header.parentSession === id) {
+            await readBudgetedFile(child.path, this.compression, maxDecodedBytes, signal)
+          }
+        }
+      }
       const sourceRevision = fileRevision(await stat(selected.sourcePath, { bigint: true }))
       signal?.throwIfAborted()
       let preparation = this.migrationPreparations.get(id)
@@ -855,21 +869,7 @@ export class JsonlSessionPersistence extends SessionPersistence {
         { kind: 'jsonl', path: selected.sourcePath },
       )
     }
-    const probe = fileRevision(await stat(selected.sourcePath, { bigint: true }))
-    const memoized = this.coldLogMemo.get(id)
-    if (memoized?.status === 'current' && memoized.revision === probe) {
-      this.coldLogMemo.delete(id)
-      this.coldLogMemo.set(id, memoized)
-      return memoized
-    }
-    const current = await readStableJsonlFile(selected.sourcePath, signal)
-    return this.decodeStoredLog(
-      selected.sourcePath,
-      id,
-      current.bytes,
-      fileRevision(current.identity),
-      signal,
-    )
+    return this.readStoredLog(selected.sourcePath, id, signal, maxDecodedBytes)
   }
 
   /** Probe the memo and otherwise decode one historical generation under backend cancellation. */
@@ -1038,19 +1038,23 @@ export class JsonlSessionPersistence extends SessionPersistence {
    * @param path - the artifact file to read.
    * @param expectedId - the session identity the artifact must carry.
    * @param signal - optional cancellation for the stat/read/decode work.
+   * @param maxDecodedBytes - optional opportunistic read limit for this handle.
    * @returns the validated stored log with any torn-tail truncation point.
    */
-  async readStoredLog(path: string, expectedId: SessionId, signal?: AbortSignal): Promise<CurrentStoredLog> {
+  async readStoredLog(path: string, expectedId: SessionId, signal?: AbortSignal, maxDecodedBytes?: number): Promise<CurrentStoredLog> {
     signal?.throwIfAborted()
     const probe = fileRevision(await stat(path, { bigint: true }))
     const memoized = this.coldLogMemo.get(expectedId)
-    if (memoized?.status === 'current' && memoized.revision === probe) {
+    if (memoized?.status === 'current' && memoized.revision === probe
+      && (maxDecodedBytes === undefined || (memoized.checkedLimit !== undefined && memoized.checkedLimit <= maxDecodedBytes))) {
       this.coldLogMemo.delete(expectedId)
       this.coldLogMemo.set(expectedId, memoized)
       return memoized
     }
-    const { bytes, identity } = await readStableJsonlFile(path, signal)
-    return this.decodeStoredLog(path, expectedId, bytes, fileRevision(identity), signal)
+    const { bytes, identity } = maxDecodedBytes === undefined
+      ? await readStableJsonlFile(path, signal)
+      : await readBudgetedFile(path, this.compression, maxDecodedBytes, signal)
+    return this.decodeStoredLog(path, expectedId, bytes, fileRevision(identity), signal, maxDecodedBytes)
   }
 
   /** Decode and memoize one already-stable current physical snapshot. */
@@ -1060,8 +1064,10 @@ export class JsonlSessionPersistence extends SessionPersistence {
     buffer: Buffer,
     revision: PersistenceRevision,
     signal?: AbortSignal,
+    checkedLimit?: number,
   ): Promise<CurrentStoredLog> {
     let parsed: {
+      decodedBytes: number
       meta: SessionHeader
       inheritedEventCount: SessionLogOffsetType
       events: SessionEvent[]
@@ -1076,6 +1082,7 @@ export class JsonlSessionPersistence extends SessionPersistence {
         const { meta, inheritedEventCount, events, committedBytes } = scanLog(buffer)
         signal?.throwIfAborted()
         parsed = {
+          decodedBytes: buffer.length,
           meta,
           inheritedEventCount,
           events,
@@ -1105,6 +1112,7 @@ export class JsonlSessionPersistence extends SessionPersistence {
     const { events, ...rest } = parsed
     const stored: CurrentStoredLog = {
       status: 'current',
+      checkedLimit,
       ...rest,
       ...freezeStoredEvents(events),
       revision,
@@ -1116,6 +1124,8 @@ export class JsonlSessionPersistence extends SessionPersistence {
   /** Insert one parsed log into the bounded handoff cache. */
   private memoizeStoredLog(id: SessionId, stored: StoredLog): void {
     this.coldLogMemo.delete(id)
+    // Cap measured plaintext per entry as well as the number of decoded logs.
+    if (stored.status === 'current' && (stored.decodedBytes ?? 0) > 32 * 1024 * 1024) return
     this.coldLogMemo.set(id, stored)
     for (const oldest of this.coldLogMemo.keys()) {
       if (this.coldLogMemo.size <= COLD_LOG_MEMO_MAX_ENTRIES) break
@@ -1239,6 +1249,7 @@ export class JsonlSessionPersistence extends SessionPersistence {
     buffer: Buffer,
     signal?: AbortSignal,
   ): Promise<{
+    decodedBytes: number
     meta: SessionHeader
     inheritedEventCount: SessionLogOffsetType
     events: SessionEvent[]
@@ -1281,6 +1292,7 @@ export class JsonlSessionPersistence extends SessionPersistence {
       if (tornStart === undefined) {
         const prefix = scanner.finish()
         return {
+          decodedBytes: complete.inputBytes,
           meta: prefix.meta,
           inheritedEventCount: prefix.inheritedEventCount,
           events: prefix.events,
@@ -1305,6 +1317,7 @@ export class JsonlSessionPersistence extends SessionPersistence {
       scanner.write(recoveredPlaintext)
       const prefix = scanner.finish()
       return {
+        decodedBytes: complete.inputBytes + recoveredPlaintext.byteLength,
         meta: prefix.meta,
         inheritedEventCount: prefix.inheritedEventCount,
         events: prefix.events,
