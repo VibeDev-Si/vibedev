@@ -150,13 +150,13 @@ export interface CollectOptions {
  */
 export async function contextFixture(test: TestContext) {
   const root = await mkdtemp(join(tmpdir(), 'sdk-desktop-tools-'))
-  const requests: { tools: { name: string }[]; messages: unknown }[] = []
+  const requests: { system: string; tools: { name: string }[]; messages: unknown }[] = []
   const server = createServer((request, response) => {
     let body = ''
     request.setEncoding('utf8')
     request.on('data', (chunk: string) => { body += chunk })
     request.on('end', () => {
-      requests.push(JSON.parse(body) as { tools: { name: string }[]; messages: unknown })
+      requests.push(JSON.parse(body) as { system: string; tools: { name: string }[]; messages: unknown })
       response.writeHead(200, { 'content-type': 'text/event-stream' })
       response.end(messagesResponse({ type: 'text', text: 'tools inspected' }, 'end_turn'))
     })
@@ -254,7 +254,14 @@ export async function contextFixture(test: TestContext) {
     const preset = options.preset ?? selected?.config.default ?? fallback
     assertPersona(side, preset, inventory.sections.find(s => s.name === 'deployment:persona-prefix')?.text)
     if (side === 'desktop' && ['standard', 'minimal', 'cordis'].includes(preset)) assertSessionTool(inventory.tools)
-    const { messages } = requests[before]!
+    const { messages, system } = requests[before]!
+    const installer = 'vibedev-app plugin --profile desktop add <package>'
+    const desktopGuidance = side === 'desktop' && ['standard', 'ptc', 'cordis'].includes(preset)
+    expect(system.split(installer).length - 1).toBe(desktopGuidance ? 1 : 0)
+    if (desktopGuidance) {
+      expect(system).toContain('Plugins → Add plugin')
+      expect(system).not.toContain('powered by DeepSeek Harness.')
+    }
     return { ...inventory, skills: skillCatalog(messages), messages: injectedMessages(messages), requestTexts: texts(messages) }
   }
   return collect

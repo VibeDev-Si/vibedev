@@ -13,6 +13,7 @@
  * @module @vibedev/dsh-web-defaults
  */
 import type { Context } from '@deepseek-ai/cordis'
+import { registerPluginGuidance } from './plugin-guidance.ts'
 import { provideWebRuntime } from './web-runtime.ts'
 
 /** Stable Cordis plugin name. */
@@ -27,4 +28,5 @@ export const inject = ['webServer', 'webStartup']
  */
 export function apply(ctx: Context): void {
   provideWebRuntime(ctx)
+  registerPluginGuidance(ctx)
 }

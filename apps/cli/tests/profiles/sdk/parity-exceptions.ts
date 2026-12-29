@@ -30,14 +30,16 @@ const persona: ParityException = { kind: 'section', key: 'deployment:persona-pre
 const sessionControl: ParityException = {
   kind: 'tool', key: 'session_send_message', side: 'desktop', reason: 'Only the Desktop Host exposes the Session controller.',
 }
+const guidance: ParityException = {
+  kind: 'section', key: 'vibedev:plugin-guidance', side: 'desktop', reason: 'VibeDev Desktop has a separate plugin installation profile.',
+}
 const hostPersona: readonly ParityException[] = [
   { kind: 'config', key: 'system-prompt:/config/personaPrefix', reason: persona.reason },
-  { kind: 'config', key: 'system-prompt:/config/personaSuffix', reason: 'Desktop documents its own plugin installation flow.' },
 ]
 
 /** Every accepted difference; an entry that no longer matches an observed difference fails the comparison. */
 export const parityExceptions: readonly ParityException[] = [
-  sessionControl, persona, ...hostPersona,
+  sessionControl, persona, guidance, ...hostPersona,
   { kind: 'config', key: 'persona:/config/prefix', reason: persona.reason },
   ...computerUseTool,
   ...computerUseGuidance,
@@ -85,14 +87,14 @@ const graphicalContext: readonly ParityException[] = [
  * entry here.
  */
 export const presetParityExceptions: Readonly<Record<string, readonly ParityException[]>> = {
-  standard: [sessionControl, ...graphicalContext, ...computerUseTool, ...computerUseGuidance],
+  standard: [sessionControl, guidance, ...graphicalContext, ...computerUseTool, ...computerUseGuidance],
   chat: [persona],
   ptc: [
-    ...graphicalContext, ...computerUseBinding, ...computerUseGuidance,
+    guidance, ...graphicalContext, ...computerUseBinding, ...computerUseGuidance,
     { kind: 'section', key: 'tools:sdk/session_send_message', side: 'desktop', reason: sessionControl.reason },
   ],
   minimal: [sessionControl, ...computerUseTool],
-  cordis: [sessionControl, persona, ...graphicalContext, ...computerUseTool, ...computerUseGuidance],
+  cordis: [sessionControl, persona, guidance, ...graphicalContext, ...computerUseTool, ...computerUseGuidance],
 }
 
 const browserTransport = 'Desktop serves a browser client over its Web server; the row carries that transport, the client module roster, or the client runtime. The SDK serves JSON-RPC over stdio.'

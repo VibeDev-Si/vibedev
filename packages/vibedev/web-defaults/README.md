@@ -23,7 +23,7 @@ This bundle follows `dsh-web-app`: it disables DeepSeek product analytics, brand
 <a id="configuration-and-ownership"></a>
 ## Configuration and ownership
 
-[cordis.patch.yml](cordis.patch.yml) owns the complete patched rows, including the Web persona and current-profile plugin installation guidance.
+[cordis.patch.yml](cordis.patch.yml) owns the patched rows. [plugin-guidance.ts](src/plugin-guidance.ts) supplies the plugin installation instructions.
 
 This bundle inserts no row for the VibeDev Ecosystem (`@vibedev-si/dsh-ecosystem`), which VibeDev no longer ships; plugins are found and installed through Discover. A profile that installed the ecosystem itself and runs it keeps it as an ordinary plugin with its own row and sidebar entry, and can uninstall it on the Plugins page. A copy a profile holds but does not run, as an update of the built-in ecosystem left it, is cleaned up once: it is uninstalled the first time the desktop app starts in a release without the ecosystem. A copy installed and switched off after that stays. The Desktop Host declares one plugin application-owned, the account plugin from `@vibedev/dsh-defaults`: it cannot be switched off or uninstalled, but a newer compatible profile copy can update it, and removing that copy restores the shipped version after a restart. Only one copy of it runs.
 
@@ -42,14 +42,14 @@ The account UI row `ui-settings-account` makes the DeepSeek account the second a
 
 #### What the model sees
 
-The system-prompt consumer renders `personaPrefix` with the selected model; `personaSuffix` is the package-owned plugin guidance. Since `dsh-v0.2.1-alpha.2` the working directory is no longer a prompt variable: the `working_directory` tool reports it.
+The active preset selects the persona. The Web defaults supply a fallback `personaPrefix` and register `vibedev:plugin-guidance` independently for top-level Standard, PTC and Creator sessions, including Standard with Team enabled. Older sessions without preset metadata retain the guidance. The `working_directory` tool reports the working directory.
 
 ##### Package-owned prompt text
 
 ```markdown
 You are a coding agent running in VibeDev, powered by the {{model}} model.
 
-Plugins in VibeDev are installed, enabled, and removed on the Plugins page (Plugins → Add plugin), which installs into the profile this app runs. When the user asks to install a plugin, send them there with the package name. The command-line equivalent, when `vibedev-app` is on PATH, is `vibedev-app plugin --profile desktop add <package>` for the desktop app, which must be fully quit first. Plugin READMEs written for DeepSeek Harness say `dsh plugin --profile web add <package>`: never run that for VibeDev. A `dsh` command on PATH belongs to the separate DeepSeek Harness app, and a `web` profile is not the one the VibeDev desktop app loads.
+You are working in VibeDev. To install a plugin, give its package name and direct the user to Plugins → Add plugin in this app. For a desktop CLI installation, fully quit VibeDev first and use `vibedev-app plugin --profile desktop add <package>` if `vibedev-app` is on PATH. The `dsh` command belongs to DeepSeek Harness and its web profile is separate from VibeDev desktop.
 ```
 
 #### Token effect

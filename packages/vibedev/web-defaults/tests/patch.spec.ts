@@ -176,17 +176,14 @@ describe('VibeDev Web defaults bundle', () => {
     expect([...prefix.matchAll(/\{\{(\w+)\}\}/g)].map(match => match[1])).toEqual(['model'])
   })
 
-  it('restates the web persona with the VibeDev identity and adds how VibeDev installs plugins', () => {
+  it('keeps the fallback identity without duplicating the scoped plugin guidance', () => {
     const upstream = rows(load(webAppPatch)).find(row => row.id === 'system-prompt')?.config as { personaSuffix: string; personaPrefix: string }
     const ours = targeted.find(row => row.id === 'system-prompt')?.config as Record<string, string | boolean>
     expect(ours.includeHarnessIdentity).toBe(false)
     expect(ours.personaPrefix).toBe('You are a coding agent running in VibeDev, powered by the {{model}} model.')
     expect(upstream.personaPrefix).toContain('{{model}}')
-    // Upstream has no persona suffix since dsh-v0.2.1-alpha.2 (the working_directory tool reports the
-    // directory); if it grows one again, ours must lead with it.
-    if (upstream.personaSuffix !== undefined) expect(String(ours.personaSuffix).startsWith(upstream.personaSuffix)).toBe(true)
-    expect(ours.personaSuffix).toContain('vibedev-app plugin --profile desktop add <package>')
-    expect(ours.personaSuffix).toContain('never run that for VibeDev')
+    expect(upstream.personaSuffix).toBeUndefined()
+    expect(ours.personaSuffix).toBeUndefined()
     // Templates are strict: the only variables are the ones the system prompt defines ({{cwd}} is gone).
     expect([...(String(ours.personaPrefix) + String(ours.personaSuffix)).matchAll(/\{\{(\w+)\}\}/g)].map(match => match[1])).toEqual(['model'])
   })
