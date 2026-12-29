@@ -9,6 +9,7 @@
  * fixtures and rewrites expected outputs.
  */
 
+import { productRecording } from '../../apps/cli/tests/profiles/sdk/fixtures/vibedev-recording.ts'
 import { existsSync } from 'node:fs'
 import { cp, mkdir, mkdtemp, readFile, readdir, realpath, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -188,7 +189,10 @@ const SDK_ASSERTIONS: Readonly<Record<string, SdkAssertions>> = {
     expectedFinalResponse: 'SDK snapshot OK',
     runtimeContext: {
       includes: ['Current working directory:'],
-      excludes: ['Current DeepSeek Harness implementation checkout:', 'Current DeepSeek Harness Web GUI URL:'],
+      excludes: [
+        'Current DeepSeek Harness implementation checkout:', 'Current DeepSeek Harness Web GUI URL:',
+        'Current VibeDev implementation checkout:', 'Current VibeDev Web GUI URL:',
+      ],
     },
   },
   'desktop-ptc-context-scoped': {
@@ -795,6 +799,7 @@ const legacySdkCompositions = new Set([
   'subagent-send-message',
   'system-prompt-in-history',
 ])
+const corpusPatch = join(import.meta.dirname, 'vibedev-corpus.patch.yml')
 const legacySdkContextPatch = fileURLToPath(new URL('./legacy-context.patch.yml', import.meta.url))
 
 function authoredPatches(scenario: CorpusScenario, replaying: boolean): string[] {
@@ -851,6 +856,8 @@ async function runScenario(scenario: CorpusScenario): Promise<{
   await mkdir(patchRoot, { recursive: true })
   const assertions = SDK_ASSERTIONS[scenario.name] ?? {}
   const patches = [
+    // Reconstruct the authored SDK tape. The minimal profile has no VibeDev overlay.
+    ...scenario.manifest.profile !== 'sdk-minimal' ? [corpusPatch] : [],
     ...legacySdkCompositions.has(scenario.manifest.composition) ? [legacySdkContextPatch] : [],
     ...authoredPatches(scenario, !recording),
     ...assertions.patches ?? [],
@@ -866,7 +873,7 @@ async function runScenario(scenario: CorpusScenario): Promise<{
     await mkdir(childHome, { recursive: true })
     childSessionsRoot = join(childHome, 'sessions')
     childEnvironment = {
-      DSH_TEST_CHILD_PATCHES: JSON.stringify([legacyChildPatch, childPatch]),
+      DSH_TEST_CHILD_PATCHES: JSON.stringify([corpusPatch, legacyChildPatch, childPatch]),
       DSH_TEST_CHILD_HOME: childHome,
     }
   }
@@ -1808,7 +1815,7 @@ describe('TypeScript SDK snapshots over the jsonrpc runtime', () => {
       const expectedContext = contextOfContents(expectedContents)
       const actualSnapshots = normalizeSessionSnapshots(ordered.map(log => log.content), actualContext, { nativeWriterOutput: true })
       const expectedSnapshots = normalizeSessionSnapshots(expectedContents, expectedContext, { nativeWriterOutput: true })
-      expect(actualSnapshots.map(records), `${scenario.name}: sessions`).toEqual(expectedSnapshots.map(records))
+      expect(actualSnapshots.map(records), `${scenario.name}: sessions`).toEqual(expectedSnapshots.map(log => productRecording(records(log))))
       await verifyHeaders(scenario, ordered, actualContext, assertions.dshSdkChild?.agentConfig)
 
       // Genuine SDK protocol cases retain their secondary wire projections.
@@ -1826,7 +1833,7 @@ describe('TypeScript SDK snapshots over the jsonrpc runtime', () => {
           notificationComparisonRecords(normalizedNotifications, ordered.map(log => log.content)),
           `${scenario.name}: notifications`,
         )
-          .toEqual(notificationComparisonRecords(expectedNotifications, expectedContents))
+          .toEqual(productRecording(notificationComparisonRecords(expectedNotifications, expectedContents)))
         expect(normalizedResult).toBe(await readFile(resultExpectedPath, 'utf8'))
       }
 

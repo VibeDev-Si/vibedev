@@ -71,7 +71,7 @@ it('applies a persona edit to a running Session without restarting a plugin', as
   expect((await session.run('first')).finalResponse).toBe('done')
   const before = (await statuses()).length
 
-  await writeFile(profilePatch, '- id: system-prompt\n  config:\n    personaPrefix: You are a changed agent.\n')
+  await writeFile(profilePatch, '- id: system-prompt\n  config:\n    includeHarnessIdentity: false\n    personaPrefix: You are a changed agent.\n')
 
   // Each poll runs another turn on the same connection; the edit has applied once a request carries the new persona.
   await expect.poll(async () => {
@@ -115,8 +115,8 @@ it('applies identity, runtime-context and tool-order edits to a running Session 
   await writeFile(profilePatch, [
     '- id: system-prompt',
     '  config:',
-    '    personaPrefix: You are a coding agent powered by the {{model}} model.',
-    '    includeHarnessIdentity: false',
+    '    personaPrefix: You are an AI agent running in VibeDev.',
+    '    includeHarnessIdentity: true',
     '    includeRuntimeContext: false',
     "    toolOrder: ['read', '<unlisted-tools>']",
     '',
@@ -127,7 +127,16 @@ it('applies identity, runtime-context and tool-order edits to a running Session 
     expect((await session.run('next')).finalResponse).toBe('done')
     return firstTool()
   }, { timeout: 30_000, interval: 250 }).toBe('read')
-  expect(requests.at(-1)!.system).toBe(`${requests[0]!.system}\n\nThe earlier instructions from harness:identity no longer apply.`)
+  expect(requests.at(-1)!.system).toBe(`${requests[0]!.system}\n\nYou are an AI agent powered by DeepSeek Harness.`)
+  // This fork starts with identity disabled. Check admission in both directions on the same Session.
+  await writeFile(profilePatch, JSON.stringify([{ id: 'system-prompt', config: {
+    personaPrefix: 'You are an AI agent running in VibeDev.', includeHarnessIdentity: false, includeRuntimeContext: false,
+    toolOrder: ['read', '<unlisted-tools>'],
+  } }]))
+  await expect.poll(async () => {
+    expect((await session.run('restore')).finalResponse).toBe('done')
+    return requests.at(-1)!.system
+  }, { timeout: 30_000, interval: 250 }).toContain('The earlier instructions from harness:identity no longer apply.')
   const unloaded = (await statuses()).slice(before).filter(status => status.state === UNLOADING).map(status => status.name)
   for (const name of ['SystemPrompt', 'ToolsService', 'AgentLoop', 'sdk-jsonrpc-server']) expect(unloaded).not.toContain(name)
 })

@@ -1,12 +1,13 @@
 /**
  * Static comparison of every plugin row of the shipped `sdk-preset` profile with the Desktop composition, read from
- * `dsh --dump-config` without booting. The agent preset declarations must be equal. A Host row compares with the
+ * `dsh --dump-config` without booting. Check the declared product overrides before matching presets. A Host row compares with the
  * Desktop Host row of the same id, and a row enabled on one side only is reported. Rows switched off on both sides
  * are not compared, and neither are Desktop rows of browser UI plugins (`@deepseek-ai/dsh-client-ui-*`), which a
  * composition without a browser cannot mount. Record differences in `presetConfigParityExceptions`.
  */
 import { expect, it, type TestContext } from 'vitest'
 import { configDumper, leaves, literal, PRESET, type Row } from './fixtures/config-rows.ts'
+import { assertHostPolicy, expectedDesktopPreset } from './fixtures/vibedev-parity.ts'
 import { presetConfigParityExceptions } from './parity-exceptions.ts'
 import { assertParity, compareEntries, type ParityDifference } from './parity.ts'
 
@@ -54,12 +55,15 @@ it('declares the same agent presets as Desktop', async (test) => {
   const { desktop, sdk } = await fixture(test)
   const declared = declarations(desktop)
   expect(declared.size).toBeGreaterThan(0)
-  expect(declarations(await sdk())).toEqual(declared)
+  const expected = [...declarations(await sdk())].map(([id, row]) => [id, expectedDesktopPreset(row as Row)] as const)
+  expect(new Map(expected)).toEqual(declared)
 })
 
 it('compares the Host rows with the Desktop composition', async (test) => {
   const { desktop, sdk } = await fixture(test)
-  assertParity(['config'], hostDifferences(await sdk(), desktop), presetConfigParityExceptions)
+  const api = await sdk()
+  assertHostPolicy(api, desktop)
+  assertParity(['config'], hostDifferences(api, desktop), presetConfigParityExceptions)
 })
 
 it('detects a one-sided Host row change, an SDK-only row, and a row only Desktop enables', async (test) => {

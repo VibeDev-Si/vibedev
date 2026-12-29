@@ -14,6 +14,7 @@ import { execa } from 'execa'
 import { z } from 'zod'
 import { DeepSeekHarness } from '@deepseek-ai/dsh-sdk-client'
 import { expect, type TestContext } from 'vitest'
+import { assertPersona, assertSessionTool, sessionBinding } from './vibedev-parity.ts'
 import { profileEnvironment } from './profile-environment.ts'
 import { messagesResponse } from './messages-response.ts'
 import { compareEntries, compareOrder, type ParityDifference } from '../parity.ts'
@@ -102,10 +103,14 @@ function prompt(inventory: Inventory): Map<string, string> {
   // Compare the native PTC binding separately so changes to shared tools still fail parity.
   const sdk = sections.get('tools:sdk')
   if (sdk !== undefined) {
+    if (sdk.includes(sessionBinding)) {
+      sections.set('tools:sdk/session_send_message', sessionBinding)
+      sections.set('tools:sdk', sdk.replace(sessionBinding, ''))
+    }
     const binding = cuaBlock.exec(sdk)
     if (binding) {
       sections.set('tools:sdk/cua', binding[0])
-      sections.set('tools:sdk', sdk.replace(binding[0], ''))
+      sections.set('tools:sdk', sections.get('tools:sdk')!.replace(binding[0], ''))
     }
   }
   return sections
@@ -176,6 +181,8 @@ export async function contextFixture(test: TestContext) {
     const patch = join(cwd, 'observer.patch.yml')
     await writeFile(patch, JSON.stringify([
       { id: 'session-title-llm', disabled: true },
+      // Only this isolated Web child needs the key adapter. The SDK already mounts it at handshake.
+      ...(side === 'desktop' ? [{ id: 'llm-deepseek', disabled: false }] : []),
       { insert: [{ id: 'tool-parity-observer', name: observer,
         config: { output, cwd, directories: { '<cwd>': cwd, '<root>': root },
           ...(side === 'desktop' ? { preset: options.preset ?? 'standard', clientTimeZone: TIME_ZONE } : {}) } }] },
@@ -242,6 +249,11 @@ export async function contextFixture(test: TestContext) {
     expect(requests.length).toBeGreaterThan(before)
     const presented = requests[before]!.tools.map(tool => tool.name).sort()
     expect(presented).toEqual(inventory.tools.map(tool => tool.name))
+    const selected = mutations.find(row => 'id' in row && row.id === 'agent-preset-registry') as { config: { default: string } } | undefined
+    const fallback = side === 'sdk' && options.profile === undefined ? 'sdk' : 'standard'
+    const preset = options.preset ?? selected?.config.default ?? fallback
+    assertPersona(side, preset, inventory.sections.find(s => s.name === 'deployment:persona-prefix')?.text)
+    if (side === 'desktop' && ['standard', 'minimal', 'cordis'].includes(preset)) assertSessionTool(inventory.tools)
     const { messages } = requests[before]!
     return { ...inventory, skills: skillCatalog(messages), messages: injectedMessages(messages), requestTexts: texts(messages) }
   }
