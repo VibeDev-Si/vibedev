@@ -9,7 +9,7 @@
  * fixtures and rewrites expected outputs.
  */
 
-import { productRecording } from './vibedev-recording.ts'
+import { productRecording } from '../../apps/cli/tests/profiles/sdk/fixtures/vibedev-recording.ts'
 import { existsSync } from 'node:fs'
 import { cp, mkdir, mkdtemp, readFile, readdir, realpath, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'

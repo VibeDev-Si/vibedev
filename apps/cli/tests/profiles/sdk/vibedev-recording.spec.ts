@@ -1,6 +1,6 @@
 /** The corpus adapter applies to expected events only. */
 import { expect, it } from 'vitest'
-import { productRecording } from '../../../../../snapshots/sdk/vibedev-recording.ts'
+import { productRecording } from './fixtures/vibedev-recording.ts'
 
 const receipt = 'session-log-deepseek/delivery-accepted'
 
