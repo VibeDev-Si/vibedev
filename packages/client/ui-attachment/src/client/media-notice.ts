@@ -15,16 +15,16 @@ export const MEDIA_ATTACHMENT_MAX_BYTES = 14 * 1024 * 1024
  * @returns raw-byte ceiling for the display name's extension.
  */
 export function mediaAttachmentLimit(name: string): number {
-  if (/\.(?:mp4|m4v)$/iu.test(name)) return 32 * 1024 * 1024
-  if (/\.(?:mp3|wav|m4a|ogg|oga|opus)$/iu.test(name)) return 25 * 1024 * 1024
+  if (/\.(?:mp4|m4v|mov|webm|mkv)$/iu.test(name)) return 32 * 1024 * 1024
+  if (/\.(?:mp3|wav|m4a|ogg|oga|opus|aac|flac)$/iu.test(name)) return 25 * 1024 * 1024
   return MEDIA_ATTACHMENT_MAX_BYTES
 }
 
 /** Known extensions. A false entry always receives a conversion hint. */
 const MEDIA_EXTENSIONS = new Map<string, 'video' | 'audio' | false>([
-  // Video: mp4/m4v → video/mp4, mov → video/quicktime, webm, avi, mpeg/mpg, 3gp, flv, wmv.
+  // Video: mp4/m4v → video/mp4, mov → video/quicktime, mkv → video/x-matroska, webm, avi, mpeg/mpg, 3gp, flv, wmv.
   ['mp4', 'video'], ['m4v', 'video'], ['mov', 'video'], ['webm', 'video'], ['avi', 'video'], ['mpeg', 'video'], ['mpg', 'video'],
-  ['3gp', 'video'], ['flv', 'video'], ['wmv', 'video'], ['mkv', false],
+  ['3gp', 'video'], ['flv', 'video'], ['wmv', 'video'], ['mkv', 'video'],
   // Audio: mp3 → audio/mpeg, wav, aac, flac, ogg/oga, aiff/aif.
   ['mp3', 'audio'], ['wav', 'audio'], ['aac', 'audio'], ['flac', 'audio'], ['ogg', 'audio'], ['oga', 'audio'], ['aiff', 'audio'],
   ['aif', 'audio'], ['m4a', 'audio'], ['opus', 'audio'], ['amr', false], ['wma', false],

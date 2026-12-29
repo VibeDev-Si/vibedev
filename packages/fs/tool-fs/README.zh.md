@@ -351,7 +351,7 @@ Patch rejected before any change (1 problems):
 - **未交付面向模型的目录列表工具**：`ctx.fs.listDir` 服务于 skill（技能）发现等提供方代码，同级 `dsh-tool-fs-search` 包则提供基于 ripgrep 的 `glob` 与 `grep`，而不是扩展文件系统 seam。
 - **`read` 只处理 UTF-8 文本文件**：图像使用独立的 `read_image` 工具，音视频使用独立的 `read_media` 工具；PDF 仍延期处理。目录目标为 `FS_NOT_REGULAR_FILE`。
 - **在 `run_code` 程序中，`read_media` 只返回结构化值**：媒体在程序结束后，以紧随 `run_code` 结果的 `ptc-mode` 消息进入模型（见 [`dsh-tool-registry-ptc`](../../core/tool-registry-ptc/README.zh.md)）。
-- **整片读取限制**：整片读取默认上限为 14 MiB。适配器可声明工作区音频最高 20 MiB、单独上传的视频最高 32 MiB。M4A 和 Ogg Opus 需要路由明确支持。本地选段支持带主画面的视频，音轨可选。可处理的容器与时标由 Film 决定。
+- **整片读取限制**：整片读取默认上限为 14 MiB。适配器可声明工作区音频最高 20 MiB、单独上传的视频最高 32 MiB。MKV、M4A 和 Ogg Opus 需要路由明确支持。本地选段支持带主画面的视频，音轨可选。可处理的容器与时标由 Film 决定。
 - **媒体类型按扩展名声明**：扩展名选择声明类型，附件存储的魔数校验保持权威；扩展名错误但格式正确的图像会得到改名修复提示，而不是被嗅探接受。只有没有扩展名的路径按文件签名识别格式。
 - **对象路径重新走源准入**：对规范化附件对象调用 `read_image` 会把其字节作为新来源重新准入，因此把 `maxImageBytes`/`maxMessageImageBytes` 配置得低于规范化图片字节预算的部署可能拒绝 `ctx.attachments.readImage` 仍可读取的对象路径；默认配置下规范化预算（4 MiB）远低于源上限（50 MiB）。
 - **内嵌图像预览依赖 UI 组合**：工具结果卡片经由浏览器的 `tool.call.images` 槽位渲染图像，由附件呈现插件填充；未组合该插件的 UI 改为显示结果的信封文本。
