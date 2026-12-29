@@ -445,7 +445,7 @@ describe('registration surface', () => {
   it('describes the formats, the limit, and when to call it', async () => {
     const ctx = await setup()
     const description = ctx.tools.getAll().find(tool => tool.name === 'read_media')?.description
-    expect(description).toBe('Read a workspace or saved audio/video file (MP4, MOV, WebM, MKV, MPEG, AVI, FLV, WMV, 3GP; MP3, WAV, AAC, OGG, FLAC, AIFF, M4A, Opus) for inspection. Limits depend on the model and format. When asked to inspect a video and a separate audio file together, request both named files in the same step with one read_media call per path. '
+    expect(description).toBe('Read a workspace or saved audio/video file (MP4, MOV, WebM, MKV, MPEG, AVI, FLV, WMV, 3GP; MP3, WAV, AAC, OGG, FLAC, AIFF, M4A, Opus) for inspection. Limits depend on the model and format. If the model supports joint input and the user asks to inspect a video and a separate audio file together, request both named files in the same step with one read_media call per path. '
       + 'To inspect part of a workspace video, including larger originals, request intervals from that one source. '
       + 'Use an earlier attachment’s saved path when you need to examine it again.')
   })
@@ -528,6 +528,16 @@ describe('read_media happy path', () => {
     await writeFile(join(dir, 'clip.mkv'), MKV)
     const result = await readMedia(ctx, { file_path: 'clip.mkv' })
     expect(result.value).toMatchObject({ file: { name: 'clip.mkv', mediaType: 'video/x-matroska', bytes: MKV.byteLength } })
+  })
+
+  it('does not treat a video upload limit as Matroska support on MP4-only routes', async () => {
+    const ctx = await setup()
+    vi.spyOn(ctx.llm, 'fileRequestTarget').mockReturnValue({ maxBytes: 32 * MIB, transport: 'upload', mediaTypes: ['video/mp4'] })
+    const save = vi.spyOn(mountedStore(ctx), 'saveFile')
+    await writeFile(join(dir, 'clip.mkv'), MKV)
+    const result = await readMedia(ctx, { file_path: 'clip.mkv' })
+    expect(result.error?.info).toEqual({ name: 'MediaInputError', code: 'MEDIA_UNSUPPORTED_FORMAT' })
+    expect(save).not.toHaveBeenCalled()
   })
 
   it('accepts opt-in M4A and Ogg Opus without changing their bytes', async () => {
