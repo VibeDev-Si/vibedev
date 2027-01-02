@@ -655,8 +655,8 @@ importers:
         specifier: 0.14.4
         version: 0.14.4(@deepseek-ai/cordis@vendor+cordis)(@deepseek-ai/dsh-attachment@packages+attachment+attachment)(@deepseek-ai/dsh-brand@packages+util+brand)(@deepseek-ai/dsh-credentials@packages+credentials+credentials)(@deepseek-ai/dsh-llm@packages+llm+llm)(@deepseek-ai/dsh-timeout@packages+util+timeout)(@deepseek-ai/dsh-tools@packages+core+tools)(@deepseek-ai/dsh-web-fetch-http@packages+web+web-fetch-http)(@deepseek-ai/dsh-web@packages+web+web)(@deepseek-ai/schemastery@vendor+schemastery)
       '@vibedev-si/dsh-vibedev-messages':
-        specifier: 0.2.6
-        version: 0.2.6(@deepseek-ai/schemastery@vendor+schemastery)
+        specifier: 0.3.0
+        version: 0.3.0(@deepseek-ai/schemastery@vendor+schemastery)
       '@vibedev-si/dsh-vibedev-remote-access':
         specifier: 0.4.2
         version: 0.4.2
@@ -24973,8 +24973,8 @@ importers:
         specifier: 0.14.4
         version: 0.14.4(@deepseek-ai/cordis@vendor+cordis)(@deepseek-ai/dsh-attachment@packages+attachment+attachment)(@deepseek-ai/dsh-brand@packages+util+brand)(@deepseek-ai/dsh-credentials@packages+credentials+credentials)(@deepseek-ai/dsh-llm@packages+llm+llm)(@deepseek-ai/dsh-timeout@packages+util+timeout)(@deepseek-ai/dsh-tools@packages+core+tools)(@deepseek-ai/dsh-web-fetch-http@packages+web+web-fetch-http)(@deepseek-ai/dsh-web@packages+web+web)(@deepseek-ai/schemastery@vendor+schemastery)
       '@vibedev-si/dsh-vibedev-messages':
-        specifier: 0.2.6
-        version: 0.2.6(@deepseek-ai/schemastery@vendor+schemastery)
+        specifier: 0.3.0
+        version: 0.3.0(@deepseek-ai/schemastery@vendor+schemastery)
       '@vibedev-si/dsh-vibedev-remote-access':
         specifier: 0.4.2
         version: 0.4.2
@@ -29774,8 +29774,8 @@ packages:
       react-dom:
         optional: true
 
-  '@vibedev-si/dsh-vibedev-messages@0.2.6':
-    resolution: {integrity: sha512-pTkMqbKIBTkut2ik6UFtwZb3fZXEleiJiIVdLh4kcghq8uccSDhwnn4bRjVTXZi4V5cYh4PybrsAuW2ncbxk3Q==}
+  '@vibedev-si/dsh-vibedev-messages@0.3.0':
+    resolution: {integrity: sha512-7RlEOBIH4oJwJBnUw/35r6go2J6fAiVVps91k8hqtvlYmtL6LgFMNRiaucPboswaOsIHUVE4c0rrQMk6Dv5Hxw==}
     engines: {dsh: '>=0.2.2-rc.2 <0.5.0-0', node: '>=22.12'}
     peerDependencies:
       '@deepseek-ai/schemastery': ^3.19.0
@@ -37767,7 +37767,7 @@ snapshots:
       react: 19.3.1
       react-dom: 19.3.1(react@19.3.1)
 
-  '@vibedev-si/dsh-vibedev-messages@0.2.6(@deepseek-ai/schemastery@vendor+schemastery)':
+  '@vibedev-si/dsh-vibedev-messages@0.3.0(@deepseek-ai/schemastery@vendor+schemastery)':
     dependencies:
       '@deepseek-ai/schemastery': link:vendor/schemastery
 
