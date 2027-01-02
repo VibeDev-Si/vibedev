@@ -97,7 +97,7 @@ minimumReleaseAgeExclude:
   - '@vibedev-si/dsh-vibedev@0.14.4'
   - '@vibedev-si/dsh-vibedev-messages@0.3.0'
   - '@vibedev-si/dsh-vibedev-remote-access@0.4.2'
-  - '@vibedev-si/dsh-vibedev-super@0.1.11'
+  - '@vibedev-si/dsh-vibedev-super@0.1.12'
   # This addon release recognizes the Electron 44.11.5 Node/V8 fingerprint used by Desktop.
   - node-addon-native-custom-loader@0.1.10
   - node-addon-require-builtin-darwin-arm64@0.1.10

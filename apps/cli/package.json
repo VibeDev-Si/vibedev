@@ -99,7 +99,7 @@
     "@vibedev-si/dsh-vibedev": "0.14.4",
     "@vibedev-si/dsh-vibedev-messages": "0.3.0",
     "@vibedev-si/dsh-vibedev-remote-access": "0.4.2",
-    "@vibedev-si/dsh-vibedev-super": "0.1.11",
+    "@vibedev-si/dsh-vibedev-super": "0.1.12",
     "@deepseek-ai/schemastery": "workspace:~",
     "commander": "^15.0.0",
     "js-yaml": "^4.3.2",
