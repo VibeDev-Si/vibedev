@@ -24,7 +24,7 @@ This optional bundle mounts custom plugin indexes: the Host [`pluginMarket`](../
 <a id="use-this-package"></a>
 ## Use this package
 
-Open **Plugins** in the Web sidebar and switch on **Custom plugin indexes** under **Experimental plugins**. The page then shows the **Installed** and **Discover** tabs. Use [Discover](../../client/ui-plugin-market/README.md#use-this-package) to add direct JSON addresses or Git repositories, including private repositories the Host can access, and install their bundles. Switching the bundle off removes the Discover tab and the `plugin_market` tool. The saved index sources stay in the profile. In VibeDev, whose Web defaults already insert both rows, the bundle's layer adds nothing: Discover stays on and Creator's `plugin_market` tool stays off whether the bundle is on or off.
+Open **Plugins** in the Web sidebar and switch on **Custom plugin indexes** under **Experimental plugins**. The page then shows the **Installed** and **Discover** tabs. Use [Discover](../../client/ui-plugin-market/README.md#use-this-package) to add direct JSON addresses or Git repositories, including private repositories the Host can access, and install their bundles. Switching the bundle off removes the Discover tab and the `plugin_market` tool. The saved index sources stay in the profile. In VibeDev, whose Web defaults already insert both rows, Discover stays on and the `plugin_market` tool stays off in PTC and Standard regardless of this bundle's setting.
 
 -----
 
@@ -34,7 +34,7 @@ Open **Plugins** in the Web sidebar and switch on **Custom plugin indexes** unde
 <details>
 <summary>Maintainer details — click to expand</summary>
 
-The static `cordis.patch.yml` inserts the `plugin-market` service row, disabled without a profile like `plugin-manager`, and the `ui-plugin-market` browser row. The Creator preset keeps its `tool-plugin-market` row; that plugin registers `plugin_market` only while `pluginMarket` is mounted, so the row neither waits nor shows the tool without this bundle. The Plugins page shows its tabs only when a `plugins.tab` entry exists, so it needs no knowledge of this bundle.
+The static `cordis.patch.yml` inserts the `plugin-market` service row, disabled without a profile like `plugin-manager`, and the `ui-plugin-market` browser row. Agent Mode keeps its `tool-plugin-market` row; that plugin registers `plugin_market` only while `pluginMarket` is mounted, so the row neither waits nor shows the tool without this bundle. The Plugins page shows its tabs only when a `plugins.tab` entry exists, so it needs no knowledge of this bundle.
 
 </details>
 
@@ -43,11 +43,11 @@ The static `cordis.patch.yml` inserts the `plugin-market` service row, disabled 
 <a id="model-experience"></a>
 ## Model Experience
 
-Indirectly, through the `pluginMarket` service: with the bundle switched on, the Creator preset gains the read-only `plugin_market` tool documented in [`dsh-plugin-market`](../../boot/plugin-market/README.md#model-experience).
+Indirectly, through the `pluginMarket` service: with the bundle switched on, Agent Mode gains the read-only `plugin_market` tool documented in [`dsh-plugin-market`](../../boot/plugin-market/README.md#model-experience).
 
 #### KV Cache effect
 
-Switching the bundle on or off adds or removes one tool schema in Creator sessions, which changes the cached request prefix of later requests.
+Switching the bundle on or off adds or removes the `plugin_market` binding in Agent Mode, which changes the cached request prefix of later requests.
 
 ## Known Limitations and Deferred Work
 

@@ -1,7 +1,7 @@
 /** Account settings registration and reconnecting Remote subscription. */
 import type {} from '@deepseek-ai/dsh-client-product-analytics/client'
 import type { TranscriptViewMode } from '@deepseek-ai/dsh-client-ui-chat/client'
-import type { Context } from '@deepseek-ai/cordis'
+import { Context } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-client-locale/client'
 import type {} from '@deepseek-ai/dsh-client-ui-settings/client'
 import type {} from '@deepseek-ai/dsh-client-ui-sidebar/client'
@@ -347,7 +347,7 @@ export function apply(ctx: Context): void {
   }
   // Both placements host the sign-in dialog, so the cross-plugin entry is offered either way.
   ctx.remoteAccess.whenAccess('account/watch', () => {
-    const withdraw = ctx.reflect.provide('accountSignIn', { open: () => { void operations.start().catch((_shownInDialog: unknown) => {
+    const withdraw = ctx[Context.services].provide('accountSignIn', { open: () => { void operations.start().catch((_shownInDialog: unknown) => {
       // start() already published loginFailed, which the sign-in dialog renders for this attempt.
     }) } })
     return () => { void withdraw() }

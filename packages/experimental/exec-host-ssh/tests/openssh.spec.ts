@@ -71,7 +71,7 @@ describe('OpenSSH helper commands', () => {
 
   it('passes text and binary standard input through unchanged', async () => {
     const ctx = new Context()
-    await ctx.plugin(LocalSubprocessRuntime)
+    await ctx.use(LocalSubprocessRuntime)
     try {
       const run = commandRunner(ctx.subprocess, tmpdir(), 1000, 4096)
       const digest = [process.execPath, '-e', 'process.stdout.write(require("node:crypto").createHash("sha256").update(require("node:fs").readFileSync(0)).digest("hex"))'] as const

@@ -12,8 +12,8 @@ import { DirectoryWatch } from './watch.ts'
 
 /** Cordis plugin name. */
 export const name = 'exec-host-ssh-config'
-/** Registry populated by the SSH child providers. */
-export const inject = ['execHosts']
+/** Registry populated by the SSH child providers, and the subprocess runtime every child provider injects. */
+export const inject = ['execHosts', 'subprocess']
 
 declare module '@deepseek-ai/cordis' {
   interface Context {
@@ -132,7 +132,7 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
   const optional = file === join(homedir(), '.ssh', 'config')
   const select = (aliases: readonly string[]): readonly string[] =>
     parsed.hosts.length === 0 ? aliases : parsed.hosts.filter(host => aliases.includes(host))
-  const children = new Map<string, Fiber & PromiseLike<Fiber>>()
+  const children = new Map<string, Fiber<void>>()
   let disposed = false
 
   /** Remove the children of unselected aliases, then add children for selected aliases whose handles are free. */
@@ -149,7 +149,7 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
       // A handle registered by another provider stays with that provider.
       if (children.has(host) || ctx.execHosts.list().some(execHost => execHost.handle === handle)) continue
       try {
-        const child = ctx.plugin(SshExecHost, SshExecHost.Config(Object.assign({}, common, {
+        const child = ctx.use(SshExecHost, SshExecHost.Config(Object.assign({}, common, {
           host, handle, displayName: host, configFile: file,
         })))
         children.set(host, child)
@@ -186,7 +186,7 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
     },
     create: input => SshExecHost.Config(input),
     async mount(profile, verify) {
-      const child = ctx.plugin(managed(verify), profile)
+      const child = ctx.use(managed(verify), profile)
       try {
         await child
         if (child.state !== FiberState.ACTIVE) {
@@ -200,10 +200,11 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
     },
     async preview(profile, verify) {
       const isolated = ctx.isolate('execHosts')
-      const owner = isolated.plugin(ExecHostRegistry)
+      const owner = isolated.use(ExecHostRegistry)
       try {
         await owner
-        const child = await owner.ctx.plugin(managed(verify), profile)
+        const child = owner.ctx.use(managed(verify), profile)
+        await child
         const registry = isolated.get('execHosts')
         if (!registry || child.state !== FiberState.ACTIVE) {
           throw new SshExecHost.SshExecHostError('EXEC_HOST_SSH_DEPENDENCY_MISSING', 'The SSH preview registry did not start')
@@ -220,7 +221,7 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
   let leave: (() => void) | undefined
   const share = (): void => {
     if (disposed) return
-    const current = ctx.get('sshHostProviders', false)
+    const current = ctx.get('sshHostProviders')
     if (current && current === subscribed) return
     leave?.()
     leave = undefined

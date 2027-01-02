@@ -31,7 +31,7 @@ kind: "package-bundle"
 
 「发现」是插件页中列出插件市场索引所含插件的标签页，默认开启。本 bundle 插入上游可选的「自定义插件市场」bundle 所插入的两行：`plugin-market`（[`@deepseek-ai/dsh-plugin-market`](../../boot/plugin-market/README.zh.md)，与上游的行一样在没有 profile 时停用），其 `config.indexes` 设为 VibeDev 审核过的索引 `https://download.vibedev.studio/plugin-index/index.json`；以及 `ui-plugin-market`（[`@deepseek-ai/dsh-client-ui-plugin-market`](../../client/ui-plugin-market/README.zh.md)）。在「发现」里保存的索引源会在 profile patch 中替换这个列表。同时选用了「自定义插件市场」bundle 的 profile 仍只组合出每行一次：[app-boot](../../boot/app-boot/README.zh.md#profiles) 会跳过只插入对之前各行没有任何增补之行的 bundle，而该 bundle 在这两行上设置的每个字段在这里都取相同的值。早期版本保存的空索引源列表会替换 VibeDev 索引，Desktop 会将其删除（[Desktop](../../../apps/desktop/README.zh.md)）。
 
-Creator 预设行 `preset-cordis` 被完整重述，只把其中的 `tool-plugin-market` 行关闭，否则挂载的 `pluginMarket` 服务会让 Creator 会话获得 `plugin_market` 工具。`tests/patch.spec.ts` 保证重述的其余字段都与 `dsh-web-app` 一致。
+Web 默认模式为 PTC。PTC 和标准模式保留上游的工具及可见性设置，使用 VibeDev 身份并停用 `tool-plugin-market`。聊天模式也显示 VibeDev 身份。
 
 账号界面行 `ui-settings-account` 让 DeepSeek 账号成为第二个账号：`secondary: true` 把它的入口移到侧边栏底部，其菜单不含设置、意见反馈和 API Key；`onboarding: false` 关闭 DeepSeek 登录后的产品引导。`contactFormUrl` 设为 `https://vibedev.studio/`，取代该插件的默认值——DeepSeek 的飞书问卷，它会收到 DeepSeek UID、版本和设备信息。第二个账号的菜单不显示意见反馈入口，VibeDev 的反馈在 VibeDev 账号菜单中，VibeDev 网站也没有反馈页面，因此这个地址只是让 DeepSeek 的问卷不出现在 VibeDev 中。补丁会替换该行的全部配置，所以这三个键写在一起。
 
@@ -42,7 +42,7 @@ Creator 预设行 `preset-cordis` 被完整重述，只把其中的 `tool-plugin
 
 #### 模型看到什么
 
-当前预设决定身份。Web 默认配置提供备用的 `personaPrefix`，并为 Standard、PTC 和创作模式的顶层会话独立注册 `vibedev:plugin-guidance`。开启团队的 Standard 会话和没有预设信息的旧会话也能获得指引。工作目录由 `working_directory` 工具报告。
+当前预设决定身份。Web 默认配置提供备用的 `personaPrefix`，并为 Standard 和 PTC的顶层会话独立注册 `vibedev:plugin-guidance`。开启团队的 Standard 会话、恢复的 Cordis 会话和没有预设信息的旧会话也能获得指引。工作目录由 `working_directory` 工具报告。
 
 ##### 所属提示词文字
 
@@ -60,11 +60,11 @@ You are working in VibeDev. To install a plugin, give its package name and direc
 
 身份、模型或目录变化可能使请求前缀无法复用；浏览器品牌和账号菜单布局不进入模型输入。
 
-### Creator 工具
+### PTC 和标准模式工具
 
 #### 模型看到什么
 
-Creator 会话的工具与 `dsh-web-app` 的 Creator 预设相同：虽然「发现」挂载了 `plugin_market` 工具所读取的 `pluginMarket` 服务，该工具仍然关闭。
+虽然「发现」挂载了 `plugin_market` 工具所读取的 `pluginMarket` 服务，该工具仍然关闭。
 
 #### Token 影响
 
@@ -72,14 +72,14 @@ Creator 会话的工具与 `dsh-web-app` 的 Creator 预设相同：虽然「发
 
 #### KV Cache 影响
 
-无：Creator 工具集不变。
+无：PTC 和标准模式工具集不变。
 
 ## 已知限制与后续工作
 <a id="known-limitations-and-deferred-work"></a>
 
 - 此层依赖 Web 组合，不配置无界面 profile 或原生桌面安装器品牌。
-- 重述的 Creator 预设不会自动跟随 `dsh-web-app` 的变化：在上游合并把重述一并更新之前，`tests/patch.spec.ts` 会失败。
-- Creator 会话不提供 `plugin_market`，在开启过「自定义插件市场」bundle 的 profile 中也是如此，而早期版本在这些 profile 中提供它。
+- 重述的 PTC 和标准模式预设不会自动跟随 `dsh-web-app` 的变化：在上游合并把重述一并更新之前，`tests/patch.spec.ts` 会失败。
+- PTC 和标准模式会话不提供 `plugin_market`，在开启过「自定义插件市场」bundle 的 profile 中也是如此，而早期版本在这些 profile 中提供它。
 
 <a id="dev-note"></a>
 ### 开发备注

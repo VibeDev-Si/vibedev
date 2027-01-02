@@ -35,6 +35,10 @@ kind: "package-reference"
 
 通过 `ctx.fs` 可解析路径、读取文本或有界字节、列出直接子项并执行受防护变更。`writeText` 存储 UTF-8 文本并保留 LF 归一化的 diff 基础；`writeBytes` 按原样存储字节，不做解码、不做换行归一化、也不带 diff 基础，调用方因此能把已持有的内容写入执行环境中的文件。`patchText` 在版本检查的同一把锁内应用解析后的 hunk。`deleteFile` 删除普通文件。`moveFile` 锁定两端，按需修改源文本，发布目标后再删除源。防护是可选的：省略时无条件修改当前状态。失败携带运行时列表 `FS_ERROR_CODES` 中的稳定 `FsError` 错误码，传输校验器复用该列表。基于宿主文件系统的提供方（目前是 `dsh-fs-local` 与 `dsh-fs-sandbox` 的包含性检查）用 `fsErrorFromErrno` 分类 errno 失败：`ENOENT` 与 `ENOTDIR` 变为 `FS_NOT_FOUND`，`EACCES` 与 `EPERM` 变为 `FS_PERMISSION_DENIED`，需要文件却遇到目录的 `EISDIR` 变为 `FS_NOT_REGULAR_FILE`，其他 errno 变为 `FS_IO_ERROR`，原错误作为 `cause`。
 
+调用 `writeText` 和 `writeBytes` 时，第三个参数传入 `FsWriteOptions`。将 `options.createMode` 设为 `0o000` 到 `0o777` 之间的整数（含两端，类型为 `FsCreateMode`）。可用 `isFsCreateMode(value)` 校验外部输入。写入守卫通过 `options.expected` 传入。
+
+例如，工作区内的共享文件可使用 `{ createMode: 0o644 }`，私有文件可使用 `{ createMode: 0o600 }`。在 POSIX 系统上，写入端的 umask 可以进一步限制所请求的权限。在 Windows 上，新文件继承目录权限。替换文件时保留目标文件的读、写和执行权限位，移动文件时保留源文件的这些权限位。
+
 使用宿主文件系统的提供方可实现 `readLocalFileVersion`，按原有读取权限流式读取 `stat` 返回的版本。调用方须先检查当前提供方是否具备此方法，并在打开流前执行所需的工作区包含性检查。只有流正常读到末尾，才能确认拿到完整内容。读取失败时须丢弃已读取的部分。SSH 等不具备此能力的提供方不提供该方法。
 
 `watch(target, changed, signal)` 报告单个文件或目录直接子项的失效通知。观察就绪后，它返回调用方必须等待完成的异步关闭函数。signal 取消初始化；不支持监听的提供方直接拒绝，不使用轮询。
@@ -64,6 +68,8 @@ kind: "package-reference"
 |---|---|
 | [`src/index.ts`](src/index.ts) | 服务定义：抽象 `FileSystem` 类、`ctx.fs` 声明与 `fs/*` 事件词汇 |
 | [`src/types.ts`](src/types.ts) | 词汇：`FsTarget`/`FsTargetKey`、`FsVersion`、`FsObservation`、`FsWriteIntent`、`FsError` 及其错误码 |
+| [`src/create-mode.ts`](src/create-mode.ts) | `FsCreateMode` 枚举的 512 种权限组合 |
+| [`src/write-options.ts`](src/write-options.ts) | `FsWriteOptions` 和校验函数 `isFsCreateMode` |
 | [`src/errno.ts`](src/errno.ts) | `fsErrorFromErrno`：把 errno 分类为 `FsError` 错误码 |
 
 ### 调用流程

@@ -154,7 +154,7 @@ export function apply(ctx: ClientContext): void {
   const t = ctx.locale.bind(NS)
   const pins = createModelPins()
 
-  ctx.plugin(ModelDirectoryResolver)
+  ctx.use(ModelDirectoryResolver)
 
   // Entry 1: the /model popupSelect over the shared directory.
   ctx.inject(['commandUi', 'modelDirectories'], (scope: ClientContext) => {

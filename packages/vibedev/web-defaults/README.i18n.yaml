@@ -15,8 +15,8 @@
   en: c3ea8919bd046557
   zh: e217782b705909f0
 /vibedev-dsh-web-defaults/configuration-and-ownership:
-  en: 2eb6a04b188c0f5b
-  zh: 377b728e5e60fb98
+  en: c5b14832f181f26b
+  zh: b11b318ec01a7bce
 /vibedev-dsh-web-defaults/model-experience:
   en: 215e7ba838619b7b
   zh: a311da3843709f90
@@ -24,8 +24,8 @@
   en: 1668f07e7a60747b
   zh: 19ca621faeb869ef
 /vibedev-dsh-web-defaults/model-experience/web-persona-and-plugin-guidance/what-the-model-sees:
-  en: 22085d9ca6999733
-  zh: 1e3ef75d361b1457
+  en: 58fc7faaa089759e
+  zh: 6f3cc3cb62e0a2de
 /vibedev-dsh-web-defaults/model-experience/web-persona-and-plugin-guidance/what-the-model-sees/package-owned-prompt-text:
   en: 0e3c1d57f5291ffb
   zh: 2330f6df0a945aa6
@@ -35,21 +35,21 @@
 /vibedev-dsh-web-defaults/model-experience/web-persona-and-plugin-guidance/kv-cache-effect:
   en: 2fddc2d00a698a7b
   zh: 3e1bd760117bef64
-/vibedev-dsh-web-defaults/model-experience/creator-tools:
-  en: cbe4baa1a0836336
-  zh: 6a0f2dfac3d87b88
-/vibedev-dsh-web-defaults/model-experience/creator-tools/what-the-model-sees:
-  en: f27340ec76357812
-  zh: 9a2b7148367edd65
-/vibedev-dsh-web-defaults/model-experience/creator-tools/token-effect:
+/vibedev-dsh-web-defaults/model-experience/ptc-and-standard-tools:
+  en: d504434b2f4b24ba
+  zh: 6c889385307a74af
+/vibedev-dsh-web-defaults/model-experience/ptc-and-standard-tools/what-the-model-sees:
+  en: be795e7d64f88a30
+  zh: 774beefa395d9102
+/vibedev-dsh-web-defaults/model-experience/ptc-and-standard-tools/token-effect:
   en: 657e2d7c0931873a
   zh: 499d83e51033967e
-/vibedev-dsh-web-defaults/model-experience/creator-tools/kv-cache-effect:
-  en: 3cfc34b079375caa
-  zh: c1f76bf7a1477657
+/vibedev-dsh-web-defaults/model-experience/ptc-and-standard-tools/kv-cache-effect:
+  en: ef14dc9e172853ff
+  zh: 41c96976b2a34ee9
 /vibedev-dsh-web-defaults/known-limitations-and-deferred-work:
-  en: 647e8ec6fa8bd480
-  zh: 227a133c53a8377a
+  en: f70532664c3f534d
+  zh: 62e0ebf538e8ff0f
 /vibedev-dsh-web-defaults/known-limitations-and-deferred-work/dev-note:
   en: b836f01bd0bceb4a
   zh: 6dcebdfde2290938

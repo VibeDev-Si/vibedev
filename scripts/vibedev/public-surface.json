@@ -129,9 +129,9 @@
     },
     "packages/client/ui-tool/src/client/tool/ToolCallTree.tsx#ToolCallTree": {
       "kind": "internal",
-      "reason": "The tool UI's own tree component reads useTurnData from its existing ToolTreeProps to group Film notices and retains the upstream resolveFileHost for remote files. Tool views are still registered under tool.call.toolview, not by importing this component. FORK-DELTA: Media delivery and local video ranges.",
-      "fork": "77ab68abb204",
-      "upstream": "8a08f9bc437a"
+      "reason": "The tool UI's own tree component reads useTurnData from its existing ToolTreeProps to group Film notices and retains the upstream renderFactorySlot and resolveFileHost for remote files. Tool views are still registered under tool.call.toolview, not by importing this component. FORK-DELTA: Media delivery and local video ranges.",
+      "fork": "d025fa73113c",
+      "upstream": "eb7fef35b5a4"
     },
     "packages/client/ui-tool/src/client/tool/toolviews/read-family-row.tsx#ReadFamilyCard": {
       "kind": "internal",
