@@ -7,39 +7,38 @@ const standard = 'You are a coding agent powered by the {{model}} model.'
 const desktop = 'You are a coding agent running in VibeDev, powered by the {{model}} model.'
 const sdkChat = '该助手为DeepSeek，由深度求索公司创造。'
 const desktopChat = '该助手是 VibeDev 中的 AI 助手，由 {{model}} 模型驱动。'
-const sdkCreator = standard + ' You help the user customize DeepSeek Harness itself.'
-const desktopCreator = standard + ' You help the user customize VibeDev itself.'
 
 /** Check both halves of a persona difference, including the two distinct SDK profiles. */
 export function assertPersona(side: 'sdk' | 'desktop', preset: string, actual: string | undefined): void {
   const pair: Record<string, [string, string]> = {
     sdk: [sdkIdentity, standard],
-    standard: [standard, standard],
+    standard: [standard, desktop],
     chat: [sdkChat, desktopChat],
-    cordis: [sdkCreator, desktopCreator],
+    ptc: [standard, desktop],
   }
   const expected = pair[preset]
   if (expected) expect(actual).toBe(expected[side === 'sdk' ? 0 : 1])
 }
 
-/** Project exactly the three reviewed Desktop overrides onto the upstream SDK declarations. */
+/** Project exactly the reviewed Desktop overrides onto the upstream SDK declarations. */
 export function expectedDesktopPreset(row: Row): Row {
-  if (row.id !== 'preset-chat' && row.id !== 'preset-cordis') return row
+  if (row.id === 'preset-minimal') return { ...row, config: { ...row.config as object, availability: 'hidden' } }
+  if (row.id !== 'preset-chat' && row.id !== 'preset-ptc' && row.id !== 'preset-standard') return row
   const config = row.config as { plugins: Row[] }
   const chat = row.id === 'preset-chat'
   const plugins = config.plugins.map((plugin) => {
     if (plugin.id === 'persona') {
       const persona = plugin.config as { prefix: string }
-      expect(persona.prefix).toBe(chat ? sdkChat : sdkCreator)
-      return { ...plugin, config: { ...persona, prefix: chat ? desktopChat : desktopCreator } }
+      expect(persona.prefix).toBe(chat ? sdkChat : standard)
+      return { ...plugin, config: { ...persona, prefix: chat ? desktopChat : desktop } }
     }
     if (!chat && plugin.id === 'tool-plugin-market') {
-      expect(plugin.disabled).toBe("!!js !ctx.get('profileContext')")
+      expect(plugin.disabled).toBe(row.id === 'preset-ptc' ? "!!js !ctx.get('profileContext')" : true)
       return { ...plugin, disabled: true }
     }
     return plugin
   })
-  return { ...row, config: { ...config, plugins } }
+  return { ...row, config: { ...config, plugins, ...row.id === 'preset-standard' ? { availability: 'legacy' } : {} } }
 }
 
 /** The comparison omits disabled entries. Check the fork's deliberate opt-outs too. */

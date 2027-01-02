@@ -51,7 +51,7 @@ async function fixture(test: TestContext) {
   }
 }
 
-it('declares the same agent presets as Desktop', async (test) => {
+it('declares the same agent presets as Desktop without Web selection restrictions', async (test) => {
   const { desktop, sdk } = await fixture(test)
   const declared = declarations(desktop)
   expect(declared.size).toBeGreaterThan(0)

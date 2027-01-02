@@ -305,7 +305,8 @@ describe('per-Agent visibility', () => {
     const models = catalog()
     const adapter = new HeldCatalogAdapter(models)
     ctx.llm.registerAdapter(['gem'], adapter)
-    const fiber = await ctx.plugin(ToolFs)
+    const fiber = ctx.use(ToolFs)
+    await fiber
     const loop = await mountAgentLoopTestHarness(ctx)
     const create = (id: string, model: string) => loop.create(brandString<SessionId>(id), { provider: 'gem', model })
     const offered = async (agent: object): Promise<boolean> => {
@@ -414,7 +415,8 @@ describe('registration surface', () => {
   it('does not register without an attachment service, and withdraws with it', async () => {
     const ctx = await setup({ attachments: false })
     expect(ctx.tools.get('read_media')).toBeUndefined()
-    const store = await ctx.plugin(LocalAttachmentStore, { dshHome: home })
+    const store = ctx.use(LocalAttachmentStore, { dshHome: home })
+    await store
     expect(ctx.tools.get('read_media')).toBeDefined()
     await store.dispose()
     expect(ctx.tools.get('read_media')).toBeUndefined()
@@ -729,7 +731,8 @@ describe('workspace video ranges', () => {
     await writeFile(join(dir, 'source.mp4'), MP4)
     const ctx = await setup(config ? { toolFs: config } : {})
     const preview = previewFixture()
-    const provider = await ctx.plugin((inner: Context) => { inner.provide('mediaRangePreview', preview) })
+    const provider = ctx.use((inner: Context) => { inner.provide('mediaRangePreview', preview) })
+    await provider
     const agent = agentOn('video-model')
     await announce(ctx, agent)
     const call = (input: unknown, control = signal) => callAs(ctx, agent, input, control)

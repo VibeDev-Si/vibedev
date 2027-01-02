@@ -1,7 +1,7 @@
 {
   "name": "@deepseek-ai/dsh",
   "description": "dsh CLI: profile launch, plugin management, and configuration inspection",
-  "version": "0.4.0-rc.1",
+  "version": "0.4.1-alpha.2",
   "publishConfig": {
     "access": "public"
   },
@@ -84,6 +84,7 @@
     "@deepseek-ai/dsh-tool-jobs": "workspace:*",
     "@deepseek-ai/dsh-tool-pwsh": "workspace:*",
     "@deepseek-ai/dsh-tool-pwsh-persistent": "workspace:*",
+    "@deepseek-ai/dsh-tool-cua": "workspace:*",
     "@deepseek-ai/dsh-tool-schedule": "workspace:*",
     "@deepseek-ai/dsh-tool-skill": "workspace:*",
     "@deepseek-ai/dsh-tool-str-replace-editor": "workspace:*",
@@ -96,9 +97,9 @@
     "@vibedev/dsh-web-defaults": "workspace:*",
     "@vibedev-si/dsh-cc": "0.1.5",
     "@vibedev-si/dsh-vibedev": "0.14.4",
-    "@vibedev-si/dsh-vibedev-messages": "0.2.6",
+    "@vibedev-si/dsh-vibedev-messages": "0.3.0",
     "@vibedev-si/dsh-vibedev-remote-access": "0.4.2",
-    "@vibedev-si/dsh-vibedev-super": "0.1.11",
+    "@vibedev-si/dsh-vibedev-super": "0.1.12",
     "@deepseek-ai/schemastery": "workspace:~",
     "commander": "^15.0.0",
     "js-yaml": "^4.3.2",
@@ -190,7 +191,8 @@
     "execa": "^10.0.1",
     "ws": "8.21.3",
     "@deepseek-ai/dsh-deepseek-auth": "workspace:*",
-    "@deepseek-ai/dsh-util-bwrap": "workspace:*"
+    "@deepseek-ai/dsh-util-bwrap": "workspace:*",
+    "@deepseek-ai/dsh-util-text-secrets": "workspace:*"
   },
   "exports": {
     "./profile-boot": {

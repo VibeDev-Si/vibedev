@@ -187,8 +187,19 @@ export class ExecHostOptionService extends TypertRemoteService {
     // A profile edit can change a starting directory without registering its host again.
     this.manager = new SshManagerService(ctx, wake)
     ctx.on('exec-hosts/change', wake)
-    // The list also depends on which of these services the Host runs, and each can load after a stream opened.
-    ctx.on('internal/service', (name) => { if (name === 'execHostPolicy' || name === 'execHosts' || name === 'desktopAuthority') wake() })
+    // The list also depends on which of the two services the Host runs, and either can load after a stream opened.
+    ctx.inject(['execHostPolicy', 'execHosts'], (scope) => {
+      scope.effect(() => {
+        wake()
+        return wake
+      }, 'execHostOption: host service availability')
+    })
+    ctx.inject(['desktopAuthority'], (scope) => {
+      scope.effect(() => {
+        wake()
+        return wake
+      }, 'execHostOption: desktop authority availability')
+    })
     ctx.on('agent/created', async ({ agent, source, signal }) => {
       await this.place(agent, source, signal)
       return undefined

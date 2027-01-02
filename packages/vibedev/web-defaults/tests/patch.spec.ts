@@ -10,7 +10,6 @@ import { ContactConfig } from '@deepseek-ai/dsh-client-ui-settings-account/src/c
 const root = fileURLToPath(new URL('..', import.meta.url))
 const webAppDir = resolve(root, '../../bundle/web-app')
 const webAppPatch = resolve(webAppDir, 'cordis.patch.yml')
-const creatorPatch = resolve(webAppDir, 'presets/cordis.patch.yml')
 const chatPatch = resolve(webAppDir, 'presets/chat.patch.yml')
 /** Upstream's optional custom plugin markets bundle, which mounts the same Discover rows. */
 const marketBundlePatch = resolve(root, '../../experimental/plugin-market-bundle/cordis.patch.yml')
@@ -136,26 +135,24 @@ describe('VibeDev Web defaults bundle', () => {
     expect(ours).toEqual({ ...upstream, port: { __jsExpr: 'ctx.webStartup.port ?? 3180' } })
   })
 
-  it('restates the Creator preset with its plugin_market tool row switched off and the product named VibeDev', () => {
-    const upstream = rows(load(creatorPatch)).find(row => row.id === 'preset-cordis')?.config as { plugins: Row[] }
-    const ours = targeted.find(row => row.id === 'preset-cordis')
+  it.each(['ptc', 'standard'])('retains %s tools except plugin_market and names the application', (id) => {
+    const upstream = rows(load(resolve(webAppDir, 'presets/' + id + '.patch.yml'))).find(row => row.id === 'preset-' + id)?.config as { plugins: Row[] }
+    const ours = targeted.find(row => row.id === 'preset-' + id)
     // No `name`: the row stays dsh-web-app's `@deepseek-ai/dsh-agent-preset` declaration.
     expect(ours?.name).toBeUndefined()
-    expect(upstream.plugins.find(row => row.id === 'tool-plugin-market')?.disabled).toEqual({ __jsExpr: "!ctx.get('profileContext')" })
-    // The persona names the application the person customizes. Upstream names its own exactly once; if it rewords
-    // that sentence, this fails and the restatement is read again.
+    expect(upstream.plugins.find(row => row.id === 'tool-plugin-market')?.disabled).toEqual(id === 'ptc' ? { __jsExpr: "!ctx.get('profileContext')" } : true)
     const persona = upstream.plugins.find(row => row.id === 'persona')?.config as { prefix: string }
-    expect(persona.prefix.split('DeepSeek Harness')).toHaveLength(2)
+    expect(persona.prefix).toBe('You are a coding agent powered by the {{model}} model.')
     expect(ours?.config).toEqual({
       ...upstream,
       plugins: upstream.plugins.map((row) => {
         if (row.id === 'tool-plugin-market') return { ...row, disabled: true }
-        if (row.id === 'persona') return { ...row, config: { ...row.config, prefix: persona.prefix.replace('DeepSeek Harness', 'VibeDev') } }
+        if (row.id === 'persona') return { ...row, config: { ...row.config, prefix: persona.prefix.replace('agent powered', 'agent running in VibeDev, powered') } }
         return row
       }),
     })
     const oursPersona = (ours?.config as { plugins: Row[] }).plugins.find(row => row.id === 'persona')?.config as { prefix: string }
-    expect(oursPersona.prefix).toBe('You are a coding agent powered by the {{model}} model. You help the user customize VibeDev itself.')
+    expect(oursPersona.prefix).toBe('You are a coding agent running in VibeDev, powered by the {{model}} model.')
   })
 
   it('restates the Chat preset with a persona that names VibeDev and the chosen model instead of DeepSeek', () => {
@@ -200,7 +197,7 @@ describe('VibeDev Web defaults bundle', () => {
 
   it('only targets rows that dsh-web-app defines, so no patch is dropped with a warning', () => {
     const defined = new Set(webAppPatches().flatMap(path => rows(load(path)).map(row => row.id)))
-    expect(defined.has('preset-cordis')).toBe(true)
+    expect(defined.has('preset-cordis')).toBe(false)
     expect(targeted.map(row => row.id).filter(id => !defined.has(id))).toEqual([])
     expect(inserted.map(row => row.id).filter(id => defined.has(id))).toEqual([])
   })

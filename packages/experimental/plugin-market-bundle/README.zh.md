@@ -24,7 +24,7 @@ kind: "package-bundle"
 <a id="use-this-package"></a>
 ## 使用此包
 
-打开 Web 侧栏中的**插件**，在**实验性插件**下启用**自定义插件索引**。页面随后显示**已安装**和**发现**两个标签页。在[发现](../../client/ui-plugin-market/README.zh.md#use-this-package)中添加直接返回 JSON 的地址或 Git 仓库，包括 Host 有权访问的私有仓库，并安装索引中的组合包。禁用此组合包会移除发现标签页和 `plugin_market` 工具。已保存的索引源保留在 profile 中。在 VibeDev 中，Web 默认配置已经插入这两行，此组合包的层不再增加任何内容：启用或禁用它，发现标签页都保持开启，Creator 的 `plugin_market` 工具都保持关闭。
+打开 Web 侧栏中的**插件**，在**实验性插件**下启用**自定义插件索引**。页面随后显示**已安装**和**发现**两个标签页。在[发现](../../client/ui-plugin-market/README.zh.md#use-this-package)中添加直接返回 JSON 的地址或 Git 仓库，包括 Host 有权访问的私有仓库，并安装索引中的组合包。禁用此组合包会移除发现标签页和 `plugin_market` 工具。已保存的索引源保留在 profile 中。在 VibeDev 中，Web 默认配置已经插入这两行，无论是否启用此组合包，发现标签页都保持开启，PTC 和标准模式下的 `plugin_market` 工具都保持关闭。
 
 -----
 
@@ -34,7 +34,7 @@ kind: "package-bundle"
 <details>
 <summary>维护者信息 — 点击展开</summary>
 
-静态 `cordis.patch.yml` 插入 `plugin-market` 服务行和 `ui-plugin-market` 浏览器行；与 `plugin-manager` 一样，服务行在没有 profile 时被禁用。Creator 预设保留其 `tool-plugin-market` 行；该插件只在 `pluginMarket` 已挂载时注册 `plugin_market`，因此没有此组合包时，该行既不等待，也不显示该工具。插件页只在存在 `plugins.tab` 条目时显示标签页，因此无需了解此组合包。
+静态 `cordis.patch.yml` 插入 `plugin-market` 服务行和 `ui-plugin-market` 浏览器行；与 `plugin-manager` 一样，服务行在没有 profile 时被禁用。智能体模式保留其 `tool-plugin-market` 行；该插件只在 `pluginMarket` 已挂载时注册 `plugin_market`，因此没有此组合包时，该行既不等待，也不显示该工具。插件页只在存在 `plugins.tab` 条目时显示标签页，因此无需了解此组合包。
 
 </details>
 
@@ -43,11 +43,11 @@ kind: "package-bundle"
 <a id="model-experience"></a>
 ## 模型体验
 
-该包通过 `pluginMarket` 服务间接影响模型：启用此组合包后，Creator 预设获得只读的 `plugin_market` 工具，其说明见 [`dsh-plugin-market`](../../boot/plugin-market/README.zh.md#model-experience)。
+该包通过 `pluginMarket` 服务间接影响模型：启用此组合包后，智能体模式获得只读的 `plugin_market` 工具，其说明见 [`dsh-plugin-market`](../../boot/plugin-market/README.zh.md#model-experience)。
 
 #### KV Cache 影响
 
-启用或禁用此组合包会在 Creator 会话中增加或移除一个工具 schema，从而改变后续请求的缓存请求前缀。
+启用或禁用此组合包会在智能体模式中增加或移除 `plugin_market` 绑定，从而改变后续请求的缓存请求前缀。
 
 ## 已知限制与后续工作
 

@@ -31,7 +31,7 @@ The package module itself is the row `vibedev-web-runtime`: dsh-v0.2.1-alpha.2 r
 
 Discover, the Plugins page tab that lists the plugins of plugin market indexes, is on by default. The bundle inserts the two rows upstream's optional custom plugin markets bundle inserts: `plugin-market` ([`@deepseek-ai/dsh-plugin-market`](../../boot/plugin-market/README.md), disabled without a profile as upstream's row is) with `config.indexes` set to VibeDev's reviewed index `https://download.vibedev.studio/plugin-index/index.json`, and `ui-plugin-market` ([`@deepseek-ai/dsh-client-ui-plugin-market`](../../client/ui-plugin-market/README.md)). Sources saved in Discover replace that list in the profile patch. A profile that also selects the custom plugin markets bundle still composes each row once: [app-boot](../../boot/app-boot/README.md#profiles) skips a bundle that only inserts rows adding nothing to the rows before them, and each field that bundle sets on the two rows has the same value here. Desktop removes an empty source list that an earlier release saved, which would otherwise replace the VibeDev index ([Desktop](../../../apps/desktop/README.md)).
 
-The Creator preset row `preset-cordis` is restated with its `tool-plugin-market` row switched off, because the mounted `pluginMarket` service would otherwise give Creator sessions the `plugin_market` tool. `tests/patch.spec.ts` keeps the restatement equal to `dsh-web-app`'s in every other field.
+PTC is the default. PTC and Standard keep upstream selection rules and tools with VibeDev branding and `tool-plugin-market` disabled. Chat also uses the VibeDev persona.
 
 The account UI row `ui-settings-account` makes the DeepSeek account the second account: `secondary: true` moves its entry into the sidebar foot and leaves Settings, feedback and API Key out of its menu, and `onboarding: false` keeps the product onboarding that follows a DeepSeek sign-in off. `contactFormUrl` is `https://vibedev.studio/` in place of the plugin's default, DeepSeek's Feishu questionnaire, which would receive the DeepSeek UID, the version and device details. The second account's menu shows no feedback entry, VibeDev's feedback lives in the VibeDev account menu, and VibeDev's site has no feedback page, so the address only keeps DeepSeek's form out of VibeDev. A patch replaces the row's whole config, so the three keys are stated together.
 
@@ -42,7 +42,7 @@ The account UI row `ui-settings-account` makes the DeepSeek account the second a
 
 #### What the model sees
 
-The active preset selects the persona. The Web defaults supply a fallback `personaPrefix` and register `vibedev:plugin-guidance` independently for top-level Standard, PTC and Creator sessions, including Standard with Team enabled. Older sessions without preset metadata retain the guidance. The `working_directory` tool reports the working directory.
+The active preset selects the persona. The Web defaults supply a fallback `personaPrefix` and register `vibedev:plugin-guidance` independently for top-level Standard and PTC sessions, including Standard with Team enabled. Restored Cordis sessions and older sessions without preset metadata retain the guidance. The `working_directory` tool reports the working directory.
 
 ##### Package-owned prompt text
 
@@ -60,11 +60,11 @@ The persona and installation guidance add fixed text; the rendered model name de
 
 Changes to the persona, model or directory can invalidate request-prefix reuse; browser branding and account-menu geometry do not enter model input.
 
-### Creator tools
+### PTC and Standard tools
 
 #### What the model sees
 
-Creator sessions have the tools of `dsh-web-app`'s Creator preset: the `plugin_market` tool stays off although Discover mounts the `pluginMarket` service it reads.
+PTC and Standard retain their upstream tools with one exception. The `plugin_market` tool stays off although Discover mounts the `pluginMarket` service it reads.
 
 #### Token effect
 
@@ -72,14 +72,14 @@ None: no tool schema is added or removed.
 
 #### KV Cache effect
 
-None: the Creator tool set does not change.
+The profile keeps the upstream preset order.
 
 ## Known Limitations and Deferred Work
 <a id="known-limitations-and-deferred-work"></a>
 
 - This layer requires the Web composition. It does not configure headless profiles or native desktop installer branding.
-- The restated Creator preset does not follow `dsh-web-app` changes by itself: `tests/patch.spec.ts` fails until an upstream merge brings the restatement along.
-- Creator sessions do not offer `plugin_market`, also in profiles that switched on the custom plugin markets bundle, where earlier releases offered it.
+- When merging upstream changes to `dsh-web-app`, update the PTC and Standard presets together. The tests in `tests/patch.spec.ts` detect drift.
+- PTC and Standard sessions do not offer `plugin_market`, also in profiles that switched on the custom plugin markets bundle, where earlier releases offered it.
 
 <a id="dev-note"></a>
 ### Dev Note

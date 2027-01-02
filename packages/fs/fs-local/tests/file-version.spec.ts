@@ -21,7 +21,8 @@ beforeEach(async ({ onTestFinished }) => {
   dir = await mkdtemp(join(tmpdir(), 'dsh-fs-version-'))
   onTestFinished(() => rm(dir, { recursive: true, force: true }))
   const ctx = new Context()
-  const fiber = await ctx.plugin(LocalFileSystem, { cwd: dir })
+  const fiber = ctx.use(LocalFileSystem, { cwd: dir })
+  await fiber
   fs = ctx.fs as LocalFileSystem
   onTestFinished(() => fiber.dispose())
 })

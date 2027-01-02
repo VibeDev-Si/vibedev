@@ -6,7 +6,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 import v8 from 'node:v8'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { z } from 'zod'
-import { Context } from '@deepseek-ai/cordis'
+import { Context, FiberState } from '@deepseek-ai/cordis'
 import Include from '@deepseek-ai/cordis-plugin-include'
 import Loader from '@deepseek-ai/cordis-plugin-loader'
 import { HarnessError, ToolCallId } from '@deepseek-ai/dsh-llm'
@@ -136,12 +136,12 @@ async function boot(command: readonly string[], config: Partial<Config> & { exec
   context = new Context()
   selections.set(context, ExecHostHandle(execHost))
   context.baseUrl = pathToFileURL(root).href + '/'
-  await context.plugin(Loader)
+  await context.use(Loader)
   context.loader.builtins.include = Include
   for (const [specifier, plugin] of modules) context.loader.builtins[specifier] = plugin
   await context.loader.create({ name: 'cordis:include', config: { path: pathToFileURL(configPath).href } })
   await context.loader.await()
-  for (const entry of context.loader.entries()) await entry.fiber?.await()
+  for (const entry of context.loader.entries()) await entry.fiber
   return context
 }
 
@@ -372,7 +372,7 @@ describe('execution host through real Loader composition', () => {
     expect(seen.slice(1)).toEqual([['local'], ['local', 'build']])
     const fiber = ctx.loader.resolve(id).fiber!
     ctx.loader.remove(id)
-    await fiber.await()
+    expect(await fiber.settle()).toEqual({ state: FiberState.DISPOSED })
     expect(seen.slice(3)).toEqual([['local']])
     expect(() => ctx.execHosts.get(ExecHostHandle('build'))).toThrow('not registered')
     const info = { handle: ExecHostHandle('direct'), displayName: 'Direct' }
@@ -1039,7 +1039,10 @@ describe('execution host through real Loader composition', () => {
     expect(open).toHaveBeenCalledTimes(1)
   })
 
-  it('reports an undecodable run reply as an unknown outcome without opening another channel or replaying the run', async () => {
+  it.each([
+    [Buffer.of(0, 0, 0, 3, 0xff, 0x7f, 0x5f), /format version 127.*daemon disconnected/],
+    [Buffer.of(0, 0, 0, 3, 0xff, 0x0f, 0xfe), /undecodable frame.*daemon disconnected/],
+  ] as const)('reports an incompatible run reply as an unknown outcome without replaying the run (%#)', async (frame, reason) => {
     const ctx = await boot(serve)
     const handle = ExecHostHandle('sent-once')
     let runs = 0
@@ -1049,7 +1052,7 @@ describe('execution host through real Loader composition', () => {
       const peer = new RpcPeer(output, input, peerLimits, async (method, _params, signal) => {
         if (method === 'auth') return authReply()
         runs++
-        input.write(Buffer.of(0, 0, 0, 3, 0xff, 0x7f, 0x5f))
+        input.write(frame)
         return await new Promise((resolve) => { signal.addEventListener('abort', resolve, { once: true }) })
       })
       const ended = peer.closed.then(() => new ExecHostError('daemon disconnected', EXEC_HOST_WIRE_INCOMPATIBLE))
@@ -1058,7 +1061,7 @@ describe('execution host through real Loader composition', () => {
     ctx.execHosts.register({ handle, displayName: 'Sent once' }, { open })
     const pending = runOnce(ctx.execHosts, handle, () => null, null, { signal: new AbortController().signal, result: z.null() })
     await expect(pending).rejects.toMatchObject(withCode('EXEC_HOST_OUTCOME_UNKNOWN'))
-    await expect(pending).rejects.toThrow(/undecodable frame.*daemon disconnected/)
+    await expect(pending).rejects.toThrow(reason)
     expect(open).toHaveBeenCalledTimes(1)
     expect(runs).toBe(1)
   })
@@ -1630,11 +1633,11 @@ describe('execution host capability negotiation and run policy', () => {
   })
 })
 
-describe('protocol 1.0 between this host and its daemon', () => {
+describe('protocol 2.0 between this host and its daemon', () => {
   /** Whether this machine can run bubblewrap, which decides whether its daemon can confine a command. */
   const bwrapUsable = probeRunner('bwrap')
 
-  it('handshakes with protocol 1.0 and no capability names on either end', async () => {
+  it('handshakes with protocol 2.0 and no capability names on either end', async () => {
     const ctx = await boot(serve)
     const handle = ExecHostHandle('tapped')
     const fromHostBytes: Buffer[] = []
@@ -1661,12 +1664,12 @@ describe('protocol 1.0 between this host and its daemon', () => {
     })
     await expect(ctx.execHosts.capabilities(handle, { signal: new AbortController().signal })).resolves
       .toMatchObject({ platform: process.platform })
-    expect(EXEC_HOST_PROTOCOL_VERSION).toEqual({ major: 1, minor: 0 })
+    expect(EXEC_HOST_PROTOCOL_VERSION).toEqual({ major: 2, minor: 0 })
     expect([EXEC_HOST_CAPABILITIES, EXEC_HOST_REQUIRED_CAPABILITIES]).toEqual([[], []])
     const auth = decodeFrames(Buffer.concat(fromHostBytes)).find(frame => frame.type === 'request' && frame.method === 'auth')
-    expect(auth?.params).toMatchObject({ protocol: { major: 1, minor: 0 }, requires: [] })
+    expect(auth?.params).toMatchObject({ protocol: { major: 2, minor: 0 }, requires: [] })
     const reply = decodeFrames(Buffer.concat(fromDaemonBytes)).find(frame => frame.type === 'result' && frame.id === auth?.id)
-    expect(reply?.value).toMatchObject({ protocol: { major: 1, minor: 0 }, capabilities: [] })
+    expect(reply?.value).toMatchObject({ protocol: { major: 2, minor: 0 }, capabilities: [] })
   })
 
   it('fences the file writes of a confined call on any host', async () => {
@@ -1692,13 +1695,13 @@ describe('protocol 1.0 between this host and its daemon', () => {
     const outside = join('/', `${basename(root!)}-env-files-outside.txt`)
     const runFiles = ctx.execHosts.define(async (paths: { inside: string; outside: string }, env) => {
       const target = await env.files.resolve(paths.inside)
-      const created = await env.files.writeText(target, 'line1\nline2\n', { kind: 'createIfAbsent' })
+      const created = await env.files.writeText(target, 'line1\nline2\n', { createMode: 0o644, expected: { kind: 'createIfAbsent' } })
       const edited = await env.files.editText(target, { oldString: 'line2', newString: 'line2-edited', replaceAll: false }, { version: created.version })
       const text = await env.files.readText(target)
       const dir = await env.files.resolve(env.path.dirname(paths.inside))
       const names = (await env.files.listDir(dir)).map(entry => entry.name)
       const outsideTarget = await env.files.resolve(paths.outside)
-      const deniedCode = await env.files.writeText(outsideTarget, 'nope')
+      const deniedCode = await env.files.writeText(outsideTarget, 'nope', { createMode: 0o644 })
         .then(() => null, (error: unknown) => (error as { code?: unknown }).code)
       return { text, editedAfter: edited.after, hasFile: names.includes('env-files.txt'), deniedCode }
     }, { result: z.object({ text: z.string(), editedAfter: z.string(), hasFile: z.boolean(), deniedCode: z.string().nullable() }) })
